@@ -710,7 +710,7 @@ fn talking(assignment: Assignment, talk: &Talk, standing: &Standing) -> Assignme
     };
     Assignment {
         task: task.into(),
-        model: assignment.model.or_else(|| talk.model.clone()),
+        model: talk.model.clone().or(assignment.model),
         conversation: talk.kept.clone(),
         ..assignment
     }
@@ -997,6 +997,9 @@ impl Orchard {
             ],
         });
 
+        // A replacement would get the original request. A short name could now start a
+        // different model, so that substitution is not covered by the continuation.
+        let would_change_model = talk.goes_on && asked.is_some() && talk.model.as_deref() != asked;
         loop {
             let ready = Ready {
                 phase: &phase,
@@ -1012,7 +1015,9 @@ impl Orchard {
                 Started::Ended(ended, recorded) => (ended, recorded),
                 Started::Stopped => return Ok(None),
                 // The owner's tap was for the same agent and for no other one.
-                Started::NobodyKnown if standing.interrupts && !stopped(told) => {
+                Started::NobodyKnown
+                    if (standing.interrupts || would_change_model) && !stopped(told) =>
+                {
                     return Err(not_the_same(Agent::New(NotSame::UnknownPerson)));
                 }
                 Started::NobodyKnown => {
@@ -1026,6 +1031,7 @@ impl Orchard {
                 }
             };
             if !stopped(told)
+                && !would_change_model
                 && let Some(new) =
                     (self.new_agent_instead(worker, &adapter, (&talk, &ended), told)).await?
             {
@@ -1214,8 +1220,7 @@ impl Orchard {
         };
         if account != terms.account
             || request.effort != terms.asks.effort
-            || request.model != terms.asks.model
-                && (!talk.goes_on || terms.asks.model.is_some() || request.model != talk.model)
+            || request.model != terms.asks.model && (!talk.goes_on || request.model != talk.model)
             || terms.same && !talk.goes_on
         {
             return Err(Refusal::new(

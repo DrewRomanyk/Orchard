@@ -142,12 +142,18 @@ impl Decision {
             Self::AskAgain => {
                 format!("Please approve {step} again. {account} cannot confirm the same sign-in.")
             }
+            Self::Refuse(Model::Unreadable) if at != Moment::Approve => {
+                format!("Orchard cannot read the models of {account} now. It will try again.")
+            }
             Self::Refuse(Model::Unreadable) => format!(
                 "Orchard cannot read the models of {account} now. Try again or choose another account."
             ),
             Self::Refuse(Model::Missing) => format!(
                 "{account} does not list the model {step}. You can still try it with a tap on Start."
             ),
+            Self::Refuse(Model::Alias) if at != Moment::Approve => {
+                format!("{step} is a short name on {account}. Choose its full name.")
+            }
             Self::Refuse(_) => format!(
                 "Choose the full name of {step} on {account} before approving a later start."
             ),

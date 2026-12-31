@@ -472,7 +472,11 @@ impl Adapter for Codex {
             }
             Some((true, said)) if said.trim() == "Logged in using ChatGPT" => None,
             // An API key would bill someone other than the plan the owner was shown.
-            Some((true, said)) if said.trim().starts_with("Logged in using an API key") => {
+            Some((true, said))
+                if said.trim() == "API key configured"
+                    || said.trim().starts_with("Logged in using an API key")
+                        && said.lines().count() == 1 =>
+            {
                 Some(WhyNot::definite("Codex is not signed in with ChatGPT"))
             }
             Some(_) => Some(WhyNot::passing("Codex did not say whether it is signed in")),

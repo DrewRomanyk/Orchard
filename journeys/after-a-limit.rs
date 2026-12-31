@@ -677,6 +677,21 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     );
     orchard.until(&held, "Implement", |phase| phase["run"]["generation"] == 2);
 
+    std::fs::write(place.path("tools/models"), "try later").unwrap();
+    ask();
+    let waiting = limited_soon(&orchard, &project, "The list is unavailable");
+    orchard.until(&waiting, "Implement", |phase| {
+        phase["afterLimit"]["stuck"]
+            .as_str()
+            .is_some_and(|s| s.contains("cannot read the models of Codex"))
+    });
+    assert_eq!(after(&orchard, &waiting)["next"], "goes_on");
+    offers("six");
+    ask();
+    orchard.until(&waiting, "Implement", |phase| {
+        phase["run"]["generation"] == 2
+    });
+
     offers("five");
     ask();
     let task = limited_soon(&orchard, &project, "Bells");

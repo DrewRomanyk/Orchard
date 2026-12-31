@@ -455,6 +455,23 @@ pub fn made_up_codex(place: &Place) -> impl Fn(&str) + use<> {
     says
 }
 
+/// A played tool stays signed in even when it cannot give Orchard its list of models.
+pub fn readable_models(place: &Place) -> impl Fn(bool) + use<> {
+    made_up_codex(place)(
+        r#"here=$(dirname "$0")
+        case $1 in
+            debug) cat "$here/models";;
+            exec) echo "$@" >> "$here/started";;
+            *) echo Logged in using ChatGPT;;
+        esac"#,
+    );
+    let file = place.path("tools/models");
+    move |readable| {
+        let list = r#"{"models":[{"slug":"six","visibility":"list"}]}"#;
+        fs::write(&file, if readable { list } else { "try later" }).unwrap();
+    }
+}
+
 /// What Codex reports of its settings, as far as Orchard reads it.
 const TO_ITS_MAKER: &str = r#"{"checks": {
     "config.load": {"details": {"model provider": "openai"}},

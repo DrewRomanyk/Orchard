@@ -754,11 +754,11 @@ impl Tools {
 
     /// Why such a start could not go, from what the tool said last. Asks nobody, but waits for whoever
     /// asks it at this moment. Blocks.
-    pub fn known_misfit(
+    pub fn known_misfit<T>(
         &self,
         id: &str,
-        unfit: impl Fn(&[OfferedModel]) -> Option<String>,
-    ) -> Option<String> {
+        unfit: impl Fn(&[OfferedModel]) -> Option<T>,
+    ) -> Option<T> {
         let tool = self.find(id)?;
         if !tool.named.is_empty() {
             return unfit(&tool.named());

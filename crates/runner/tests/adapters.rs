@@ -2558,6 +2558,32 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(setup(none, empty, "echo gemini"), None);
     assert_eq!(setup(none, empty, "echo gemini-3-pro"), None);
     assert_eq!(
+        setup(
+            none,
+            empty,
+            "echo Models; echo gemini-4-hydrogen-low; echo other"
+        ),
+        None
+    );
+    for text in [
+        "Error: unavailable",
+        "Could not list models",
+        "Gemini sign in failed",
+        "Not logged in",
+        "Authentication required",
+        "Please sign in",
+    ] {
+        assert_eq!(
+            setup(
+                none,
+                empty,
+                &format!("echo gemini-4-hydrogen-low; echo '{text}'")
+            ),
+            passing("Antigravity could not list its models"),
+            "{text}"
+        );
+    }
+    assert_eq!(
         setup(none, empty, "echo Gemini; echo Please sign in >&2"),
         passing("Antigravity could not list its models")
     );

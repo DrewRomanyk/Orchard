@@ -86,6 +86,7 @@ export type LastRun = Run & { model?: string | undefined };
 export const isSameAgent = (run: Pick<LastRun, "accountId" | "asks" | "model">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
   run.accountId === accountId && ((!run.asks?.model && !run.model) || run.asks?.model === asks?.model || (asks?.model !== undefined && run.model === asks.model));
 
-/** The same for that agent. A chosen model is asked for again by the same name. Without one it keeps the model that it had, also one that its tool took by itself. */
-export const goesOnAs = (asks: Asks | undefined, { model }: LastRun): Knows =>
-  asks?.model !== undefined ? nextAs(asks) : { ...nextAs(asks), ...(model !== undefined ? { models: [{ name: model, answered: false }] } : { keeps: true }) };
+/** The same conversation keeps its recorded model even if a short name now points elsewhere. */
+export const goesOnAs = (asks: Asks | undefined, { model, asks: before }: LastRun): Knows =>
+  asks?.model !== undefined && asks.model !== before?.model ? nextAs(asks) :
+    { ...nextAs(asks), ...(model !== undefined ? { models: [{ name: model, answered: false }] } : { keeps: true }) };

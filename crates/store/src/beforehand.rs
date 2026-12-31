@@ -1169,8 +1169,10 @@ pub(crate) async fn add_answer(
     without: Option<&str>,
 ) -> Result<()> {
     let run = sqlx::query(
-        "SELECT p.task, r.account, r.signed_in, r.asked_model, r.asked_effort FROM runs r
-        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        "SELECT p.task, r.account, r.signed_in, r.asked_model, r.asked_effort, c.model AS recorded
+        FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        LEFT JOIN conversations c ON c.space=r.space AND c.phase=coalesce(r.conversation_in,r.phase)
+            AND c.began=r.conversation
         WHERE r.space=? AND r.phase=? AND r.generation=?",
     )
     .bind(tap.space)
@@ -1178,11 +1180,19 @@ pub(crate) async fn add_answer(
     .bind(generation)
     .fetch_one(&mut *tx)
     .await?;
+    let mut asks = Asks::from(&run)?;
+    if let Some(name) = asks.model.as_deref() {
+        asks.model = orchard_core::same_agent::kept_model(
+            (Some(name), Some(name)),
+            run.try_get("recorded")?,
+        )
+        .map(str::to_owned);
+    }
     let on = On {
         agents: &[],
         account: run.try_get("account")?,
         signed_in: run.try_get("signed_in")?,
-        asks: &Asks::from(&run)?,
+        asks: &asks,
         answers: Some(about),
         without,
         // The yes to the design keeps its own.

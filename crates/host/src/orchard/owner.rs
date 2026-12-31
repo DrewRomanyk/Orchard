@@ -615,6 +615,12 @@ impl Orchard {
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
         let mut shown = show::project(view, &asked, &prepared, unseen, running);
+        if let Some(lead) = &mut shown.lead
+            && lead.starts_itself
+            && lead.detail.is_none()
+        {
+            lead.detail = lock(&self.lead_model_waits).get(&view.id).cloned();
+        }
         if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
             && let Some(run) = &mut shown.run
             && run.ending.is_none()
@@ -3570,6 +3576,7 @@ impl OwnerDesk for Orchard {
         self.ask_in_time(account).await;
         let (orchard, id) = (self.clone(), account.to_owned());
         blocking(move || orchard.tools.owner_asked(&id)).await?;
+        lock(&self.asked_in_vain).retain(|_, wait| wait.account != account);
         // What was left is not known any more, and the store cannot tell that.
         self.everything_changed();
         self.maybe_free.notify_one();
