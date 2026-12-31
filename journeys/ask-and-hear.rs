@@ -2318,3 +2318,133 @@ async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
     }
     Ok(())
 }
+
+/// A failed order is the only real try. Arbitrary changes on the way to
+/// the next permission cannot turn an unsent reservation into another one.
+#[tokio::test]
+async fn two_hundred_histories_on_the_way_to_a_retry() -> Result<()> {
+    #[derive(Debug, Clone, Copy)]
+    enum Event {
+        Due,
+        Retry,
+        Commit,
+        OtherCard,
+        Pause,
+        Stop,
+        Draft,
+        Refuse,
+        Hold,
+    }
+    use Event::*;
+    let events = [
+        Due, Retry, Commit, OtherCard, Pause, Stop, Draft, Refuse, Hold,
+    ];
+    let mut seed = 19_u64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for _ in 0..200 {
+        let mut history = vec![Due, Retry];
+        for _ in 0..2 + next(4) {
+            let at = next(history.len() + 1);
+            history.insert(at, events[next(events.len())]);
+        }
+        let world = World::can_send().await?;
+        let previous = world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Failed, Some("timed_out")).await?;
+        let desk = &world.desk;
+        let store = &desk.store;
+        let artifact = &world.ids.artifact;
+        let mut waiting = None;
+        let mut other = None;
+        let mut paused = false;
+        for event in &history {
+            match event {
+                Due => world.wait(5),
+                Retry if waiting.is_none() => {
+                    if let Allowed::Now { id, .. } = world.begins(MERGE).await? {
+                        waiting = Some(id);
+                    }
+                }
+                Commit => {
+                    world.version.set(world.version.get() + 1);
+                    world.look().await?;
+                }
+                OtherCard if other.is_none() => {
+                    let mut new = outside::letter("another", &world.task);
+                    new.kind = "pulls";
+                    new.link = Some("https://github.com/acme/site/pull/12");
+                    other = Some(outside::link(store, "home", new).await?.artifact);
+                }
+                Pause if !paused => {
+                    sqlx::query("INSERT INTO pauses(space,project,at,by) SELECT 'home',id,1,'Kim' FROM projects").execute(&desk.raw).await?;
+                    paused = true;
+                }
+                Stop => {
+                    if let Some(id) = waiting.take() {
+                        store
+                            .observe_merge(
+                                "home",
+                                artifact,
+                                orchard_store::Observation::Stopped(&id, "Orchard is stopping."),
+                            )
+                            .await?;
+                    }
+                }
+                Draft => {
+                    let mut look = world.reads();
+                    look.reading
+                        .fields
+                        .insert("draft".into(), Value::YesNo(true));
+                    world.look_in_vain(Seen::Reading(&look)).await?;
+                }
+                Refuse => {
+                    if let Some(id) = waiting.take() {
+                        let mut look = world.reads();
+                        look.reading
+                            .fields
+                            .insert("reviewed".into(), Value::YesNo(false));
+                        world.look_in_vain(Seen::Reading(&look)).await?;
+                        let operation =
+                            store.action("home", &id).await?.unwrap().operation.unwrap();
+                        assert!(
+                            store
+                                .may_still_merge("home", &id, &operation, &world.kind, None)
+                                .await?
+                                .is_err(),
+                            "{history:?}"
+                        );
+                    }
+                }
+                Hold => {
+                    let at = other.as_ref().unwrap_or(artifact);
+                    let number = done(store.hold_merge(tap(), at).await?);
+                    done(store.end_hold(tap(), at, number).await?);
+                    if let Some(id) = waiting.take() {
+                        assert_eq!(
+                            store.action("home", &id).await?.unwrap().state,
+                            ActionState::Refused,
+                            "{history:?}"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        store
+            .cut_off_actions("home", "Stopped.", world.now.get())
+            .await?;
+        let tried: Vec<_> = world
+            .all()
+            .await?
+            .into_iter()
+            .filter(|one| one.request.is_some())
+            .map(|one| one.id)
+            .collect();
+        assert_eq!(tried, [previous], "{history:?}");
+    }
+    Ok(())
+}
