@@ -590,6 +590,29 @@ pub(crate) async fn read_on(
     Ok(())
 }
 
+/// After an hour an old answer still cannot say how a request went, even one that failed.
+/// End a pending retry once. Whoever already heard of a failure gets no second notice.
+pub(crate) async fn needs_answer(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    now: i64,
+) -> Result<bool> {
+    let mut needs = false;
+    for one in newest(tx, here.0, here.1, None).await? {
+        if one.state == Some(State::Happened) {
+            continue;
+        }
+        needs = true;
+        if one.state == Some(State::Failed) {
+            stop(tx, here.0, &one.action, Stopped::LastTry).await?;
+            if one.next_at.is_some() {
+                tell_failed(tx, here, &one, Stopped::LastTry, now).await?;
+            }
+        }
+    }
+    Ok(needs)
+}
+
 /// The same for a look that could not read the artifact. Then nobody can answer in time.
 pub(crate) async fn unread(
     tx: &mut SqliteConnection,
@@ -972,10 +995,7 @@ async fn tell(
     .await?;
     let suggests = How::of_own(event).unwrap_or(How::Batch);
     for link in open_links(tx, space, artifact).await? {
-        let how = match link.awaits(event) {
-            true => How::Wake,
-            false => link.how(event).unwrap_or(suggests),
-        };
+        let how = link.how(event, suggests);
         if how != How::Observe {
             hand_on(tx, space, &link, seq, true, how == How::Wake).await?;
         }

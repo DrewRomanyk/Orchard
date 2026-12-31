@@ -15,6 +15,7 @@ impl Refusal {
             error,
             message: message.into(),
             archived_project: None,
+            archive_blocked: None,
         }
     }
 }
@@ -91,6 +92,9 @@ desk! {
         look_again(owner: &str, artifact: &str, look: LookAgain) -> Artifact;
         /// What is different at its new place counts from then on.
         confirm_place(owner: &str, artifact: &str, confirm: ConfirmPlace) -> Artifact;
+        /// It was a draft, and the owner did not end that themselves, or it is another version since.
+        /// Their rules act at exactly this one from then on.
+        yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;
@@ -99,6 +103,8 @@ desk! {
         settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
         /// Orchard moves the flags of the approved design from now on.
         let_move(owner: &str, task: &str, new: LetMove) -> Task;
+        /// Whether the provider of an account gets the words of a log of this task, in its whole project.
+        let_logs_go(owner: &str, task: &str, new: LetLogsGo) -> Task;
         /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
@@ -148,8 +154,17 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
+        /// What allowing the account without a limit would let start now.
+        allowing(account: &str) -> Allowing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
+        /// What always needs a person, for every project.
+        needs_person_in_space() -> Vec<NeedsPerson>;
+        /// The same for one project, with what the space keeps already.
+        needs_person_in_project(project: &str) -> Vec<NeedsPerson>;
+        needs_person_in_initiative(initiative: &str) -> Vec<NeedsPerson>;
+        /// What would go on by itself once this setting ends, by its number.
+        would_go_on(number: &str) -> Vec<WouldGoOn>;
         /// Those that the owner can bring back, the newest first.
         archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
@@ -159,16 +174,11 @@ desk! {
         favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
         what_is_left(account: &str) -> WhatIsLeft;
-        /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
-        /// if the owner takes back their yes.
-        at_work_on_account(account: &str) -> Vec<RunsNow>;
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
-        /// Programs that start agents, with the accounts that they offer.
-        plugins() -> Plugins;
-        /// The same for all accounts of a plugin.
-        at_work_on_plugin(plugin: &str) -> Vec<RunsNow>;
+        /// Those whose agent a plugin started, and which wait until the owner looked for it.
+        left_runs() -> Vec<LeftRun>;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
         /// Those that belong to no project. The one with the newest message comes first.
@@ -186,17 +196,26 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// How many tasks use each workflow now.
+        workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
         who_accepts(project: &str) -> WhoAccepts;
         /// Who may trigger the actions of kinds, as the owner set it.
         rules(project: &str) -> Rules;
         /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
         may_create(project: &str) -> MayCreate;
+        /// What the owner can allow with the approval of its design: a draft without a tap. This asks GitHub.
+        may_draft(task: &str) -> MayDraft;
+        /// The same for each task of a list.
+        may_draft_list(project: &str) -> MayDraft;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
+        /// What takes room on the disk, as it was measured last. An old answer is measured again.
+        storage() -> Storage;
 
+        create_folder(owner: &str, new: CreateFolder) -> Project;
         add_project(owner: &str, new: NewProject) -> Project;
         /// The first words to the Lead of a project that has none, or that this makes.
         begin_with_lead(owner: &str, new: BeginWithLead) -> Begun;
@@ -214,6 +233,14 @@ desk! {
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// Orchard never does this by itself there from now on. It only takes away.
+        keep_in_space(owner: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_project(owner: &str, project: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_initiative(owner: &str, initiative: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        /// Ends one of them. Only what the owner chose goes on.
+        end_keep_in_space(owner: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_project(owner: &str, project: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_initiative(owner: &str, initiative: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
         /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
         archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
         /// It comes back paused.
@@ -231,6 +258,8 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        /// Removes what can be made again, and only what was on screen. It answers before that is done.
+        clear_storage(owner: &str, clear: ClearStorage) -> Storage;
         /// Its new key counts from now on, and the old one goes on finding its tasks.
         set_identity(owner: &str, project: &str, set: SetIdentity) -> Project;
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
@@ -241,6 +270,8 @@ desk! {
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         /// What the owner wrote and no agent got yet gets another wording, or is taken back.
         change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
+        /// Like the next two of this name, it ends the agent at work, which goes on once with these words.
+        interrupt_lead(owner: &str, project: &str, with: InterruptWith) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -251,6 +282,8 @@ desk! {
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
+        /// Nothing more goes to its place without a tap. What is there stays.
+        end_drafts(owner: &str, task: &str, end: EndDrafts) -> Task;
         /// What the owner chose for the limit of an account does not count for this run.
         ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
@@ -258,6 +291,7 @@ desk! {
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
+        interrupt_phase(owner: &str, phase: &str, with: InterruptWithNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -274,23 +308,18 @@ desk! {
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// What follows once a run on a task ended at the limit of this account.
         set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
-        /// Whether a run on it may give its place away without a proof that all of it has ended.
-        accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
-        /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.
-        accept_lost(owner: &str, account: &str, accept: AcceptLost) -> Account;
-        /// From then on Orchard may run this plugin's program, with what was on screen.
-        agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
-        /// From then on Orchard can use this account of the plugin, on the owner's tap only.
-        confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
-        /// From then on nothing starts there. What is at work ends, which can take a while.
-        take_back_plugin(owner: &str, plugin: &str, take: TakeBackYes) -> Plugin;
-        take_back_account(owner: &str, account: &str, take: TakeBackYes) -> Account;
+        /// How much of its limit the owner keeps, so that nothing new starts by itself below it.
+        set_keeps(owner: &str, account: &str, set: SetKeeps) -> Account;
+        /// The owner looked for the agent of one run that a plugin started, and it does not work any more.
+        /// The next one may start.
+        looked(owner: &str, phase: &str, looked: Looked) -> Vec<LeftRun>;
         /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
         change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
+        interrupt_thread(owner: &str, thread: &str, with: InterruptWith) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
@@ -306,6 +335,8 @@ desk! {
         /// Drops the tasks that are open and stops their workers.
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
+        /// For the tasks of one that was opened again, all with one tap.
+        let_rules_act_for_all(owner: &str, initiative: &str, rests: LetRulesAct) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
         set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
         set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
@@ -314,6 +345,7 @@ desk! {
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
         take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
+        let_rules_act(owner: &str, task: &str, rests: LetRulesAct) -> Task;
         leave_out(owner: &str, task: &str, leave: LeaveOut) -> Task;
         bring_back(owner: &str, task: &str, bring: BringBack) -> Task;
         /// This one and the next are the only calls that send work out of this computer.
@@ -346,6 +378,8 @@ pub enum Role {
     Lead,
     /// The agent of a thread, which belongs to no project.
     Thread,
+    /// Reads the logs of a flag before its next step.
+    Logs,
 }
 
 desk! {
@@ -411,6 +445,8 @@ desk! {
         create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
+        /// The one answer of an agent that read logs, which ends its run in the same step.
+        answer_logs(worker: &Worker, answer: AnswerLogs) -> LogsAnswered;
     }
 }
 
@@ -554,7 +590,23 @@ told! {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         artifacts: Vec<LinkedOutside>,
         skills: Vec<SkillToRead>,
+        /// Only for an agent that reads logs.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        logs: Option<LogsToRead>,
     }
+
+    /// What a log has of the time since a flag is where it is. Programs and strangers wrote `text`.
+    struct LogsToRead {
+        flag: String,
+        /// Who has it now, such as "10%", and who would get it next.
+        share: String,
+        next: String,
+        from: String,
+        until: String,
+        text: String,
+    }
+
+    struct LogsAnswered { says: LogsSay, }
 
     struct ToldBefore { phase: String, said: Message, }
 
@@ -797,9 +849,22 @@ told! {
         /// What Orchard's own checks said about that commit.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Checked>,
+        /// What the owner said to its agents under the present approval, oldest first. It is information, and
+        /// gives whoever reads it no right.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        told: Vec<ToldThere>,
         /// Set if not everything fits here.
         #[serde(skip_serializing_if = "Option::is_none")]
         left_out: Option<String>,
+    }
+
+    /// Without an ID, because only the agents of that phase could handle it.
+    struct ToldThere {
+        kind: MessageKind,
+        /// The approval that it is about, as in the design.
+        subject_revision: String,
+        text: String,
+        at: String,
     }
 
     /// Two accounts can use the same model, so it says when Orchard does not know which.
@@ -1485,6 +1550,8 @@ taken! {
 
     struct ReadResult { result_id: Id, #[serde(default = "first_part")] part: usize, }
 
+    struct AnswerLogs { says: LogsSay, words: String, }
+
     struct AnswerResult {
         result_id: Id,
         answer: LeadWord,
@@ -1572,6 +1639,15 @@ pub enum About {
     Steered,
     WorkerSays,
     WorkerEvidence,
+}
+
+/// What an agent says of the logs that it read. None of it moves a flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogsSay {
+    Clear,
+    Found,
+    CannotTell,
 }
 
 /// What a Lead can say about a result. There is no word for accepting despite a check.

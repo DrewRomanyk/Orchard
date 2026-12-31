@@ -74,11 +74,22 @@ pub struct Work<'a> {
 }
 
 impl Right {
+    /// Nothing happens by itself at a draft, and the owner's yes after it names what does. So this right is
+    /// about none of it.
+    #[must_use]
+    pub fn without_what_waits(mut self) -> Self {
+        if self.draft {
+            self.bound.by_itself.clear();
+        }
+        self
+    }
+
     /// Why this waits for the owner although they gave the right, in a sentence.
     pub fn speaks_against(&self, work: Work<'_>) -> Option<String> {
         let (said, now) = (&self.bound, work.now);
         let place = |one: &Bound| (one.host.clone(), one.repository.clone(), one.base.clone());
         let new: Vec<_> = (now.by_itself.iter())
+            .filter(|_| !self.draft)
             .filter(|now| {
                 !said
                     .by_itself
@@ -146,11 +157,7 @@ impl Right {
             Who::Worker => "If the worker of a task asks for it, Orchard opens its pull request",
             Who::ByItself => "Orchard opens a pull request by itself",
         };
-        let readers = match reads(one) {
-            0 => "It is private",
-            1 => "Everybody in the company that owns it can read it",
-            _ => "Everybody can read it",
-        };
+        let readers = readers(one);
         let draft = match self.draft {
             true => "It is a draft",
             false if self.words && !begins.draft_is_fixed => {
@@ -183,6 +190,30 @@ impl Right {
         )
     }
 
+    /// The same for a draft of work that nobody accepted yet, which the owner allows with the approval of a
+    /// design. `each` if that is about more than one task.
+    pub fn says_drafts(&self, begins: &Begins, each: bool) -> String {
+        let one = &self.bound;
+        let of = match each {
+            true => "each task that you approve here",
+            false => "this task",
+        };
+        format!(
+            "As soon as the work of {of} is handed in, Orchard opens it as a draft pull request, before \
+             anybody accepted it. It goes to {}/{} for {}. {}. The author is {}, and the account {} at {} \
+             opens it. {}. GitHub runs its checks there and can start programs with the repository’s \
+             secrets. Later work of the same task goes onto it. Everything else waits for you.",
+            one.host,
+            one.repository,
+            one.base,
+            readers(one),
+            one.author,
+            one.signed_in,
+            one.host,
+            self.whose_words(begins),
+        )
+    }
+
     fn whose_words(&self, begins: &Begins) -> String {
         // In the order of who comes first: an agent, the owner, and Orchard.
         let mut all = [vec![], vec![], vec![]];
@@ -210,6 +241,14 @@ impl Right {
             format!("Its {} {is} {end}", names.join(" and "))
         });
         said.collect::<Vec<_>>().join(". ")
+    }
+}
+
+fn readers(one: &Bound) -> &'static str {
+    match reads(one) {
+        0 => "It is private",
+        1 => "Everybody in the company that owns it can read it",
+        _ => "Everybody can read it",
     }
 }
 
@@ -269,7 +308,12 @@ mod tests {
             title_problem: None,
             now: &now,
         };
-        let right = right(Who::ByItself);
+        let mut right = right(Who::ByItself);
+        // What acts there comes with the owner's yes after the draft.
+        let mut more = bound();
+        more.by_itself.push(action("Close"));
+        assert_eq!(right.speaks_against(Work { now: &more, ..fine }), None);
+        right.draft = false;
         assert_eq!(right.speaks_against(fine), None);
         let none = Bound {
             by_itself: vec![],
@@ -414,6 +458,7 @@ mod tests {
     #[test]
     fn the_sentence_names_everything_that_it_is_bound_to() {
         let mut one = right(Who::Worker);
+        one.draft = false;
         let orchard = Begins::default();
         for part in [
             "If the worker of a task asks",
@@ -422,13 +467,23 @@ mod tests {
             "Kim <kim@example.com>",
             "the account kim at github.com opens it",
             "A phase that you left out does not stop it",
-            "It is a draft",
+            "It is no draft",
             "Orchard’s own",
             "“Merge” can happen by itself",
         ] {
             let says = one.says(&orchard);
             assert!(says.contains(part), "{part}: {says}");
         }
+        let draft = Right {
+            draft: true,
+            ..one.clone()
+        }
+        .without_what_waits();
+        let says = draft.says(&orchard);
+        assert!(
+            says.contains("It is a draft") && !says.contains("“Merge”"),
+            "{says}"
+        );
         one.bound.public = true;
         assert!(one.says(&orchard).contains("Everybody can read it"));
         one.who = Who::Owner;
@@ -486,5 +541,32 @@ mod tests {
         assert!(one.says(&begins).contains("no draft, unless the agent"));
         begins.draft_is_fixed = true;
         assert!(one.says(&begins).contains("It is no draft. "));
+    }
+
+    /// Nobody accepted the work yet, so the sentence says that and names no choice that acts by itself.
+    #[test]
+    fn the_sentence_beside_a_design_says_where_the_draft_goes_and_who_reads_it() {
+        let begins = Begins::default();
+        let mut right = right(Who::ByItself);
+        right.bound.by_itself.clear();
+        let one = right.says_drafts(&begins, false);
+        for part in [
+            "the work of this task is handed in",
+            "as a draft pull request, before anybody accepted it",
+            "github.com/tide/timer for main",
+            "It is private.",
+            "Kim <kim@example.com>",
+            "the account kim at github.com opens it",
+            "can start programs with the repository’s secrets",
+            "Later work of the same task goes onto it",
+            "Everything else waits for you.",
+        ] {
+            assert!(one.contains(part), "{part}: {one}");
+        }
+        assert!(!one.contains("by itself"), "{one}");
+        right.bound.public = true;
+        let list = right.says_drafts(&begins, true);
+        assert!(list.contains("each task that you approve here"), "{list}");
+        assert!(list.contains("Everybody can read it."), "{list}");
     }
 }

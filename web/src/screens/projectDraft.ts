@@ -35,7 +35,7 @@ export const hasEmptyWord = ({ command }: CheckCommand) => command.some((word) =
 /** Why these cannot be saved. */
 export function wrongChecks(checks: CheckCommand[]): string | undefined {
   const names = checks.map((c) => c.name);
-  return checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command. To take one away, remove it."
+  return checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command."
     : checks.some(hasEmptyWord) ? "No argument of a check can be empty."
     : names.some((name, i) => names.indexOf(name) !== i) ? "Every check needs a name of its own."
     : undefined;

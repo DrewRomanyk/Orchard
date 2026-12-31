@@ -7,22 +7,21 @@ import { Button } from "../components/button.tsx";
 import { ArrowDown, Terminal } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { Commit } from "../screens/Folder.tsx";
-import { AboutChip, TaskChip, ThreadNamed, WithChips } from "../screens/Chip.tsx";
+import { TaskChip, WithChips } from "../screens/Chip.tsx";
 import { addresses } from "../text/inert.ts";
-import { Inert, InertLinked, LeadFace } from "../text/Text.tsx";
+import { Inert, LeadFace } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { accountName, count, howItEnded, took } from "../ui/words.ts";
+import { accountName, afterInterrupt, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, historyOf, prepend, withNewest } from "./history.ts";
-import { aboutPlace } from "../screens/about.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
-import { Became, LateWording, OUTDATED, Reword, type Rewords } from "./Own.tsx";
+import { Became, LateWording, OwnWords, Reword, type Rewords } from "./Own.tsx";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
 import { Time } from "./Time.tsx";
+import { Tray } from "./Tray.tsx";
 
 // What an agent and the owner wrote, with what the agent did in between: in a thread, with a project's Lead, and without a
 // field as the log of a task's phase. See docs/decisions/017-threads.md.
@@ -39,6 +38,8 @@ export interface Partner {
   talk?: Read<Line[]>;
   /** Where the owner changes a message that nobody got yet. */
   rewords?: Rewords;
+  /** What waits stands at a field that is not part of this. */
+  trayed?: boolean;
   atWork: boolean;
   run: Run | undefined;
   /** The runs before it, if the Host names them. */
@@ -102,11 +103,12 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   }, [said.all, all, from, run, atWork]);
   const turned = useMemo(() => turnsIn(list), [list]);
   const waiting = said.all.filter(isWaiting);
-  // The very first message of a talk is what the agent works on, although it has not said so yet. Whatever else waits stands at
-  // the end, right above the field, and at its own time once the agent has it.
+  // The very first message of a talk is what the agent works on, although it has not said so yet. Whatever else waits stands
+  // in the tray above the field, and at its own time once the agent has it. Without a field it stands at the end.
   const [first] = waiting;
   const begins = to.is !== "worker" && first !== undefined && first === said.all[0] && !(list[0] && atOf(list[0]) < first.at) ? 1 : 0;
   const inLine = (some: Line[]) => some.map((one) => <Owner key={one.id ?? one.n} message={one} to={to} />);
+  const inTray = foot !== undefined || to.trayed;
   const last = list.at(-1);
   const held = all.some((one) => one.kind === "held" && one.run === run?.generation);
   const firstWho = list.find(({ kind }) => kind === "who");
@@ -140,8 +142,8 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               </Stays>
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
-              {inLine(waiting.slice(begins))}
-              {to.rewords && <LateWording to={to.rewords} here={said.all.flatMap((one) => (one.fate && one.fate.state !== "taken_back" ? [one.first ?? one.id ?? `${one.n}`] : []))} />}
+              {!inTray && inLine(waiting.slice(begins))}
+              {to.rewords && !inTray && <LateWording to={to.rewords} all={said.all} />}
             </div>
             {room.length > 0 && (
               <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>
@@ -154,6 +156,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
       <div ref={under} data-writes={foot ? true : undefined} className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
         {foot && <Beside all={all} to={to} />}
+        {foot && to.rewords && <Tray to={{ rewords: to.rewords, atWork, run }} all={said.all} waiting={waiting.slice(begins)} account={accounts?.find(({ id }) => id === run?.accountId)} />}
         {foot}
       </div>
       <div ref={end} className="scroll-mb-(--dock,0px)" />
@@ -251,9 +254,9 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone, hel
     case "ended": return run && (
       <div className="grid gap-1 py-1.5 text-sm">
         <p className={run.ending === "stopped" ? "text-muted-foreground" : "text-destructive"}>
-          It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}
+          It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
         </p>
-        {held && run.ending === "failed" && <p><Inert text={to.next ?? "Your message stays, and the next agent gets it with your next tap on Send."} /></p>}
+        {held && run.ending === "failed" && !run.interrupted && <p><Inert text={to.next ?? "Your message stays, and the next agent gets it with your next tap on Send."} /></p>}
       </div>
     );
   }
@@ -301,12 +304,7 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
   return (
     <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
-        {"about" in message && message.about && <p className="text-sm text-muted-foreground">About <AboutChip about={message.about} else={<a className="text-primary" href={href(...aboutPlace(message.about))}><Inert text={message.about.says} /></a>} /></p>}
-        <p><InertLinked text={message.text} /></p>
-        {message.outdated && <p className="text-sm">{OUTDATED}</p>}
-        {"thread" in message && message.thread && <p className="text-sm">With the thread <ThreadNamed id={message.thread.threadId} else={<a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a>} /></p>}
-        {"draft" in message && message.draft && <p className="text-sm">With the draft <a className="text-primary" href={href(["drafts", String(message.draft.number)])}><Inert text={message.draft.title} /></a> of <Inert text={message.draft.tool} /></p>}
-        {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
+        <OwnWords message={message} />
       </div>
       <p className="text-sm text-muted-foreground">{waits && <>{fate ? <Became fate={fate} written={message.at} run={run} atWork={atWork} over={rewords?.over} /> : atWork ? "Waits in line" : "Not read yet"} · </>}<Time at={message.at} />{!waits && fate && <> · <Became fate={fate} written={message.at} run={run} atWork={atWork} over={rewords?.over} /></>}</p>
       {fate && rewords && <Reword message={message.id ?? `${message.n}`} first={message.first} text={message.text} fate={fate} to={rewords} />}

@@ -1,9 +1,9 @@
 import type {
-  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMark, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMark, LeadMessage, LeftRun, LogLine, Pack, Phase, PhaseStatus,
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";
-import { CANNOT } from "./fates.ts";
+import { CANNOT, CANNOT_GO_ON } from "./fates.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -16,7 +16,7 @@ export interface World {
   accounts: Account[];
   packs: Pack[];
   bundles: Bundles;
-  plugins: Plugins;
+  leftRuns: LeftRun[];
   /** The connected tools. */
   readers: Reader[];
   /** What those wrote down for the owner. */
@@ -56,7 +56,7 @@ export const usual = { level: "normal", from: "nobody" } satisfies Ranked;
 export const alone = {
   // The mock works it out for every answer.
   shortName: "",
-  stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, artifacts: [], rollouts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, kept: [], artifacts: [], rollouts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -128,49 +128,6 @@ export const connected = (id: string, name: string): Reader => ({
   command: ["/usr/local/bin/orchard", "mcp", "--reader", `/Users/drew/Library/Application Support/Orchard/private/readers/${id}`],
 });
 
-export const SIGN_IN = "ORCHARD_PLUGIN_DATA=/Users/drew/.orchard/private/plugins/t3-code node /Users/drew/orchard/runners/t3-code/runner.mjs sign-in";
-
-/** T3 Code as the owner attached it, before they looked at it. */
-export const attached = (): Plugin => ({
-  id: "t3-code", name: "t3-code", version: "0.2.0", description: "Starts agents in T3 Code",
-  reach: "This program runs as you, outside of any sandbox. It can read and change everything that you can.",
-  folder: "/Users/drew/orchard/runners/t3-code", data: "/Users/drew/.orchard/private/plugins/t3-code",
-  command: "/usr/local/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs", environment: ["HOME"],
-  needs: "n1", changed: [], holdsAgent: false, accounts: [],
-});
-
-/** What it offers once it runs and is signed in. */
-export const offered = (): PluginAccount => ({
-  theirs: "codex-abc", name: "Codex through t3-code", product: "T3 Code", tool: "0.50.0", shown: "f1",
-  pays: "The plugin says: your ChatGPT plan, within its limits.",
-  reach: "The agent can read and change everything that you can, not only its project.",
-  about: "Codex, signed in with ChatGPT. Data goes to OpenAI.",
-  notes: ["After a stop it cannot prove that every program of the agent has ended."],
-});
-
-/** The same through a plugin whose agent works in a closed room. */
-export const roomy = (): PluginAccount => ({
-  ...offered(), shown: "r1",
-  reach: "Orchard keeps the agent in a closed room. It can change its task's own folders. It can read the places and reach the servers that you confirm with its account, and Orchard's tools for its task. The plugin fills the agent's home folder. Orchard does not check what it puts there.",
-  notes: ["Orchard cannot start an agent in a closed room yet. You can confirm it already."],
-  room: {
-    command: "/opt/agent/bin/host --server https://agents.example.com",
-    readable: [
-      { path: "/home/drew/.codex/auth.json", signIn: "Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it." },
-      { path: "/opt/agent" },
-    ],
-    servers: [
-      { name: "agents.example.com:443", place: "This server is in your own network." },
-      { name: "chatgpt.com:443", place: "This server is on the internet." },
-    ],
-    warnings: [
-      "The agent can read everything in the places above. Orchard names the sign-ins that it knows. If there is another one, the agent can read that too, also the part that renews it. A program that listens in one of these folders can be reached too. Orchard compares the paths, not what is in them.",
-      "Whoever runs one of these servers can steer the program in this room. They can start programs there and read what is in it: the project, your sign-in to Codex, everything else named above, and the run's access to its task. What the agent does can stay stored with them.",
-      "Say yes only if you trust them with that, and if you may use this account there.",
-    ],
-  },
-});
-
 export function story(now = Date.now()): World {
   const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 
@@ -178,24 +135,24 @@ export function story(now = Date.now()): World {
     {
       id: "acc-codex", name: "Codex", kind: "codex", cannot: CANNOT, available: true, budget: "no_limit", starts: "balanced",
       runsAs: "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.",
-      pays: "Your ChatGPT plan. Each run uses its limits.",
+      pays: "Your ChatGPT plan. Each run uses its limits.", billed: "plan",
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
       id: "acc-claude", name: "Claude Code", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask",
       signedIn: "somebody-1",
-      pays: "Your Claude plan. Each run uses its limits.",
+      pays: "Your Claude plan. Each run uses its limits.", billed: "plan",
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
-      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT, available: false, why: "Signed out. Open Antigravity and sign in.",
-      budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
+      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT_GO_ON, available: false, why: "Signed out. Open Antigravity and sign in.",
+      budget: "not_set", starts: "balanced", pays: "Extra credits stay off.", billed: "unknown", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {
       id: "acc-demo", name: "Stand-in", kind: "stand_in", cannot: CANNOT, available: true, budget: "no_limit", starts: "balanced",
       signedIn: "somebody-1",
-      pays: "Nobody. It is a small script for trying things out.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
+      pays: "Nobody. It is a small script for trying things out.", billed: "nobody", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
     },
   ];
 
@@ -758,7 +715,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     // Each question of the story is from the last run of its phase.
     for (const r of requests) r.generation = phaseDetails.find(({ id }) => id === r.phaseId)?.run?.generation ?? 1;
   }
-  return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
+  return { owner: "Drew", projects, accounts, packs, bundles, leftRuns: [], readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
 }
 
 /** The Lead's list of new tasks. It suggests an agent for one line, one belongs to an initiative, and one is a draft that waits for another line and for a task. */

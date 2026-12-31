@@ -7,7 +7,6 @@ use sqlx::Result;
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
-    initiatives::{self, Aim},
     lead_marks::{self, MarkedLead},
     leads::{Lead, end_overdue},
     pauses::{For, is_same},
@@ -26,17 +25,20 @@ pub enum In<'a> {
         project: NewProject<'a>,
         folder: &'a str,
     },
+    /// The owner selected an existing checkout and its settings.
+    Checkout {
+        project: NewProject<'a>,
+        folder: &'a str,
+    },
     /// One that had no Lead on screen.
     Project(&'a str),
 }
 
-/// A new initiative or none. One that is there already stands in [`Word::initiative`].
 #[derive(Clone, Copy, Debug)]
 pub struct Begin<'a> {
     pub place: In<'a>,
     /// The words, which are not empty.
     pub word: Word<'a>,
-    pub aim: Option<Aim<'a>>,
     /// Where the notes of a Lead start.
     pub base: &'a str,
     /// The account of the Lead, and what it asks its tool for, now and later. Workers' questions do
@@ -47,11 +49,13 @@ pub struct Begin<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct BegunWithLead {
     pub project: String,
+    /// The initiative that the tap made.
+    pub initiative: Option<String>,
     pub handed: Handed,
 }
 
 impl Store {
-    /// See the module. The same tap again gives the project from before.
+    /// See the module. The same tap again gives what [`Store::begun`] reads.
     pub async fn begin_with_lead(
         &self,
         tap: Tap<'_>,
@@ -60,13 +64,13 @@ impl Store {
         let Begin {
             place,
             word,
-            aim,
             base,
             order,
         } = begin;
         let space = tap.space;
         let says = word.says.trim();
         let (new, known) = match place {
+            In::Checkout { .. } => (None, None),
             In::New { project, folder } => (Some((project.name, folder)), None),
             In::Project(id) => (None, Some(id)),
         };
@@ -76,12 +80,19 @@ impl Store {
             word.initiative,
             word.draft,
         );
-        let aim_told = aim.map(|aim| aim.fields().map(|field| field.map(str::to_owned)));
+        let aim_told = word
+            .aim
+            .map(|aim| aim.fields().map(|field| field.map(str::to_owned)));
         let what = json(&(
             ("begin-with-lead", new, known, says),
             (order.account, order.asks),
             (with, aim_told),
         ));
+        // Keep earlier receipts readable. A checkout also binds the branch, checks and preview.
+        let what = match place {
+            In::Checkout { project, folder } => json(&(what, project.receipt(folder))),
+            _ => what,
+        };
         let what = with_pause(what, order.pause);
         let mut tx = self.write().await?;
         let touches = known.map_or(Touches::NoWork, Touches::Project);
@@ -92,7 +103,9 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let project = match place {
-            In::New { project, .. } => projects::create(&mut tx, space, project).await?,
+            In::New { project, .. } | In::Checkout { project, .. } => {
+                projects::create(&mut tx, space, project).await?
+            }
             In::Project(id) => {
                 let lead: Option<Option<String>> =
                     sqlx::query_scalar("SELECT lead_account FROM projects WHERE space=? AND id=?")
@@ -146,17 +159,10 @@ impl Store {
         if end_overdue(&mut tx, space, Some(&lead.phase)).await?.fenced {
             return Ok(Refusal::Outdated.into());
         }
-        let made = match aim {
-            Some(aim) => Some(initiatives::create(&mut tx, space, &project, aim).await?),
-            None => None,
+        let initiative = match say(&mut tx, tap, &project, &lead.phase, word).await? {
+            Ok((_, made)) => made,
+            Err(not) => return Ok(not.into()),
         };
-        let word = Word {
-            initiative: made.as_deref().or(word.initiative),
-            ..word
-        };
-        if let Err(not) = say(&mut tx, tap, &project, &lead.phase, word).await? {
-            return Ok(not.into());
-        }
         let answer = answer.unwrap_or(Disposition::Block);
         if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
             return Ok(Refusal::Handoff(why).into());
@@ -164,8 +170,27 @@ impl Store {
         let handed = lead
             .start(&mut tx, base, order.policy, order.reach, false)
             .await?;
-        tap.record(&mut tx, &what, &project, Some(&project)).await?;
+        // One ID that goes with the project, because its deletion finds the owner's words by that.
+        let made = initiative.as_deref().unwrap_or(&project);
+        tap.record(&mut tx, &what, made, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(BegunWithLead { project, handed }))
+        Ok(Tapped::Done(BegunWithLead {
+            project,
+            initiative,
+            handed,
+        }))
+    }
+
+    /// The project and the initiative that an earlier tap made, by what it left.
+    pub async fn begun(&self, space: &str, made: String) -> Result<(String, Option<String>)> {
+        let project = sqlx::query_scalar("SELECT project FROM initiatives WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&made)
+            .fetch_optional(&self.0)
+            .await?;
+        Ok(match project {
+            Some(project) => (project, Some(made)),
+            None => (made, None),
+        })
     }
 }

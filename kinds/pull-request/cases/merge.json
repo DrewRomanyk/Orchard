@@ -4,7 +4,7 @@
     {
       "ask": {
         "question": "act",
-        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
         "operation": "op-7",
@@ -24,7 +24,7 @@
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": false,
-                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "baseRefName": "main",
                 "isInMergeQueue": false,
                 "isMergeQueueEnabled": false,
@@ -43,12 +43,12 @@
         {
           "method": "PUT",
           "url": "https://api.github.com/repos/cafe/shop/pulls/12/merge",
-          "sends": { "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "merge_method": "squash" },
+          "sends": { "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "merge_method": "squash" },
           "status": 200,
           "body": { "sha": "cccccccccccccccccccccccccccccccccccccccc", "merged": true, "message": "Pull Request successfully merged" }
         }
       ],
-      "answers": [{ "did": { "says": "It is merged into main, as commit cccccccccc.", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" } }]
+      "answers": [{ "did": { "says": "It is merged into main, as commit cccccccccc.", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
     },
     {
       "ask": {
@@ -429,7 +429,10 @@
                 "body": "",
                 "state": "OPEN",
                 "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:00:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -579,7 +582,10 @@
                 "body": "",
                 "state": "OPEN",
                 "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:01:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -689,7 +695,7 @@
         "question": "act",
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
-        "input": { "method": "squash", "base": "main", "despite": "build" },
+        "input": { "method": "squash", "base": "main" },
         "operation": "op-7"
       },
       "outside": [
@@ -737,6 +743,160 @@
                 "state": "OPEN",
                 "isDraft": false,
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:01:00Z",
+                "headRefOid": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "UNSTABLE",
+                "reviewDecision": "APPROVED",
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/pull/12/checks",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": {
+                  "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "statusCheckRollup": {
+                    "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                    "contexts": {
+                      "pageInfo": { "hasNextPage": false, "endCursor": null },
+                      "nodes": [
+                        {
+                          "name": "build",
+                          "status": "COMPLETED",
+                          "conclusion": "SUCCESS",
+                          "isRequired": false,
+                          "detailsUrl": "https://ci.example/build",
+                          "url": "https://github.com/cafe/shop/pull/12/checks",
+                          "startedAt": "2026-12-01T09:00:00Z",
+                          "completedAt": "2026-12-01T09:05:00Z",
+                          "checkSuite": { "app": { "databaseId": 77, "name": "Safety scanner" }, "workflowRun": null }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [{ "refused": "GitHub answered about the checks of another commit. Look at it again." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "merge",
+        "input": { "method": "squash", "base": "main", "despite": "build" },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "UNSTABLE",
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam", "id": "user-sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
+                "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:02:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",

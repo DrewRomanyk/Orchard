@@ -1,3 +1,4 @@
+// Guards room: a room reaches the servers that were confirmed and nothing else
 //! What a room can reach: tried from inside, with servers of this test as all that is outside.
 
 use std::{
@@ -1170,7 +1171,7 @@ fn nobody_who_comes_first_gets_the_way_out_of_a_room() {
     let server = format!("localhost:{}", named.port);
     stage.servers = [(server, Reach::ThisComputer)].into();
     let room = stage.path("tool/room");
-    fs::copy(helper().program, &room).unwrap();
+    copy_program(&helper().program, &room);
     stage.helper = GuardCommand {
         program: "/bin/sh".into(),
         args: ["-c", LATE, room.to_str().unwrap()].map(Into::into).into(),

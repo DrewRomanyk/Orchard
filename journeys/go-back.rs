@@ -1,6 +1,6 @@
+// Guards rights, data: an upgrade can be taken back without a loss
 //! An upgrade changes the data for good, so Orchard keeps what was there before. The older Orchard is
 //! this one here, with data that has a smaller number.
-#![cfg_attr(on_a_mac_too, doc = "Copies and moves whole folders")]
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -136,6 +136,7 @@ fn ends(place: &Place, variable: (&str, &str)) -> Output {
         .unwrap()
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whole folders are moved by other calls")]
 #[test]
 fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     let place = Place::new();
@@ -184,7 +185,7 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
         fs::create_dir_all(private(folder).join("photos")).unwrap();
         fs::set_permissions(private(folder), fs::Permissions::from_mode(0o700)).unwrap();
     }
-    // A plugin takes notes that are gone for the end of a run only if this is still the same folder.
+    // The folder stays the same one, because an older Orchard and its plugins may still use it.
     let which = || fs::metadata(private("plugin-notes")).unwrap().ino();
     let notes = which();
 
@@ -231,14 +232,14 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     orchard.stop();
 }
 
-/// Git cannot save what the next run of this phase leaves, so its folder has to be kept as it is.
+/// Git cannot save what the next run of this phase leaves, so its folder has to be kept as it is. A folder
+/// has the name that git needs for its lock. No git leaves that, so no start of Orchard takes it away.
 fn lock_edits(place: &Place, implement: &Value, run: u32) -> PathBuf {
     let copy = fs::read_dir(place.data().join("private/projects")).unwrap();
     let copy = copy.map(|one| one.unwrap().path()).next().unwrap();
     let aside = copy.join("refs/orchard/aside").join(text(&implement["id"]));
-    fs::create_dir_all(&aside).unwrap();
     let lock = aside.join(format!("{run}.lock"));
-    fs::write(&lock, "").unwrap();
+    fs::create_dir_all(&lock).unwrap();
     lock
 }
 
@@ -256,7 +257,7 @@ fn keeps(orchard: &Orchard, place: &Place, task: &str, run: u32, file: &str) -> 
     });
     let kept = kept_by(orchard, task).pop().unwrap();
     assert_eq!(fs::read_to_string(kept.join(file)).unwrap().trim(), file);
-    fs::remove_file(lock).unwrap();
+    fs::remove_dir(lock).unwrap();
     kept
 }
 
@@ -286,6 +287,7 @@ fn shell(line: &str) -> String {
 
 /// The task says where the only copy of unfinished work is. That has to be true for the older Orchard
 /// too, also after a second time, and although a newer run left something under the same name.
+#[cfg_attr(on_a_mac_too, doc = "It moves a closed folder")]
 #[test]
 fn work_that_was_set_aside_before_the_upgrade_is_where_the_older_task_says() {
     let place = Place::new();
@@ -412,7 +414,7 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
         orchard.until(&task, PART, |_| work.join("Unsaved.txt").exists());
         let lock = lock_edits(&place, phase(&orchard.task(&task), PART), 1);
         if since != "moved" {
-            fs::remove_file(&lock).unwrap();
+            fs::remove_dir(&lock).unwrap();
         }
         orchard.signal("-KILL");
         orchard.died();
@@ -426,7 +428,7 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
                 .unwrap(),
         }
         assert_eq!(work.exists(), since == "nothing");
-        let _ = fs::remove_file(&lock);
+        let _ = fs::remove_dir(&lock);
         if since == "saved, no list" {
             without_a_list(&place, number);
         }
@@ -490,6 +492,43 @@ fn is_saved(said: &str, file: &str) {
     assert!(said.find(show) < said.find("What came after it"), "{said}");
 }
 
+/// Its folders can wait to be removed. Beside Orchard's data is the short way that Claude Code got to
+/// one of them on a Mac.
+#[cfg_attr(on_a_mac_too, doc = "Linux needs no short way")]
+#[test]
+fn going_back_leaves_no_way_that_leads_nowhere() {
+    let place = Place::lasting();
+    let given = claude_that_waits(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let older = make_older(&place);
+    let (orchard, fail) = Orchard::start_and_fail_at(&place, "folders gone");
+    orchard.tap("/api/accounts/claude/ask", &json!({}));
+    let (path, mut body) = start(&orchard.task(&task), PART);
+    orchard.choose(&mut body, "claude");
+    orchard.tap(&path, &body);
+    let working = orchard.until(&task, PART, |_| given.exists());
+    let way = PathBuf::from(fs::read_to_string(&given).unwrap().trim());
+    fs::write(&fail, "").unwrap();
+    let run = phase(&working, PART);
+    let stop = json!({ "generation": run["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&run["id"])), &stop);
+    orchard.until(&task, PART, |_| !fail.exists());
+    assert!(orchard.stop().success());
+    assert!(way.exists(), "its folders still wait");
+    // Nobody can list the runs that wait. The next try goes on from there.
+    let scratch = place.data().join("scratch");
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o300)).unwrap();
+    let why = not_back(&place, &[], &format!("{older}\n"));
+    fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(why.contains("scratch"), "{why}");
+    assert!(way.exists());
+    went_back(&place, &[], "");
+    assert!(fs::symlink_metadata(&way).is_err());
+}
+
 /// The Host dies while the first run of this phase works, and nobody has looked at its folder.
 fn killed_at_work(orchard: Orchard, place: &Place, task: &str, file: &str) {
     place.script("implement", &format!("write {file} {file}\nhang\n"));
@@ -498,6 +537,39 @@ fn killed_at_work(orchard: Orchard, place: &Place, task: &str, file: &str) {
     orchard.until(task, PART, |_| work.join(file).exists());
     orchard.signal("-KILL");
     orchard.died();
+}
+
+/// The older Orchard would not know the agent, and would start another one beside it.
+#[cfg_attr(on_a_mac_too, doc = "What still runs is found in another way")]
+#[test]
+fn nobody_goes_back_while_an_agent_of_the_newer_orchard_may_work() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let older = make_older(&place);
+    killed_at_work(Orchard::start(&place), &place, &task, "Mine.txt");
+
+    let newer = number(&place);
+    let why = not_back(&place, &[&older.to_string()], "");
+    for part in [
+        "Nothing was changed.",
+        "Implement of \"Quiet hours\", run p3-1",
+        "Start the newer Orchard once, so that it ends them, and stop it again.",
+        "start no older program with this data",
+    ] {
+        assert!(why.contains(part), "{part:?} in {why}");
+    }
+    assert_eq!(number(&place), newer);
+    has(&place.data().join("work/p3-1"), "Mine.txt");
+
+    // The newer one ends it, and then nothing is in the way.
+    let orchard = Orchard::start(&place);
+    orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
+    orchard.stop();
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
 }
 
 /// Another run has the same name in data from before. That must not hide where the right work is.
@@ -612,7 +684,7 @@ fn work_that_one_copy_kept_and_another_one_saved_is_named() {
         has(&place.data().join("work/p3-1"), "Mine.txt");
 
         // The copy has the lock too.
-        fs::remove_file(place.data().join(lock)).unwrap();
+        fs::remove_dir(place.data().join(lock)).unwrap();
         let orchard = Orchard::start(&place);
         orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
         orchard.stop();
@@ -941,6 +1013,147 @@ fn going_back_brings_no_used_or_withdrawn_yes_back() {
     orchard.stop();
 }
 
+/// Restore the two views as well. An upgrade must replace their old definitions before a
+/// reader can belong to the task of its flag.
+fn before_log_readers(place: &Place) {
+    let view = |name| {
+        place
+            .rows(&format!(
+                "SELECT sql FROM sqlite_schema WHERE name='{name}'"
+            ))
+            .remove(0)
+    };
+    let facts = view("phase_facts").replace("p.rollout, ", "");
+    place.rows(&format!("DROP VIEW phase_facts; {facts}"));
+    place.rows(
+        "DROP VIEW phase_owners;
+        CREATE VIEW phase_owners AS
+        SELECT p.space, p.id AS phase, coalesce(p.task, '') AS task,
+            iif(p.task IS NULL, coalesce(p.project, t.id, ''), '') AS project
+        FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id",
+    );
+    for change in [
+        "DROP TRIGGER logs_of_another_step",
+        "DROP TRIGGER found_is_answered",
+        "DROP TABLE log_readings",
+        "DROP TABLE log_readers",
+        "DROP TABLE logs_go_to",
+        "ALTER TABLE phases DROP COLUMN rollout",
+        "ALTER TABLE rollouts DROP COLUMN found",
+    ] {
+        place.rows(change);
+    }
+}
+
+#[test]
+fn going_back_before_log_readers_restores_the_previous_views_and_data() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let previous = make_older(&place);
+    before_log_readers(&place);
+    let schema = || {
+        place.rows(
+            "SELECT sql FROM sqlite_schema WHERE name IN
+        ('phases','rollouts','log_readings','log_readers','logs_go_to','phase_owners','phase_facts')
+        ORDER BY name",
+        )
+    };
+    let old = schema();
+    assert_eq!(old.len(), 4);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    let now = schema();
+    assert_eq!(now.len(), 7);
+    for view in ["phase_owners", "phase_facts"] {
+        assert!(now.iter().any(
+            |sql| sql.starts_with(&format!("CREATE VIEW {view} ")) && sql.contains("p.rollout")
+        ));
+    }
+    assert!(place.rows("SELECT provider FROM logs_go_to").is_empty());
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(schema(), old);
+    assert_eq!(number(&place), previous);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+}
+
+/// The older Orchard knows about the approved start but cannot see the later setting.
+#[test]
+fn going_back_starts_nothing_that_was_kept_for_a_person() {
+    let place = Place::new();
+    let does = "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
+    for script in ["implement", "verify"] {
+        place.script(script, does);
+    }
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, PART);
+    orchard.until_status(&task, PART, "result");
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Verify"]);
+    orchard.tap(&path, &body);
+    orchard.stop();
+    let number = make_older(&place) - 1;
+    place.rows(&format!("PRAGMA user_version = {number}"));
+    before_log_readers(&place);
+    for change in [
+        "DROP TABLE needs_person",
+        "DROP TABLE opening_needed_person",
+        "ALTER TABLE artifact_actions DROP COLUMN kept",
+        "ALTER TABLE artifact_actions DROP COLUMN does",
+        "ALTER TABLE beforehand_phases DROP COLUMN rested",
+        "ALTER TABLE rollouts DROP COLUMN next_turn",
+        "ALTER TABLE rollouts DROP COLUMN waited_for",
+        "ALTER TABLE interrupts DROP COLUMN turn",
+    ] {
+        place.rows(change);
+    }
+    let schema = || {
+        place.rows("SELECT sql FROM sqlite_schema WHERE type='table' AND name IN
+        ('needs_person','opening_needed_person','artifact_actions','beforehand_phases','rollouts','interrupts')
+        ORDER BY name")
+    };
+    let old = schema();
+    assert_eq!(old.len(), 4);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{number}")].into());
+    assert_eq!(schema().len(), 6);
+    let here = format!("/api/projects/{project}/needs-person");
+    assert_eq!(orchard.get(&here)[0]["here"], Value::Null);
+    let kept = orchard.tap(&here, &json!({ "action": "start" }));
+    assert_eq!(kept[0]["here"]["number"], 1);
+    orchard.accept(&task, PART, true);
+    let says = "Starting an agent always needs a person in “";
+    let rests = |task: &Value| {
+        let stuck = task["startsItself"]["stuck"].as_str();
+        stuck.is_some_and(|why| why.contains(says))
+    };
+    until("it says why it waits", || {
+        let shown = orchard.task(&task);
+        rests(&shown).then_some(shown)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(phase(&orchard.task(&task), "Verify")["status"], "ready");
+    orchard.stop();
+    went_back(&place, &[], &format!("{number}\n"));
+    assert_eq!(schema(), old);
+
+    let orchard = start_older(&place);
+    orchard.accept(&task, PART, true);
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let shown = orchard.task(&task);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+    assert_eq!(shown["startsItself"]["holds"], false);
+    orchard.stop();
+}
+
 /// The Orchard of before. With `ORCHARD_OLDER` it is really an older program, by its path.
 fn start_older(place: &Place) -> Orchard {
     match std::env::var_os("ORCHARD_OLDER") {
@@ -1153,6 +1366,7 @@ fn an_older_copy_without_approvals_goes_back_as_before() {
     Orchard::start(&place).stop();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A terminal, and a lock")]
 #[test]
 fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let place = Place::new();
@@ -1248,6 +1462,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
 }
 
 /// Data that nobody can read is a reason to go back, and also hides what still works.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn going_back_from_data_that_nobody_can_read_needs_a_word_and_says_when_it_is_half_done() {
     let place = Place::new();
@@ -1283,6 +1498,7 @@ fn going_back_from_data_that_nobody_can_read_needs_a_word_and_says_when_it_is_ha
     assert_eq!(kept, "Nobody can read this.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whole folders are moved by other calls")]
 #[test]
 fn going_back_can_break_off_after_every_step() {
     let place = Place::new();
@@ -1342,6 +1558,7 @@ fn going_back_can_break_off_after_every_step() {
     assert_eq!(steps, 15);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whole folders are moved by other calls")]
 #[test]
 fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
     let place = Place::new();

@@ -1,3 +1,4 @@
+// Guards tap, rights: a yes to a flag counts for the flag that was on screen
 import type { Locator, Page } from "@playwright/test";
 import { audit, dock, expect, part, startLater, step, test } from "./orchard.ts";
 
@@ -101,6 +102,47 @@ test("a yes after the approval counts only for the flag that was on screen as we
   await expect(flag(page)).toContainText("It waits until this change is merged.");
 });
 
+test("an open flag holds an approval that says nothing about it, until it is off or the owner's", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-guide");
+  mock.plans(task, ["Nobody can read the flag now."]);
+  const { rolloutPlans } = task;
+  mock.rolls(task, { state: "stands", now: "Nobody can say who gets the flag now, so it stands still." });
+  Object.assign(task, { rolloutPlans });
+  await orchard.open("tasks/t-guide");
+  const asks = page.getByRole("region", { name: "Approve r1" });
+  const yes = await startLater(page);
+  await expect(asks).toContainText("Orchard still watches who-pays, and somebody can have it.");
+  await expect(asks).not.toContainText("say yes to this later");
+  await expect(yes).toBeDisabled();
+  await audit(page);
+  const way = page.getByRole("list", { name: "The way of this task" });
+  await way.getByRole("link", { name: "Rollout" }).click();
+  await flag(page).getByText("Moves and what you agreed to").click();
+  await flag(page).getByRole("button", { name: "Move it myself" }).click();
+  await expect(flag(page)).toContainText("You move this flag yourself now.");
+  await way.getByRole("link", { name: "Brief" }).click();
+  await expect(await startLater(page)).toBeEnabled();
+  await expect(asks).toContainText("say yes to this later");
+  await expect(asks).not.toContainText("still watches");
+});
+
+test("a flag that somebody has is not left alone by taking the tick away", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-guide");
+  mock.plans(task);
+  const { rolloutPlans } = task;
+  mock.rolls(task);
+  Object.assign(task, { rolloutPlans });
+  await orchard.open("tasks/t-guide");
+  const yes = await startLater(page);
+  await expect(yes).toBeEnabled();
+  await page.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" }).click();
+  await expect(yes).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" }).click();
+  await expect(yes).toBeEnabled();
+});
+
 test("a schedule that Orchard cannot read holds the approval", async ({ page, orchard }) => {
   const task = orchard.mock.task("t-guide");
   task.rolloutPlans = { plans: [], wrong: "The schedule of “who-pays” does not say “steps”." };
@@ -120,7 +162,7 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   await expect(flag(page)).toContainText("errors.jsonl good up to 0.1, off from 0.2, with 500 measured at least");
   await audit(page);
   await flag(page).getByRole("button", { name: "Pause" }).click();
-  await expect(flag(page)).toContainText("You paused it. A crossed limit still turns it off.");
+  await expect(flag(page)).toContainText("It is paused. A crossed limit still turns it off.");
   await expect(card).not.toContainText("Working");
   await flag(page).getByRole("button", { name: "Go on" }).click();
   await expect(flag(page).getByRole("button", { name: "Pause" })).toBeVisible();
@@ -187,4 +229,67 @@ test("a flag that waits for the owner stands in the inbox and leads to its quest
   // It moved once more, so the old question is none any more.
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 70%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 70%", yes: "Go on from 70%" }, can: ["yes", "off", "leave"] });
   await expect(page.getByRole("button", { name: "Go on from 70%" })).toBeVisible();
+});
+
+/** Two tenths have it, and an older Orchard ended its right. */
+function leftBehind(mock: Parameters<Parameters<typeof test>[2]>[0]["orchard"]["mock"], id: string, isInBrief = true): void {
+  const task = mock.task(id);
+  mock.plans(task);
+  const { rolloutPlans } = task;
+  mock.rolls(task, { state: "over", share: "20%", now: "Orchard does not watch the flag “who-pays” any more, because an older Orchard ran in between. 20% have it.", can: ["leave"] });
+  if (isInBrief) rolloutPlans!.plans[0]!.again = task.rollouts[0]!.id;
+  else rolloutPlans!.plans[0]!.flag = "new-prices";
+  Object.assign(task, { rolloutPlans });
+  mock.changed([id], [task.projectId]);
+}
+
+test("a flag that nobody watches asks once, and is allowed again only beside what Orchard would do", async ({ page, orchard }) => {
+  leftBehind(orchard.mock, "t-index");
+  await orchard.open("needs-you");
+  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "an older Orchard ran in between" });
+  await expect(row).toHaveCount(1);
+  await row.getByRole("link", { name: /^Flag: / }).click();
+  const asks = page.getByRole("group", { name: "Flag who-pays" });
+  await expect(asks).toContainText("20% have it.");
+  await expect(asks).not.toContainText("It goes on by itself");
+  await expect(asks.getByRole("button", { name: /Turn off/ })).toHaveCount(0);
+  await audit(page);
+  await asks.getByRole("button", { name: "Read it and allow it again" }).click();
+  const rollout = part(page, "Rollout");
+  await expect(rollout.getByRole("group", { name: "Rollout of who-pays" })).toContainText("Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.");
+  expect(orchard.sent().filter(({ path }) => path.includes("rollouts"))).toEqual([]);
+  await rollout.getByRole("button", { name: "Allow it again" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/rollouts", body: { rollouts: [{ shown: "k1 k2" }] } });
+  await expect(asks).toHaveCount(0);
+});
+
+test("a flag that nobody watches does not offer the yes to another one as its own", async ({ page, orchard }) => {
+  leftBehind(orchard.mock, "t-index", false);
+  await orchard.open("tasks/t-index");
+  const asks = page.getByRole("group", { name: "Flag who-pays" });
+  await expect(asks.getByRole("button", { name: "Move it myself" })).toBeVisible();
+  await expect(asks.getByRole("button", { name: "See its numbers and steps" })).toBeVisible();
+  const rollout = part(page, "Rollout");
+  await expect(rollout.getByRole("group", { name: "Rollout of new-prices" })).toBeVisible();
+  await expect(rollout.getByRole("button", { name: "Let Orchard move it" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /allow it again/i })).toHaveCount(0);
+});
+
+test("the owner takes a flag that nobody watches, also one of a dropped task", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leftBehind(mock, "t-index");
+  const task = mock.task("t-index");
+  task.stage = "dropped";
+  task.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
+  await orchard.open("tasks/t-index");
+  const asks = page.getByRole("group", { name: "Flag who-pays" });
+  await expect(asks).toContainText("Nobody watches the flag who-pays");
+  await expect(asks).toContainText("Take the task up again if Orchard shall move it.");
+  await expect(page.getByRole("button", { name: /allow it again/i })).toHaveCount(0);
+  await expect(flag(page).getByRole("button", { name: "Move it myself" })).toBeVisible();
+  await audit(page);
+  await asks.getByRole("button", { name: "Move it myself" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "leave", shown: "m1" } });
+  await expect(asks).toHaveCount(0);
+  await expect(flag(page)).toContainText("You move this flag yourself now.");
 });

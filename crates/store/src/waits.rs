@@ -143,7 +143,7 @@ impl Store {
             .iter()
             .filter(|other| other.id != known.id && other.dropped.is_none() && !other.archived);
         let others = others.map(|other| (other.id.clone(), usual_end(other.only_reads)));
-        let not = cannot_wait(&known.id, steps, step, &all, others);
+        let not = cannot_wait(&known.id, steps, step, &all, |id| board.designs(id), others);
         Ok(Some(CouldWait { step, not }))
     }
 
@@ -297,7 +297,7 @@ fn possible(
             has_flag: other.flag.is_some(),
         })
     };
-    check(&known.id, steps, next, &all, other).map_err(Impossible::Wait)?;
+    check(&known.id, steps, next, &all, |id| board.designs(id), other).map_err(Impossible::Wait)?;
     let need: Vec<_> = need_flag(&all, &known.id).into_iter().cloned().collect();
     if flag.is_none() && !need.is_empty() {
         return Err(Impossible::FlagNeeded(need));

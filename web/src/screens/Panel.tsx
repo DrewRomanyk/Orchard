@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "cn";
 import type { Artifact, InputValue, Kind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { isField } from "../ui/focus.ts";
+import { shifts } from "../ui/moved.ts";
 import { answer, begin, hear, input, knowsLink, lookOf, looksNow, refuse, result } from "../ui/panel.ts";
 import { alive, forget, wasLeft } from "../ui/stuck.ts";
 
@@ -53,6 +55,8 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
   const { panel } = artifact;
   const which = `${kind.id} ${panel?.version}`;
   const [closed, close] = useState<Why | undefined>(() => (wasLeft(which) ? "left" : undefined));
+  /** It closes without a tap of the owner, and what stands below it moves up. */
+  const ends = useCallback((why: Why) => shifts(() => flushSync(() => close(why))), []);
   const [large, setLarge] = useState(false);
   const [more, setMore] = useState(true);
   const [tries, again] = useState(0);
@@ -71,7 +75,7 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
           <p role="status">{CLOSED[closed]} Everything else on this page works without it.</p>
           <Button variant="outline" onClick={() => { forget(which); again(tries + 1); close(undefined); }}>{closed === "closed" ? "Open the panel" : "Open it all the same"}</Button>
         </div>
-      ) : <Frame key={`${artifact.id} ${which} ${tries}`} which={which} name={`Panel by ${kind.id}`} artifact={artifact} asks={asks} large={large} close={close} setMore={setMore} />}
+      ) : <Frame key={`${artifact.id} ${which} ${tries}`} which={which} name={`Panel by ${kind.id}`} artifact={artifact} asks={asks} large={large} close={ends} setMore={setMore} />}
     </section>
   );
 }
@@ -89,7 +93,7 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
   /** What it said last. It only counts for how large "Larger" is, from the owner's next tap on. */
   const [wanted, setWanted] = useState<number>();
   useEffect(() => { setMore(largest(wanted) > height); }, [setMore, wanted, height]);
-  const now = useRef({ artifact, asks, ready: false });
+  const now = useRef({ artifact, asks, ready: false, settled: false });
   useLayoutEffect(() => { Object.assign(now.current, { artifact, asks }); });
 
   const tap = useTap();
@@ -112,8 +116,12 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
     words.current.before = said;
     loaded((n) => n + 1);
   };
+  const since = useRef(0);
   useEffect(() => {
-    const timer = setTimeout(() => { if (!now.current.ready) close("silent"); }, PATIENCE);
+    // Its first page has this long to load, and then this long to answer. Until its height is settled, another page in the
+    // frame gets no time of its own: so long everything below can still move.
+    if (loads < 2 || now.current.settled) since.current = performance.now();
+    const timer = setTimeout(() => { if (!now.current.ready) close("silent"); }, since.current + PATIENCE - performance.now());
     return () => clearTimeout(timer);
   }, [loads, close]);
 
@@ -145,7 +153,7 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
     const ends = ["pointerup", "pointercancel", "contextmenu", "blur"] as const;
     addEventListener("pointerdown", press, true);
     for (const end of ends) addEventListener(end, release, true);
-    const settle = (): void => { settled = true; still(() => setReady(true)); };
+    const settle = (): void => { settled = now.current.settled = true; still(() => setReady(true)); };
     const next = () => {
       if (settled || !begun) return;
       if (said || inSight) settles ??= setTimeout(settle, SETTLES);
@@ -171,8 +179,10 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
           send(input);
           return send(result(of));
         case "size":
-          if (!settled) still(() => setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height)))));
+          // Before the height, because that asks for it as it is drawn.
           setWanted(Math.ceil(asked.height));
+          // Drawn at once: left to React, it would come a moment later, and by then the owner can be pressing.
+          if (!settled) still(() => shifts(() => flushSync(() => setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height)))))));
           said = true;
           return next();
         case "ping": return send(answer(asked.id));

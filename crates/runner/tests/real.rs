@@ -1,3 +1,4 @@
+// Guards room: a real tool keeps to its folder
 //! Starts a real agent tool, on the owner's plan. Never part of the checks. By hand:
 //!
 //! ```sh
@@ -238,6 +239,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
             args: args.into(),
             tools: vec!["get_brief".into()],
         },
+        only_orchard: false,
         conversation: None,
         token: None,
         model: env::var("ORCHARD_REAL_MODEL").ok(),
@@ -285,6 +287,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
                 | Event::Conversation(_)
                 | Event::AsksFor(_)
                 | Event::Heard(_)
+                | Event::Steered(_)
                 | Event::Shortened,
             ) => {}
             Ok(Event::Ended(ended)) => break ended,

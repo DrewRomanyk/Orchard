@@ -1,3 +1,4 @@
+// Guards nothing
 import { audit, expect, test } from "./orchard.ts";
 
 const LIGHT = "rgb(255, 255, 255)", DARK = "rgb(20, 32, 27)";
@@ -9,11 +10,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await orchard.open("settings");
     const nav = page.getByRole("navigation", { name: "Settings" });
     await expect(nav.getByRole("link")).toHaveText([
-      "Appearance", "Notifications", "Agents and plans", "Connected tools", "Workflows", "Artifact types", "Projects",
+      "Appearance", "Notifications", "Agents and plans", "Connected tools", "Workflows", "Artifact types", "Always needs a person", "Projects", "Storage",
     ]);
     await audit(page);
 
-    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/projects"]) {
+    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/person", "settings/projects", "settings/storage"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
       // The list stays beside each of them. A phone has room for one of the two.
@@ -151,7 +152,7 @@ test("the colors for states follow the choice at once, in every preview and on t
 
   await choice.getByRole("radio", { name: "Standard" }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(choice.getByRole("radio", { name: "Blue and orange" })).toBeChecked();
+  await expect(choice.getByRole("radio", { name: "Red–green alternative" })).toBeChecked();
   for (const [word, before] of Object.entries(rows)) {
     await expect.poll(async () => (await inPanes(word)).some((color, i) => color === before[i]), word).toBe(false);
   }
@@ -180,14 +181,31 @@ test("the colors for states follow the choice at once, in every preview and on t
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`the pages can be read with blue and orange, ${colorScheme}`, async ({ page, orchard }) => {
+  test(`the pages can be read with the red–green alternative, ${colorScheme}`, async ({ page, orchard }) => {
     await page.emulateMedia({ colorScheme });
     await orchard.open("settings/appearance");
-    await page.getByRole("radio", { name: "Blue and orange" }).check();
+    await page.getByRole("radio", { name: "Red–green alternative" }).check();
+    await page.reload();
+    await expect(page.getByRole("radio", { name: "Red–green alternative" })).toBeChecked();
+    await expect(page.locator("html")).toHaveAttribute("data-states", "blue-orange");
+    const examples = page.getByRole("group", { name: "State and change colors" });
+    const color = (word: string) => examples.getByText(word, { exact: true }).evaluate((el) => getComputedStyle(el).color);
+    const added = await color("+ Added"), removed = await color("− Removed");
+    const failed = await color("Failed"), needs = await color("Needs you"), working = await color("Working");
     for (const address of ["settings/appearance", "work", "needs-you", "kinds", "tasks/t-late?show=changes", "tasks/t-late?show=checks", "tasks/t-aside", "tasks/t-replay?show=design"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main [aria-busy=true]").filter({ visible: true })).toHaveCount(0);
       await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
+      if (address === "work") {
+        await expect(page.locator("#main svg.text-needs").first()).toHaveCSS("color", needs);
+        await expect(page.locator("#main svg.text-working").first()).toHaveCSS("color", working);
+      }
+      const panel = page.getByRole("tabpanel");
+      if (address.endsWith("=changes")) {
+        await expect(panel.getByText("6 added", { exact: true })).toHaveCSS("color", added);
+        await expect(panel.getByText("2 removed", { exact: true })).toHaveCSS("color", removed);
+      }
+      if (address.endsWith("=checks")) await expect(panel.getByText("Failed", { exact: true }).first()).toHaveCSS("color", failed);
       await audit(page);
     }
   });
@@ -302,7 +320,7 @@ test("the chosen look is there before the large script runs", async ({ page, orc
   await orchard.open("settings/appearance");
   await page.getByRole("radio", { name: "Dark" }).check();
   await page.getByRole("radio", { name: "Stone" }).check();
-  await page.getByRole("radio", { name: "Blue and orange" }).check();
+  await page.getByRole("radio", { name: "Red–green alternative" }).check();
   await page.getByRole("radio", { name: "Large" }).check();
   await page.getByRole("radio", { name: "Reduce" }).check();
   await page.route("**/assets/*.js", (route) => route.abort());
@@ -324,4 +342,30 @@ test("the chosen look is there before the large script runs", async ({ page, orc
   await page.reload();
   await expect(page.locator("#root")).toBeEmpty();
   expect(await html.evaluate((el) => el.getAttributeNames())).toEqual(["lang"]);
+});
+
+test("what always needs a person is one switch per action, held by the widest place, and an initiative has it too", async ({ page, orchard }) => {
+  const of = (title: string) => page.getByRole("radiogroup", { name: `${title}: always needs a person` });
+  await orchard.open("projects/prj-orchard/settings/person");
+  await expect(page.getByRole("radiogroup")).toHaveCount(8);
+  const merge = of("Merge a pull request");
+  await merge.getByRole("radio", { name: "On" }).click();
+  await expect(merge.getByRole("radio", { name: "On" })).toBeChecked();
+  await expect(page.getByText("You turned this on")).toBeVisible();
+  await audit(page);
+
+  await page.goto(`${orchard.url}#/initiatives/i-handoff/change`);
+  await expect(page.getByText("On for the whole project.")).toBeVisible();
+  await expect(merge).toHaveCount(0);
+  await expect(page.getByRole("radiogroup", { name: /always needs a person$/ })).toHaveCount(7);
+  await audit(page);
+  await page.getByRole("link", { name: "Change it there" }).click();
+  await expect(page).toHaveURL(/projects\/prj-orchard\/settings\/person\?at=needs-person-merge$/);
+
+  // One tap only asks. The second one names what it loosens.
+  await merge.getByRole("radio", { name: "Off" }).click();
+  await expect(merge.getByRole("radio", { name: "On" })).toBeChecked();
+  await audit(page);
+  await page.getByRole("button", { name: /^Turn it off\b.*Merge a pull request$/ }).click();
+  await expect(merge.getByRole("radio", { name: "Off" })).toBeChecked();
 });

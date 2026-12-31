@@ -8,16 +8,17 @@ import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import type { LeadIs } from "../frame/state.ts";
 import { useWish, useWritten } from "../talk/Composer.tsx";
+import { beside } from "../talk/sent.ts";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
-import { arrive, staysThere } from "../ui/focus.ts";
+import { arriveToWrite } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEW, openPanel, promptAt, usePlace } from "../ui/route.ts";
-import { focusOn, useDraft, useHost, useRead } from "../ui/use.ts";
+import { focusOn, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
 import { ProjectChoice } from "./Choices.tsx";
 import { aboutPlace, leadPanel, type Thing } from "./about.ts";
 import { AboutDraft, DraftGone, GivenDraft, useLeft } from "./Drafts.tsx";
-import { moveWords, ToTheLead, useBegunIn, WISH, type Where } from "./ToLead.tsx";
+import { moveWords, ToTheLead, useBegunIn, useStart, WISH, type Where } from "./ToLead.tsx";
 
 // A new task is one wish. The Lead of its project makes a list of tasks of it, and none is there before the owner accepts them.
 // See docs/decisions/003-dispatch.md.
@@ -32,18 +33,31 @@ export function NewTaskPage({ projectId, draft }: { projectId?: string; draft: s
         const project = projects.find((one) => one.id === projectId);
         if (projectId !== undefined && !project && draft === null) return <Missing title="This project does not exist" />;
         const where = projectId === undefined ? NEW : project && { project };
-        return draft === null ? <Page><Ask where={where} projects={projects} /></Page> : <WithDraft key={draft} number={Number(draft)} where={where} projects={projects} />;
+        return draft === null ? <PromptPage><Ask where={where} projects={projects} /></PromptPage> : <WithDraft key={draft} number={Number(draft)} where={where} projects={projects} />;
       }}
     </WaitPage>
   );
 }
 
-const Page = ({ children }: { children: ReactNode }) => (
+/** Of everything that begins with the owner's words. */
+export const PromptPage = ({ name = "New task", children }: { name?: string; children: ReactNode }) => (
   <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-    <Title name="New task" focus={false} className="sr-only">New task</Title>
+    <Title name={name} focus={false} className="sr-only">{name}</Title>
     {children}
   </div>
 );
+
+export function NewProjectPage() {
+  const written = useWritten(`${NEW_TASK} for a new project`);
+  return (
+    <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+      <Title name="New project" className="font-sans text-xl font-bold tracking-tight">New project</Title>
+      {useDemo() ? <p>This is a demo, and it works only in its own projects.</p> : <ToTheLead standalone where={NEW} written={written} label="Context for the Lead (optional)" without="Write what you want first."
+        next={(project) => go(href(["projects", project], { panel: leadPanel(project) }))} />}
+      <a className="flex items-center justify-self-start text-primary touch:min-h-touch" href={promptAt(NEW)}>Say what you want</a>
+    </div>
+  );
+}
 
 /** An address from when the owner could write a task in a form. */
 export function ToPrompt({ projectId }: { projectId: string }) {
@@ -58,22 +72,24 @@ function WithDraft({ number, where, projects }: { number: number; where: Where; 
   const key = withDraft(number);
   const host = useHost();
   const [words, keep] = useDraft<string>(key);
+  const [start, keepStart] = useStart(key);
+  const own = start?.context ? beside(words ?? "", start.context) : words;
   const { open } = useWish(key);
   // Somebody sent it from here, and the page finds out what became of that.
   const sent = useBegunIn(key) !== undefined || open !== undefined;
   // It was here when the owner came, and its page stays with what they write.
-  const stays = draft !== undefined && (!gone || words !== undefined || sent);
-  if (stays) return <Page><Ask where={where} projects={projects} draft={{ draft, gone }} /></Page>;
+  const stays = draft !== undefined && (!gone || own !== undefined || sent);
+  if (stays) return <PromptPage><Ask where={where} projects={projects} draft={{ draft, gone }} /></PromptPage>;
   if (draft?.givenTo !== undefined) return <GivenDraft draft={draft} />;
   if (said.refusal) return (
     <DraftGone>
-      {words !== undefined && (
+      {own !== undefined && (
         <section aria-labelledby="kept" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
           <h2 id="kept">What you wrote beside it</h2>
-          <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={words} /></blockquote>
+          <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={own} /></blockquote>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => { moveWords(host, key, NEW_TASK); go(promptAt(where === NEW || !where ? NEW : where.project.id)); }}>Use it for a new task</Button>
-            <Button variant="outline" onClick={() => { keep(undefined); focusOn("title"); }}>Throw it away</Button>
+            <Button variant="outline" onClick={() => { keep(undefined); keepStart(undefined); focusOn("title"); }}>Throw it away</Button>
           </div>
         </section>
       )}
@@ -90,13 +106,13 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   const project = where === NEW ? undefined : where?.project;
   const here = where === NEW ? NEW : project?.id;
   const wish = useWish(key);
-  // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
-  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
+  // What was sent went to one project. Until its end is known there is no other one.
+  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project)?.id;
   const goTo = (to: string) => go(promptAt(to, number), { replace: true });
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);
   // Also if they were at another project, and began a new one in the menu.
-  useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, [here === NEW]);
+  useEffect(() => arriveToWrite(WISH), [here === NEW]);
   // The way to a new task leads back here for as long as it is not sent.
   const [, keepIn] = useDraft<string>(WISH_IN);
   const writes = number === undefined && wish.text !== "";

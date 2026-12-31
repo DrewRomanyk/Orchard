@@ -12,13 +12,16 @@ use crate::{
     Store,
     beforehand::add_answer,
     board::{New, settle, tick},
+    briefs::{open_reviews, sees_reviewed},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights,
     events::HostEvent,
     findings::{self, FindingAnswer, Sends, With},
     initiatives::open_for,
-    left_out::{ends, is_left_out},
-    own_words::DECIDED,
+    interrupts::{Interrupting, give},
+    left_out::{OPENED, back_to_earlier, ends},
+    pauses::For,
     read::HowToTry,
     requests::GoesOn,
     reviews::is_of_pull_request,
@@ -74,6 +77,8 @@ pub enum Verdict {
         /// The owner saw that a check failed, is missing or still runs.
         despite_checks: bool,
     },
+    /// Accept this result but leave publication to an explicit later tap.
+    OnlyAccept { despite_checks: bool },
     /// Needs a note, which goes to the phase.
     SendBack,
 }
@@ -133,6 +138,8 @@ pub struct Undoes<'a> {
     pub opens: Option<(&'a str, i64)>,
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
+    /// The newest design, and the result of the review that they read of it. Only for a step that designs.
+    pub design: Option<(i64, Option<&'a str>)>,
 }
 
 /// What a worker claims about its last save.
@@ -332,6 +339,9 @@ impl Store {
             .await?;
         }
         close_run(&mut tx, worker, Ending::Finished).await?;
+        if designs && is_review {
+            open_reviews(&mut tx, space, task).await?;
+        }
         tx.commit().await?;
         Ok(Finished::Proposed(id))
     }
@@ -375,9 +385,10 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
-        let (decision, despite_checks) = match decide.verdict {
-            Verdict::Accept { despite_checks } => ("accepted", despite_checks),
-            Verdict::SendBack => ("sent_back", false),
+        let (decision, despite_checks, only_accept) = match decide.verdict {
+            Verdict::Accept { despite_checks } => ("accepted", despite_checks, false),
+            Verdict::OnlyAccept { despite_checks } => ("accepted", despite_checks, true),
+            Verdict::SendBack => ("sent_back", false, false),
         };
         let mut shown = decide.checks.to_vec();
         shown.sort();
@@ -385,8 +396,9 @@ impl Store {
             .iter()
             .map(|(n, state, run)| (n, state.name(), run))
             .collect();
+        let command = if only_accept { "only accept" } else { "decide" };
         let what = json(&(
-            ("decide", decide.result, decide.commit, decide.publication),
+            (command, decide.result, decide.commit, decide.publication),
             (decision, despite_checks, note, named),
         ));
         let what = sends.told(what);
@@ -440,6 +452,7 @@ impl Store {
             by: tap.owner,
             note,
             despite_checks: accepted && !passed,
+            only_accept,
             role: "owner",
             permission: "own_tap",
             setting: setting.map(|one| one.number),
@@ -449,13 +462,16 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
+        if only_accept {
+            draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
+        }
         if !accepted {
             tell_note(
                 &mut tx,
                 tap,
                 &found.phase,
                 facts.publication,
-                (note, DECIDED),
+                (note, decide.result),
             )
             .await?;
         }
@@ -561,7 +577,8 @@ impl Store {
             ("reopen", result, undoes.publication),
             (&results, &closes, &saves, undoes.opens),
             note,
-        )) + &ends(undoes.left_out);
+        )) + &ends(undoes.left_out)
+            + &(undoes.design).map_or_else(String::new, |seen| json(&("design", seen)));
         let what = sends.told(what);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
@@ -574,7 +591,13 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !is_left_out(&mut tx, space, found.task(), undoes.left_out).await?
+            || !back_to_earlier(
+                &mut tx,
+                space,
+                found.task(),
+                (undoes.left_out, Some(OPENED)),
+            )
+            .await?
         {
             return Ok(Refusal::Outdated.into());
         }
@@ -591,6 +614,19 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if is_behind {
+            return Ok(Refusal::Outdated.into());
+        }
+        let designs: bool = sqlx::query_scalar("SELECT designs FROM phases WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&found.phase)
+            .fetch_one(&mut *tx)
+            .await?;
+        // What the owner sends back is about what they read.
+        let same = match undoes.design {
+            Some(seen) if designs => sees_reviewed(&mut tx, space, found.task(), seen).await?,
+            seen => seen.is_none() && !designs,
+        };
+        if !same {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {
@@ -664,7 +700,7 @@ impl Store {
             tap,
             &found.phase,
             facts.publication,
-            (note, DECIDED),
+            (note, result),
         )
         .await?;
         if found.publication < facts.publication {
@@ -690,8 +726,40 @@ impl Store {
         publication: i64,
         receiver: Receiver<'_>,
     ) -> Result<Tapped<()>> {
+        let told = self.tell_phase(tap, phase, text, publication, receiver, None);
+        Ok(told.await?.map(|_| ()))
+    }
+
+    /// The same, and the agent at work ends here and goes on once with these words, see
+    /// [`Store::start_interrupted`]. The Host still has to end its process, as with [`Store::stop`].
+    pub async fn interrupt_with_note(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        text: &str,
+        publication: i64,
+        receiver: Receiver<'_>,
+        interrupts: Interrupting<'_>,
+    ) -> Result<Tapped<Worker>> {
+        let told = self.tell_phase(tap, phase, text, publication, receiver, Some(interrupts));
+        Ok(told.await?.map(|stopped| stopped.expect("it was at work")))
+    }
+
+    async fn tell_phase(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        text: &str,
+        publication: i64,
+        receiver: Receiver<'_>,
+        interrupts: Option<Interrupting<'_>>,
+    ) -> Result<Tapped<Option<Worker>>> {
         let text = text.trim();
         let what = json(&("note", phase, text, publication, receiver));
+        let what = match interrupts {
+            None => what,
+            Some(_) => json(&(what, "interrupt")),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -715,11 +783,32 @@ impl Store {
         if text.is_empty() {
             return Ok(Refusal::NoteNeeded.into());
         }
+        if interrupts.is_some() && !receiver.working {
+            return Ok(Refusal::Outdated.into());
+        }
         tell_note(&mut tx, tap, phase, publication, (text, "")).await?;
+        let stopped = interrupts.map(|_| Worker {
+            space: tap.space.into(),
+            phase: phase.into(),
+            generation: receiver.generation,
+        });
+        if let (Some(worker), Some(now)) = (&stopped, interrupts) {
+            let message = sqlx::query_scalar(
+                "SELECT max(id) FROM deliveries WHERE space=? AND phase=? AND state='pending'",
+            )
+            .bind(tap.space)
+            .bind(phase)
+            .fetch_one(&mut *tx)
+            .await?;
+            let start = For::Phase(phase);
+            if let Err(why) = give(&mut tx, tap, worker, message, start, now).await? {
+                return Ok(why.into());
+            }
+        }
         tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        Ok(Tapped::Done(stopped))
     }
 
     /// A worker's claim about its latest save, with what it did and saw. Safe to repeat. The Host
@@ -865,6 +954,7 @@ pub(crate) struct Decided<'a> {
     pub by: &'a str,
     pub note: &'a str,
     pub despite_checks: bool,
+    pub only_accept: bool,
     pub role: &'a str,
     pub permission: &'a str,
     pub setting: Option<i64>,
@@ -901,8 +991,8 @@ impl Proposal {
         let turn = tick(tx).await?;
         sqlx::query(
             "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
-                checks,turn,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?,
+                checks,turn,only_accept,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
                     WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
@@ -917,6 +1007,7 @@ impl Proposal {
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))
         .bind(turn)
+        .bind(decided.only_accept)
         .bind(space)
         .bind(result)
         .execute(&mut *tx)

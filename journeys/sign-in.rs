@@ -1,7 +1,7 @@
+// Guards rights, leaves: only the owner gets in, and only from Orchard's page
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
-#![cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 
 mod host;
 mod lasting;
@@ -20,8 +20,8 @@ use std::{
 };
 
 use host::{
-    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER, read_answer,
-    samples, with,
+    A_PANEL, Answer, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER,
+    read_answer, samples, with, written,
 };
 use lasting::lasting_folder;
 use orchard_host::{
@@ -60,16 +60,18 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         "signed_out"
     );
 
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
+    let fresh = host.try_code(&host.door.new_code()).await;
+    let signed = host.signed(&Owner::of(&fresh));
     let session = host.ask("GET", "/api/session", &signed, "").await.json();
-    assert_eq!(session, json!({ "signedIn": true, "owner": "Drew" }));
+    let began = fresh.json()["began"].as_i64().unwrap();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": began });
+    assert_eq!(session, said);
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"leftRuns":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -101,6 +103,15 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         );
     }
     assert_eq!(host.desk.done().len(), 2);
+    // The answer to signing out can get lost. Whoever still has both halves hears what became of it.
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    let left = json!({ "signedIn": false, "left": true, "began": began });
+    assert_eq!((session.status, session.json()), (200, left));
+    for half in ["Cookie", PAGE_KEY] {
+        let half = with(&signed, half, "");
+        let session = host.ask("GET", "/api/session", &half, "").await;
+        assert_eq!(session.body, nobody.body);
+    }
 }
 
 #[tokio::test]
@@ -254,7 +265,11 @@ async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
     let body = json!({ "code": code }).to_string();
     let again = host.ask("POST", "/api/session", &signed, &body).await;
     assert_eq!((again.status, again.header("set-cookie")), (200, None));
-    assert_eq!(again.json(), json!({ "signedIn": true, "owner": "Drew" }));
+    let again = again.json();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": again["began"] });
+    assert_eq!(again, said);
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(session.json(), said, "it is still the same session");
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
 }
@@ -296,6 +311,13 @@ async fn the_cookie_alone_opens_nothing() {
         ),
         ("the right one twice", twice),
         ("the key without the cookie", with(&signed, "Cookie", "")),
+        (
+            "the cookie of an ended session with another key",
+            host.signed(&Owner {
+                cookie: gone.cookie.clone(),
+                page_key: owner.page_key.clone(),
+            }),
+        ),
     ];
     let owned: Vec<_> = routes::<Desk>()
         .into_iter()
@@ -415,28 +437,109 @@ async fn read_answer_of_nobody(mut stream: TcpStream) -> usize {
 
 #[tokio::test]
 async fn codes_and_sessions_run_out() {
+    for seconds in [1, 2, 4, 8, 16] {
+        if they_run_out_after(Duration::from_secs(seconds)).await {
+            return;
+        }
+    }
+    panic!("no code and no session worked, however long they live");
+}
+
+/// False if this computer was too slow to sign in and open the page within that time, which says
+/// nothing about Orchard. A refusal before that time does.
+async fn they_run_out_after(life: Duration) -> bool {
+    let session_life = life + Duration::from_millis(500);
     let host = Running::start(Limits {
-        code_life: Duration::from_millis(1000),
-        session_life: Duration::from_millis(1500),
+        code_life: life,
+        session_life,
         heartbeat: Duration::from_millis(100),
         ..Limits::default()
     });
-    let code = host.door.new_code();
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
-    let mut events = Events::open(&host, &signed, None).await;
-    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+    let replaced = host.door.new_code();
+    // Before the code and the session begin, so both end later than this says.
+    let since = Instant::now();
+    let too_slow_for = |life: Duration| {
+        assert!(since.elapsed() >= life, "refused before its time");
+        false
+    };
+    let entered = host.try_code(&host.door.new_code()).await;
+    if entered.status == 401 {
+        return too_slow_for(life);
+    }
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let signed = host.signed(&Owner::of(&entered));
+    let mut events = match Events::try_open(&host, &signed, None).await {
+        Ok(events) => events,
+        Err(head) => {
+            assert!(head.contains(" 401 "), "{head}");
+            return too_slow_for(session_life);
+        }
+    };
+    let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
+    if inbox.status == 401 {
+        return too_slow_for(session_life);
+    }
+    assert_eq!(inbox.status, 200, "{}", inbox.body);
+    // Then at most a second and a half is left of the session, whatever its life.
+    sleep(life - Duration::from_secs(1)).await;
     // First, because the next request with this session would clear it away.
     events.closes().await;
-    assert_eq!(host.try_code(&code).await.status, 401);
+    let over = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(over.body, r#"{"signedIn":false}"#, "nobody signed out");
+    assert_eq!(host.try_code(&replaced).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),
         "signed_out"
     );
 
+    // That the owner signed out is known for no longer than the session would have lasted.
+    let gone = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &gone, "").await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.json()["left"], true);
     let code = host.door.new_code();
-    sleep(Duration::from_millis(1100)).await;
+    sleep(life + Duration::from_millis(100)).await;
     assert_eq!(host.try_code(&code).await.status, 401);
+    sleep(Duration::from_millis(500)).await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.body, over.body);
+    true
+}
+
+/// Only the last ones, or somebody who signs in and out for ever would fill the memory.
+#[tokio::test]
+async fn the_host_remembers_the_last_eight_that_the_owner_signed_out_of() {
+    let host = host();
+    // It begins before all the others, and ends after eight of them.
+    let first = host.signed(&host.sign_in().await);
+    let mut gone = vec![];
+    for at in 0..10 {
+        let signed = match at {
+            8 => first.clone(),
+            _ => host.signed(&host.sign_in().await),
+        };
+        host.ask("DELETE", "/api/session", &signed, "").await;
+        gone.push(signed);
+    }
+    for (at, signed) in gone.iter().enumerate() {
+        let session = host.ask("GET", "/api/session", signed, "").await;
+        assert_eq!(session.json()["left"] == true, at > 1, "{at}");
+    }
+}
+
+/// The page keeps the words for a demo apart from those for the real Orchard at the same address.
+#[tokio::test]
+async fn a_demo_says_that_the_owner_signed_out_of_a_demo() {
+    let mut desk = Desk::default();
+    desk.demo = true;
+    let host = Running::start_at(0, Limits::default(), Path::new("/nowhere"), desk.into());
+    let signed = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &signed, "").await;
+    let left = host.ask("GET", "/api/session", &signed, "").await;
+    let left = left.json();
+    let said = json!({ "signedIn": false, "left": true, "demo": true, "began": left["began"] });
+    assert_eq!(left, said);
+    assert!(left["began"].is_i64());
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.
@@ -752,26 +855,15 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/accounts/:id/favorite", "Drew set_favorite x 1"),
     ("GET /api/accounts/:id/models", "models x"),
     ("GET /api/accounts/:id/left", "what_is_left x"),
-    ("GET /api/accounts/:id/at-work", "at_work_on_account x"),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
-    ("GET /api/plugins", ""),
-    ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
+    ("GET /api/left-runs", ""),
+    ("GET /api/workflow-uses", ""),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
-    ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
-    ("POST /api/accounts/:id/lost", "Drew accept_lost x 1"),
-    ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
-    ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
-    (
-        "POST /api/plugins/:id/take-back",
-        "Drew take_back_plugin x 1",
-    ),
-    (
-        "POST /api/accounts/:id/take-back",
-        "Drew take_back_account x 1",
-    ),
+    ("POST /api/accounts/:id/keeps", "Drew set_keeps x 1"),
+    ("POST /api/left-runs/:id/looked", "Drew looked x 1"),
     ("GET /api/kinds", ""),
     ("POST /api/kinds", "Drew bring_kind 1"),
     ("POST /api/kinds/:kind/take-out", "Drew take_out_kind x 1"),
@@ -795,12 +887,44 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/artifacts/:id/seen", "Drew see_news x 1"),
     ("POST /api/artifacts/:id/look", "Drew look_again x 1"),
     ("POST /api/artifacts/:id/place", "Drew confirm_place x 1"),
+    (
+        "POST /api/artifacts/:id/after-draft",
+        "Drew yes_after_draft x 1",
+    ),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
     ("POST /api/links/:id/news", "Drew handle_news x 1"),
     ("POST /api/actions/:id/decline", "Drew decline_action x 1"),
     ("POST /api/actions/:id/settle", "Drew settle_action x 1"),
+    ("GET /api/needs-person", ""),
+    (
+        "GET /api/projects/:id/needs-person",
+        "needs_person_in_project x",
+    ),
+    (
+        "GET /api/initiatives/:id/needs-person",
+        "needs_person_in_initiative x",
+    ),
+    ("GET /api/needs-person/:id/goes-on", "would_go_on x"),
+    ("POST /api/needs-person", "{owner} keep_in_space 1"),
+    ("POST /api/needs-person/end", "{owner} end_keep_in_space 1"),
+    (
+        "POST /api/projects/:id/needs-person",
+        "{owner} keep_in_project x 1",
+    ),
+    (
+        "POST /api/projects/:id/needs-person/end",
+        "{owner} end_keep_in_project x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/needs-person",
+        "{owner} keep_in_initiative x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/needs-person/end",
+        "{owner} end_keep_in_initiative x 1",
+    ),
     ("GET /api/readers", ""),
     ("POST /api/readers", "Drew allow_reader 1"),
     (
@@ -824,6 +948,10 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/threads/:id/messages/change",
         "Drew change_words_in_thread x 1",
     ),
+    (
+        "POST /api/threads/:id/messages/interrupt",
+        "Drew interrupt_thread x 1",
+    ),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
     ("POST /api/threads/:id/seen", "Drew see_thread x 1"),
     ("POST /api/threads/:id/away", "Drew put_away x 1"),
@@ -838,6 +966,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/repository", "repository c1"),
     ("GET /api/folders", "folders Some(\"c1\")"),
     ("GET /api/new-folder", "new_folder c1"),
+    ("POST /api/new-folder", "Drew create_folder 1"),
     ("POST /api/beginnings", "Drew begin_with_lead 1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -853,6 +982,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
     ("GET /api/projects/:id/pause", "pausing x"),
+    ("GET /api/accounts/:id/budget", "allowing x"),
     ("POST /api/projects/:id/pause", "Drew pause x 1"),
     ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
     ("GET /api/projects/:id/archive", "archiving x"),
@@ -920,6 +1050,11 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("POST /api/phases/:id/result/take", "Drew take_result x 1"),
     ("GET /api/previews", ""),
+    ("GET /api/storage", ""),
+    (
+        "POST /api/storage/clear",
+        "Drew clear_storage Downloads p1 1",
+    ),
     ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
     ("POST /api/previews/stop", "Drew stop_preview 1 1"),
     ("POST /api/projects/:id/trials", "Drew try_check x 1"),
@@ -942,15 +1077,25 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/projects/:id/lead/messages/change",
         "Drew change_words_to_lead x 1",
     ),
+    (
+        "POST /api/projects/:id/lead/messages/interrupt",
+        "Drew interrupt_lead x 1",
+    ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
+    ("POST /api/tasks/:id/accept-brief", "Drew accept_brief x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/tasks/:id/rollouts", "Drew let_move x 1"),
+    ("POST /api/tasks/:id/log-readers", "{owner} let_logs_go x 1"),
     ("POST /api/rollouts/:id", "Drew move_rollout x 1"),
     ("POST /api/phases/:id/start", "Drew start x 1"),
     ("POST /api/phases/:id/continue", "Drew resume x 1"),
     ("POST /api/phases/:id/stop", "Drew stop x 1"),
     ("POST /api/phases/:id/notes", "Drew add_note x 1"),
     ("POST /api/phases/:id/notes/change", "Drew change_note x 1"),
+    (
+        "POST /api/phases/:id/notes/interrupt",
+        "Drew interrupt_phase x 1",
+    ),
     ("POST /api/phases/:id/result", "Drew decide_result x 1"),
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
@@ -965,11 +1110,19 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/initiatives/:id/reopen",
         "Drew open_initiative x 1",
     ),
+    (
+        "POST /api/initiatives/:id/let-rules-act",
+        "Drew let_rules_act_for_all x 1",
+    ),
     ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
     ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    (
+        "POST /api/tasks/:id/let-rules-act",
+        "Drew let_rules_act x 1",
+    ),
     ("POST /api/tasks/:id/leave-out", "Drew leave_out x 1"),
     ("POST /api/tasks/:id/bring-back", "Drew bring_back x 1"),
     (
@@ -998,6 +1151,9 @@ const DOES: &[(&str, &str)] = &[
         "Drew start_by_itself x 1",
     ),
     ("POST /api/tasks/:id/ask-first", "Drew ask_first x 1"),
+    ("GET /api/tasks/:id/may-draft", "may_draft x"),
+    ("GET /api/projects/:id/may-draft", "may_draft_list x"),
+    ("POST /api/tasks/:id/end-drafts", "Drew end_drafts x 1"),
     ("POST /api/phases/:id/ask-at-limit", "Drew ask_at_limit x 1"),
     ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
@@ -1045,8 +1201,10 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
+        "Allowing" => json!(samples::allowing()),
         "Archiving" => json!(samples::archiving()),
         "ArchivedProject" => json!(samples::archived_project()),
+        "Storage" => json!(samples::storage()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Folders" => json!(samples::folders(None)),
@@ -1054,7 +1212,8 @@ fn sample_of(answer: &str) -> Value {
             path: "/home/owner/garden".into()
         }),
         "Begun" => json!(orchard_host::types::Begun {
-            project_id: "p-1".into()
+            project_id: "p-1".into(),
+            initiative_id: None,
         }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
@@ -1081,8 +1240,8 @@ fn sample_of(answer: &str) -> Value {
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
-        "Plugins" => json!(samples::plugins()),
-        "Plugin" => json!(samples::plugin()),
+        "LeftRun" => json!(samples::left_run()),
+        "WorkflowUse" => json!(samples::workflow_use()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),
         "WouldAct" => json!(samples::would_act()),
@@ -1099,6 +1258,10 @@ fn sample_of(answer: &str) -> Value {
         }
         "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
+        "NeedsPerson" => json!(samples::needs_person(
+            orchard_host::types::KeptAction::Start
+        )),
+        "WouldGoOn" => json!(samples::would_go_on()),
         "Thread" => json!(samples::thread(orchard_host::types::LeadStatus::Idle)),
         "ThreadMessage" => json!(samples::thread_message(None)),
         "Draft" => json!(samples::draft()),
@@ -1108,6 +1271,7 @@ fn sample_of(answer: &str) -> Value {
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Rules" => json!(samples::rules()),
         "MayCreate" => json!(samples::may_create()),
+        "MayDraft" => json!(samples::may_draft()),
         "FoundTask" => json!(orchard_host::types::FoundTask {
             task_id: "t1".into()
         }),
@@ -1129,13 +1293,15 @@ async fn every_route_does_its_own_work_for_the_owner() {
     let host = host();
     *host.desk.lead.lock().unwrap() = Some(samples::lead(LeadStatus::Idle));
     let signed = host.signed(&host.sign_in().await);
+    let session = host.ask("GET", "/api/session", &signed, "").await.json();
+    let name = session["owner"].as_str().unwrap();
     let mut tried = vec![];
     for (route, path, about) in contract() {
         let method = route.split(' ').next().unwrap();
         // These have cases of their own.
         if about.ends_with("Session")
             || ["/api/events", "/api/evidence/:id"].contains(&path)
-            || path.ends_with("/budget")
+            || route == "POST /api/accounts/:id/budget"
         {
             continue;
         }
@@ -1164,7 +1330,11 @@ async fn every_route_does_its_own_work_for_the_owner() {
             .find(|(name, _)| *name == route)
             .expect(&route)
             .1;
-        assert_eq!(host.desk.done()[before..].join(","), does, "{route}");
+        assert_eq!(
+            host.desk.done()[before..].join(","),
+            does.replace("{owner}", name),
+            "{route}"
+        );
         tried.push(route);
     }
     assert_eq!(tried.len(), DOES.len(), "{tried:?}");
@@ -1191,6 +1361,8 @@ fn every_tap_says_what_it_is_compared_with() {
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
         // Making an initiative rests on nothing that is on screen, and asking a tool changes nothing.
         let alone = [
+            // The owner chooses both name and path. Creation refuses an occupied folder.
+            "POST /api/new-folder",
             "POST /api/projects/:id/initiatives",
             "POST /api/accounts/:id/ask",
             // One more tool may read, or this one may not any more. Nothing else can change under it.
@@ -1223,6 +1395,10 @@ fn every_tap_says_what_it_is_compared_with() {
             // Neither decides anything about the work, and an answer that was looked at stays so.
             "POST /api/inbox/sorted",
             "POST /api/inbox/looked-at",
+            // It only takes away, so it counts from an old page too.
+            "POST /api/needs-person",
+            "POST /api/projects/:id/needs-person",
+            "POST /api/initiatives/:id/needs-person",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();
@@ -1377,6 +1553,7 @@ async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[tokio::test]
 async fn no_address_reaches_a_file_outside_the_client() {
     let dir = tempfile::tempdir().unwrap();
@@ -1431,28 +1608,20 @@ async fn no_address_reaches_a_file_outside_the_client() {
 
 #[tokio::test]
 async fn large_and_slow_requests_are_cut_off() {
-    let limits = Limits {
+    let host = Running::start(Limits {
         body_bytes: 1000,
-        receive_time: Duration::from_millis(1000),
+        receive_time: Duration::from_secs(60),
         ..Limits::default()
-    };
-    let host = Running::start(limits);
+    });
     let owner = host.sign_in().await;
     let signed = host.signed(&owner);
     let large = format!("{{\"requestId\":\"{}\"}}", "x".repeat(1000));
     let answer = host.ask("POST", BUDGET, &signed, &large).await;
     assert_eq!((answer.status, answer.refusal().as_str()), (413, "invalid"));
 
-    let head = |rest: &str| {
-        let mut head = format!("POST {BUDGET} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in &signed {
-            head += &format!("{name}: {value}\r\n");
-        }
-        head + rest
-    };
     // No length is given, so only counting can notice it.
     let mut chunks = host.connect().await;
-    let endless = head("Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
+    let endless = head_of(&signed, "Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
     let _ = chunks.write_all(endless.as_bytes()).await;
     for _ in 0..30 {
         let chunk = "x".repeat(100) + "\r\n64\r\n";
@@ -1462,19 +1631,69 @@ async fn large_and_slow_requests_are_cut_off() {
     }
     assert_eq!(read_answer(&mut chunks).await.status, 413);
 
-    for (sent, status) in [
-        (head("Content-Length: 50\r\n\r\n{"), 408),
-        (head("X-Slow: "), 0),
-    ] {
-        let mut slow = host.connect().await;
-        slow.write_all(sent.as_bytes()).await.unwrap();
-        let since = Instant::now();
-        let answer = read_answer(&mut slow).await;
-        assert!([status, 408].contains(&answer.status), "{answer:?}");
-        assert!(since.elapsed() < Duration::from_secs(8));
-    }
     assert!(host.desk.done().is_empty());
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+
+    // Below the usual ten seconds, so that a Host with only those is noticed.
+    for seconds in 1..=5 {
+        if slow_ones_are_cut_off_after(Duration::from_secs(seconds)).await {
+            return;
+        }
+    }
+    panic!("a slow request is cut off too late, or without an answer");
+}
+
+/// The beginning of a change, up to `rest`.
+fn head_of(headers: &[(&'static str, String)], rest: &str) -> String {
+    let mut head = format!("POST {BUDGET} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head += &format!("{name}: {value}\r\n");
+    }
+    head + rest
+}
+
+/// False if a cut came late, or if this computer was too slow for what had to arrive within that
+/// time. Whatever it sent in time gets its answer, however slow either side is after that.
+async fn slow_ones_are_cut_off_after(time: Duration) -> bool {
+    let host = Running::start(Limits {
+        receive_time: time,
+        ..Limits::default()
+    });
+    // The answer, and whether the request was there in time.
+    let ask = async |request: String| {
+        let since = Instant::now();
+        let mut stream = host.connect().await;
+        let _ = stream.write_all(request.as_bytes()).await;
+        let in_time = since.elapsed() < time / 2;
+        (read_answer(&mut stream).await, in_time)
+    };
+    let is_cut_off = |answer: &Answer| [0, 408].contains(&answer.status);
+    let code = format!("{{\"code\":\"{}\"}}", host.door.new_code());
+    let (entered, in_time) = ask(written("POST", "/api/session", &host.page(), &code)).await;
+    if is_cut_off(&entered) && !in_time {
+        return false;
+    }
+    assert_eq!(entered.status, 200, "{entered:?}");
+    let signed = host.signed(&Owner::of(&entered));
+    for (rest, told) in [("Content-Length: 50\r\n\r\n{", true), ("X-Slow: ", false)] {
+        let since = Instant::now();
+        let (answer, in_time) = ask(head_of(&signed, rest)).await;
+        assert!(is_cut_off(&answer), "{answer:?}");
+        if told && answer.status == 0 {
+            assert!(!in_time, "it was cut off without a word");
+            return false;
+        }
+        if since.elapsed() >= Duration::from_secs(8) {
+            return false;
+        }
+    }
+    assert!(host.desk.done().is_empty());
+    let (after, in_time) = ask(written("GET", "/api/inbox", &signed, "")).await;
+    if is_cut_off(&after) && !in_time {
+        return false;
+    }
+    assert_eq!(after.status, 200, "{after:?}");
+    true
 }
 
 /// An open event stream.
@@ -1489,6 +1708,16 @@ impl Events {
         headers: &[(&'static str, String)],
         cursor: Option<&str>,
     ) -> Self {
+        let events = Self::try_open(host, headers, cursor).await;
+        events.unwrap_or_else(|head| panic!("{head}"))
+    }
+
+    /// Or how the refusal begins.
+    async fn try_open(
+        host: &Running,
+        headers: &[(&'static str, String)],
+        cursor: Option<&str>,
+    ) -> Result<Self, String> {
         let mut request = "GET /api/events HTTP/1.1\r\nConnection: close\r\n".to_string();
         for (name, value) in headers {
             request += &format!("{name}: {value}\r\n");
@@ -1506,11 +1735,10 @@ impl Events {
             text: String::new(),
         };
         let head = events.until("\r\n\r\n").await;
-        assert!(
-            head.contains("200 OK") && head.contains("text/event-stream"),
-            "{head}"
-        );
-        events
+        match head.contains("200 OK") && head.contains("text/event-stream") {
+            true => Ok(events),
+            false => Err(head),
+        }
     }
 
     async fn until(&mut self, end: &str) -> String {
@@ -1694,6 +1922,7 @@ async fn sign_in_at(port: u16, code: &str) -> u16 {
     read_answer(&mut stream).await.status
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A lock says whether a Host runs")]
 #[tokio::test]
 async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     let dir = tempfile::tempdir().unwrap();
@@ -1759,6 +1988,7 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
 }
 
 /// The sandbox of a worker of another Orchard can leave temporary folders open.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 #[tokio::test]
 async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -1788,6 +2018,7 @@ async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
 }
 
 /// As for a service, which has no terminal.
+#[cfg_attr(on_a_mac_too, doc = "A lock says whether a Host runs")]
 #[tokio::test]
 async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     // Not a temporary folder, because there it gives no links. The name needs quotes.
@@ -1947,6 +2178,31 @@ fn the_program_says_how_to_use_it_and_which_one_it_is() {
     assert!(out.is_empty() && errors.contains("--hlep"));
 }
 
+/// A service from before still has them. If it started without a word, the owner would count on something that
+/// does nothing.
+#[test]
+fn what_was_only_for_plugins_is_refused_before_anything_is_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("orchard");
+    for flag in ["--runner", "--room-proxy"] {
+        let ended = std::process::Command::new(own(env!("CARGO_BIN_EXE_orchard")))
+            .args([
+                "serve",
+                "--data",
+                data.to_str().unwrap(),
+                flag,
+                "/some/plugin",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(ended.status.code(), Some(2));
+        let said = String::from_utf8(ended.stderr).unwrap();
+        let why = format!("{flag} was for plugins, and Orchard starts agents only by itself now.");
+        assert!(said.contains(&why), "{said}");
+        assert!(!data.exists());
+    }
+}
+
 /// A service writes this into a log, at each restart.
 #[test]
 fn a_password_in_the_wrong_place_is_not_repeated() {
@@ -1971,7 +2227,7 @@ fn a_password_in_the_wrong_place_is_not_repeated() {
         ),
         (
             &["serve", "--data", data, "--room-proxy", proxy],
-            "Orchard cannot sign in at a proxy yet.",
+            "--room-proxy was for plugins",
         ),
         (&["link", &joined], "Orchard does not know --room-proxy."),
         (&["account", "add", &account], "in a terminal"),
@@ -1989,22 +2245,7 @@ fn a_password_in_the_wrong_place_is_not_repeated() {
     }
 }
 
-/// Otherwise the owner would count on something that does nothing.
-#[tokio::test]
-async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
-    let dir = lasting_folder("");
-    let data = dir.path().join("orchard");
-    let proxy = ["--print-link", "--room-proxy", "http://proxy.example:3128"];
-    let mut serve = Serve::start(&data, &proxy);
-    serve.link().await;
-    serve.child.kill().await.unwrap();
-    let mut errors = String::new();
-    let mut stderr = serve.child.stderr.take().unwrap();
-    stderr.read_to_string(&mut errors).await.unwrap();
-    let says = errors.contains("--room-proxy does nothing here.");
-    assert_eq!(says, !cfg!(target_os = "linux"), "{errors}");
-}
-
+#[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 #[tokio::test]
 async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let dir = tempfile::tempdir().unwrap();
@@ -2031,6 +2272,7 @@ fn settings(port: u16) -> Settings {
 }
 
 /// A browser may use either address for Orchard's name, so neither may belong to someone else.
+#[cfg_attr(on_a_mac_too, doc = "Two addresses for one port")]
 #[tokio::test]
 async fn the_host_has_both_local_addresses_or_does_not_start() {
     let host = host();

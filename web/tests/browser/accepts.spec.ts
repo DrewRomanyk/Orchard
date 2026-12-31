@@ -1,3 +1,4 @@
+// Guards rights, tap: who accepts is what the page showed
 import type { Page } from "@playwright/test";
 import { audit, expect, test, type Orchard, takes } from "./orchard.ts";
 
@@ -187,7 +188,7 @@ test("the editor shows what changed too, and never drops a condition that cannot
   orchard.mock.world.packs[0]!.workflows[0]!.phases[1] = unmarked;
   orchard.mock.world.packs[0]!.workflows[0]!.fingerprint = "flow-build-2";
   await page.reload();
-  await expect(build).toContainText("What you chose does not fit the new phases");
+  await expect(build).toContainText("What you chose does not fit the new steps");
   for (const name of ["Build", "Review"]) await expect(phase(page, name).getByRole("radio", { name: "You", exact: true })).toBeChecked();
   await expect(build.getByRole("button", { name: "Accept everything myself" })).toBeVisible();
 });
@@ -234,7 +235,7 @@ test("the same cannot be given again if the phases are other ones, and a workflo
   orchard.mock.accepts.get("prj-orchard")!.push({ number: 2, workflow: "old/gone", phases: BOTH, at: new Date().toISOString(), since: "gone", changes: [], leadAccountId: "acc-codex" });
   await orchard.open("projects/prj-orchard/accepts");
   const build = flow(page, "Build and review");
-  await expect(build).toContainText("What you chose does not fit the new phases");
+  await expect(build).toContainText("What you chose does not fit the new steps");
   await expect(build.getByRole("button", { name: /^Allow the same/ })).toHaveCount(0);
   await expect(build.getByRole("button", { name: "Choose again" })).toBeVisible();
   await expect(flow(page, "old/gone")).toContainText("No pack has this workflow any more.");
@@ -260,10 +261,16 @@ test("where no result reaches the Lead by itself, that stands before every choic
   // It says so, and still lets the owner choose for later.
   await expect(flow(page, "Investigate").getByRole("button", { name: "Change" })).toBeEnabled();
   project.lead!.accountId = "acc-codex";
-  Object.assign(codex, { starts: "ask", byUse: { mark: "m", number: 1 } });
+  Object.assign(codex, { starts: "ask", billed: "by_use", byUse: { mark: "m", number: 1 } });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("You did not allow that work on Codex starts by itself");
   await expect(says.getByRole("link", { name: "Go to Agents and plans" })).toBeVisible();
+  // Neither a yes nor a budget can be given to one of a plugin.
+  codex.plugin = "t3-code";
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(says).toContainText("This Lead is on Codex, which ran through a plugin, and Orchard starts nothing there any more. Every result comes to you");
+  await expect(says.getByRole("link")).toHaveText(["Change the Lead"]);
+  delete codex.plugin;
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings/lead`);
   await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("None. Who accepts results");

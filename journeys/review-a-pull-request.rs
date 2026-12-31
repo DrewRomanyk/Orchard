@@ -1,11 +1,10 @@
+// Guards rights, tap, data: one tap reviews exactly what was shown, once
 //! Somebody opened a pull request at the project's place, and the owner wants to know what it is.
 //! They look at it, and one tap starts a review of exactly what they saw. A folder and a script stand
 //! in for GitHub, and another script for the reviewer.
 
 mod github;
 mod program;
-
-use std::path::PathBuf;
 
 use github::*;
 use program::*;
@@ -77,22 +76,6 @@ fn a_link_shows_what_exactly_that_commit_would_change() {
     refused(LINK, "blocked", "unknown form");
 }
 
-/// The owner agrees to the plugin and confirms its account, whose agent has all that they have.
-fn through_a_plugin(orchard: &Orchard) -> String {
-    let plugin = plugin_when(orchard, "attached", |plugin| !plugin.is_null());
-    let id = text(&plugin["id"]).to_owned();
-    let data = PathBuf::from(text(&plugin["data"]));
-    std::fs::create_dir_all(&data).unwrap();
-    std::fs::write(data.join("sign-in"), "").unwrap();
-    let agree = json!({ "needs": plugin["needs"] });
-    orchard.tap(&format!("/api/plugins/{id}/agree"), &agree);
-    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
-    let offered = plugin_when(orchard, "described", is_ready)["accounts"][0].clone();
-    let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
-    let confirmed = orchard.tap(&format!("/api/plugins/{id}/accounts"), &confirm);
-    text(&confirmed["accounts"][0]["account"]).to_owned()
-}
-
 /// The folders of looks that still lie on the disk.
 fn looks_kept(place: &Place) -> usize {
     let copies = std::fs::read_dir(place.data().join("private/projects")).unwrap();
@@ -107,7 +90,6 @@ fn looks_kept(place: &Place) -> usize {
 #[test]
 fn one_tap_reviews_exactly_what_was_shown() {
     let place = Place::new();
-    attach_the_fake(&place);
     place.add_to_main("AGENTS.md", "Be kind.\n");
     let github = GitHub::new(&place);
     github.install(&place);
@@ -184,12 +166,6 @@ fn one_tap_reviews_exactly_what_was_shown() {
         let (_, why) = orchard.refused(&path, &body);
         assert!(why.contains("Look at it again"), "{field}: {why}");
     }
-    // An agent that nothing holds back never reads what a stranger wrote.
-    let through = through_a_plugin(&orchard);
-    let mut body = good.clone();
-    orchard.choose(&mut body, &through);
-    let (_, why) = orchard.refused(&path, &body);
-    assert!(why.contains("outside of Orchard's sandbox"), "{why}");
     let tasks = orchard.get(&format!("/api/projects/{project}/tasks"));
     assert_eq!(tasks, json!([]));
 
@@ -218,6 +194,11 @@ fn one_tap_reviews_exactly_what_was_shown() {
     again["requestId"] = json!(new_id());
     orchard.refused(&path, &again);
     assert_eq!(task["title"], "Review #12 from somebody else's copy");
+    // Orchard keeps its workflow a little different, and that is no earlier text.
+    assert_eq!(
+        orchard.get("/api/workflow-uses"),
+        json!([{ "workflow": "orchard/review-a-pull-request", "tasks": 1, "earlier": 0 }])
+    );
     // Orchard wrote that design, and most of it stands in the template on purpose.
     assert_eq!(task["design"]["untouched"], Value::Null);
     let review = &task["review"];
@@ -268,11 +249,6 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let aside = &done["run"]["setAside"];
     assert_eq!(aside["files"], 1, "{done:#}");
     assert_eq!(changed(text(&aside["ref"])), ["ring.txt"]);
-
-    let (again, mut body) = resume(&task, "Review");
-    orchard.choose(&mut body, &through);
-    let (_, why) = orchard.refused(&again, &body);
-    assert!(why.contains("outside of Orchard's sandbox"), "{why}");
 
     // Their program never starts here, and its checks stay what the owner chose.
     let how = json!({ "command": ["true"], "opens": "/" });
@@ -438,19 +414,4 @@ fn one_tap_reviews_exactly_what_was_shown() {
         (&json!(newer), &json!("clear"))
     );
     assert_eq!(result["findings"], json!([small, umlaut]));
-
-    // From the project's own place an agent through a plugin may read it. Its commands run in
-    // another shell, so the brief tells it what keeps mise away from the author's settings.
-    std::fs::write(github.copy.join("ring.txt"), "Latest\n").unwrap();
-    github.push();
-    let said = std::fs::read_to_string(&github.answer).unwrap();
-    std::fs::write(&github.answer, said.replace("sam/timer", "tide/timer")).unwrap();
-    let mut body = starting(&orchard.get(&asking(&project, LINK)), &json!([]));
-    orchard.choose(&mut body, &through);
-    let task = orchard.tap(&format!("/api/projects/{project}/reviews"), &body);
-    let working = orchard.until_status(text(&task["id"]), "Review", "working");
-    let brief = call(&place, phase(&working, "Review"), "get_brief", &json!({})).unwrap();
-    let first = text(&brief["commands"]["first"]);
-    assert!(first.contains("MISE_IGNORED_CONFIG_PATHS='/"), "{first}");
-    assert!(first.contains("MISE_PARANOID='1'"), "{first}");
 }

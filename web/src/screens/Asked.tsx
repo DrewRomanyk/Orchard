@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import * as paths from "../api/paths.ts";
 import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants, goesIfEmpty } from "../components/card.tsx";
@@ -8,9 +9,9 @@ import { Inert } from "../text/Text.tsx";
 import { Place, Quote } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
-import { nameOf, newerIn, textAt, type TextAt } from "../ui/design.ts";
-import { isText, type At } from "../ui/way.ts";
-import { accountName, isRunning, short } from "../ui/words.ts";
+import { answersIn, isUnreviewed, nameOf, newerIn, reviewOf, textAt, type TextAt } from "../ui/design.ts";
+import { ASKED_THERE, isText, type At } from "../ui/way.ts";
+import { accountName, isGoingOn, isRunning, list, short } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
@@ -23,6 +24,7 @@ import { leadTo } from "./Part.tsx";
 import { askedWith, goesOn } from "./answer.ts";
 import { decides, decidesAny, Question, Questions } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
+import { RestingRules } from "./RulesRest.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useTextDraft } from "./textDraft.ts";
 import { useStanding } from "./TaskHead.tsx";
@@ -77,12 +79,13 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const alone = !isText(at) && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
   const left = dropped ? task.requests.filter((one) => one.state === "open" && !(named && askedWith(named.request, task).includes(one))) : [];
-  if (dropped && !named && left.length === 0) return null;
+  // Nothing else is asked about a dropped task than a flag that nobody watches.
+  if (dropped && !named && left.length === 0 && !needs) return null;
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
-      {!dropped && <FlagsAsk task={task} lead={() => leadTo("rollout")} />}
+      <FlagsAsk task={task} lead={() => leadTo("rollout")} />
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && !isText(at) && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
@@ -95,8 +98,16 @@ export function Asked({ view, at, phase, named, looking, look }: {
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && newerIn(task) && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}
+      {!dropped && task.rulesRest && <RestingRules rests={[task.rulesRest]} path={paths.task(task.id)} focus={ASKED} />}
     </section>
   );
+}
+
+/** What the review found and nobody answered, in the words of the owner's list. */
+function openIn(task: Task, revision: number): string {
+  const found = reviewOf(task, revision);
+  const open = found ? answersIn(found.review).open.map(({ number }) => String(number)) : [];
+  return open.length === 0 ? "" : ` ${open.length === 1 ? "Finding" : "Findings"} ${list(open)} of its review ${open.length === 1 ? "is" : "are"} open.`;
 }
 
 function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Phase | undefined }) {
@@ -107,12 +118,15 @@ function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Ph
   const until = at === "brief" ? yes ? `The design goes on with ${nameOf(task, yes.revision)} until then.` : "No agent designs before that."
     : yes ? `The work goes on with ${nameOf(task, yes.revision)} until then.` : task.designing ? "Nothing is built before that." : "No work starts before that.";
   // It has the bar only because the owner went there, and this waits all the same.
-  const waits = (yes || task.designing) && phase && phase.id !== task.designing?.reviewAgain && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
+  // Whoever wrote the design themselves waits for no agent, unless they told it something since.
+  const own = at === "design" && !yes ? task.designing?.versions.findLast(({ forBrief }) => forBrief) : undefined;
+  const without = phase?.designs && own && !own.wrote && phase.status !== "asks" && !isGoingOn(phase.run) && !(task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id)) && !phase.goesOn?.holds && !phase.waiting.some((one) => one.at > own.at);
+  const waits = !without && (yes || task.designing) && phase && ![task.designing?.reviewAgain, task.designing?.needsReview].includes(phase.id) && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
   return (
     <>
       <div>
         <p className="font-semibold">{draft ? draft.after === 0 ? "Your own design is not saved yet" : `Your edit of ${nameOf(task, draft.after)} is not saved yet` : switches ? "You are changing the optional parts of this task" : `${newest ? nameOf(task, newest.number) : "Nothing"} of the ${word} waits for your yes`}</p>
-        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until}{at === "design" && task.designing?.reviewAgain && newest && ` Nobody reviewed ${nameOf(task, newest.number)}.`} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
+        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until}{at === "design" && newest && (task.designing?.needsReview ? " No review of it is complete." : `${isUnreviewed(task, newest.number) ? " It changed since its review." : ""}${openIn(task, newest.number)}`)} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
       </div>
       {waits && <ul className={ROWS}><li className={LINE}><a className={LINK} href={href(["tasks", task.id], { phase: waits.id })}><Inert text={waits.name} /></a><span className="text-sm text-muted-foreground">Waits for you too</span></li></ul>}
     </>
@@ -160,12 +174,12 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 empty:hidden">
       <Place id={`phase ${phase.id}`} />
       {first && <Questions key={`${first.generation}`} request={first} phase={phase} view={view} correcting={correcting} correct={(id, yes) => correct((was) => corrects(was, id, yes))} />}
-      {!dropped && <PhaseWaits phase={phase} />}
+      {!dropped && <PhaseWaits phase={phase} kept={task.kept} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
       {!decided && phase.status !== "left_out" && <Tried phase={phase} view={view} />}
       {phase.status === "result" && result}
       {!dropped && !asks && begins(phase) && <Begin phase={phase} view={view} />}
-      {isRunning(phase) && !dropped && <AtWork phase={phase} view={view} />}
+      {isRunning(phase) && !isGoingOn(phase.run) && !dropped && <AtWork phase={phase} view={view} />}
       {!dropped && !begins(phase) && <Notes phase={phase} view={view} />}
       <Others of={mine.filter((one) => !together.includes(one) && (!decided || one.state === "open"))} task={task} />
     </div>
@@ -195,15 +209,16 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
   return <Waiting phase={phase} task={task} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
 }
 
-/** Other questions about a phase. Each opens above, in the place of what is asked. */
-export function Others({ of, task }: { of: HelpRequest[]; task: Task }) {
+/** Other questions about a phase. Each opens above, in the place of what is asked. With a `title` they stand beside the design that came of them. */
+export function Others({ of, task, title }: { of: HelpRequest[]; task: Task; title?: string }) {
   if (of.length === 0) return null;
   return (
-    <section aria-label="Other questions">
+    <section aria-label={title ?? "Other questions"}>
+      {title && <h3 className="font-semibold">{title}</h3>}
       <ul className={ROWS}>
         {of.map((one) => (
           <li key={one.id} className={LINE}>
-            <a className={LINK} href={href(["tasks", task.id], { phase: one.phaseId, question: one.id })}><Quote text={one.ask} /></a>
+            <a className={LINK} href={href(["tasks", task.id], { phase: one.phaseId, question: one.id, show: title && ASKED_THERE })}><Quote text={one.ask} /></a>
             <span className="text-sm text-muted-foreground">{one.state === "open" ? one.with === "lead" ? "With the Lead" : "Also open" : one.state === "closed" ? "Closed" : "Answered"}</span>
           </li>
         ))}

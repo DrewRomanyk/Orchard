@@ -22,6 +22,7 @@ use super::{
     owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
+    who_may::{read_all, tasks_of, titles},
 };
 use crate::{secret, types::*};
 
@@ -172,6 +173,17 @@ impl Orchard {
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind(&there);
+        // Everything that decides what acts from then on is read while nothing else can be saved.
+        let owner_turn = self.owner_turn.lock().await;
+        let mut tasks = vec![];
+        if known.is_yes_after_draft(&action) {
+            let now = self.store.artifact(SPACE, artifact).await?;
+            let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
+            let then = self.acts_after_draft(known, &now).await?;
+            read_all(new.by_itself.as_deref(), &then)?;
+            tasks = tasks_of(&now);
+        }
+        let names = titles(new.by_itself.as_deref());
         let begun = self.store.begin_action(
             tap,
             NewAction {
@@ -188,11 +200,15 @@ impl Orchard {
                 operation: &operation,
                 proposal: new.proposal.as_deref(),
                 again_of: new.again_of.as_deref(),
+                names: &names,
+                tasks: &tasks,
                 retry_of: new.retry_of.as_deref(),
             },
             now(),
         );
-        let id = match did(begun.await?)? {
+        let begun = begun.await?;
+        drop(owner_turn);
+        let id = match did(begun)? {
             Did::Before(id) => return self.show_action(&id).await,
             Did::Now(id) => id,
         };
@@ -318,6 +334,13 @@ impl Orchard {
                 }
                 Ok(())
             };
+            // A kind that never asks can write as soon as it starts.
+            if matches!(asked.last, Last::Rollout)
+                && !kind.asks_before.contains(&asked.runs)
+                && let Err(why) = decide()
+            {
+                return (id, Acted::Refused(why), decision);
+            }
             let (acted, _) =
                 kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide);
             let end = match acted {

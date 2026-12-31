@@ -57,6 +57,7 @@ fn reading(json: &Json) -> Reading {
     let entries = json["entries"].as_object().into_iter().flatten();
     Reading {
         version: text(&json["version"]),
+        source_at: json["changedAt"].as_i64(),
         fields: values(&json["fields"]),
         entries: entries
             .map(|(id, one)| Entry {
@@ -95,6 +96,10 @@ fn two_looks_make_the_news_that_the_contract_says() {
         let mut news = vec![];
         for look in case["looks"].as_array().unwrap() {
             let (now, anew) = (reading(look), look["newStart"] == true);
+            if !anew && (known.as_ref()).is_some_and(|known| known.may_be_after(&now)) {
+                news = vec![];
+                continue;
+            }
             let (next, brought) = Known::compare(known.as_ref(), anew, &fields, &events, &now);
             (known, news) = (Some(next), brought);
         }
@@ -170,6 +175,8 @@ fn steps(who: Who, every_hours: Option<i64>) -> Choice {
 
 const GOOD: Standing = Standing {
     confirmed: true,
+    ends_draft: false,
+    drafted: Drafted::No,
     paused: false,
     rests: false,
     unplaced: false,
@@ -271,6 +278,134 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn nobody_acts_without_a_tap_at_a_draft_or_before_the_yes_after_it() {
+    let kind = DraftOf {
+        field: "draft".into(),
+        ever: "ever".into(),
+        again: "again".into(),
+        ends: "make_ready".into(),
+    };
+    let says = |draft, ever, again| {
+        let (draft, ever) = (Value::YesNo(draft), Value::YesNo(ever));
+        of([("draft", draft), ("ever", ever), ("again", number(again))])
+    };
+    let never = says(false, false, 0.0);
+    let was = says(false, true, 0.0);
+    let twice = says(false, true, 2.0);
+    let nothing = DraftKept::default();
+    let known = DraftKept {
+        was: true,
+        ..nothing
+    };
+    let yes = DraftKept { yes: true, ..known };
+    let more = DraftKept { again: 3, ..yes };
+    let cases = [
+        (&never, nothing, Drafted::No, "a usual one goes on"),
+        (&was, nothing, Drafted::Unapproved, "Orchard did not know"),
+        (&never, known, Drafted::Unapproved, "only Orchard knows"),
+        (&was, yes, Drafted::No, "the owner said yes"),
+        (&twice, yes, Drafted::No, "also after several times"),
+        (&twice, more, Drafted::Unknown, "it cannot get less"),
+        (&says(true, true, 0.0), yes, Drafted::Still, "a draft"),
+        (&says(true, false, 0.0), nothing, Drafted::Still, "a draft"),
+        (
+            &of([("draft", Value::YesNo(true))]),
+            yes,
+            Drafted::Still,
+            "a draft",
+        ),
+        (
+            &says(false, false, 1.0),
+            yes,
+            Drafted::Unknown,
+            "that cannot be",
+        ),
+        (&of([]), yes, Drafted::Unknown, "nobody knows anything"),
+    ];
+    for (now, kept, drafted, why) in cases {
+        assert_eq!(Drafted::of(Some(&kind), now, kept), drafted, "{why}");
+    }
+    // Each of the three has to be there, and nothing else counts for it.
+    for name in ["draft", "ever", "again"] {
+        for instead in [
+            None,
+            Some(word("no")),
+            Some(number(-1.0)),
+            Some(number(0.5)),
+        ] {
+            let mut now = was.clone();
+            now.remove(name);
+            now.extend(instead.clone().map(|value| (name.to_owned(), value)));
+            let drafted = Drafted::of(Some(&kind), &now, yes);
+            assert_eq!(drafted, Drafted::Unknown, "{name} is {instead:?}");
+        }
+    }
+    // This kind cannot tell. Then only what is no pull request can act.
+    assert_eq!(Drafted::of(None, &of([]), nothing), Drafted::No);
+    assert_eq!(Drafted::of(None, &of([]), known), Drafted::Unapproved);
+    assert_eq!(Drafted::of(None, &of([]), yes), Drafted::No);
+    for kept in [nothing, known, yes] {
+        let there = DraftKept {
+            pull_request: true,
+            ..kept
+        };
+        assert_eq!(Drafted::of(None, &never, there), Drafted::Untold);
+        let told = Drafted::of(Some(&kind), &never, there);
+        assert_eq!(told, Drafted::of(Some(&kind), &never, kept));
+    }
+
+    let now = of([("test", word("passed")), ("percent", number(20.0))]);
+    for (who, asker) in [
+        (Who::ByItself, Asker::Orchard),
+        (Who::Lead, Asker::Lead),
+        (Who::Worker, Asker::Worker),
+    ] {
+        let wants = of([("percent", number(30.0))]);
+        let says = |standing| steps(who, None).allows(asker, &wants, &now, standing, None);
+        for drafted in [
+            Drafted::Unknown,
+            Drafted::Untold,
+            Drafted::Still,
+            Drafted::Unapproved,
+        ] {
+            let standing = Standing { drafted, ..GOOD };
+            assert_eq!(says(standing), Err(No::Draft(drafted)));
+        }
+        // Nor what ends a draft, wherever that is.
+        let ends_draft = true;
+        let standing = Standing { ends_draft, ..GOOD };
+        assert_eq!(says(standing), Err(No::OnlyOwner));
+    }
+}
+
+#[test]
+fn the_address_of_a_pull_request_is_known_in_every_form() {
+    for link in [
+        "https://github.com/tide/timer/pull/7",
+        "https://github.com/tide/timer/pull/7/",
+        "https://github.com/tide/timer/pull/7/files#diff-1",
+        "https://github.com/tide/timer/pull/7?plain=1",
+        "https://github.com//tide/timer/PULL/7",
+        "https://git.cafe.example/tide/timer/pull/7",
+        "https://api.github.com/repos/tide/timer/pulls/7",
+        "https://git.cafe.example/api/v3/repos/tide/timer/pulls/7",
+    ] {
+        assert!(is_pull_request(link), "{link}");
+    }
+    for link in [
+        "https://github.com/tide/timer/pulls",
+        "https://github.com/tide/timer/issues/7",
+        "https://github.com/tide/timer/pull/new",
+        "https://github.com/pull/7",
+        "https://github.com/tide/pull/7",
+        "github.com/tide/timer/pull/7",
+        "",
+    ] {
+        assert!(!is_pull_request(link), "{link}");
+    }
 }
 
 /// What it means to leave one out is up to the kind, so it can be more than the owner allowed.
@@ -741,6 +876,7 @@ fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
         data: String::new(),
         contains: None,
         measured: None,
+        logs: None,
         parts,
     };
     let of_version = |version: &str, runs: Option<Vec<Part>>| {

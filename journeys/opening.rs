@@ -36,7 +36,7 @@ const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
   const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft }, entries: [], data: {} } };
+  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0 }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -51,13 +51,14 @@ switch (asked.question) {
   case "act":
     appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
     if (asked.action === "merge" && is("squashes")) squash(all()[0]);
+    if (asked.action === "ready") writeFileSync(here("all"), JSON.stringify(all().map((one) => ({ ...one, draft: false }))));
     say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
     break;
   case "create": {
     const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
     const repo = { full_name: "tide/timer" };
-    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
+    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), was_draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
     if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
@@ -90,7 +91,10 @@ impl Desk {
                 "starts": ["https://github.com/"]}],
             "fields": [
                 {"name": "state", "title": "State", "type": "choice", "values": ["open", "closed"]},
-                {"name": "draft", "title": "Draft", "type": "yes_no"}],
+                {"name": "draft", "title": "Draft", "type": "yes_no"},
+                {"name": "was_draft", "title": "Ever a draft", "type": "yes_no"},
+                {"name": "drafts_again", "title": "Times a draft again", "type": "number"}],
+            "draft": {"field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "ready"},
             "place": {"title": "Repository", "example": "github.com/cafe/shop"},
             "settings": [{"name": "team", "title": "Team", "type": "text", "value": "nobody"}],
             "events": [{"name": "changed", "says": "It has other commits", "suggests": "batch",
@@ -103,6 +107,9 @@ impl Desk {
             "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
                 "changes": "It is merged.", "protects": "Its commit is the one you saw.",
                 "seenByOthers": true, "canBeUndone": false},
+                {"name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
+                "input": [], "changes": "It is ready.", "protects": "Its commit is the one you saw.",
+                "sets": ["draft"], "seenByOthers": true, "canBeUndone": true},
                 {"name": "comment", "title": "Comment", "says": "Writes a comment.",
                 "input": [{"name": "text", "title": "Text", "type": "long_text"}],
                 "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
@@ -228,12 +235,17 @@ pub fn agree_to(orchard: &Orchard, kind: &str) {
 
 /// The owner lets the project merge by itself.
 pub fn merges_by_itself(orchard: &Orchard, project: &str) {
+    let rule = rule_by_itself(orchard, "merge");
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+}
+
+/// It happens as soon as the pull request is open.
+pub fn rule_by_itself(orchard: &Orchard, action: &str) -> Value {
     let kind = kind(orchard, KIND);
     let mut all = kind["actions"].as_array().unwrap().iter();
-    let merge = all.find(|one| one["name"] == "merge").unwrap();
-    let rule = json!({"kindId": KIND, "action": "merge", "who": "by_itself", "input": [],
-        "conditions": [{"field": "state", "is": "open"}], "shown": merge["shown"], "number": 0});
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let one = all.find(|one| one["name"] == action).unwrap();
+    json!({"kindId": KIND, "action": action, "who": "by_itself", "input": [],
+        "conditions": [{"field": "state", "is": "open"}], "shown": one["shown"], "number": 0})
 }
 
 /// The only link of what was sent.
@@ -243,10 +255,18 @@ pub fn link(orchard: &Orchard, sent: &Value) -> Value {
     one["links"][0].clone()
 }
 
-pub fn draft(would: &Value) -> Value {
+/// In words of the owner.
+pub fn mine(would: &Value) -> Value {
     let mut send = send_all(would);
     send["title"] = "Ring at eight".into();
     send["text"] = "Mine".into();
+    send["draft"] = false.into();
+    send
+}
+
+/// The same as a draft, at which no choice of the owner acts.
+pub fn draft(would: &Value) -> Value {
+    let mut send = mine(would);
     send["draft"] = true.into();
     send
 }
@@ -298,4 +318,65 @@ pub fn with_id(tap: &Value) -> Value {
     let mut tap = tap.clone();
     tap["requestId"] = new_id().into();
     tap
+}
+
+/// The worker changes a file with these steps, asks for a pull request twice and hands in.
+pub fn works(desk: &Desk, steps: &str, wish: Option<&Value>) {
+    let asks = wish.map(|wish| format!("call create_artifact {wish}\n").repeat(2));
+    let script = format!(
+        "call take_messages {{}}\nappend notes.txt x\n{steps}{}call finish_phase {{\"summary\": \
+         \"Secret words of the worker\", \"gaps\": [\"A gap\"], \"handled\": \"$ids\"}}\nfinish\n",
+        asks.unwrap_or_default()
+    );
+    desk.place.script("implement", &script);
+}
+
+/// A project whose only check runs this.
+pub fn project(orchard: &Orchard, desk: &Desk, check: &[&str]) -> String {
+    let checks = match check {
+        [] => json!([]),
+        check => json!([{ "name": "Rings", "command": check }]),
+    };
+    let project = orchard.add_project_with(&desk.place, &checks);
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = format!("/api/projects/{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": at }));
+    project
+}
+
+pub const PASSES: &[&str] = &["test", "-f", "notes.txt"];
+
+pub fn nothing_left(desk: &Desk) {
+    assert_eq!(desk.branches(), 0);
+    assert_eq!(desk.asked("create"), [Value::Null; 0]);
+    assert_eq!(desk.by_gh(), 0);
+}
+
+pub fn wish_tap(task: &str, what: &str) -> String {
+    format!("/api/tasks/{task}/wish/{what}")
+}
+
+/// Nothing of it happens, however long somebody waits. A right that acts does so at once.
+pub fn stays_so(orchard: &Orchard, desk: &Desk, task: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(desk.asked("create"), [Value::Null; 0]);
+    let sent = orchard.task(task)["pullRequest"]["state"].clone();
+    assert!([Value::Null, json!("half")].contains(&sent), "{sent}");
+}
+
+pub fn pause(orchard: &Orchard, project: &str) {
+    let path = format!("/api/projects/{project}/pause");
+    let newest = orchard.get(&path)["newest"].clone();
+    orchard.tap(&path, &json!({ "newest": newest }));
+}
+
+pub fn go_on(orchard: &Orchard, project: &str) {
+    let newest = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
+    let on = json!({ "pause": newest, "starts": [] });
+    orchard.tap(&format!("/api/projects/{project}/go-on"), &on);
+}
+
+pub fn signs_in(desk: &Desk, login: &str, id: i64) {
+    let one = json!({ "login": login, "id": id });
+    fs::write(desk.github.join("account"), one.to_string()).unwrap();
 }

@@ -1,0 +1,255 @@
+//! What the owner keeps for a person, for the pages and for their taps. The rule is in
+//! [`orchard_core::needs_person`], and the store asks it before anything happens by itself, so nothing here
+//! decides whether something may happen. See decision 021.
+
+use std::collections::BTreeMap;
+
+use orchard_core::{
+    Budget as Spending, RunFor,
+    limit::counts_the_rest,
+    needs_person::{Action, Level},
+    rollout::percent,
+};
+use orchard_store::{self as store, NeedsAt, Refusal as No, Tapped};
+
+use super::{
+    Orchard, Reply, SPACE, nothing_here,
+    owner::{did, outdated, tap},
+    runs::End,
+    show::title_of,
+};
+use crate::types::*;
+
+/// Of the limit of its account, see [`orchard_core::limit::rest`].
+const ENOUGH_LEFT: &str = " once enough of its account's limit is left";
+
+pub(super) fn kept(one: &store::NeedsPerson) -> KeptForPerson {
+    KeptForPerson {
+        action: action(one.action),
+        says: one.says(),
+        level: match one.level {
+            Level::Space => KeptAt::Space,
+            Level::Project => KeptAt::Project,
+            Level::Initiative => KeptAt::Initiative,
+        },
+        id: one.id.clone(),
+    }
+}
+
+fn action(is: Action) -> KeptAction {
+    match is {
+        Action::Start => KeptAction::Start,
+        Action::Accept => KeptAction::Accept,
+        Action::Push => KeptAction::Push,
+        Action::Open => KeptAction::Open,
+        Action::Answer => KeptAction::Answer,
+        Action::Merge => KeptAction::Merge,
+        Action::Flag => KeptAction::Flag,
+        Action::Outside => KeptAction::Outside,
+    }
+}
+
+fn of_core(is: KeptAction) -> Action {
+    match is {
+        KeptAction::Start => Action::Start,
+        KeptAction::Accept => Action::Accept,
+        KeptAction::Push => Action::Push,
+        KeptAction::Open => Action::Open,
+        KeptAction::Answer => Action::Answer,
+        KeptAction::Merge => Action::Merge,
+        KeptAction::Flag => Action::Flag,
+        KeptAction::Outside => Action::Outside,
+    }
+}
+
+fn pairs(all: Vec<ThenShown>) -> Vec<store::ThenShown> {
+    all.into_iter().map(|one| (one.id, one.about)).collect()
+}
+
+impl Orchard {
+    pub(super) async fn show_needs_person(&self, at: NeedsAt<'_>) -> Reply<Vec<NeedsPerson>> {
+        let all = self.store.needs_person(SPACE, at).await?;
+        let all = all.ok_or_else(|| nothing_here("place"))?;
+        let all = all.into_iter().map(|one| NeedsPerson {
+            action: action(one.action),
+            title: one.action.title().into(),
+            here: one.here.map(|here| KeptHere {
+                number: here.number,
+                by: here.by,
+                at: super::show::moment(here.at),
+            }),
+            above: one.above.as_ref().map(kept),
+        });
+        Ok(all.collect())
+    }
+
+    /// What the project or the space keeps for a person, whatever a rule of the project says.
+    pub(super) async fn kept_in(&self, project: &str) -> Reply<BTreeMap<Action, KeptForPerson>> {
+        let all = self.store.needs_person(SPACE, NeedsAt::Project(project));
+        let all = all.await?.unwrap_or_default().into_iter();
+        Ok(all
+            .filter_map(|one| Some((one.action, kept(&one.above.or(one.here)?))))
+            .collect())
+    }
+
+    /// What would go on by itself without the setting with this number. Reading it changes nothing. Nothing
+    /// would if it ended, and the page still asks at that moment.
+    pub(super) async fn show_goes_on_without(&self, number: &str) -> Reply<Vec<WouldGoOn>> {
+        let number = number.parse().map_err(|_| nothing_here("setting"))?;
+        let then = self.store.goes_on_then(SPACE, number).await?;
+        let then = then.unwrap_or_default();
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let phase = |id: &str| {
+            let mut phases = tasks.iter().flat_map(|task| &task.phases);
+            let phase = phases.find(|phase| phase.id == id);
+            phase.map(|phase| phase.name.clone()).unwrap_or_default()
+        };
+        let mut shown = then.shown().into_iter();
+        let mut one = |task: &str, says: String| {
+            let (id, about) = shown.next().unwrap_or_default();
+            WouldGoOn {
+                id,
+                about,
+                title: title_of(&tasks, task),
+                task_id: task.into(),
+                says,
+            }
+        };
+        let mut all = vec![];
+        for start in &then.starts {
+            let when = match () {
+                () if start.away => " once it has its turn again",
+                () if start.paused => " once its project goes on",
+                () if !start.answers && self.waits_for_the_rest(&start.account).await? => {
+                    ENOUGH_LEFT
+                }
+                () => "",
+            };
+            let says = format!(
+                "“{}” starts{when}, as you approved it.",
+                phase(&start.phase)
+            );
+            all.push(one(&start.task, says));
+        }
+        for goes_on in &then.continues {
+            let budget = self.account(&goes_on.account).await?.budget;
+            let after = match () {
+                () if goes_on.away => " once it has its turn again",
+                () if goes_on.paused => " once its project goes on",
+                () if goes_on.limited => " once the limit of its account ends",
+                () if matches!(budget, Spending::NotSet | Spending::Spent) => {
+                    " once you allow its account to spend"
+                }
+                () if self.waits_for_the_rest(&goes_on.account).await? => ENOUGH_LEFT,
+                () => "",
+            };
+            let says = format!(
+                "“{}” goes on{after}, because the news came that it waited for.",
+                phase(&goes_on.phase)
+            );
+            all.push(one(&goes_on.task, says));
+        }
+        for limited in &then.limited {
+            let when = match () {
+                () if limited.away => " once it has its turn again",
+                () if limited.paused => " once its project goes on",
+                () if limited.waits => " after the reset",
+                () if counts_the_rest(limited.step)
+                    && self.waits_for_the_rest(&limited.account).await? =>
+                {
+                    ENOUGH_LEFT
+                }
+                () => "",
+            };
+            let says = format!(
+                "“{}” goes on{when}, as you chose it for the limit of {}.",
+                phase(&limited.phase),
+                self.account(&limited.own).await?.name
+            );
+            all.push(one(&limited.task, says));
+        }
+        for flag in &then.flags {
+            let says = format!("“{}” goes to {}.", flag.title, percent(flag.to));
+            all.push(one(&flag.task, says));
+        }
+        Ok(all)
+    }
+
+    async fn waits_for_the_rest(&self, account: &str) -> Reply<bool> {
+        let account = self.account(account).await?;
+        Ok(self.known_to_be_kept(&account).await?.is_some())
+    }
+
+    pub(super) async fn keep_for_person(
+        &self,
+        owner: &str,
+        at: NeedsAt<'_>,
+        keep: AlwaysNeedsPerson,
+    ) -> Reply<Vec<NeedsPerson>> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &keep.request_id);
+        let kept = self
+            .store
+            .always_needs_person(tap, at, of_core(keep.action));
+        did(kept.await?)?;
+        self.wake_after_kept();
+        self.show_needs_person(at).await
+    }
+
+    pub(super) async fn keep_no_more(
+        &self,
+        owner: &str,
+        at: NeedsAt<'_>,
+        no: NeedsNoPerson,
+    ) -> Reply<Vec<NeedsPerson>> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &no.request_id);
+        let (shown, lets) = (pairs(no.shown), pairs(no.lets));
+        let ended = self
+            .store
+            .needs_no_person(tap, at, no.number, (&shown, &lets));
+        match ended.await? {
+            Tapped::Refused(No::Outdated) => {
+                return Err(outdated("This setting or what would go on has changed."));
+            }
+            done => did(done)?,
+        };
+        self.wake_after_kept();
+        self.show_needs_person(at).await
+    }
+
+    /// Right before an agent begins that nobody tapped for now. Getting ready can take hours, such as on a
+    /// full disk, and a setting that came in between still stops it.
+    pub(super) async fn needs_no_tap(&self, worker: &store::Worker) -> Reply<()> {
+        let why = self.why_not_now(worker).await?;
+        why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+    }
+
+    async fn why_not_now(&self, worker: &store::Worker) -> Reply<Option<String>> {
+        if let Some(kept) = self.store.start_is_kept(worker).await? {
+            return Ok(Some(kept.says()));
+        }
+        let nothing = self.store.lead_has_nothing(worker).await?;
+        Ok(nothing.then(|| "Nothing waits for it any more.".into()))
+    }
+
+    /// The end of a Lead that did not begin because of [`Self::needs_no_tap`]. It counts as a usual one:
+    /// after a failed run no Lead would start by itself, also not for what nothing keeps. The next look
+    /// gives the owner what is kept, with the words of the setting.
+    pub(super) async fn lead_was_kept(&self, worker: &store::Worker, why: &Refusal) -> Option<End> {
+        let standing = self.standing(worker).await.ok()?;
+        let still = self.why_not_now(worker).await.ok()??;
+        let is_lead = matches!(standing.is_for, RunFor::Lead { .. });
+        (is_lead && still == why.message).then(|| {
+            let detail = format!("It did not begin. {}", why.message);
+            End::new(store::Ending::Finished, detail).because(store::Reason::NotStarted)
+        })
+    }
+
+    /// Each of these asks the store again, so this only makes them look sooner.
+    fn wake_after_kept(&self) {
+        self.changed();
+        self.maybe_free.notify_one();
+        self.create_soon();
+    }
+}

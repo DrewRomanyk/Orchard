@@ -15,10 +15,11 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Asked, Asking, Began, ByItself, Decide, Dropping, Finished, Handed, Impossible,
-    NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, ProjectView, Reach,
-    Report, Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped,
-    Undoes, Verdict, Wording, Worker,
+    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, DraftRight, Dropping,
+    Finished, First, Handed, Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order,
+    PauseShown, Plan, PlanView, ProjectView, Reach, Report, RestView, RestsAt, Saving, Says,
+    SeenArchiving, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped,
+    TaskView, Told, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -29,6 +30,16 @@ static TAPS: AtomicU64 = AtomicU64::new(0);
 
 pub fn tap() -> Tap<'static> {
     named(TAPS.fetch_add(1, Ordering::Relaxed).to_string().leak())
+}
+
+/// The version of the design that this step would read, if it reviews one.
+pub fn reads(view: &TaskView, phase: &str) -> Option<i64> {
+    let now = view.summary.designing.as_ref()?;
+    let reviews = now.reviewers.iter().any(|one| one == phase);
+    now.versions
+        .last()
+        .filter(|_| reviews)
+        .map(|one| one.revision)
 }
 
 pub fn named(request: &str) -> Tap<'_> {
@@ -162,16 +173,36 @@ impl Desk {
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {
+        self.approve_with(task, None).await
+    }
+
+    /// The same with the right to open a draft of its work.
+    pub async fn approve_with(&self, task: &str, drafts: Option<DraftRight<'_>>) -> Result<()> {
+        self.approve_again(task, (1, 0), &[], drafts).await
+    }
+
+    /// This version of the design, on top of the approval that is there and of results that nobody
+    /// decided.
+    pub async fn approve_again(
+        &self,
+        task: &str,
+        (revision, publication): (i64, i64),
+        outdates: &[String],
+        drafts: Option<DraftRight<'_>>,
+    ) -> Result<()> {
         let shown = Approve {
-            revision: 1,
-            newest: 1,
-            publication: 0,
+            revision,
+            newest: revision,
+            publication,
             plan: self.plan(task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
-            outdates: &[],
+            outdates,
             left_out: None,
+            review: None,
             starts: None,
+            drafts,
             optional: &[],
             rollouts: &[],
         };
@@ -278,29 +309,106 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
+        self.start_from(task, position, "base").await
+    }
+
+    /// The same with a later approval of the design.
+    pub async fn start_with(
+        &self,
+        task: &str,
+        position: usize,
+        publication: i64,
+    ) -> Result<Tapped<Handed>> {
+        self.start_ordered(
+            task,
+            position,
+            "base",
+            Order {
+                publication,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    pub async fn start_on(
+        &self,
+        task: &str,
+        position: usize,
+        account: &str,
+        asks: &orchard_store::Asks,
+    ) -> Result<Tapped<Handed>> {
+        self.start_ordered(
+            task,
+            position,
+            "base",
+            Order {
+                account,
+                asks,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    pub async fn start_from(
+        &self,
+        task: &str,
+        position: usize,
+        base: &str,
+    ) -> Result<Tapped<Handed>> {
+        let view = self.store.task("home", task).await?.unwrap();
+        let publication = view.yes_for(position);
+        self.start_ordered(
+            task,
+            position,
+            base,
+            Order {
+                publication,
+                ..order()
+            },
+        )
+        .await
+    }
+
+    async fn start_ordered(
+        &self,
+        task: &str,
+        position: usize,
+        base: &str,
+        ordered: Order<'_>,
+    ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let view = self.store.task("home", task).await?.unwrap();
         let order = Order {
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
-            ..order()
+            ..ordered
         };
         let (phase, _, ran, _) = &phases[position];
+        let design = reads(&view, phase);
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, "base", &[], &[], order);
-            return start.await;
+            let first = First {
+                base,
+                earlier: &[],
+                waiting: &[],
+                keep: false,
+                design,
+            };
+            return self.store.start_first(tap(), phase, first, order).await;
         }
-        let view = self.store.task("home", task).await?.unwrap();
         let view = &view.phases[position];
         let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
         let shown = Shown {
             generation: *ran,
-            base: "base",
+            base,
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
             earlier: &[],
             waiting: &waiting,
             newer: None,
             joins: None,
+            design,
         };
         self.store.resume(tap(), phase, shown, order).await
     }
@@ -357,9 +465,13 @@ impl Desk {
     }
 
     pub async fn propose(&self, handed: &Handed) -> Result<String> {
+        self.propose_files(handed, "base").await
+    }
+
+    pub async fn propose_files(&self, handed: &Handed, files: &str) -> Result<String> {
         let saving = Saving {
             after: handed.after,
-            files: "base",
+            files,
             note: "",
             handled: &[],
         };
@@ -375,9 +487,29 @@ impl Desk {
     }
 
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
+        let commit = sqlx::query_scalar("SELECT files FROM results WHERE id=?");
+        let commit: String = commit.bind(result).fetch_one(&self.raw).await?;
+        Self::decide_at(store, tap, result, &commit).await
+    }
+
+    pub async fn decide_files(
+        &self,
+        tap: Tap<'_>,
+        result: &str,
+        files: &str,
+    ) -> Result<Tapped<()>> {
+        Self::decide_at(&self.store, tap, result, files).await
+    }
+
+    async fn decide_at(
+        store: &Store,
+        tap: Tap<'_>,
+        result: &str,
+        commit: &str,
+    ) -> Result<Tapped<()>> {
         let decide = Decide {
             result,
-            commit: "base",
+            commit,
             publication: 1,
             checks: &[],
             verdict: Verdict::Accept {
@@ -489,6 +621,27 @@ impl Desk {
         Ok(done(self.store.drop_task(tap(), task, shown).await?))
     }
 
+    pub async fn goes_to_the_archive(&self) -> Result<()> {
+        let shown = self.store.archiving("home", &self.project).await?;
+        let seen = SeenArchiving {
+            newest: shown.newest,
+            open_tasks: shown.open_tasks,
+            ..SeenArchiving::default()
+        };
+        let archived = self.store.archive_project(tap(), &self.project, seen);
+        done(archived.await?);
+        Ok(())
+    }
+
+    /// The project comes back, and is paused.
+    pub async fn comes_back(&self) -> Result<()> {
+        let archived = self.store.archived_projects("home").await?;
+        let one = archived.iter().find(|one| one.id == self.project).unwrap();
+        let back = (self.store).bring_project_back(tap(), &one.id, one.pause);
+        done(back.await?);
+        Ok(())
+    }
+
     pub async fn take_up(&self, task: &str) -> Result<()> {
         let result = self.result(task).await?;
         let view = self.store.task("home", task).await?.unwrap().summary;
@@ -501,11 +654,69 @@ impl Desk {
         Ok(())
     }
 
+    /// The task is in an initiative of its own, and the owner completes that. Gives its version after that.
+    pub async fn completes(&self, task: &str) -> Result<(String, i64)> {
+        let store = &self.store;
+        let aim = Aim {
+            name: "Alarms",
+            goal: "",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let it = done(store.create_initiative(tap(), &self.project, aim).await?);
+        done(store.move_task(tap(), task, None, Some(&it)).await?);
+        let shown = store.initiative("home", &it).await?.unwrap();
+        let warning = shown.warning.unwrap();
+        let states = |told: BTreeMap<String, Told>| -> BTreeMap<String, String> {
+            let told = told.into_iter();
+            told.map(|(task, told)| (task, told.state)).collect()
+        };
+        let complete = Completing {
+            version: shown.version,
+            results: &warning.results,
+            open: &states(warning.open),
+            unchecked: &states(warning.unchecked),
+            waited_for_by: &warning.waited_for_by,
+        };
+        done(store.complete(tap(), &it, complete).await?);
+        Ok((it, shown.version + 1))
+    }
+
+    /// The owner lets their rules act for this task again, as it is on screen now. A right to open asked before, as the Host
+    /// lets it do.
+    pub async fn lets_rules_act(&self, task: &str) -> Result<()> {
+        for of in self.store.to_create("home").await? {
+            if let (Some(because), true) = (of.came_back, of.task == task) {
+                let asks = ("gh", because.says());
+                let asked = (self.store).wait_for_owner("home", &of, of.wish.as_deref(), asks, 5);
+                assert!(asked.await?);
+            }
+        }
+        self.lets_rules_act_as_listed(task).await
+    }
+
+    /// The same, whatever was not asked so far.
+    pub async fn lets_rules_act_as_listed(&self, task: &str) -> Result<()> {
+        let at = RestsAt::Task(task);
+        let shown = self.store.resting_rules("home", at).await?;
+        let shown: Vec<_> = shown.into_iter().map(as_shown).collect();
+        done(self.store.let_rules_act(tap(), at, &shown).await?);
+        Ok(())
+    }
+
     /// What was said since the last time that this was asked.
     pub async fn news(&self, after: &mut i64) -> Result<Vec<String>> {
         let news = self.store.news_after("home", *after, 1000).await?;
         *after = news.last().map_or(*after, |last| last.seq);
         Ok(news.into_iter().map(|news| news.says).collect())
+    }
+}
+
+pub fn as_shown(rest: RestView) -> LetAct {
+    LetAct {
+        task: rest.task,
+        since: rest.since,
+        then: rest.then.into_iter().map(|(id, _)| id).collect(),
     }
 }
 

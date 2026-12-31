@@ -1,3 +1,4 @@
+// Guards room, rights, leaves, data: only a plain file of the worker is shown, as it was first, and only the owner takes over how to try
 //! A worker shows that its result works, and the owner sees what it showed. All through the real
 //! program, with a stand-in that brings its pictures along.
 

@@ -9,6 +9,11 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
+#[path = "../../crates/runner/tests/common/written_program.rs"]
+pub mod written_program;
 
 use std::{
     collections::BTreeMap,
@@ -32,12 +37,13 @@ use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+pub use written_program::write_program;
 
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Limits of the Host that no test here is about. One that is starts it with [`REAL_LIMITS`].
-pub const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=6000|last calls=1000|\
+pub const LIMITS: &str = "look around=1000|last words=6000|last calls=1000|\
     stop again=1000|look for what is left=1000|look again at github=100";
 /// A large disk with much room, however full the one of this computer is, in millions of bytes.
 const DISK: &str = "500000 1000000";
@@ -50,7 +56,8 @@ pub const SMALL_CHANGE: &str = "engineering/small-change";
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
-    and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
+    and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
+    ## Scope\n\nNew cases live beside the code.\n";
 
 /// A review that found nothing.
 pub const CLEAR: &str = r#"
@@ -111,8 +118,7 @@ impl Place {
             "pre-receive",
         ] {
             let path = repo.join(".git/hooks").join(hook);
-            fs::write(&path, format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran())).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, &format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran()));
         }
     }
 
@@ -148,10 +154,7 @@ impl Place {
 
     /// A stand-in for a real program, beside the scripts of the agents.
     pub fn program_in_scripts(&self, name: &str, script: &str) {
-        let new = self.path("new-program");
-        fs::write(&new, script).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.scripts().join(name)).unwrap();
+        write_program(&self.scripts().join(name), script);
     }
 
     /// Orchard's git runs this part of a shell script first. `$git` is the real one.
@@ -160,14 +163,11 @@ impl Place {
         let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
         let real = real.find(|git| git.is_file()).unwrap();
         fs::create_dir_all(self.path("tools")).unwrap();
-        let new = self.path("tools/new");
         let all = format!(
             "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
             real.display()
         );
-        fs::write(&new, all).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.path("tools/git")).unwrap();
+        write_program(&self.path("tools/git"), &all);
     }
 
     /// Git in the owner's repository, as the owner would use it.
@@ -270,8 +270,7 @@ impl Place {
             real.display(),
             says.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        write_program(&program, &script);
         (program, says)
     }
 
@@ -481,8 +480,7 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
          . \"$(dirname \"$0\")/{name}-says\"\n\
          # cmd-shim-target=/usr/bin/true\n"
     );
-    fs::write(&tool, script).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tool, &script);
     let line = tools.join(format!("{name}-says"));
     move |says: &str| fs::write(&line, says).unwrap()
 }
@@ -509,43 +507,53 @@ pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// The contract's fake as the owner would attach it, with a sign-in of its own.
-pub fn attach_the_fake(place: &Place) {
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runner/fake");
-    let folder = place.path("runners/fake");
-    fs::create_dir_all(&folder).unwrap();
-    fs::create_dir_all(place.path("product")).unwrap();
-    for script in ["runner.py", "product.py"] {
-        fs::copy(fake.join(script), folder.join(script)).unwrap();
-    }
-    let product = place.path("product");
-    let starts = format!(
-        "import runpy, sys\nsys.argv.append({product:?})\n\
-         runpy.run_path('runner.py', run_name='__main__')\n"
-    );
-    fs::write(folder.join("fake.py"), starts).unwrap();
-    let sign_in = "import os, pathlib\n\
-        (pathlib.Path(os.environ['ORCHARD_PLUGIN_DATA']) / 'sign-in').write_text('s3cret')\n";
-    fs::write(folder.join("sign-in.py"), sign_in).unwrap();
-    let manifest = fs::read_to_string(fake.join("runner.json")).unwrap();
-    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
-    manifest["signIn"] = json!(["python3", "./sign-in.py"]);
-    manifest["command"] = json!(["python3", "-B", "./fake.py"]);
-    fs::write(folder.join("runner.json"), manifest.to_string()).unwrap();
+/// A made-up Claude Code that works until it is ended. It writes the folder for temporary files that it
+/// was given into the file that this names.
+pub fn claude_that_waits(place: &Place) -> PathBuf {
+    let given = place.path("given");
+    made_up(place, "claude")(&format!(
+        "case \"$*\" in *--mcp-config*) echo \"$CLAUDE_CODE_TMPDIR\" > '{0}.new'
+           mv '{0}.new' '{0}'; exec sleep 600 ;; esac\n\
+         echo '{{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"email\": \"a@example.invalid\"}}'",
+        given.display()
+    ));
+    given
 }
 
-/// The one plugin, once it is like this.
-pub fn plugin_when(host: &Orchard, what: &str, is: impl Fn(&Value) -> bool) -> Value {
-    let began = Instant::now();
-    loop {
-        let plugins = host.get("/api/plugins");
-        let plugin = &plugins["attached"][0];
-        if is(plugin) {
-            return plugin.clone();
-        }
-        assert!(began.elapsed().as_secs() < 30, "never {what}: {plugins:#}");
-        sleep(Duration::from_millis(100));
-    }
+/// `of-t3`, of a plugin whose name says nothing about its product. No Host may be there.
+pub fn has_an_account_of_a_plugin(place: &Place) {
+    let add = r#"INSERT INTO plugins (space, id, folder, name, agreed, agreed_at)
+            VALUES ('home', 'mine-1', '/gone/mine', 'mine', '{}', '2026-12-20T09:00:00.000Z');
+        INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex');
+        INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown, confirmed_at)
+            VALUES ('home', 'of-t3', 'mine-1', 'x', '', '', '{"name": "Codex", "product": "T3 Code"}',
+                '2026-12-20T09:00:00.000Z')"#;
+    place.in_database(async |database| {
+        sqlx::raw_sql(add).execute(database).await.unwrap();
+    });
+}
+
+/// What the Orchard of then kept with a run on `of-t3`: the hash of when the owner confirmed that account, a
+/// space, and what they read.
+const WORKED_FOR: &str = "c1984a899dc1cb38dc57a4df0358deb794cecacca1e41c2a443e3f95ab0fcd4f";
+
+/// Turns every run at work into one whose agent that plugin started, as the last Orchard that had plugins left
+/// it. No Host may be there.
+pub fn give_to_a_plugin(place: &Place) {
+    has_an_account_of_a_plugin(place);
+    let give = format!(
+        "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+            SELECT space, phase, generation, 'mine-1', phase || '-' || generation, started_at
+            FROM runs JOIN workers USING (space, phase, generation) WHERE state = 'active';
+        UPDATE runs SET process_group = NULL, process_started = NULL, account = 'of-t3',
+                signed_in = '{WORKED_FOR}'
+            WHERE EXISTS (SELECT 1 FROM plugin_runs p WHERE p.phase = runs.phase
+                AND p.generation = runs.generation);
+        PRAGMA user_version = 75"
+    );
+    place.in_database(async |database| {
+        sqlx::raw_sql(&give).execute(database).await.unwrap();
+    });
 }
 
 pub fn new_id() -> String {
@@ -577,6 +585,24 @@ impl Orchard {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
         let mut command = Self::command(&program, place, variables);
         wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
+    }
+
+    /// What it says when it does not start.
+    pub fn refuses(place: &Place, variables: &[(&str, &str)]) -> String {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Self::command(&program, place, variables);
+        let mut started = command.stderr(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        while started.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = started.kill();
+                panic!("it goes on: {:?}", started.wait_with_output().unwrap());
+            }
+            sleep(Duration::from_millis(20));
+        }
+        let ended = started.wait_with_output().unwrap();
+        assert_eq!(ended.status.code(), Some(1), "{ended:?}");
+        String::from_utf8(ended.stderr).unwrap()
     }
 
     /// What a tool said about itself is old at once.
@@ -632,17 +658,6 @@ impl Orchard {
         bundles.sort();
         for bundle in &bundles {
             own.extend(["--bundle".as_ref(), bundle.as_os_str()]);
-        }
-        // And plugins, which start agents.
-        let runners = fs::read_dir(place.path("runners")).into_iter().flatten();
-        let runners: Vec<_> = runners.map(|entry| entry.unwrap().path()).collect();
-        for runner in &runners {
-            own.extend(["--runner".as_ref(), runner.as_os_str()]);
-        }
-        // The proxy for their closed rooms, by its address.
-        let proxy = fs::read_to_string(place.path("room-proxy")).ok();
-        if let Some(proxy) = &proxy {
-            own.extend(["--room-proxy".as_ref(), OsStr::new(proxy)]);
         }
         // Programs that take the place of real ones.
         let tools = place.path("tools");
@@ -786,7 +801,26 @@ impl Orchard {
         self.send("GET", path, None).expect("Orchard answers")
     }
 
+    /// What pages are told from now on, until nothing came for too long. The first says to load everything.
+    pub fn news(&self) -> impl Iterator<Item = Value> {
+        let stream = self.request("GET", "/api/events", None);
+        let lines = BufReader::new(stream.expect("Orchard answers")).lines();
+        let began = Instant::now();
+        // It also says now and then that it is still there.
+        let lines = lines.map_while(move |line| line.ok().filter(|_| began.elapsed() < PATIENCE));
+        lines.filter_map(|line| serde_json::from_str(line.strip_prefix("data: ")?).ok())
+    }
+
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(String, Vec<u8>)> {
+        let mut stream = self.request(method, path, body)?;
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).ok()?;
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
+        let body = answer.split_off(end);
+        Some((String::from_utf8(answer).unwrap(), body))
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Option<TcpStream> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
         // A Mac refuses this if the Host has died since the line above.
@@ -802,11 +836,7 @@ impl Orchard {
             body.len()
         );
         stream.write_all(request.as_bytes()).ok()?;
-        let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).ok()?;
-        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
-        let body = answer.split_off(end);
-        Some((String::from_utf8(answer).unwrap(), body))
+        Some(stream)
     }
 
     pub fn try_get(&self, path: &str) -> Option<(u16, Value)> {
@@ -879,7 +909,7 @@ impl Orchard {
     pub fn allow_spending(&self) {
         self.tap(
             "/api/accounts/stand-in/budget",
-            &json!({ "budget": "no_limit", "was": "not_set" }),
+            &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
         );
     }
 
@@ -920,6 +950,18 @@ impl Orchard {
     }
 
     pub fn add_task_of(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
+        let id = self.draft_task(project, title, workflow, design);
+        let approval = json!({
+            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
+            "outdates": [],
+        });
+        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
+        assert_eq!(task["phaseDetails"][0]["status"], "ready");
+        id
+    }
+
+    /// One whose design nobody approved yet.
+    pub fn draft_task(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
         let task = json!({
             "title": title,
             "outcome": "At night nothing rings.",
@@ -928,15 +970,8 @@ impl Orchard {
             "design": design,
         });
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
-        let id = task["id"].as_str().unwrap();
         assert_eq!(task["phaseDetails"][0]["status"], "blocked");
-        let approval = json!({
-            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
-            "outdates": [],
-        });
-        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
-        assert_eq!(task["phaseDetails"][0]["status"], "ready");
-        id.into()
+        text(&task["id"]).into()
     }
 
     pub fn task(&self, task: &str) -> Value {
@@ -989,8 +1024,9 @@ impl Orchard {
             .collect()
     }
 
+    /// As on the page, once it is known which commit it starts at.
     pub fn start_phase(&self, task: &str, name: &str) -> Value {
-        let task = self.task(task);
+        let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
         let (path, body) = start(&task, name);
         self.tap(&path, &body)
     }
@@ -1034,8 +1070,17 @@ impl Orchard {
         self.stop_with("-INT")
     }
 
-    pub fn stop_with(mut self, signal: &str) -> ExitStatus {
+    pub fn stop_with(self, signal: &str) -> ExitStatus {
         self.signal(signal);
+        self.ended()
+    }
+
+    pub fn has_ended(&mut self) -> bool {
+        self.program.try_wait().unwrap().is_some()
+    }
+
+    /// Once somebody has asked it to stop.
+    pub fn ended(mut self) -> ExitStatus {
         self.program.wait().unwrap()
     }
 
@@ -1182,7 +1227,7 @@ pub fn note(task: &Value, name: &str, words: &str) -> (String, Value) {
 /// How a tap on Start would look, with everything that is on screen.
 pub fn start(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
-    let body = json!({
+    let mut body = json!({
         "accountId": STAND_IN,
         "signedIn": STAND_IN,
         "publication": yes(task, phase),
@@ -1192,6 +1237,9 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
         "earlier": phase["earlier"],
         "waiting": waiting(phase),
     });
+    if phase["designs"] == true && phase["review"] == true {
+        body["design"] = seen_design(task)["revision"].clone();
+    }
     (format!("/api/phases/{}/start", text(&phase["id"])), body)
 }
 
@@ -1237,6 +1285,22 @@ pub fn waiting(phase: &Value) -> Vec<&Value> {
     waiting.map(|message| &message["id"]).collect()
 }
 
+/// The newest design on screen, with the review that says the most about it.
+pub fn seen_design(task: &Value) -> Value {
+    let versions = task["designing"]["versions"].as_array();
+    let Some((newest, all)) = versions.and_then(|all| Some((all.last()?, all))) else {
+        return Value::Null;
+    };
+    let mut seen = json!({ "revision": newest["revision"] });
+    let mut before = all.iter().rev();
+    if let Some(one) =
+        before.find(|one| one.get("review").is_some() && one["accepted"] == newest["accepted"])
+    {
+        seen["review"] = one["review"]["resultId"].clone();
+    }
+    seen
+}
+
 /// The approval of the newest revision, with everything on screen that it ends.
 pub fn approval(task: &Value) -> Value {
     let phases = task["phaseDetails"].as_array().unwrap();
@@ -1259,7 +1323,44 @@ pub fn approval(task: &Value) -> Value {
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
+    if let Some(review) = seen_design(task)["review"].as_str() {
+        body["review"] = review.into();
+    }
+    if let Some(accepted) = task["designing"]["accepted"]["number"].as_i64() {
+        body["accepted"] = accepted.into();
+    }
     body
+}
+
+/// The same by an owner who wants no review of the design, while none is complete.
+pub fn without_review(task: &Value) -> Value {
+    assert!(task["designing"]["needsReview"].is_string(), "{task:#}");
+    let mut body = approval(task);
+    body["withoutReview"] = true.into();
+    body
+}
+
+/// The yes to the newest brief, with everything on screen that it ends. Nothing starts by itself.
+pub fn accepting(task: &Value) -> (String, Value) {
+    let seen = approval(task);
+    let designing = &task["designing"];
+    let body = json!({
+        "revision": designing["brief"]["number"], "newest": seen["newest"],
+        "accepted": designing["accepted"]["number"].as_i64().unwrap_or(0), "plan": seen["plan"],
+        "closes": seen["closes"], "stops": seen["stops"], "undoes": designing["undoes"],
+    });
+    (
+        format!("/api/tasks/{}/accept-brief", text(&task["id"])),
+        body,
+    )
+}
+
+/// What an approval or a yes to a brief carries, so that this step starts by itself.
+pub fn starts_itself(orchard: &Orchard, task: &Value, name: &str) -> Value {
+    json!({
+        "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN), "before": before(task),
+        "phases": seen_phases(task, &[name]), "startsFrom": orchard.starts_from(task),
+    })
 }
 
 pub fn resume(task: &Value, name: &str) -> (String, Value) {
@@ -1330,9 +1431,25 @@ pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<S
         sleep(Duration::from_millis(30));
     };
     let run = orchard_host::RunFile::read(path).unwrap();
+    tool_reply(&run, "worker", tool, given)
+}
+
+pub fn reader_needs(reader: &Value) -> Value {
+    let path = Path::new(text(&reader["command"][3]));
+    let run = orchard_host::RunFile::read(path).unwrap();
+    let said = tool_reply(&run, "reader", "what_needs_me", &json!({})).unwrap();
+    serde_json::from_str(said.rsplit_once("\n\n").unwrap().0).unwrap()
+}
+
+fn tool_reply(
+    run: &orchard_host::RunFile,
+    who: &str,
+    tool: &str,
+    given: &Value,
+) -> Result<String, String> {
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
-        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+        "POST /{who}/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
          X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
          Content-Type: application/json\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n{body}",

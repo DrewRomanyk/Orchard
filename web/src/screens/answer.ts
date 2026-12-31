@@ -35,12 +35,12 @@ function questionsChanged(was: Asks[], now: Asks[]): string {
 /**
  * What follows an answer, or a result that is sent back. It `continues` only the run that this is from, for whomever that
  * worked. `older` is for another one, `asks` leaves the next start to the owner, and until everything `loads`, nobody knows
- * who would pay.
+ * who would pay. Nothing starts on the account of a plugin any more, so there the owner chooses another one.
  */
 export function goesOn(from: number, { run, status }: Phase, account: Account | undefined, loaded: boolean): "continues" | "loads" | "older" | "asks" {
   if (!run || status === "working" || run.generation !== from) return "older";
   if (!loaded) return "loads";
-  if (!account) return "asks";
+  if (!account || account.plugin !== undefined) return "asks";
   // A tool that names nobody at the moment is asked again before the start. One that never does says so.
   const same = account.signedIn === undefined ? run.signedIn !== undefined || account.runsAs !== undefined : run.signedIn === account.signedIn;
   return same ? "continues" : "asks";
@@ -99,7 +99,7 @@ export function follows({ asked, answers, phase, task, project, accounts }: Answ
   const waits = next !== "older" && task.requests.some((one) => one.phaseId === phase.id && one.state === "open" && !answers.includes(one.id));
   return { account, next: waits ? "waits" as const : next, later: next, receives: worker(phase).working || !phase.run };
 }
-type Next = ReturnType<typeof follows>["next"];
+export type Next = ReturnType<typeof follows>["next"];
 
 const asks = (request: HelpRequest) => ({ id: request.id, ...wording(request) });
 type Asks = ReturnType<typeof asks>;
@@ -132,7 +132,7 @@ export function useAnswering(of: Answered | undefined, before?: ReadBefore) {
     questions: questionsChanged, receiver: workerChanged, outdates: () => (of?.replaces ? "the result that waits for you" : undefined), run: "the last worker",
     // One at work gets the answer, whatever it costs and waits for.
     plan: (_, now) => (receives ? undefined : now === undefined ? undefined : "what this task waits for"),
-    newest: () => (next === "continues" ? "the newest revision of the brief" : undefined),
+    newest: () => (next === "continues" ? "the newest revision" : undefined),
     without: (_, now) => (receives || now === undefined ? undefined : "which merged code it may not get"),
     pause: (was, now) => (next !== "continues" || !was || !now ? undefined : pauseChanged(was.now, now.now)),
     from: (was, now) => (next === "continues" && was && now ? BRANCHES_CHANGED : undefined),

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
@@ -10,24 +10,29 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { groupColor, isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { writesElsewhere } from "../ui/focus.ts";
 import { toSettings } from "../ui/groups.ts";
-import { Summary, Title, Wait } from "../ui/parts.tsx";
+import { Place, Summary, Title, Wait } from "../ui/parts.tsx";
+import { Setting } from "../ui/setting.tsx";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
-import { href, NEW, promptAt } from "../ui/route.ts";
+import { cameBack, href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
-import { useHost, useRead, useStatus } from "../ui/use.ts";
+import { focusOn, useHost, useRead, useStatus, VoiceContext } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
 import { AccountsSection } from "./Accounts.tsx";
 import { ArchivedProjects } from "./Archived.tsx";
 import { ConnectedToolsSection } from "./ConnectedTools.tsx";
 import { Size } from "./Files.tsx";
 import { KindsSection } from "./Kinds.tsx";
+import { NEEDS_PERSON, NeedsPersonGroup } from "./NeedsPerson.tsx";
 import { PacksSection } from "./Packs.tsx";
+import { StorageSection } from "./Storage.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { REVIEW_VIEWS, showReviews } from "./ReviewView.ts";
 
-export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
+export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "person" | "projects" | "storage";
 
 const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Appearance", to: href(["settings", "appearance"]), section: "appearance" },
@@ -36,11 +41,13 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Connected tools", to: href(["connected-tools"]), section: "connected-tools" },
   { label: "Workflows", to: href(["packs"]), section: "packs" },
   { label: "Artifact types", to: href(["kinds"]), section: "kinds" },
+  { label: NEEDS_PERSON, to: href(["settings", "person"]), section: "person" },
   { label: "Projects", to: href(["settings", "projects"]), section: "projects" },
+  { label: "Storage", to: href(["settings", "storage"]), section: "storage" },
 ];
 
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
-const STATES = { standard: "Standard", "blue-orange": "Blue and orange" };
+const STATES = { standard: "Standard", "blue-orange": "Red–green alternative" };
 const TEXT_SIZES = { small: "Small", default: "Default", large: "Large" };
 const MOTIONS = { system: "System", reduce: "Reduce" };
 const THEMES = [
@@ -54,6 +61,17 @@ const THEMES = [
 ] as const;
 
 const CHANGED = { files: [], more: [{ path: "", added: 15, removed: 2 }] };
+
+function StateExamples() {
+  return (
+    <>
+      <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
+      <Sign state="question">Needs you</Sign>
+      <span className="font-semibold"><Wrong>Failed</Wrong></span>
+      <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+    </>
+  );
+}
 
 /** One miniature page of Orchard in a theme and scheme, drawn from the same tokens as the pages. */
 function Preview({ scheme, title, project, state, needs }: {
@@ -83,10 +101,7 @@ function Preview({ scheme, title, project, state, needs }: {
           <span className="truncate text-foreground">Tests pass. Ready for you.</span>
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
-          <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
-          <Sign state="question">Needs you</Sign>
-          <span className="font-semibold"><Wrong>Failed</Wrong></span>
-          <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+          <StateExamples />
           <span className="text-muted-foreground"><Size of={CHANGED} /></span>
         </span>
       </span>
@@ -119,19 +134,6 @@ function hourChoices(): Record<"12" | "24", string> {
   return { 12: clock(at, 12, at), 24: clock(at, 24, at) };
 }
 
-function Setting({ name, about, children }: { name: string; about?: string; children: (names: { "aria-labelledby": string; "aria-describedby"?: string }) => ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 py-4 first:pt-0">
-      <div className="min-w-0 max-w-96">
-        <h2 id={id} className="text-sm font-semibold">{name}</h2>
-        {about && <p id={`${id}-about`} className="text-sm text-muted-foreground">{about}</p>}
-      </div>
-      {children({ "aria-labelledby": id, ...(about && { "aria-describedby": `${id}-about` }) })}
-    </section>
-  );
-}
-
 function Appearance() {
   const { scheme, theme = "orchard", states, text, motion, hours, review } = useSettings();
   const group = useId();
@@ -140,8 +142,17 @@ function Appearance() {
       <Setting name="Light or dark">
         {(names) => <Segmented {...names} options={SCHEMES} value={scheme ?? "system"} onValueChange={(next) => choose({ scheme: next === "system" ? undefined : next })} />}
       </Setting>
-      <Setting name="Colors for states" about="Blue and orange is for people who see red and green alike. The signs stay the same.">
-        {(names) => <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />}
+      <Setting name="Colors for states">
+        {(names) => (
+          <>
+            <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />
+            <div role="group" aria-label="State and change colors" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold">
+              <StateExamples />
+              <span className="text-done">+ Added</span>
+              <span className="text-destructive">− Removed</span>
+            </div>
+          </>
+        )}
       </Setting>
       <Setting name="Theme">
         {(names) => (
@@ -252,14 +263,15 @@ function Projects() {
         {(all) => all.length === 0 ? <p className="text-sm text-muted-foreground">No projects yet.</p> : (
           <ul className="list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
             {all.map((one) => { const { id, paused, upstream, repo } = one; return (
-              <li key={id}>
-                <a href={toSettings(id)} className="flex min-h-touch items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
+              <li key={id} className="flex">
+                <a {...menuOf(`project.${id}`)} href={toSettings(id)} className="flex min-h-touch min-w-0 flex-1 items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
                   <span className="min-w-0 wrap-anywhere">
                     <span className="block font-semibold"><ProjectName of={one} />{paused && <span className="font-normal text-muted-foreground"> · Paused</span>}</span>
                     <span className="block text-xs text-muted-foreground"><Inert text={upstream?.repository ?? repo} /></span>
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </a>
+                <MoreAbout about={`project.${id}`} name={one.name} className="w-touch shrink-0" />
               </li>
             ); })}
           </ul>
@@ -273,19 +285,47 @@ function Projects() {
   );
 }
 
+function PersonSection({ params }: { params: URLSearchParams }) {
+  const at = params.get("at");
+  useEffect(() => { if (at !== null && !cameBack()) focusOn(at); }, [at]);
+  return <NeedsPersonGroup at={{ space: true }} named />;
+}
+
 const PAGES: Record<Section, [title: string, page: (of: { params: URLSearchParams }) => ReactNode]> = {
   appearance: ["Appearance", Appearance], notifications: ["Notifications", Notifications],
   accounts: ["Agents and plans", AccountsSection], packs: ["Workflows", PacksSection],
-  "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], projects: ["Projects", Projects],
+  "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], person: [NEEDS_PERSON, PersonSection], projects: ["Projects", Projects],
+  storage: ["Storage", StorageSection],
 };
 
 const HEADING = "font-sans text-xl font-bold tracking-tight";
 
 const NONE = new URLSearchParams();
 
+/** Once it worked, the page to sign in takes the place of everything here. If not, the owner hears of it wherever they are by then. */
+function SignOut() {
+  const host = useHost();
+  const { troubles } = useContext(VoiceContext);
+  const goes = useSyncExternalStore(host.subscribe, host.isLeaving, host.isLeaving);
+  const place = useId();
+  const tap = async () => {
+    troubles.set(undefined);
+    const [from, had] = [location.hash, document.activeElement];
+    const outcome = await host.signOut();
+    const text = outcome.kind === "refused" ? outcome.refusal.message : outcome.kind === "unknown" ? "Orchard did not answer, so you may still be signed in. Try again." : undefined;
+    const stayed = location.hash === from;
+    if (text) troubles.set({ text, places: stayed ? [place] : [], focus: stayed && !writesElsewhere(had), at: place });
+  };
+  return (
+    <div className="contents *:[.note]:basis-full">
+      <Button variant="outline" aria-disabled={goes} onClick={() => void (goes || tap())}>{goes ? "Signing out…" : "Sign out"}</Button>
+      <Place id={place} />
+    </div>
+  );
+}
+
 /** The list of sections beside the chosen one. On a phone each is a page of its own. */
 export function SettingsPage({ section, params = NONE }: { section?: Section; params?: URLSearchParams }) {
-  const host = useHost();
   const { phase } = useStatus();
   const active = section ?? "appearance";
   const [title, Page] = PAGES[active];
@@ -303,7 +343,7 @@ export function SettingsPage({ section, params = NONE }: { section?: Section; pa
         </nav>
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border px-2.5 pt-4">
           <p className="text-sm text-muted-foreground">Signed in as <Inert text={phase.kind === "signed_in" ? phase.owner : ""} /></p>
-          <Button variant="outline" onClick={() => void host.signOut()}>Sign out</Button>
+          <SignOut />
         </div>
       </div>
       <div className={cn("grid max-w-(--col-reading) min-w-0 grid-cols-[minmax(0,1fr)] gap-5", !section && "max-[56rem]:hidden")}>

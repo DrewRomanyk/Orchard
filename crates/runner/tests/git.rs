@@ -1,5 +1,5 @@
+// Guards room, leaves, rights, data: hostile repositories, what is sent and as whom, and copies that must stay
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
-#![cfg_attr(on_a_mac_too, doc = "One name in two spellings, and its own git")]
 
 mod common;
 
@@ -11,11 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Desk, branch, fingerprint, git, phase};
+use common::{Desk, branch, fingerprint, git, phase, written_program::write_program};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, begin_repository, park, read_file, remove, take_back_repository,
+    Upstream, author, begin_repository, park, read_file, remove, sweep_locks, take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -27,17 +27,6 @@ fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
         Err(Error::Refused(why)) => why,
         other => panic!("Expected a refusal, got {other:?}"),
     }
-}
-
-/// Another process writes it. If this one did, a program that another test starts at that moment
-/// would hold the file open too, and Linux starts no file that somebody can still write to.
-fn program(path: &Path, script: &str) {
-    let text = path.with_extension("text");
-    fs::write(&text, script).unwrap();
-    let copied = Command::new("cp").args([&text, path]).status().unwrap();
-    assert!(copied.success());
-    fs::remove_file(text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Only then may Orchard throw its copy away. Anything else could be the last place of a commit.
@@ -74,6 +63,7 @@ fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
 }
 
 /// Git leaves out what it cannot read of the copy, and still says that all went well.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_copy_that_git_cannot_read_whole_stays() {
     let damage = |file: &Path, at: usize| {
@@ -164,6 +154,7 @@ fn a_copy_stays_if_only_a_branch_of_a_server_has_its_commit() {
 }
 
 /// Git names a folder that it cannot open in a line of its own, and this name has a line break.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_closed_folder_with_an_odd_name_is_not_lost() {
     for name in ["odd\nname", "odd': name"] {
@@ -210,6 +201,120 @@ fn a_full_disk_is_told_from_edits_that_cannot_be_saved() {
         !matches!(refused, Err(Error::NoRoom(_)) | Ok(_)),
         "{refused:?}"
     );
+}
+
+/// What was built can have all the room that the edits need, so it goes first. Everything else stays.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
+#[test]
+fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".gitignore"), "target/\n*.log\n").unwrap();
+        fs::create_dir(owner.join("target")).unwrap();
+        fs::write(owner.join("target/saved.txt"), "Of the project").unwrap();
+        git(owner, &["add", "--force", "target/saved.txt"]);
+        fs::create_dir(owner.join("module")).unwrap();
+        let entry = format!("160000,{},module", "1".repeat(40));
+        git(owner, &["update-index", "--add", "--cacheinfo", &entry]);
+    });
+    let goes = [
+        "target/deep/built",
+        "target/closed/built",
+        "a.log",
+        "sub/b.log",
+    ];
+    // The last six are in a repository of their own, whatever git thinks of its `.git`.
+    let stays = [
+        "new.txt",
+        "sub/new.txt",
+        ".orchard-proof/shown.png",
+        "target/saved.txt",
+        "real/own.log",
+        "damaged/own.log",
+        "spelled/deep/own.log",
+        "target/inner/built",
+        "target/mirror.git/own.log",
+        "module/own.log",
+    ];
+    for file in goes.iter().chain(&stays) {
+        desk.write(file, "Changed");
+    }
+    // The owner's own settings and those of this folder ignore more, and nobody asks them.
+    fs::create_dir_all(desk.folder.join(".git/info")).unwrap();
+    fs::write(desk.folder.join(".git/info/exclude"), "new.txt\n").unwrap();
+    for inner in ["real", "target/inner"] {
+        git(&desk.folder, &["init", "-q", inner]);
+    }
+    git(&desk.folder, &["init", "-q", "--bare", "target/mirror.git"]);
+    desk.write("damaged/.git/objects/own.log", "No HEAD");
+    desk.write("spelled/.GIT", "gitdir: elsewhere");
+    let outside = desk.root().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("c.log"), "Not yours").unwrap();
+    symlink(&outside, desk.folder.join("link")).unwrap();
+    symlink(outside.join("c.log"), desk.folder.join("d.log")).unwrap();
+    // Go closes the folders of its cache.
+    let closed = desk.folder.join("target/closed");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+
+    for _ in 0..2 {
+        let dropped = desk.project.drop_ignored(&desk.folder, &desk.base);
+        dropped.unwrap();
+        for file in goes.iter().chain(&["d.log"]) {
+            let gone = fs::symlink_metadata(desk.folder.join(file)).is_err();
+            assert!(gone, "{file} is still there");
+        }
+        for file in stays {
+            let text = fs::read_to_string(desk.folder.join(file));
+            assert_eq!(text.unwrap_or_default(), "Changed", "{file}");
+        }
+        assert!(desk.folder.join("damaged/.git/objects/own.log").is_file());
+        assert!(desk.folder.join("target/mirror.git/HEAD").is_file());
+        assert!(outside.join("c.log").is_file());
+    }
+}
+
+/// Tools write a `.gitignore` that ignores itself. Without it an edit would count as ignored, and a
+/// password or a repository beside it as an edit.
+#[test]
+fn a_gitignore_that_ignores_itself_still_holds_after_the_ignored_files_went() {
+    let desk = Desk::with(|owner| fs::write(owner.join(".gitignore"), "*.log\n").unwrap());
+    desk.write("logs/.gitignore", "*\n!keep.log\n");
+    desk.write("logs/keep.log", "An edit");
+    desk.write("logs/other.log", "None");
+    desk.write(".venv/.gitignore", "*\n");
+    desk.write(".venv/.env", "TOKEN=secret");
+    git(&desk.folder, &["init", "-q", ".venv/src/dep"]);
+    desk.write(".venv/src/dep/lib.py", "Not of this project");
+    let project = &desk.project;
+    project.drop_ignored(&desk.folder, &desk.base).unwrap();
+    for gone in ["logs/other.log", ".venv/.env"] {
+        assert!(!desk.folder.join(gone).exists(), "{gone}");
+    }
+    let aside = project.set_aside(&desk.folder, &desk.base, &phase(), 1);
+    let aside = aside.unwrap().kept.unwrap();
+    let private = desk.root().join("private/project.git");
+    let base = desk.base.as_str();
+    let changed = ["diff", "--name-only", base, aside.commit.as_str()];
+    assert_eq!(git(&private, &changed), "logs/keep.log\n");
+    let keep = desk.root().join("kept/1");
+    let cleaned = project.clean(&desk.folder, &desk.base, &phase(), 1, &keep);
+    assert!(!cleaned.unwrap(), "nothing of it has to be kept");
+}
+
+/// Not even the smallest file finds room beside Orchard's copy.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
+#[test]
+fn what_is_ignored_goes_without_any_room() {
+    let desk = Desk::new();
+    desk.write(".gitignore", "built/\n");
+    desk.write("built/large", "1");
+    let copy = desk.root().join("private/project.git");
+    let shut = |mode| fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).unwrap();
+    shut(0o500);
+    let dropped = desk.project.drop_ignored(&desk.folder, &desk.base);
+    shut(0o700);
+    dropped.unwrap();
+    assert!(!desk.folder.join("built/large").exists());
 }
 
 #[test]
@@ -324,6 +429,7 @@ fn a_save_never_takes_what_a_sandbox_puts_in_the_place_of_a_file() {
 
 /// On Linux a worker can make `.CLAUDE`. On the owner's Mac it would be `.claude`, which steers
 /// their own Claude Code.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_save_takes_no_settings_of_claude_code_in_another_spelling() {
     let desk = Desk::with(|owner| {
@@ -393,6 +499,7 @@ fn a_save_moves_no_branch_until_told_and_a_lagging_branch_is_repaired() {
     assert_eq!(project.branch(&branch()).unwrap(), Some(saved));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn unfinished_edits_survive_every_crash_between_the_steps() {
     let desk = Desk::new();
@@ -472,6 +579,599 @@ fn a_folder_is_only_discarded_when_nothing_would_be_lost() {
     assert!(!desk.folder.exists());
 }
 
+/// What the folder of a run leaves when it is cleaned, and what is said about it.
+fn at_the_end(desk: &Desk) -> (bool, Vec<(String, Reason)>) {
+    let project = &desk.project;
+    let aside = project.set_aside(&desk.folder, &desk.base, &phase(), 1);
+    let left_out = aside.unwrap().left_out.other;
+    let keep = desk.root().join("kept");
+    let kept = project.clean(&desk.folder, &desk.base, &phase(), 1, &keep);
+    let kept = kept.unwrap();
+    assert_eq!(kept, fs::symlink_metadata(keep.join(".git")).is_ok());
+    assert_eq!(kept, !left_out.is_empty(), "{left_out:?}");
+    project.discard(&desk.folder, &desk.base).unwrap();
+    assert!(!desk.folder.exists());
+    (kept, left_out)
+}
+
+fn commit(folder: &Path, note: &str) -> String {
+    git(folder, &["add", "--all"]);
+    git(folder, &["commit", "-qm", note]);
+    git(folder, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+/// As if what the folder just fetched, or gets from `origin`, came from a server.
+fn as_from_a_server(folder: &Path, local: &Path) {
+    let at = folder.join(".git/FETCH_HEAD");
+    let fetched = fs::read_to_string(&at).unwrap();
+    let local = local.to_str().unwrap();
+    assert!(fetched.contains(local));
+    fs::write(&at, fetched.replace(local, "https://example.com/a")).unwrap();
+    git(
+        folder,
+        &["config", "remote.origin.url", "https://example.com/a"],
+    );
+}
+
+/// Another copy of the owner's repository beside the folder, which is gone afterwards. It is in none of
+/// the saves. Says which commit was made there.
+fn work_in_another_copy(folder: &Path, take: impl Fn(&str)) -> String {
+    let copy = folder.with_file_name("a copy:12");
+    let owner = folder.ancestors().nth(2).unwrap().join("owner");
+    let place = copy.to_str().unwrap();
+    git(&owner, &["clone", "-q", ".", place]);
+    fs::write(copy.join("only-here.txt"), "copy").unwrap();
+    let id = commit(&copy, "Elsewhere");
+    take(place);
+    fs::remove_dir_all(&copy).unwrap();
+    id
+}
+
+/// Commits one after the other, each with its branch, the text of a file and its date.
+fn history(folder: &Path, commits: &[(&str, &str, &str)]) {
+    let mut from = git(folder, &["rev-parse", "HEAD"]).trim().to_owned();
+    let mut all = String::new();
+    for (n, (branch, text, date)) in commits.iter().enumerate() {
+        all += &format!("commit refs/heads/{branch}\nmark :{}\n", n + 1);
+        all += &format!("committer Someone <someone@localhost> {date}\ndata 0\n\nfrom {from}\n");
+        all += &format!("M 100644 inline work.txt\ndata {}\n{text}\n", text.len());
+        from = format!(":{}", n + 1);
+    }
+    let list = folder.join(".git/import");
+    fs::write(&list, all).unwrap();
+    let format = if commits[0].2 == "now" { "now" } else { "raw" };
+    let made = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["fast-import", "--quiet"])
+        .arg(format!("--date-format={format}"))
+        .stdin(fs::File::open(&list).unwrap())
+        .status();
+    assert!(made.unwrap().success());
+}
+
+/// The agent's only copy lies in the git of its folder. Each of these stood in no save and went with it.
+#[test]
+fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path) -> (String, Reason));
+    let write = |folder: &Path, text: &str| fs::write(folder.join("only-here.txt"), text).unwrap();
+    let named = |name: &str, reason| (name.to_owned(), reason);
+    let stash = || named("the stash of its git", Reason::Stash);
+    let commit_of = |id: &str| {
+        named(
+            &format!("the commit {} of its git", &id[..12]),
+            Reason::Commit,
+        )
+    };
+    let put_aside_in = |folder: &Path, file: &str| {
+        fs::write(folder.join("a.txt"), "changed").unwrap();
+        let id = git(folder, &["stash", "create"]);
+        git(folder, &["checkout", "-q", "--", "a.txt"]);
+        fs::write(folder.join(".git").join(file), id).unwrap();
+    };
+    let cases: &[Case] = &[
+        ("a stash", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            git(folder, &["stash"]);
+            stash()
+        }),
+        // Its own commit has the same files as the last save. The new file is only in a parent of it.
+        ("a stash of a new file", &|folder| {
+            write(folder, "new");
+            git(folder, &["stash", "--include-untracked"]);
+            stash()
+        }),
+        (
+            "the older of two, of which the newer came back",
+            &|folder| {
+                for text in ["one", "two"] {
+                    write(folder, text);
+                    git(folder, &["stash", "--include-untracked"]);
+                }
+                git(folder, &["stash", "pop"]);
+                fs::remove_file(folder.join("only-here.txt")).unwrap();
+                git(folder, &["pack-refs", "--all"]);
+                stash()
+            },
+        ),
+        ("the same, looked at as a commit", &|folder| {
+            write(folder, "new");
+            git(folder, &["stash", "--include-untracked"]);
+            git(folder, &["switch", "-q", "--detach", "stash@{0}"]);
+            stash()
+        }),
+        ("edits that a rebase put aside", &|folder| {
+            write(folder, "one");
+            commit(folder, "One");
+            write(folder, "two");
+            let edit = "sequence.editor=sed -i.bak 1s/pick/edit/";
+            git(
+                folder,
+                &["-c", edit, "rebase", "-qi", "--autostash", "HEAD~"],
+            );
+            stash()
+        }),
+        ("edits that a merge put aside", &|folder| {
+            put_aside_in(folder, "MERGE_AUTOSTASH");
+            stash()
+        }),
+        ("edits that the other way to rebase put aside", &|folder| {
+            fs::create_dir(folder.join(".git/rebase-apply")).unwrap();
+            put_aside_in(folder, "rebase-apply/autostash");
+            stash()
+        }),
+        ("a branch from another copy on this computer", &|folder| {
+            work_in_another_copy(folder, |copy| {
+                git(folder, &["fetch", "-q", copy, "main:copy"]);
+            });
+            named("the branch copy of its git", Reason::Branch)
+        }),
+        ("a commit from there without a name", &|folder| {
+            let id = work_in_another_copy(folder, |copy| {
+                git(folder, &["fetch", "-q", copy, "main"]);
+            });
+            commit_of(&id)
+        }),
+        ("a remote that is there", &|folder| {
+            work_in_another_copy(folder, |copy| {
+                git(folder, &["remote", "add", "near", copy]);
+                git(folder, &["fetch", "-q", "near"]);
+                fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+            });
+            named("the branch near/main of its git", Reason::Branch)
+        }),
+        ("a remote that only looks like a server", &|folder| {
+            work_in_another_copy(folder, |copy| {
+                let instead = format!("url.{copy}.insteadOf");
+                git(folder, &["config", &instead, "https://example.com/a"]);
+                git(folder, &["remote", "add", "far", "https://example.com/a"]);
+                git(folder, &["fetch", "-q", "far"]);
+                fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+            });
+            named("the branch far/main of its git", Reason::Branch)
+        }),
+        ("a rebase of no branch that is not done", &|folder| {
+            git(folder, &["switch", "-q", "--detach"]);
+            write(folder, "one");
+            commit(folder, "One");
+            write(folder, "two");
+            let id = commit(folder, "Two");
+            let stop = "sequence.editor=sed -i.bak 1s/pick/edit/";
+            git(folder, &["-c", stop, "rebase", "-qi", "HEAD~2"]);
+            commit_of(&id)
+        }),
+        (
+            "the same in another work folder, the other way",
+            &|folder| {
+                write(folder, "only here");
+                git(folder, &["add", "--all"]);
+                let new = git(folder, &["write-tree"]);
+                let id = git(folder, &["commit-tree", "-m", "Elsewhere", new.trim()]);
+                git(folder, &["reset", "-q", "--hard"]);
+                let at = folder.join(".git/worktrees/inner/rebase-apply");
+                fs::create_dir_all(&at).unwrap();
+                fs::write(at.join("orig-head"), &id).unwrap();
+                commit_of(&id)
+            },
+        ),
+        ("a submodule that was taken out again", &|folder| {
+            fs::create_dir_all(folder.join(".git/modules/lib/objects")).unwrap();
+            named("the submodules in its git", Reason::Repository)
+        }),
+        ("notes", &|folder| {
+            git(folder, &["notes", "add", "-m", "Think of this"]);
+            named("the notes commits of its git", Reason::Branch)
+        }),
+        ("a commit, and then the files from before it", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            commit(folder, "Changed");
+            git(folder, &["checkout", "-q", "HEAD~", "--", "."]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("the same, by a clock that is wrong", &|folder| {
+            history(folder, &[("orchard", "one", "1 +0000"); 20]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("the same, very many commits later", &|folder| {
+            history(folder, &[("orchard", "one", "now"); 20_000]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("a branch that went on after git packed it", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            git(folder, &["pack-refs", "--all"]);
+            write(folder, "branch");
+            commit(folder, "Trial");
+            git(folder, &["switch", "-q", "orchard"]);
+            named("the branch trial of its git", Reason::Branch)
+        }),
+        ("another branch", &|folder| {
+            git(folder, &["switch", "-qc", "trial/one"]);
+            write(folder, "branch");
+            commit(folder, "Trial");
+            git(folder, &["switch", "-q", "orchard"]);
+            named("the branch trial/one of its git", Reason::Branch)
+        }),
+        ("the same, after git packed all of it", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            write(folder, "branch");
+            commit(folder, "Trial");
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["gc", "-q"]);
+            assert!(!folder.join(".git/refs/heads/trial").exists());
+            named("the branch trial of its git", Reason::Branch)
+        }),
+        ("the first branch, left for one from before", &|folder| {
+            write(folder, "first");
+            commit(folder, "First");
+            git(folder, &["switch", "-qc", "again", "HEAD~"]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("a tag", &|folder| {
+            write(folder, "tag");
+            commit(folder, "Tag");
+            git(folder, &["tag", "-am", "Tag", "mine"]);
+            git(folder, &["reset", "-q", "--hard", "HEAD~"]);
+            named("the tag mine of its git", Reason::Branch)
+        }),
+        ("a commit of no branch", &|folder| {
+            git(folder, &["switch", "-q", "--detach"]);
+            write(folder, "detached");
+            let id = commit(folder, "Detached");
+            git(folder, &["switch", "-q", "orchard"]);
+            commit_of(&id)
+        }),
+        ("one of another work folder, which is gone", &|folder| {
+            git(folder, &["worktree", "add", "-q", "--detach", "inner"]);
+            write(&folder.join("inner"), "elsewhere");
+            let id = commit(&folder.join("inner"), "Elsewhere");
+            fs::remove_dir_all(folder.join("inner")).unwrap();
+            commit_of(&id)
+        }),
+        ("a branch whose commit is not there", &|folder| {
+            fs::write(folder.join(".git/refs/heads/trial"), "1".repeat(40)).unwrap();
+            named("the branch trial of its git", Reason::Branch)
+        }),
+    ];
+    for (what, make) in cases {
+        let mut desk = Desk::new();
+        // Git takes more than one folder where Orchard names this one to it.
+        desk.folder = desk.root().join("work/odd: \"name\\");
+        desk.project.copy(&desk.base, &desk.folder).unwrap();
+        let says = make(&desk.folder);
+        booby_trap(&desk.folder.join(".git"), &desk.marker());
+        assert_eq!(at_the_end(&desk), (true, vec![says]), "{what}");
+        assert!(
+            !desk.marker().exists(),
+            "{what}: a program of the folder ran"
+        );
+    }
+}
+
+/// Nobody knows then what is in there, so it is no reason to remove it.
+#[test]
+fn a_git_that_nobody_can_read_is_kept() {
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path));
+    let cases: &[Case] = &[
+        ("a branch without a commit", &|git| {
+            fs::write(git.join("refs/heads/trial"), "what?").unwrap();
+        }),
+        ("a branch that is a link", &|git| {
+            symlink("orchard", git.join("refs/heads/trial")).unwrap();
+        }),
+        ("no word where it stands", &|git| {
+            fs::remove_file(git.join("HEAD")).unwrap();
+        }),
+        ("references kept in another way", &|git| {
+            fs::create_dir(git.join("reftable")).unwrap();
+        }),
+        ("a list that is far too long", &|git| {
+            fs::write(git.join("packed-refs"), "# note\n".repeat(1_300_000)).unwrap();
+        }),
+        ("more branches than anybody has", &|git| {
+            let line = |n| format!("{} refs/heads/{n}\n", "1".repeat(40));
+            let list: String = (0..20_001).map(line).collect();
+            fs::write(git.join("packed-refs"), list).unwrap();
+        }),
+        ("all branches behind a link", &|git| {
+            let elsewhere = git.with_file_name("elsewhere");
+            fs::rename(git.join("refs"), &elsewhere).unwrap();
+            symlink(&elsewhere, git.join("refs")).unwrap();
+        }),
+        ("folders in folders without an end", &|git| {
+            let deep = ["a"; 100].join("/");
+            fs::create_dir_all(git.join("refs/heads").join(deep)).unwrap();
+        }),
+        ("more folders than anybody has", &|git| {
+            for n in 0..20_001 {
+                let around = ["one", "two"][n % 2];
+                let place = git.join(format!("refs/heads/{around}/{n}"));
+                fs::create_dir_all(place).unwrap();
+            }
+        }),
+        ("commits that are too large together", &|dir| {
+            let folder = dir.parent().unwrap();
+            fs::write(dir.join("long"), "x\n".repeat(2_000_000)).unwrap();
+            for n in 0..17 {
+                git(folder, &["switch", "-qc", &format!("trial-{n}")]);
+                let long = ["--cleanup=verbatim", "--allow-empty", "-qF", ".git/long"];
+                git(folder, &[&["commit"], &long[..]].concat());
+            }
+            git(folder, &["switch", "-q", "orchard"]);
+        }),
+        ("a branch without an end", &|git| {
+            let file = fs::File::create(git.join("refs/heads/trial")).unwrap();
+            file.set_len(1 << 40).unwrap();
+        }),
+        ("logs that are too long together", &|git| {
+            let log = git.join("long");
+            fs::write(&log, "x\n".repeat(500_000)).unwrap();
+            for n in 0..9 {
+                let logs = git.join(format!("worktrees/{n}/logs"));
+                fs::create_dir_all(&logs).unwrap();
+                fs::hard_link(&log, logs.join("HEAD")).unwrap();
+            }
+        }),
+        ("a commit that takes the whole memory", &|dir| {
+            let folder = dir.parent().unwrap();
+            fs::write(dir.join("long"), "x\n".repeat(5_000_000)).unwrap();
+            git(folder, &["switch", "-qc", "trial"]);
+            let long = ["--cleanup=verbatim", "--allow-empty", "-qF", ".git/long"];
+            git(folder, &[&["commit"], &long[..]].concat());
+            git(folder, &["switch", "-q", "orchard"]);
+        }),
+        ("its git is somewhere else", &|git| {
+            let elsewhere = git.with_file_name("elsewhere");
+            fs::rename(git, &elsewhere).unwrap();
+            symlink(&elsewhere, git).unwrap();
+        }),
+    ];
+    for (what, make) in cases {
+        let desk = Desk::new();
+        make(&desk.folder.join(".git"));
+        let (kept, left_out) = at_the_end(&desk);
+        assert!(kept, "{what}");
+        let unread = (".git".to_owned(), Reason::Unreadable);
+        assert!(left_out.contains(&unread), "{what}: {left_out:?}");
+    }
+}
+
+/// A run's log is for people.
+#[test]
+fn of_many_branches_only_the_first_are_named() {
+    let desk = Desk::new();
+    let list: String = (100..125)
+        .map(|n| format!("{} refs/heads/{n}\n", "1".repeat(40)))
+        .collect();
+    fs::write(desk.folder.join(".git/packed-refs"), list).unwrap();
+    let (_, left_out) = at_the_end(&desk);
+    assert_eq!(left_out.len(), 21);
+    assert_eq!(left_out[0].0, "the branch 100 of its git");
+    assert_eq!(left_out[20].0, "5 more of these");
+}
+
+/// Most agents commit now and then. If that kept their folders, the disk would fill up.
+#[test]
+fn a_git_with_nothing_that_is_not_saved_goes() {
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path));
+    let write = |folder: &Path, text: &str| fs::write(folder.join("work.txt"), text).unwrap();
+    let owner = |folder: &Path| folder.with_file_name("owner");
+    let cases: &[Case] = &[
+        ("nothing done", &|_| {}),
+        ("commits, and more work after them", &|folder| {
+            for text in ["one", "two"] {
+                write(folder, text);
+                commit(folder, text);
+            }
+            write(folder, "three");
+        }),
+        ("a commit that was made better", &|folder| {
+            write(folder, "one");
+            commit(folder, "One");
+            write(folder, "two");
+            git(folder, &["add", "--all"]);
+            git(folder, &["commit", "-q", "--amend", "-m", "Two"]);
+        }),
+        ("packed, and made better since", &|folder| {
+            write(folder, "one");
+            commit(folder, "One");
+            git(folder, &["gc", "-q"]);
+            write(folder, "two");
+            git(folder, &["add", "--all"]);
+            git(folder, &["commit", "-q", "--amend", "-m", "Two"]);
+        }),
+        ("a stash that came back", &|folder| {
+            write(folder, "one");
+            git(folder, &["stash", "--include-untracked"]);
+            git(folder, &["stash", "pop"]);
+        }),
+        ("a stash that was used and is still there", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            git(folder, &["stash"]);
+            git(folder, &["stash", "apply", "-q"]);
+        }),
+        ("a branch that was merged", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            write(folder, "one");
+            commit(folder, "One");
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["merge", "-q", "--no-ff", "--no-edit", "trial"]);
+        }),
+        (
+            "a branch that was merged very many commits ago",
+            &|folder| {
+                let many = [("orchard", "two", "now"); 20_001];
+                history(folder, &[&[("trial", "one", "now")], &many[..]].concat());
+                git(folder, &["reset", "-q", "--hard"]);
+            },
+        ),
+        ("a branch whose files came over as one commit", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            for text in ["one", "two"] {
+                write(folder, text);
+                commit(folder, text);
+            }
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["merge", "-q", "--squash", "trial"]);
+            commit(folder, "All of it");
+            write(folder, "three");
+        }),
+        ("what a server has", &|folder| {
+            let server = owner(folder.parent().unwrap());
+            fs::write(server.join("newer.txt"), "Newer").unwrap();
+            commit(&server, "Newer");
+            git(&server, &["tag", "v2"]);
+            git(
+                folder,
+                &["remote", "add", "origin", server.to_str().unwrap()],
+            );
+            git(folder, &["fetch", "-q", "origin"]);
+            assert_eq!(git(folder, &["tag"]), "v2\n");
+            as_from_a_server(folder, &server);
+            // It names only what the newest fetch brought.
+            fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+        }),
+        ("a tag with words on what Orchard has", &|folder| {
+            let root = folder.ancestors().nth(2).unwrap();
+            let server = root.join("owner");
+            fs::write(server.join("newer.txt"), "Newer").unwrap();
+            commit(&server, "Newer");
+            let from = ["fetch", "-q", server.to_str().unwrap(), "main"];
+            git(&root.join("private/project.git"), &from);
+            git(folder, &from);
+            git(folder, &["tag", "-am", "With words", "newer", "FETCH_HEAD"]);
+            fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+        }),
+        ("a look at what a server has", &|folder| {
+            let server = owner(folder.parent().unwrap());
+            fs::write(server.join("newer.txt"), "Newer").unwrap();
+            commit(&server, "Newer");
+            git(folder, &["fetch", "-q", server.to_str().unwrap(), "main"]);
+            as_from_a_server(folder, &server);
+            git(folder, &["switch", "-q", "--detach", "FETCH_HEAD"]);
+            git(folder, &["switch", "-q", "orchard"]);
+        }),
+        ("a look at an old commit", &|folder| {
+            git(folder, &["switch", "-q", "--detach", "HEAD"]);
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["tag", "here"]);
+            git(folder, &["tag", "-am", "With words", "there"]);
+            git(
+                folder,
+                &["symbolic-ref", "refs/heads/other", "refs/heads/there"],
+            );
+            // As a git leaves it that was ended while it wrote.
+            fs::write(folder.join(".git/refs/heads/half.lock"), "").unwrap();
+            git(folder, &["branch", "there"]);
+        }),
+        (
+            "work on a commit of no branch, in the folder still",
+            &|folder| {
+                git(folder, &["switch", "-q", "--detach"]);
+                write(folder, "one");
+                commit(folder, "One");
+            },
+        ),
+        // T3 Code keeps one of each turn, see `commits_that_a_tool_keeps_for_itself_never_leave_the_folder`.
+        ("what a tool keeps for itself", &|folder| {
+            write(folder, "one");
+            let id = commit(folder, "Checkpoint");
+            git(folder, &["update-ref", "refs/t3/checkpoints/1", &id]);
+            git(folder, &["pack-refs", "--all"]);
+            git(folder, &["update-ref", "refs/t3/checkpoints/2", &id]);
+            // Many of them in a long thread.
+            let packed = folder.join(".git/packed-refs");
+            let line = |n| format!("{id} refs/t3/checkpoints/x{n}\n");
+            let more: String = (0..6_000).map(line).collect();
+            fs::write(&packed, fs::read_to_string(&packed).unwrap() + &more).unwrap();
+            git(folder, &["reset", "-q", "--hard", "HEAD~"]);
+        }),
+    ];
+    for (what, make) in cases {
+        let desk = Desk::new();
+        make(&desk.folder);
+        assert_eq!(at_the_end(&desk), (false, vec![]), "{what}");
+    }
+    // In a project with a long history the agent committed, and went on before Orchard saved. The commit
+    // of a save is never in the agent's own git.
+    let mut desk = Desk::new();
+    history(&desk.owner, &[("main", "old", "now"); 20_001]);
+    desk.base = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    desk.folder = desk.root().join("work/long");
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+    write(&desk.folder, "one");
+    commit(&desk.folder, "One");
+    write(&desk.folder, "two");
+    desk.base = desk.save();
+    assert_eq!(at_the_end(&desk), (false, vec![]));
+    // And one that the agent removed.
+    let desk = Desk::new();
+    fs::remove_dir_all(desk.folder.join(".git")).unwrap();
+    assert_eq!(at_the_end(&desk), (false, vec![]));
+}
+
+/// Git takes the first for no repository and lists nothing of it, and leaves out the others by their name.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
+#[test]
+fn a_damaged_repository_or_another_git_folder_is_named_and_kept() {
+    let damaged = |folder: &Path| {
+        fs::create_dir(folder.join("inner")).unwrap();
+        git(folder, &["init", "-q", "inner"]);
+        git(
+            &folder.join("inner"),
+            &["commit", "-q", "--allow-empty", "-m", "Work"],
+        );
+        fs::remove_file(folder.join("inner/.git/HEAD")).unwrap();
+    };
+    let holds = |folder: &Path, name: &str| {
+        fs::create_dir_all(folder.join(name)).unwrap();
+        fs::write(folder.join(name).join("hidden"), "Work").unwrap();
+    };
+    // Named, and the `.git` that makes it so.
+    let mut cases = vec![
+        ("inner", None),
+        ("sub/deep", Some("sub/deep/.git")),
+        (".git/odd", Some(".git/odd/.git")),
+    ];
+    if cfg!(target_os = "linux") {
+        cases.extend([("sub", Some("sub/.GIT")), (".GIT", Some(".GIT"))]);
+    }
+    for (name, inside) in cases {
+        let desk = Desk::new();
+        match inside {
+            Some(inside) => holds(&desk.folder, inside),
+            None => damaged(&desk.folder),
+        }
+        let named = vec![(name.to_owned(), Reason::Repository)];
+        assert_eq!(at_the_end(&desk), (true, named));
+    }
+    // What the project ignores is no loss, such as the repositories that a build fetched. An empty
+    // folder holds nothing.
+    let desk = Desk::new();
+    holds(&desk.folder, "target/fetched/.git");
+    fs::create_dir_all(desk.folder.join("empty/.git")).unwrap();
+    assert_eq!(at_the_end(&desk), (false, vec![]));
+}
+
 /// Plants everything known to make git run a program, where git would find it.
 fn booby_trap(git_dir: &Path, marker: &Path) {
     let run = format!("touch '{}'; cat", marker.display());
@@ -523,6 +1223,7 @@ fn booby_trap(git_dir: &Path, marker: &Path) {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn nothing_a_worker_leaves_in_its_git_folder_runs() {
     let desk = Desk::new();
@@ -716,6 +1417,7 @@ fn a_place_is_a_line_of_a_file_in_that_commit() {
     assert_eq!(wrong, Some((0, Misplaced::NoFile)));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[test]
 fn links_are_stored_as_links_and_never_followed() {
     let desk = Desk::with(|owner| {
@@ -787,6 +1489,7 @@ fn what_is_only_there_to_be_looked_at_is_never_saved() {
     assert_eq!(desk.files(&save("First").commit), desk.files(&commit));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[test]
 fn only_a_plain_file_below_the_folder_is_read() {
     let desk = Desk::new();
@@ -853,6 +1556,7 @@ fn a_second_name_that_goes_at_once_opens_nothing() {
     });
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn unusual_names_are_saved_and_shown() {
     let names = [
@@ -891,6 +1595,7 @@ fn unusual_names_are_saved_and_shown() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn what_cannot_be_saved_is_named() {
     let desk = Desk::with(|owner| fs::write(owner.join("pipe"), "was a file").unwrap());
@@ -1053,6 +1758,46 @@ fn looking_for_a_branch_tells_its_commit_and_never_guesses() {
     refused(holds(&saved));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
+#[test]
+fn only_local_branches_count_even_after_a_rename_and_another_commit() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    let commits = [
+        desk.base.clone(),
+        saved.clone(),
+        Commit::parse(&"1".repeat(40)).unwrap(),
+    ];
+    let lookup = || {
+        Repository::on_local_branches(
+            owner.into(),
+            &desk.root().join("lookup"),
+            &commits,
+            SHOWN_BY,
+        )
+        .unwrap()
+    };
+    assert_eq!(lookup(), [true, false, false]);
+    desk.project.accept(owner, &branch(), &saved, None).unwrap();
+    git(owner, &["branch", "-m", branch().as_str(), "renamed"]);
+    git(owner, &["checkout", "-q", "renamed"]);
+    git(owner, &["commit", "-qm", "later", "--allow-empty"]);
+    git(owner, &["pack-refs", "--all"]);
+    let before = fingerprint(owner);
+    assert_eq!(lookup(), [true, true, false]);
+    assert_eq!(fingerprint(owner), before);
+    git(owner, &["checkout", "-q", "main"]);
+    git(owner, &["tag", "kept", "renamed"]);
+    git(
+        owner,
+        &["update-ref", "refs/remotes/origin/renamed", "renamed"],
+    );
+    git(owner, &["branch", "-D", "renamed"]);
+    assert_eq!(lookup(), [true, false, false]);
+}
+
 #[test]
 fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     let desk = Desk::new();
@@ -1138,6 +1883,7 @@ fn a_branch_the_owner_has_checked_out_is_left_alone() {
 }
 
 /// On most Macs both names are the same file, so moving one moves the other.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_branch_checked_out_in_other_letters_is_left_alone() {
     for beside in [false, true] {
@@ -1252,6 +1998,7 @@ fn a_repository_without_a_commit_says_what_to_do() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_folder_nobody_can_read_can_still_be_moved_away() {
     let desk = Desk::new();
@@ -1332,6 +2079,7 @@ fn commits_that_a_tool_keeps_for_itself_never_leave_the_folder() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_submodule_that_was_replaced_or_closed_is_not_lost() {
     let desk = Desk::with(|owner| {
@@ -1428,6 +2176,7 @@ fn a_repository_in_any_folder_above_is_named_once_and_kept() {
     git(&keep.join("src"), &["log", "-1", "--oneline"]);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_change_of_letter_case_is_a_change() {
     let desk = Desk::with(|owner| {
@@ -1469,6 +2218,7 @@ fn a_change_of_letter_case_is_a_change() {
 }
 
 /// A project from another system can hold two names that this disk takes for one.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn names_that_this_disk_cannot_tell_apart_are_kept_and_named() {
     let desk = Desk::with(|owner| {
@@ -1523,6 +2273,7 @@ fn names_that_this_disk_cannot_tell_apart_are_kept_and_named() {
     assert!(named.contains(&("same.txt", Reason::SameName)), "{named:?}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whether a process still runs")]
 #[test]
 fn two_hosts_do_not_remove_each_others_copies() {
     let desk = Desk::new();
@@ -1530,14 +2281,22 @@ fn two_hosts_do_not_remove_each_others_copies() {
     let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let theirs = work.join(format!(".phase.{}-0.new", other.id()));
     let removed = work.join(".phase.99999999-0.old");
-    let strange = work.join(".phase.notes.new");
-    for path in [&theirs, &removed, &strange] {
+    let strange = [
+        "notes.new",
+        "099999999-0.old",
+        "+99999999-+3.new",
+        "99999999-00.old",
+    ]
+    .map(|end| work.join(format!(".phase.{end}")));
+    for path in [&theirs, &removed].into_iter().chain(&strange) {
         fs::create_dir(path).unwrap();
     }
     fs::remove_dir_all(&desk.folder).unwrap();
     desk.project.copy(&desk.base, &desk.folder).unwrap();
     assert!(theirs.exists(), "The other Host was still filling this");
-    assert!(strange.exists(), "Orchard did not make this");
+    for path in strange {
+        assert!(path.exists(), "Orchard did not make {}", path.display());
+    }
     assert!(!removed.exists());
     other.kill().unwrap();
     other.wait().unwrap();
@@ -1617,6 +2376,7 @@ fn a_history_that_is_cut_off_says_nothing_about_what_is_missing() {
 
 /// A name that is not text cannot be switched off by name. Nothing the owner's repository has in
 /// its settings may matter, known or not.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn no_setting_of_the_owners_repository_is_ever_read() {
     use std::io::Write;
@@ -1763,6 +2523,7 @@ fn a_folder_that_belongs_to_another_repository_needs_the_owners_word() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
 #[test]
 fn a_real_worktree_works_once_it_is_confirmed() {
     let desk = Desk::new();
@@ -1997,6 +2758,7 @@ fn a_save_has_limits_that_grow_with_the_project() {
     assert!(why.contains("files"), "{why}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn whatever_is_at_a_path_can_be_removed_without_following_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -2050,6 +2812,7 @@ fn whatever_is_at_a_path_can_be_removed_without_following_it() {
 }
 
 /// A folder that goes to another one needs more rights than one that only gets another name.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_locked_folder_can_be_moved_elsewhere_as_it_is() {
     for mode in [0o000, 0o500] {
@@ -2176,6 +2939,7 @@ fn linked_objects_and_branches_that_name_others_are_refused() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[test]
 fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
     let desk = Desk::new();
@@ -2226,6 +2990,7 @@ fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
     desk.project.fetch_base(&desk.owner, "main").unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_file_that_git_leaves_out_is_named() {
     let desk = Desk::new();
@@ -2262,7 +3027,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let old = root.join("git");
-    program(&old, "#!/bin/sh\necho git version 2.39.5\n");
+    write_program(&old, "#!/bin/sh\necho git version 2.39.5\n");
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["old_git_role", "--exact", "--ignored"])
         .env("OLD_GIT_ROLE", root.join("projects/one.git"))
@@ -2274,6 +3039,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     assert!(said.contains("1 passed"), "{said}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whether a process still runs")]
 #[test]
 fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     let desk = Desk::new();
@@ -2287,6 +3053,53 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     assert!(theirs.exists() && !dead.iter().any(|dead| dead.exists()));
     other.kill().unwrap();
     other.wait().unwrap();
+}
+
+/// Such a lock says that a git is at work, and nobody else takes it away.
+#[test]
+fn what_a_killed_git_held_is_let_go_and_nothing_else() {
+    let desk = Desk::new();
+    let bare = desk.root().join("private/project.git");
+    desk.write("b.txt", "not saved\n");
+    let (phase, run) = (Name::new("p4").unwrap(), 1);
+    let set_aside = || {
+        desk.project
+            .set_aside(&desk.folder, &desk.base, &phase, run)
+    };
+
+    let held = [
+        "refs/orchard/aside/p4/1.lock",
+        "config.lock",
+        "packed-refs.lock",
+        "shallow.lock",
+    ];
+    fs::create_dir_all(bare.join("refs/orchard/aside/p4")).unwrap();
+    for lock in held {
+        fs::write(bare.join(lock), "half").unwrap();
+    }
+    // Neither is what a git leaves. What is behind the link is not in this copy.
+    let other = desk.root().join("other");
+    fs::create_dir_all(bare.join("refs/orchard/folder.lock")).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("1.lock"), "").unwrap();
+    symlink(&other, bare.join("refs/orchard/linked")).unwrap();
+    symlink(other.join("1.lock"), bare.join("linked.lock")).unwrap();
+    let refs = git(&bare, &["for-each-ref"]);
+
+    assert!(set_aside().is_err() && Project::open(&bare).is_err());
+    assert_eq!(sweep_locks(&bare), held.len());
+    for stays in ["refs/orchard/folder.lock", "refs/orchard/linked/1.lock"] {
+        assert!(bare.join(stays).exists(), "{stays}");
+    }
+    assert!(bare.join("linked.lock").is_symlink());
+    assert_eq!(git(&bare, &["for-each-ref"]), refs);
+    Project::open(&bare).unwrap();
+    let kept = set_aside().unwrap().kept.unwrap();
+    assert_eq!(desk.text(&kept.commit, "b.txt"), "not saved\n");
+
+    fs::write(bare.join("config.lock"), "").unwrap();
+    symlink(&bare, desk.root().join("linked.git")).unwrap();
+    assert_eq!(sweep_locks(&desk.root().join("linked.git")), 0);
 }
 
 #[test]
@@ -2315,6 +3128,7 @@ const LONG: Duration = Duration::from_secs(60);
 
 /// What an agent wrote says how to merge, and a program of that name is set up as well. Neither
 /// counts, and nothing that git writes for the answer stays.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
     let desk = Desk::with(|owner| {
@@ -2396,6 +3210,7 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
 
 /// The next worker gets both sides of what does not fit. Only marks that Orchard made hold a result
 /// back, and not other lines that look the same.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     let looks = "<<<<<<< mine\n=======\n>>>>>>> 1234567\n";
@@ -2626,6 +3441,7 @@ fn an_earlier_save_that_was_merged_conflicts_with_a_later_one() {
     assert_eq!(conflicts.unwrap(), ["b.txt"]);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_program_that_is_gone_is_not_one_that_can_run() {
     let desk = Desk::new();
@@ -2646,6 +3462,7 @@ fn a_program_that_is_gone_is_not_one_that_can_run() {
     assert_eq!(programs(&with_old, &with_new), (new, old));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn an_author_is_only_who_the_owner_says() {
     let desk = Desk::new();
@@ -2775,14 +3592,14 @@ impl There {
              *) echo '[]';;\nesac\n",
             self.desk.root().display()
         );
-        program(&self.path("gh"), &script);
+        write_program(&self.path("gh"), &script);
     }
 
     /// What the repository there does with a push.
     fn hook(&self, name: &str, then: &str) {
         let hook = self.git.join("hooks").join(name);
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        program(&hook, &format!("#!/bin/sh\n{then}\n"));
+        write_program(&hook, &format!("#!/bin/sh\n{then}\n"));
     }
 
     fn send(&self) -> Result<Opened, orchard_runner::Half> {
@@ -2819,6 +3636,7 @@ fn one_commit(desk: &Desk) -> OneCommit {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn one_commit_one_branch_and_one_pull_request_however_often_it_is_asked_for() {
     let there = There::new();
@@ -3092,6 +3910,7 @@ fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
     assert_eq!(there.posts(), 1);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_push_that_ends_without_a_clear_no_can_still_arrive() {
     let there = There::new();
@@ -3293,7 +4112,7 @@ fn what_somebody_changed_in_between_is_said() {
     let ours_there = there.one.commit.as_str();
     let script = fs::read_to_string(there.path("gh")).unwrap();
     let other = "3".repeat(40);
-    fs::write(there.path("gh"), script.replace(ours_there, &other)).unwrap();
+    write_program(&there.path("gh"), &script.replace(ours_there, &other));
     let has = |commits: &[&str]| {
         let parts = commits.iter().map(|sha| serde_json::json!({ "sha": sha }));
         let parts: Vec<_> = parts.collect();
@@ -3395,7 +4214,7 @@ fn a_later_one() -> (There, Request) {
         there.desk.root().display(),
         there.git.display()
     );
-    program(&there.path("gh"), &script);
+    write_program(&there.path("gh"), &script);
     (there, later)
 }
 
@@ -3524,7 +4343,15 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
     assert!(half.why.contains("is for other now"), "{half:?}");
     assert_eq!(half.got, Got::NOTHING);
     assert_eq!(has().trim(), first.as_str());
-    fs::write(there.path("form"), form).unwrap();
+
+    // Nobody accepted this commit yet, and somebody made the pull request ready.
+    fs::write(there.path("form"), &form).unwrap();
+    there.one.draft = true;
+    let half = there.send().unwrap_err();
+    assert!(half.why.contains("is no draft any more"), "{half:?}");
+    assert_eq!(half.got, Got::NOTHING);
+    assert_eq!(has().trim(), first.as_str());
+    there.one.draft = false;
 
     // It is closed between the look and the push. Nobody knows at once whether it has the commit.
     fs::write(there.path("head"), first.as_str()).unwrap();
@@ -3725,6 +4552,7 @@ fn a_new_folder_never_takes_the_place_of_anything() {
 }
 
 /// Both look before either is there, so only the last step can tell them apart.
+#[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
 #[test]
 fn of_two_that_make_the_same_folder_one_gets_it() {
     let desk = Desk::new();
@@ -3739,5 +4567,55 @@ fn of_two_that_make_the_same_folder_one_gets_it() {
                 .collect()
         });
         assert_eq!(made.iter().filter(|made| **made).count(), 1);
+    }
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Apple Git and its checks on linked refs")]
+#[test]
+fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
+    for what in ["HEAD^:a.txt", "HEAD~1^{tree}"] {
+        let desk = Desk::new();
+        git(&desk.owner, &["rm", "-q", "a.txt"]);
+        git(&desk.owner, &["commit", "-qm", "Remove a file"]);
+        desk.project.fetch_base(&desk.owner, "main").unwrap();
+        let id = git(&desk.owner, &["rev-parse", what]);
+        let id = id.trim();
+        let object = desk
+            .owner
+            .join(".git/objects")
+            .join(&id[..2])
+            .join(&id[2..]);
+        let away = desk.root().join("missing");
+        let can_go = || desk.project.is_all_in(&*desk.owner);
+        assert!(can_go().unwrap());
+        git(&desk.owner, &["pack-refs", "--all"]);
+        git(
+            &desk.owner,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/gone",
+            ],
+        );
+        assert!(
+            can_go().unwrap(),
+            "a stale remote HEAD does not damage the objects"
+        );
+        fs::rename(&object, &away).unwrap();
+        assert!(!matches!(can_go(), Ok(true)), "missing {what}");
+        if what == "HEAD^:a.txt" {
+            // A valid blob under the wrong name still passes a check of its type and size.
+            let other = git(&desk.owner, &["rev-parse", "HEAD:.gitignore"]);
+            let other = other.trim();
+            let source = desk
+                .owner
+                .join(".git/objects")
+                .join(&other[..2])
+                .join(&other[2..]);
+            fs::copy(source, &object).unwrap();
+            assert!(!matches!(can_go(), Ok(true)), "damaged contents");
+        }
+        fs::rename(away, object).unwrap();
+        assert!(can_go().unwrap());
     }
 }

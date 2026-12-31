@@ -1,3 +1,4 @@
+// Guards room, data: attacks from inside of an agent's room, and no second agent after a crash
 //! Real rooms around a stand-in for a plugin's program, attacked from inside, and a Host that is
 //! killed. The program that plays the Host is this test file itself, started again.
 #![cfg(target_os = "linux")]
@@ -23,6 +24,7 @@ use common::{
     alone::is_alone,
     comes_first::{LATE, NOT_THE_ROOM, comes_first},
     own_program::own,
+    written_program::{copy_program, write_program},
 };
 use orchard_runner::{
     AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Route, Run, RunFolder,
@@ -186,6 +188,7 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
             | Event::Conversation(_)
             | Event::AsksFor(_)
             | Event::Heard(_)
+            | Event::Steered(_)
             | Event::Shortened => {}
             Event::Ended(ended) => return (lines, ended),
         }
@@ -968,8 +971,7 @@ fn a_room_is_told_what_it_has_to_be_made_of() {
     let mut stage = Stage::new();
     fs::write(stage.path("tool/program.py"), "").unwrap();
     let tells = stage.path("tells");
-    fs::write(&tells, "#!/bin/sh\necho \"$1\"\n").unwrap();
-    fs::set_permissions(&tells, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_program(&tells, "#!/bin/sh\necho \"$1\"\n");
     stage.helper.program.clone_from(&tells);
     let (_run, events) = stage.start(&stage.plan()).unwrap();
     let told: Value = serde_json::from_str(&ended(&events).0[0]).unwrap();

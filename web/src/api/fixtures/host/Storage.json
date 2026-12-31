@@ -1,0 +1,86 @@
+[
+  {
+    "couldNotMeasure": false,
+    "folder": "/home/owner/.local/share/orchard",
+    "isClearing": false,
+    "isMeasuring": true
+  },
+  {
+    "couldNotMeasure": true,
+    "folder": "/home/owner/.local/share/orchard",
+    "isClearing": false,
+    "isMeasuring": false
+  },
+  {
+    "cleared": {
+      "at": "2026-12-21T22:20:00Z",
+      "bytes": 1200000000,
+      "gone": 2,
+      "later": 1,
+      "stayed": 1
+    },
+    "couldNotMeasure": false,
+    "disk": {
+      "free": 210000000000,
+      "reserve": 10000000000,
+      "whole": 500000000000
+    },
+    "folder": "/home/owner/.local/share/orchard",
+    "isClearing": false,
+    "isMeasuring": false,
+    "measured": {
+      "at": "2026-12-21T22:20:00Z",
+      "clearable": [
+        {
+          "bytes": 1200000000,
+          "id": "p1",
+          "is": "downloads",
+          "of": "Tide",
+          "version": 1797000000000
+        },
+        {
+          "bytes": 1200000000,
+          "id": "p1",
+          "is": "copy",
+          "of": "Tide",
+          "version": 1797000000000
+        }
+      ],
+      "isShort": false,
+      "uses": [
+        {
+          "bytes": 1000000,
+          "is": "projects"
+        },
+        {
+          "bytes": 1000000,
+          "is": "working"
+        },
+        {
+          "bytes": 1000000,
+          "is": "record"
+        },
+        {
+          "bytes": 1000000,
+          "is": "kept"
+        },
+        {
+          "bytes": 1000000,
+          "is": "downloads"
+        },
+        {
+          "bytes": 1000000,
+          "is": "copies"
+        },
+        {
+          "bytes": 1000000,
+          "is": "before"
+        },
+        {
+          "bytes": 1000000,
+          "is": "other"
+        }
+      ]
+    }
+  }
+]

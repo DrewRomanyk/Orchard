@@ -51,7 +51,6 @@ orchard account add claude --name Work \
 - **What does not work yet:** a sign-in at the proxy, and one with `https://` or SOCKS. A small helper on this computer that signs in for you is a proxy like any other.
 - **What is refused:** an address of this computer or of a private network, because a proxy would look for it elsewhere.
 - **Orchard takes no proxy from your environment.** If your company's settings on this computer name one for Claude Code, nothing starts. With Codex nobody tried that.
-- For the closed rooms of plugins you [name the proxy when you start Orchard](start-on-linux.md#6-keep-it-running).
 
 ## What to know before
 

@@ -1,3 +1,4 @@
+// Guards rights: which failure may count as chance
 // node --test scripts/chance.test.mjs
 // When a test that failed may count as chance, and the one issue that it gets. check.test.mjs has the tries themselves.
 import assert from "node:assert/strict";
@@ -28,10 +29,10 @@ const judged = (failures, how = free, earlier = []) => {
  */
 test("only these page tests may ever fail by chance, and everything else is a safety test", () => {
   assert.deepEqual(MAY_BE_CHANCE.map(file => file.replace(/^web\/tests\/browser\/(.+)\.spec\.ts$/, "$1")).sort(),
-    "components focus frame large reads search settings sidebar sign unseen".split(" "));
+    "components focus frame large reads search settings sidebar sign".split(" "));
   for (const file of MAY_BE_CHANCE) assert(existsSync(join(ROOT, file)), `${file} is gone, so scripts/chance.mjs must not name it`);
   const safety = [
-    "journeys/closed-room.rs", "journeys/run-in-a-room.rs", "crates/runner/tests/sandbox.rs", "web/tests/panel/closed-frame.spec.ts", "web/tests/browser/artifacts.spec.ts",
+    "journeys/closed-room.rs", "crates/runner/tests/sandbox.rs", "web/tests/panel/closed-frame.spec.ts", "web/tests/browser/artifacts.spec.ts",
     "crates/runner/tests/only_gateway.rs", "journeys/paid-by-use.rs", "journeys/sign-in.rs", "journeys/what-is-told.rs", "web/tests/host/stranger.spec.ts", "web/tests/browser/accepts.spec.ts",
     "web/tests/browser/proof.spec.ts", "web/tests/browser/decisions.spec.ts", "web/tests/browser/journey.spec.ts", "web/tests/browser/conversation.spec.ts", "web/tests/browser/project.spec.ts", "web/tests/browser/settle.spec.ts", "web/tests/browser/new-task.spec.ts", "web/tests/host/proof.spec.ts",
     "journeys/start-a-thread.rs", "journeys/one-agent-per-phase.rs", "journeys/killed-host.rs", "journeys/go-back.rs", "crates/store/src/lib.rs",

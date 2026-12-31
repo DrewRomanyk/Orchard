@@ -4,8 +4,8 @@
 use orchard_core::{
     RunFor,
     artifact::{
-        Contained, Contains, Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values,
-        When,
+        Contained, Contains, DraftOf, Entry, Event, Field, How, Look, Reading, Signed, Type, Value,
+        Values, When,
     },
 };
 use orchard_store::{
@@ -40,6 +40,8 @@ pub struct Letter {
     pub contains: Option<Vec<(&'static str, Contains)>>,
     /// Where it lies, if anybody said so.
     pub place: Option<&'static str>,
+    /// When it was last changed, if its source says that.
+    pub at: Option<i64>,
 }
 
 impl Letter {
@@ -77,6 +79,7 @@ impl Letter {
             acts_as: None,
             reading: Reading {
                 version: format!("draft-{}", self.draft),
+                source_at: self.at,
                 fields: (fields.into_iter())
                     .map(|(name, value)| (name.to_owned(), value))
                     .collect(),
@@ -95,6 +98,7 @@ impl Letter {
             }),
             place: self.place.map(Into::into),
             measured: None,
+            logs: None,
         }
     }
 }
@@ -103,7 +107,7 @@ pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
     CanAct {
         digest: digest.into(),
         runs: action.into(),
-        fixed: vec![],
+        fixed: Values::new(),
         who: None,
         later: None,
         may_differ: false,
@@ -152,8 +156,35 @@ pub fn letters(digest: &str) -> OfKind {
             .map(|action| (action.into(), as_the_kind_has_it(action, digest)))
             .into(),
         settings: Values::new(),
+        share: None,
         over: 0,
+        draft: None,
     }
+}
+
+/// The same kind for places where a letter can be unfinished, which is what Orchard calls a draft.
+pub fn unfinished_letters(digest: &str) -> OfKind {
+    let mut kind = letters(digest);
+    let more = [
+        ("unfinished", Type::YesNo),
+        ("ever_unfinished", Type::YesNo),
+        ("unfinished_again", Type::Number),
+    ];
+    kind.fields.extend(more.map(|(name, of)| Field {
+        name: name.into(),
+        of,
+        per_version: false,
+    }));
+    let finish = as_the_kind_has_it("finish", digest);
+    kind.acts.insert("finish".into(), finish);
+    kind.sets.insert("finish".into(), vec!["unfinished".into()]);
+    kind.draft = Some(DraftOf {
+        field: "unfinished".into(),
+        ever: "ever_unfinished".into(),
+        again: "unfinished_again".into(),
+        ends: "finish".into(),
+    });
+    kind
 }
 
 /// A tap of the owner that nobody made before.
@@ -203,11 +234,20 @@ pub async fn link(store: &Store, space: &str, new: NewLink<'_>) -> Result<LinkId
 
 /// One whole look at it. How much news that made.
 pub async fn see(store: &Store, space: &str, id: &str, now: i64, letter: &Letter) -> Result<usize> {
+    see_as(store, (space, id), now, &letters("files"), &letter.look()).await
+}
+
+pub async fn see_as(
+    store: &Store,
+    (space, id): (&str, &str),
+    now: i64,
+    kind: &OfKind,
+    said: &Look,
+) -> Result<usize> {
     let look = store.begin_look(space, id, now).await?.unwrap();
-    let kind = letters("files");
-    let said = letter.look();
-    match (store.keep_look(space, id, look, &kind, Seen::Reading(&said), now)).await? {
+    match (store.keep_look(space, id, look, kind, Seen::Reading(said), now)).await? {
         Kept::Kept { news, .. } => Ok(news),
+        Kept::Older => Ok(0),
         Kept::Late => panic!("nobody else looked"),
     }
 }

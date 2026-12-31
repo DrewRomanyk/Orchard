@@ -1,10 +1,12 @@
+// Guards rights, tap: a tool only leaves a draft
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { about as aboutTask, takes } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { useRepository, about as aboutTask, startLater, takes, SEND } from "../browser/orchard.ts";
+import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
-test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard }) => {
+test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard, wrong }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
@@ -18,7 +20,7 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await page.getByRole("button", { name: "Allow reading" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
   const line = await tool.locator("code:not(p code)").innerText();
-  const given = { project, title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
+  const given = { project, title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: `${QUIET_PLAN}\n## Money\n\nBuy a bell.` };
   expect(await asked(line, given)).toContain("it may not leave drafts");
   await tool.getByText("Allow task drafts", { exact: true }).click();
   await tool.getByRole("button", { name: "Allow My laptop to leave drafts" }).click();
@@ -37,7 +39,7 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   // The Lead gives no text of its own for the brief, so what the owner accepts is what the tool wrote.
   const list = { message: 1, why: "You gave me this draft.", tasks: [{ key: "quiet", title: "Quiet hours", outcome: "At night nothing rings.", workflow: "engineering/small-change", waits: [], design: { draft: 1, accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(page.getByText("One task waits for you.")).toBeVisible();
   await expect(page.getByRole("group", { name: "You" }).first()).toContainText("of My laptop");
   await page.goto(`${orchard.url}#/projects/${project}/proposal`);
@@ -48,6 +50,11 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("main").getByRole("link", { name: "Quiet hours" }).first().click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
+  await (await startLater(page)).click();
+  await expect(page.getByText("Write your own plan before approving a connected tool’s draft.")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Your yes/ })).toContainText("Ready to approve");
+  const id = /#\/tasks\/([^/?]+)/.exec(page.url())![1]!;
+  expect(wrong.shift()).toBe(`422 ${orchard.url}api/tasks/${id}/approve`);
   await expect(await aboutTask(page)).toContainText("First written byMy laptop, a connected tool");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("main [data-slot=many]")).toBeVisible();

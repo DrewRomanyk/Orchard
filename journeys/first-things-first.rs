@@ -1,3 +1,4 @@
+// Guards tap, data: data of an older version keeps its order, and a tap counts once
 //! The owner sees first what matters most to them: how important something is, the order that they
 //! chose, what an agent does right now, and what the Lead answered until they looked at it. The real
 //! program with stand-ins for agents, and one case in the store alone.
@@ -195,6 +196,72 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     let task = orchard.task(&asks);
     assert_eq!(task["requests"][0]["answer"]["label"], "Beside the code.");
     assert_eq!(phase(&task, BUILD)["status"], "continue");
+}
+
+/// Getting a Lead ready can take hours. The owner keeps starts of this one initiative for a person meanwhile, so
+/// the question comes to them, and the Lead still starts by itself for others.
+#[test]
+fn a_lead_that_gets_ready_does_not_begin_for_what_is_kept_since() {
+    let place = Place::new();
+    place.script("implement", ASKS);
+    place.script("lead", LEAD);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "copied");
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let goal = json!({"name": "Bells", "goal": "They ring.", "reachedWhen": "They rang."});
+    let goal = orchard.tap(&format!("/api/projects/{project}/initiatives"), &goal);
+    let goal = text(&goal["id"]);
+    let strict = orchard.add_task(&project, "Quiet hours");
+    let moved = json!({ "initiativeId": goal });
+    orchard.tap(&format!("/api/tasks/{strict}/initiative"), &moved);
+    hold.on();
+    orchard.start_phase(&strict, BUILD);
+    hold.until_there();
+    // The next one there is the Lead.
+    hold.on();
+    hold.go_on();
+    hold.until_there();
+    let start = json!({ "action": "start" });
+    orchard.tap(&format!("/api/initiatives/{goal}/needs-person"), &start);
+    hold.go_on();
+    let because = || orchard.task(&strict)["requests"][0]["ownerBecause"].clone();
+    orchard.until(&strict, BUILD, |_| because().is_string());
+    let why = because();
+    let why = text(&why);
+    let kept = "Starting an agent always needs a person in the initiative “Bells”.";
+    assert!(why.contains(kept), "{why}");
+
+    let other = orchard.add_task(&project, "Alarms");
+    orchard.start_phase(&other, BUILD);
+    let answered = orchard.until_status(&other, BUILD, "continue");
+    let answer = &answered["requests"][0]["answer"]["label"];
+    assert_eq!(answer, "Beside the code.");
+
+    // Nor does it begin if the owner takes over the only question that it was started for.
+    let last = orchard.add_task(&project, "Doors");
+    hold.on();
+    orchard.start_phase(&last, BUILD);
+    hold.until_there();
+    hold.on();
+    hold.go_on();
+    hold.until_there();
+    let question = orchard.task(&last)["requests"][0].clone();
+    let take = json!({ "version": question["version"] });
+    let path = format!("/api/requests/{}/take", text(&question["id"]));
+    orchard.tap(&path, &take);
+    hold.go_on();
+    let ends = || {
+        let ends = "SELECT detail FROM runs WHERE ending='finished' AND reason='not_started'
+            ORDER BY ended_at";
+        place.rows(ends)
+    };
+    orchard.until(&last, BUILD, |_| ends().len() == 2);
+    let nothing = "It did not begin. Nothing waits for it any more.";
+    assert_eq!(
+        ends(),
+        [format!("It did not begin. {kept}"), nothing.into()]
+    );
+    assert!(orchard.stop().success());
 }
 
 /// The whole program over data that it wrote before anything had a priority.

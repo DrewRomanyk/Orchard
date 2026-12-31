@@ -8,7 +8,8 @@ import { Tick } from "../components/choice.tsx";
 import { Outside } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
-import { Doc, Inert, OneName, Prose } from "../text/Text.tsx";
+import { useColors } from "../text/colors.ts";
+import { ChangedLine, Doc, Inert, OneName, Prose } from "../text/Text.tsx";
 import { useCopy } from "../ui/copy.ts";
 import { Field, Wait } from "../ui/parts.tsx";
 import { useDraft, useRead } from "../ui/use.ts";
@@ -44,8 +45,10 @@ export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding,
 }
 
 /** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
-export function FindingCard({ finding, changes, code, lead, action, body, chosen = false, children }: {
+export function FindingCard({ finding, id, changes, code, lead, action, body, chosen = false, children }: {
   finding: Finding;
+  /** Of its words, for what can be done with it. */
+  id?: string;
   changes?: Changes | undefined;
   /** In place of the lines that `changes` has. */
   code?: ReactNode;
@@ -61,18 +64,18 @@ export function FindingCard({ finding, changes, code, lead, action, body, chosen
   const snippet = place?.line !== undefined ? diffSnippet(changes, place.file, place.line) : undefined;
   return (
     <div className={cn("overflow-clip rounded-lg border border-border bg-background", chosen && "border-primary")}>
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
+      <div className="flex items-center justify-between gap-x-2 max-sm:flex-wrap border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {lead}
           <FoundAt finding={finding} />
         </div>
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="ml-auto shrink-0">{action}</div>}
       </div>
-      {code ?? (snippet && <CodeSnippet lines={snippet} />)}
+      {code ?? (snippet && <CodeSnippet lines={snippet} path={place!.file} />)}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-3 py-2.5 text-base">
         {body ?? (
           <>
-            <p><Prose text={text} /></p>
+            <p id={id}><Prose text={text} /></p>
             <p className="text-sm text-muted-foreground">Evidence: <Prose text={evidence} /></p>
           </>
         )}
@@ -82,16 +85,20 @@ export function FindingCard({ finding, changes, code, lead, action, body, chosen
   );
 }
 
-export function CodeSnippet({ lines }: { lines: SnippetLine[] }) {
+const SIGNS = { add: "+", del: "-", ctx: " " };
+
+export function CodeSnippet({ lines, path }: { lines: SnippetLine[]; path: string }) {
+  const signed = lines.map((line) => SIGNS[line.kind] + line.text);
+  const { box, parts } = useColors(path, signed.join("\n"));
   return (
-    <div className="overflow-x-auto border-b border-border py-1 font-mono text-xs leading-5" aria-label="Code context">
+    <div ref={box} className="overflow-x-auto border-b border-border py-1 font-mono text-xs leading-5" aria-label="Code context">
       {lines.map((line, i) => (
         <div key={i} className={cn(
           "grid grid-cols-[2.75rem_minmax(0,1fr)] px-2",
           line.target ? "bg-accent font-semibold" : line.kind === "add" ? "bg-done-soft" : line.kind === "del" ? "bg-destructive-soft" : undefined,
         )}>
           <span className="select-none pr-2 text-right text-muted-foreground">{line.newNum ?? line.oldNum ?? ""}</span>
-          <span className="whitespace-pre"><Inert text={`${line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}${line.text}`} /></span>
+          <span className="whitespace-pre"><ChangedLine text={signed[i]!} parts={parts[i]} /></span>
         </div>
       ))}
     </div>

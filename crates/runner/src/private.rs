@@ -88,6 +88,18 @@ impl RunFolder {
         Ok(path)
     }
 
+    /// A pipe for what the Host says to the tool while that works. The one of an earlier try goes.
+    pub(crate) fn pipe(&self) -> Result<PathBuf> {
+        let path = self.dir.join("words");
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        let only_owner = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        rustix::fs::mkfifoat(rustix::fs::CWD, &path, only_owner).map_err(io::Error::from)?;
+        Ok(path)
+    }
+
     /// Makes the file whole, also for after a power failure. `false` if there is one already, which
     /// stays as it is, also if two try this at once.
     pub(crate) fn create(&self, name: &str, bytes: &[u8]) -> Result<bool> {

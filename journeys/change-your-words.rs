@@ -1,3 +1,4 @@
+// Guards rights, data: words that were taken back reach nobody, and none arrive twice
 //! What becomes of the owner's words to an agent, and until when they can change them or take them
 //! back: in a thread, with a project's Lead and with whoever works on a task. Each case runs over real
 //! connections to one SQLite file. The Host and its agents are stand-ins.
@@ -313,6 +314,7 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
             thread: with,
             about: with.map(|_| &about),
             initiative: with.map(|_| &*initiative),
+            aim: None,
             draft: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
@@ -385,6 +387,7 @@ async fn words_that_a_lead_read_with_their_thread_stay() -> Result<()> {
         thread: Some(with),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let shown = TalkShown::default();
@@ -428,6 +431,7 @@ async fn words_that_a_lead_had_no_room_for_can_still_change() -> Result<()> {
         }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let shown = TalkShown::default();
@@ -677,11 +681,14 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
         newest: 1,
         publication: 1,
         plan: on.desk.plan(&on.task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: &[],
         rollouts: &[],
     };

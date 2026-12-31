@@ -2,14 +2,19 @@ import * as paths from "../api/paths.ts";
 import type { Phase, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
+import { reviewOf } from "../ui/design.ts";
 import { Act, Field, OldWords, Quote } from "../ui/parts.tsx";
 import { useShown, type Names } from "../ui/shown.ts";
 import { useChange, useWords } from "../ui/use.ts";
 import { count, isRunning, list, short } from "../ui/words.ts";
 import { opening, OPENS, useOpens } from "./Drop.tsx";
 import { designChanged, LEFT_OUT, leftOut, yesFor } from "./facts.ts";
+import { useGoesOut } from "./Note.tsx";
 import { StaysSent } from "./PullRequest.tsx";
 import type { Ticks } from "./DesignReview.tsx";
+
+/** Of the words for it, wherever the owner began them. */
+export const reopenKey = (phase: Phase) => `reopen ${phase.id}`;
 
 const laterThan = (task: Task, phase: Phase) => task.phaseDetails.slice(task.phaseDetails.findIndex((p) => p.id === phase.id) + 1).filter((p) => p.designs === phase.designs);
 
@@ -17,9 +22,12 @@ const laterThan = (task: Task, phase: Phase) => task.phaseDetails.slice(task.pha
 export function useReopening(task: Task, phase: Phase, resultId: string) {
   const later = laterThan(task, phase);
   const { known, opens } = useOpens(task);
+  // Whoever sends a design back read this version, with what a review says about it.
+  const read = phase.designs ? task.designing?.versions.at(-1)?.revision : undefined;
+  const readReview = read === undefined ? undefined : reviewOf(task, read)?.review.resultId;
   const { pullRequest: sent } = task;
   return known ? {
-    design: yesFor(task, phase), resultId, commit: phase.result?.commit,
+    design: yesFor(task, phase), read, readReview, resultId, commit: phase.result?.commit,
     undoes: later.flatMap((p) => (p.result?.decision?.kind === "accepted" ? [{ id: p.result.id, name: p.name, commit: p.result.commit }] : [])),
     closes: task.requests.filter((r) => r.state === "open" && later.some((p) => p.id === r.phaseId)).map((r) => ({ id: r.id, version: r.version, ask: r.ask })),
     saves: later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : [])),
@@ -32,11 +40,12 @@ type Reopening = NonNullable<ReturnType<typeof useReopening>>;
 export const REOPENS: Names<Reopening> = {
   design: designChanged, undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
   resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS, leftOut: LEFT_OUT,
-  pull: "how the pull request stands",
+  pull: "how the pull request stands", read: "the design, which has a newer version", readReview: "the review",
 };
 
 export const reopenedAs = (was: Reopening): Omit<ReopenBody, "requestId" | "note"> => ({
   resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }),
+  ...(was.read !== undefined && { design: { revision: was.read, ...(was.readReview !== undefined && { review: was.readReview }) } }),
 });
 
 /** Which of the later phases have to be stopped before. */
@@ -79,12 +88,13 @@ export function Undoes({ of, task, designs, asked = false }: { of: Reopening; ta
  * the approval, and what the owner `ticks` in its review goes back with their words.
  */
 export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: Task; resultId: string; ticks?: Ticks | undefined }) {
-  const key = `reopen ${phase.id}`;
+  const key = reopenKey(phase);
+  const { goes, over } = useGoesOut(key, phase);
   const [words, set] = useWords(key, resultId);
   const change = useChange(`phase ${phase.id}`);
   const { designs } = phase;
   const of = useReopening(task, phase, resultId);
-  const shown = useShown(of && { ...of, review: ticks?.review }, { ...REOPENS, review: "the review" });
+  const shown = useShown(of, REOPENS);
   return (
     <>
       {of && <Undoes of={of} task={task} designs={designs === true} asked={ticks?.review !== undefined} />}
@@ -93,10 +103,13 @@ export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: T
       <Field label="What should change?" hint={designs ? "Its agent gets this note. Sending it back starts nothing." : "The next worker gets this note. Reopening starts nothing."}>
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
-      <Act change={change} shown={shown} off={!words.text.trim() && !ticks?.says && (designs ? "Tick a finding, or write what should change." : "Write the note first.")} onAct={(was) =>
-        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { ...reopenedAs(was), note: [ticks?.says, words.text.trim()].filter(Boolean).join("\n\n") }, {
-          say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, focus: "title",
-        })}>{designs ? "Send it back" : <>Reopen <Inert text={phase.name} /></>}</Act>
+      <Act change={change} shown={shown} off={!words.text.trim() && !ticks?.says && (designs ? "Tick a finding, or write what should change." : "Write the note first.")} onAct={(was) => {
+        const note = [ticks?.says, words.text.trim()].filter(Boolean).join("\n\n");
+        goes(note);
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { ...reopenedAs(was), note }, {
+          say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, done: over, refused: over, focus: "title",
+        });
+      }}>{designs ? "Send it back" : <>Reopen <Inert text={phase.name} /></>}</Act>
     </>
   );
 }

@@ -1,3 +1,4 @@
+// Guards tap: which actions the owner can take
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActionRule, ArtifactEntry, ArtifactField, Kind, KindAction, KindField, KindInput } from "../../src/api/types.ts";

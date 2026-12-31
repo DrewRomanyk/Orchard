@@ -1,5 +1,5 @@
 // Which changes get a strict review and every test of their area before they merge: those of the data, of who may do what,
-// and of what starts an agent, its room and the plugins. docs/decisions/005-join.md says why.
+// and of what starts an agent, and its room. docs/decisions/005-join.md says why.
 //
 // The table names only the files that hold the rules themselves, and of a few the functions that do. It can only be widened, never narrowed: a line `Strict: rights` in the
 // text of a pull request or in a review adds an area, and nothing takes one away. In crates/ a file that stands in neither
@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AREA_OF, guardsIn, hasTests, whatGuards } from "./guards.mjs";
 import { GUARDS, GUARDS_OF_PAGE } from "./quick.mjs";
 import { TEST as HAS_TEST } from "./rust-files.mjs";
 
@@ -15,7 +16,7 @@ export const AREAS = ["data", "rights", "start"];
 const ITS = {
   data: { groups: ["data"], slow: ["seven-steps", "wait-for-others"], host: [] },
   rights: { groups: ["rights", "outside"], slow: ["let-a-bot-merge", "open-as-an-artifact", "seven-steps", "what-is-told"], host: ["proof", "stranger"] },
-  start: { groups: ["start", "room", "plugins", "accounts"], slow: ["build-on-others", "seven-steps", "wait-for-others"], host: ["one-tap", "tries"] },
+  start: { groups: ["start", "room", "accounts"], slow: ["build-on-others", "seven-steps", "wait-for-others"], host: ["one-tap", "tries"] },
 };
 /** The programs of Rust tests that guard these areas, the slow ones too. */
 export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...ITS[one].groups.flatMap(group => GUARDS[group]), ...ITS[one].slow]))].sort();
@@ -25,15 +26,15 @@ export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map
 
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
 /** What decides that a change may merge, or says that it passed: all scripts but those that only help somebody, and the test that holds the table together. */
-const SCRIPTS = /^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
+const SCRIPTS = /^\.?mise(?:\.[\w-]+)*\.(?:toml|lock)$|^\.?mise\/|^\.config\/mise|^\.(?:miserc(?:\.local)?\.toml|tool-versions|npmrc)$|^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
 const DECIDES = [
-  ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
-  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
-    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|checks|commands|contained|drafts|events|findings|home|host|identities|initiatives|kinds|lead_accepts|lead_marks|left_out|limits|optional|overrides|own_words",
+  ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild|without_plugins"), host("data|orchard/(before_upgrade|go_back|storage|unsaved)")],
+  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|findings|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|log_readers|needs_person|optional|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
-    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|downloads|drafts|evidence|fits|follow|found|incoming|kinds|kinds_copied|kinds_different|limits|lists|may_create|merges|mod|moments|named_entries|newer|optional",
-      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
+    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|log_readers|may_create|merges|mod|moments|named_entries|needs_person|newer|optional",
+      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|steering|storage|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
     /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^extensions\/.+\.(mjs|json)$/,
     // What Orchard reads, sends and merges elsewhere. The panel of a kind stands in a closed frame and only suggests.
     /^kinds\/[^/]+\/(?!(check|stand-in)\.\w+$|example\.json$|panel\.html$|cases\/)/,
@@ -45,10 +46,10 @@ const DECIDES = [
     // Which tests of the page run at all, how often one may fail, and who says that they passed.
     /^web\/(playwright(\.\w+)?\.config\.ts|package\.json|scripts\/(?!(look|tailwind)\.ts$).+)$/,
     SCRIPTS],
-  ["start", core("beforehand|handoff|lead|lib|limit|phase|point|room|run_for|same_agent|tries|wait"),
-    store("artifact_links|beforehand|begin|board|briefs|checks|conversations|host|leads|limits|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|workers"),
-    host("by_use|worker|orchard/(accounts|asks|attached|beforehand|begin|checks|conversations|disk_room|fault|first|held_room|lead|limits|merges|mod|optional|owner|places|plugins|previews|programs|repair|rooms|runs|threads|through|trials|worker)"),
-    /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/,
+  ["start", core("beforehand|handoff|lead|lib|limit|needs_person|phase|point|room|run_for|same_agent|tries|wait"),
+    store("artifact_links|beforehand|begin|board|briefs|checks|conversations|host|interrupts|leads|limits|log_readers|needs_person|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|without_plugins|workers"),
+    host("by_use|worker|orchard/(accounts|asks|beforehand|begin|checks|conversations|disk_room|fault|first|interrupts|lead|left_by_plugins|limits|log_readers|merges|mod|needs_person|optional|owner|places|previews|programs|repair|runs|steering|threads|trials|worker)"),
+    /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/,
     // A release without a profile of its own has no points where it fails on purpose, and those can keep a closed room off.
     /^Cargo\.toml$/],
 ];
@@ -90,7 +91,7 @@ function decisive(file, text) {
 /** Whether somebody said of a file of crates/ that it decides nothing. */
 export const isOrdinary = file => areasOfFile(file).length === 0 && DECIDES_NOTHING.some(one => one.test(file));
 
-/** Of a file with tests, the areas that it guards. */
+/** Of a file with tests, the areas that it guards by the lists here, whatever its mark says. */
 function guardedBy(file) {
   if (/^web\/tests\/panel\/.*\.ts$/.test(file) || SCRIPTS.test(file.replace(/\.test\.mjs$/, ".mjs")) || GUARDS_OF_PAGE.some(name => file === `web/tests/browser/${name}.spec.ts`)) return ["rights"];
   if (/^crates\/[^/]+\/src\//.test(file)) return areasOfFile(file.replace(/\/tests\.rs$/, ".rs"));
@@ -102,9 +103,22 @@ export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "cra
   .filter(file => file && guardedBy(file).some(one => areas.includes(one)) && existsSync(join(folder, file)) && HAS_TEST.test(readFileSync(join(folder, file), "utf8")));
 
 /** The lines that begin a test, and those that keep one from running. */
-const TEST = /^#\[(\w+::)?test\b|^(test|it)\(/, LEFT_OUT = /^#\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
+const TEST = /^#\[(\w+::)?test\b|^(for \(.*\) )?(test|it)\(|^def test_/, LEFT_OUT = new RegExp([
+  /^@(unittest\.|pytest\.mark\.)?(skip|xfail|expectedFailure)|\bself\.skipTest\(|\braise (unittest\.)?SkipTest\b/, /^(#\[(\w+::)?test\b.*\] *)?#!?\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))/,
+  /\b(test|it|describe)\.(skip|fixme|only|todo)\(|\bt\.(skip|todo)\(|\b(skip|todo)["']?: |\bof \[\]\)/,
+].map(one => one.source).join("|"));
 
-/** Each file that differs between two commits, with whether that is more than comments and names, and how many tests it has less. Without `to` it is what stands in the folder. */
+/** The areas that lost a mark in this file, or a test that a mark of theirs is about. */
+function lostIn(file, before, now, isGone) {
+  if (!hasTests(file, before)) return [];
+  const [old, its] = [before, now].map(text => guardsIn(file, text)), has = (some, word, name) => some.tests.some(one => one.name === name && one.words.includes(word));
+  // One that said nothing yet counts as all, and whoever says now what it guards takes nothing away but with "nothing".
+  const words = isGone || now === "" || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
+    .filter(word => its.all && !its.all.words.includes(word) && (old.all?.words.includes(word) || old.tests.some(one => one.words.includes(word) && !has(its, word, one.name))));
+  return AREAS.filter(area => words.some(word => AREA_OF[word] === area));
+}
+
+/** Each file that differs between two commits, with whether that is more than comments and names, how many tests it has less and which areas lost a mark. Without `to` it is what stands in the folder. */
 export function changesOf(folder, from, to) {
   const git = (...args) => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   const at = (commit, file) => {
@@ -120,23 +134,27 @@ export function changesOf(folder, from, to) {
   const pairs = [...changed.keys(), ...more].map(file => ({ file, before: at(from, file), now: at(to, file) }));
   return pairs.map(({ file, before, now }) => {
     const lines = [before, now].map(text => text.split("\n").map(line => line.trim()));
-    const [tests, leftOut] = [TEST, LEFT_OUT].map(pattern => lines.map(its => its.filter(line => pattern.test(line)).length));
+    const tests = lines.map(its => its.filter(line => TEST.test(line)).length), leftOut = lines.map(its => its.filter(line => LEFT_OUT.test(line)));
+    // Each line that was not there before counts, or one that goes away would hide another one that comes, and nobody would see that a condition got wider.
+    for (const line of leftOut[0]) if (leftOut[1].includes(line)) leftOut[1].splice(leftOut[1].indexOf(line), 1);
     // What the Host shows or hands on of something new reaches somebody, also if the file that does it decides nothing.
     const others = pairs.filter(one => one.file !== file && /^crates\/[^/]+\/src\/(?!.*\/tests\.rs$)/.test(one.file)).map(one => one.now);
     const [was, is] = changed.get(file) ?? [], mayRun = was !== is && ![was, is].includes("000000");
-    return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone: Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0) };
+    const testsGone = Math.max(tests[0] - tests[1], leftOut[1].length, 0);
+    return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
   });
 }
 
 /** What makes a change strict: each area with the files that do. */
 export function whyStrict(changes) {
   const why = Object.fromEntries(AREAS.map(one => [one, []]));
-  for (const { file, isNew, decides, testsGone } of changes.filter(({ file }) => !file.endsWith(".md"))) {
+  for (const { file, isNew, decides, testsGone, lost = [] } of changes.filter(({ file }) => !file.endsWith(".md"))) {
     const its = decides ? areasOfFile(file) : [];
     // A new one also where the others decide nothing, because nobody has read it yet.
     if (decides && /^crates\//.test(file) && its.length === 0 && (!DECIDES_NOTHING.some(one => one.test(file)) || isNew && /^crates\/[^/]+\/(src\/|build\.rs$|Cargo\.toml$)/.test(file))) its.push(...AREAS);
     // Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that.
     if (testsGone > 0) its.push(...guardedBy(file));
+    its.push(...lost);
     for (const one of new Set(its)) why[one].push(file);
   }
   return why;
@@ -145,9 +163,17 @@ export function whyStrict(changes) {
 export const toGuard = (why, asked) => AREAS.filter(one => asked.includes(one) || why[one].some(file => !SCRIPTS.test(file)));
 export const areasOf = changes => AREAS.filter((area) => whyStrict(changes)[area].length > 0);
 
-/** The areas that lines such as `Strict: data, rights` in these texts name. After "no" only the name of an area counts, and any other word that nobody knows counts as all of them, because it asked for something. */
+/**
+ * Each line such as `Strict: data, rights` in this text, and the areas that it names. After "no" only the name of an area counts, and any other word that nobody knows
+ * counts as all of them, because it asked for something. `isPlain` is one with nothing beside "no" or its areas. In any other an area can count that nobody meant.
+ */
+export function strictLines(text) {
+  return [...(text ?? "").replaceAll("\r", "").matchAll(/^[ *_`-]*Strict[*_`]*:[*_` ]*(.*)$/gim)].map(([line, said]) => {
+    const words = said.toLowerCase().split(/[^a-z]+/).filter(one => one && one !== "and"), isOfAreas = words.every(one => AREAS.includes(one)), asked = words[0] === "no" || isOfAreas ? words : AREAS;
+    return { line: line.trim(), areas: AREAS.filter(one => asked.includes(one)), isPlain: isOfAreas || words.join() === "no" };
+  });
+}
 export function saidStrict(...texts) {
-  const lines = texts.flatMap(text => [...(text ?? "").replaceAll("\r", "").matchAll(/^[ *_`-]*Strict[*_`]*:[*_` ]*(.*)$/gim)].map(([, said]) => said.toLowerCase().split(/[^a-z]+/).filter(one => one && one !== "and")));
-  const asked = lines.flatMap(words => words[0] === "no" || words.every(one => AREAS.includes(one)) ? words : AREAS);
-  return AREAS.filter(one => asked.includes(one));
+  const lines = texts.flatMap(strictLines);
+  return AREAS.filter(area => lines.some(one => one.areas.includes(area)));
 }
