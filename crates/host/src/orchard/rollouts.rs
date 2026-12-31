@@ -678,6 +678,9 @@ fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
         },
         Next::Asks(ask) => match ask {
+            Ask::IsLive(changes) if changes.contains(' ') => {
+                "The changes are merged. Say when all of them run where people use them.".into()
+            }
             Ask::IsLive(change) => {
                 let is_commit = change.len() == 40 && change.chars().all(|c| c.is_ascii_hexdigit());
                 let commit = match is_commit {
@@ -1373,6 +1376,7 @@ impl Orchard {
             let (Some(known), Some(action)) = (known, action_of(&action)) else {
                 return Ok(());
             };
+            let merges = store::merges((&known.kind.name, &of_kind), &action.name, &input);
             let asked = Asked {
                 id: Some(id),
                 last: Last::Rollout,
@@ -1384,6 +1388,7 @@ impl Orchard {
                 only_asks: false,
                 input,
                 settings: of_kind.settings.clone(),
+                merges,
                 operation: operation.clone(),
             };
             self.carry_out(known, asked, &one.flag, turn).await;

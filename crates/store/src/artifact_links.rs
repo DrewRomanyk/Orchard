@@ -19,6 +19,7 @@ use crate::{
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::end_changed_terms,
+    holds,
     leads::may_act,
     left_out::WENT_ON,
     needs_person::{self as kept, NeedsPerson, held},
@@ -379,9 +380,33 @@ impl Store {
         .await?;
         if confirmed {
             end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
+        } else if held(
+            &mut tx,
+            tap.space,
+            Action::Merge,
+            kept::About::Artifact {
+                artifact: &ids.artifact,
+                task: "",
+            },
+        )
+        .await?
+        .is_none()
+        {
+            // A rule must read the change again. Any remaining link that needs a
+            // person will still ask, and a decline is never withdrawn here.
+            sqlx::query(
+                "UPDATE artifact_actions SET state='outdated',kept=0,only_link=0,
+                    ended_at=coalesce(ended_at,?1),why='The link that asked for a person changed.'
+                WHERE space=?2 AND artifact=?3 AND by='rule' AND only_link AND state IN ('asks','outdated')",
+            )
+            .bind(now).bind(tap.space).bind(&ids.artifact).execute(&mut *tx).await?;
         }
+        holds::mark_if_held(&mut tx, tap.space, &ids.artifact).await?;
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
+        if let Some(project) = &project {
+            crate::requests_outside::reconsider(&mut tx, tap.space, project, now).await?;
+        }
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(ids))
@@ -1022,7 +1047,8 @@ async fn holds_back(
 /// And two programs that answer each other cannot go on for ever.
 ///
 /// While the turn of the phase is `away`, its news can stand at another one, with the worker there, which
-/// can give it back. All of it can come to this phase, but not what a link has for a later one.
+/// can give it back, or nowhere if the owner went on without the rest. All of it can come to this phase,
+/// but not what a link has for a later one, or for another change.
 async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: bool) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
@@ -1030,7 +1056,8 @@ async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: boo
                 OR ?3 AND EXISTS (SELECT 1 FROM artifact_links k
                     JOIN phases a ON a.space=k.space AND a.task=k.task AND a.id=?2
                     LEFT JOIN phases b ON b.space=k.space AND b.id=k.phase
-                    WHERE k.space=?1 AND k.id=l.link AND coalesce(b.position<=a.position,1)))
+                    WHERE k.space=?1 AND k.id=l.link
+                    AND coalesce(b.position<=a.position AND coalesce(b.line=a.line,1),1)))
             AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>
@@ -1483,7 +1510,12 @@ pub(crate) async fn link(
             .fetch_optional(&mut *tx)
             .await?;
     let artifact = match known {
-        Some(id) => id,
+        Some(id) => {
+            if let Some(link) = new.link {
+                holds::linked_at(tx, space, &id, link).await?;
+            }
+            id
+        }
         None => {
             let id = new_id(&mut *tx, "a").await?;
             sqlx::query(
@@ -1500,6 +1532,7 @@ pub(crate) async fn link(
             .bind(now)
             .execute(&mut *tx)
             .await?;
+            holds::meet(tx, space, &id).await?;
             id
         }
     };
@@ -1537,6 +1570,9 @@ pub(crate) async fn link(
     crate::flag_ends::link_changed(tx, space, new.task, &artifact, by == LinkedBy::Owner).await?;
     if confirmed {
         end_changed_terms(tx, space, &artifact).await?;
+    }
+    if let Some(project) = project_of(tx, space, new.task).await? {
+        crate::requests_outside::reconsider(tx, space, &project, now).await?;
     }
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }

@@ -36,7 +36,7 @@ export interface ProjectDraft {
 }
 
 type Edit = (more: { [K in keyof ProjectDraft]?: ProjectDraft[K] | undefined }) => void;
-const Required = ({ children }: { children: ReactNode }) => <>{children}<span aria-hidden="true" className="ml-2 text-sm font-normal text-muted-foreground">Required</span></>;
+const Required = ({ children }: { children: ReactNode }) => <>{children} <span aria-hidden="true" className="ml-1 text-sm font-normal text-muted-foreground">Required</span></>;
 const GRID = "grid w-full grid-cols-[minmax(0,1fr)] gap-4";
 
 /** The project on screen, whether the owner creates it alone or starts a Lead in the same tap. */

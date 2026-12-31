@@ -8,7 +8,7 @@ use orchard_core::{
     effective::Effective,
     request::{State, Why},
 };
-use orchard_packs::{Act, Acted};
+use orchard_packs::{Act, Acted, Ask};
 use orchard_store::{
     self as store, ActionEnd, ActionView, ActionWords, AskedView, MadeArtifact, NewAction, SentYes,
     Stopped,
@@ -80,6 +80,7 @@ pub(super) struct Asked {
     pub only_asks: bool,
     pub input: Values,
     pub settings: Values,
+    pub merges: bool,
     pub operation: String,
 }
 
@@ -97,6 +98,7 @@ impl Asked {
             input: &self.input,
             operation: &self.operation,
             settings: &self.settings,
+            merges: self.merges,
         }
     }
 }
@@ -149,8 +151,11 @@ impl Orchard {
         let mut action = as_shown(&there)?;
         let input = sent(&action, &given, &new.version)?;
         self.still_named(artifact, &action, &given).await?;
-        // Only a run that is there before the ask is known to belong to somebody else.
-        if (action.later.iter()).any(|later| later.parts().next().is_some()) {
+        // Only a run that is there before the ask is known to belong to somebody else. And somebody can
+        // have put a merge on hold since the last look.
+        let of_kind = known.of_kind(&there);
+        let merges = store::merges((&known.kind.name, &of_kind), &new.action, &input);
+        if merges || (action.later.iter()).any(|later| later.parts().next().is_some()) {
             // Nothing outside is asked for an archived project either.
             if self.store.only_archived(SPACE, artifact).await? {
                 return Err(refused(store::Refusal::ProjectArchived));
@@ -159,6 +164,9 @@ impl Orchard {
             let now = self.store.artifact(SPACE, artifact).await?;
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             action = as_shown(&there)?;
+            if merges && let Some(why) = self.on_hold(known, &there).await? {
+                return Err(Refusal::new(Problem::Blocked, why));
+            }
         }
         let draft = match new.again_of.as_deref().or(new.retry_of.as_deref()) {
             Some(previous) => {
@@ -183,7 +191,7 @@ impl Orchard {
         if known.is_yes_after_draft(&action) {
             let now = self.store.artifact(SPACE, artifact).await?;
             let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
-            let then = self.acts_after_draft(known, &now).await?;
+            let then = self.acts_after_draft(known, &now, None).await?;
             read_draft(new.by_itself.as_deref(), &then)?;
             tasks = tasks_of(&now);
             places = known.draft_places(&now);
@@ -229,6 +237,7 @@ impl Orchard {
             did_it: action.did_it,
             input,
             settings: of_kind.settings,
+            merges,
             operation,
         };
         self.carry_out(known, asked, artifact, turn).await;
@@ -248,7 +257,7 @@ impl Orchard {
         let (ended, end) = oneshot::channel();
         let (known, artifact) = (known.clone(), artifact.to_owned());
         self.spawn(|orchard| async move {
-            let kept = orchard.run_action(&known, asked).await;
+            let kept = orchard.run_action(&known, &artifact, asked).await;
             drop(turn);
             let made = match kept {
                 Ok(Finished::Sent(made)) => made,
@@ -282,84 +291,148 @@ impl Orchard {
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
-    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Finished> {
+    async fn run_action(
+        &self,
+        known: &Arc<Known>,
+        artifact: &str,
+        asked: Asked,
+    ) -> Reply<Finished> {
         let pending = match &asked.last {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
         };
         let immediate = !known.kind.asks_before.contains(&asked.runs);
-        let (old, only_asks) = (asked.id.clone(), asked.only_asks);
+        let (old, only_asks, merges) = (asked.id.clone(), asked.only_asks, asked.merges);
         let host = tokio::runtime::Handle::current();
         let orchard = self.clone();
         let ran = self.ask_kind(known, move |kind, ask| {
             let mut id = asked.id.clone();
             let mut decision = Decision::NotAsked;
-            let mut decide = || {
-                decision = Decision::Failed;
-                fault::point("action asks");
+            let asks_nothing = asked.merges && !kind.asks_before.contains(&asked.runs);
+            let begun = std::sync::OnceLock::new();
+            // The last thing before it starts, because a token, a line of others and its files can take a while.
+            let may_start = || {
+                (ask.may_start)()?;
+                if !asks_nothing {
+                    return Ok(());
+                }
+                fault::point("a merge starts");
+                if orchard.is_closing() {
+                    return Err("Orchard is stopping.".into());
+                }
+                let may = match (&asked.last, asked.id.as_deref()) {
+                    (Last::Tap(of_kind), Some(id)) => host.block_on(
+                        orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, None),
+                    ),
+                    (Last::Rule(plan), _) => host.block_on(orchard.store.may_still_merge(
+                        SPACE, begun.get().map(String::as_str).ok_or("Missing merge.")?,
+                        &asked.operation, plan.kind(), Some(plan),
+                    )),
+                    _ => Ok(Err("Missing merge.")),
+                };
+                may.map_err(|_| "The last check failed.")?.map_err(String::from)
+            };
+            let mut decide = |send: bool| {
+                let saved = matches!(decision, Decision::Saved);
+                if !saved {
+                    decision = Decision::Failed;
+                    fault::point("action asks");
+                }
                 (ask.may_start)()?;
                 if orchard.is_closing() {
                     return Err("Orchard is stopping.".into());
                 }
-                match &asked.last {
-                    Last::Rule(plan) => {
-                        if fault::fails("a rule is decided") {
-                            return Err("Orchard could not save the decision.".into());
+                if !saved {
+                    match &asked.last {
+                        Last::Rule(plan) => {
+                            if fault::fails("a rule is decided") {
+                                return Err("Orchard could not save the decision.".into());
+                            }
+                            let saved = host
+                                .block_on(orchard.store.send_prepared(SPACE, plan, now()))
+                                .map_err(|_| "Orchard could not save the decision.".to_owned())?;
+                            decision = Decision::Saved;
+                            let saved = saved?;
+                            id = Some(begun.get_or_init(|| saved).clone());
+                            fault::point("a rule began");
                         }
-                        let saved = host
-                            .block_on(orchard.store.send_prepared(SPACE, plan, now()))
-                            .map_err(|_| "Orchard could not save the decision.".to_owned())?;
-                        decision = Decision::Saved;
-                        id = Some(saved?);
-                        fault::point("a rule began");
-                    }
-                    Last::Tap(of_kind) => {
-                        if !host
-                            .block_on(orchard.store.send_tapped(
-                                SPACE,
-                                id.as_deref().ok_or("Missing tap.")?,
-                                &asked.operation,
-                                of_kind,
-                                now(),
-                            ))
-                            .map_err(|_| "Orchard could not save the decision.".to_owned())?
-                        {
-                            return Err(
-                                "The approval or work changed before it could be sent.".into()
-                            );
+                        Last::Tap(of_kind) => {
+                            if !host
+                                .block_on(orchard.store.send_tapped(
+                                    SPACE,
+                                    id.as_deref().ok_or("Missing tap.")?,
+                                    &asked.operation,
+                                    of_kind,
+                                    now(),
+                                ))
+                                .map_err(|_| "Orchard could not save the decision.".to_owned())?
+                            {
+                                return Err(
+                                    "The approval or work changed before it could be sent, or somebody set a hold.".into()
+                                );
+                            }
+                        }
+                        Last::Rollout => {
+                            let id = id.as_deref().ok_or("Missing move.")?;
+                            let may = orchard.store.may_still_move(SPACE, id, now());
+                            let may = host.block_on(may);
+                            if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                                return Err("Something changed before it could be sent.".into());
+                            }
+                        }
+                        Last::End(rollout, started) => {
+                            let may = host.block_on(orchard.may_still_end(rollout, started, now()));
+                            if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                                return Err("Something changed before it could be sent.".into());
+                            }
+                        }
+                        Last::Already => {
+                            return Err("No pending approval.".into());
                         }
                     }
-                    Last::Rollout => {
-                        let id = id.as_deref().ok_or("Missing move.")?;
-                        let may = orchard.store.may_still_move(SPACE, id, now());
-                        let may = host.block_on(may);
-                        if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
-                            return Err("Something changed before it could be sent.".into());
-                        }
+                    decision = Decision::Saved;
+                }
+                if send && asked.merges {
+                    fault::point("a merge asks to send");
+                    let (of_kind, plan) = match &asked.last {
+                        Last::Rule(plan) => (plan.kind(), Some(plan.as_ref())),
+                        Last::Tap(kind) => (kind.as_ref(), None),
+                        _ => return Err("Missing merge.".into()),
+                    };
+                    let id = id.as_deref().ok_or("Missing merge.")?;
+                    let may = orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, plan);
+                    if orchard.is_closing() {
+                        return Err("Orchard is stopping.".into());
                     }
-                    Last::End(rollout, started) => {
-                        let may = host.block_on(orchard.may_still_end(rollout, started, now()));
-                        if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
-                            return Err("Something changed before it could be sent.".into());
-                        }
-                    }
-                    Last::Already => return Err("No pending approval.".into()),
+                    host.block_on(may).map_err(|_| "The last check failed.")??;
+                    fault::point("a merge was sent");
                 }
                 Ok(())
             };
             // A kind that never asks can write as soon as it starts.
             if matches!(asked.last, Last::Rollout | Last::Rule(_))
                 && immediate
-                && let Err(why) = decide()
+                && let Err(why) = decide(false)
             {
-                return (id, Acted::Refused(why), decision);
+                return (id, Acted::Refused(why), decision, false);
             }
-            let (acted, _) = match asked.last {
-                Last::End(..) => match decide() {
-                    Ok(()) => kind.end(ask, &asked.of()),
-                    Err(why) => (Acted::Refused(why), String::new()),
+            let (acted, _, refused) = match asked.last {
+                Last::End(..) => match decide(false) {
+                    Ok(()) => {
+                        let (acted, why) = kind.end(ask, &asked.of());
+                        (acted, why, false)
+                    }
+                    Err(why) => (Acted::Refused(why), String::new(), false),
                 },
-                _ => kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide),
+                _ => kind.act_observed(
+                Ask {
+                    may_start: &may_start,
+                    ..ask
+                },
+                &asked.of(),
+                asked.account.as_deref(),
+                &mut decide,
+            ),
             };
             let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
@@ -371,10 +444,11 @@ impl Orchard {
                 }
                 acted => acted,
             };
-            (id, end, decision)
+            (id, end, decision, refused)
         });
         let result = ran.await;
         if immediate
+            && !merges
             && let (Some(plan), Err(why)) = (&pending, &result)
             && !self.is_closing()
         {
@@ -384,8 +458,49 @@ impl Orchard {
                 .await?;
             return Ok(Finished::Undecided);
         }
-        let (mut id, acted, decision) =
-            result.unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
+        let (mut id, acted, decision, refused) =
+            result.unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed, false));
+        if let Acted::Held(why, _) = &acted {
+            let receipt = id.as_deref().map(|id| (id, why.as_str()));
+            self.store
+                .observe_merge(SPACE, artifact, orchard_store::Observation::Held(receipt))
+                .await?;
+        } else if merges
+            && !refused
+            && let Acted::Refused(why) | Acted::AccountChanged(why) = &acted
+        {
+            if let Some(plan) = &pending {
+                // A refusal saved by send_prepared already has its own reason.
+                if id.is_some() || !matches!(decision, Decision::Saved) {
+                    let closing = self.is_closing();
+                    let why = if closing {
+                        "Orchard stopped before it sent this merge."
+                    } else {
+                        why
+                    };
+                    self.store
+                        .merge_interrupted(SPACE, plan, id.as_deref(), why, closing, now())
+                        .await?;
+                }
+                return Ok(Finished::Undecided);
+            }
+            if let Some(id) = id.as_deref() {
+                let why = if self.is_closing() {
+                    "Orchard stopped before it sent this merge."
+                } else {
+                    why
+                };
+                self.store
+                    .observe_merge(
+                        SPACE,
+                        artifact,
+                        orchard_store::Observation::Stopped(id, why),
+                    )
+                    .await?;
+            } else if matches!(acted, Acted::Refused(_)) {
+                return Ok(Finished::Undecided);
+            }
+        }
         if let Some(plan) = pending {
             match (decision, &acted) {
                 (Decision::Saved, _) => {}
@@ -424,7 +539,9 @@ impl Orchard {
                 (store::ActionState::Asked, says)
             }
             Acted::Did { says, .. } => (store::ActionState::Did, says),
-            Acted::Refused(why) | Acted::AccountChanged(why) => (store::ActionState::Refused, why),
+            Acted::Refused(why) | Acted::AccountChanged(why) | Acted::Held(why, _) => {
+                (store::ActionState::Refused, why)
+            }
             Acted::Unsure(why) => (store::ActionState::Unsure, why),
             Acted::DidNot(why) => (store::ActionState::DidNot, why),
         };
@@ -495,6 +612,8 @@ impl Orchard {
                 only_asks,
                 input: one.input,
                 settings: one.settings,
+                // Nothing is sent any more.
+                merges: false,
                 operation,
             };
             let said = self.ask_kind(known, move |kind, ask| kind.did_it(ask, &asked.of()).0);
@@ -682,6 +801,9 @@ fn request(view: AskedView, happened_to: Option<String>) -> AskedOutside {
         since: view.asked_at.map(moment),
         until: view.until.map(moment),
         next_at: view.next_at.map(moment),
+        retry_waits: view
+            .retry_waits
+            .then(|| "The retry waits for the task to come back.".into()),
         stopped: view.stopped.map(|stopped| match stopped {
             Stopped::NewVersion => AskedStop::NewVersion,
             Stopped::Real => AskedStop::Real,
@@ -741,6 +863,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         made: view.made,
         again_of: view.again_of,
         tried_again: view.tried_again.then_some(true),
+        merge_stopped: view.merge_stopped.then_some(true),
         request: view.request.map(|one| request(one, happened_to)),
         same_as: None,
     }

@@ -17,8 +17,12 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     Budget,
-    artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
+    artifact::{
+        Asker, Choice, Condition, Field, How, IN_A_ROW, Limit, No, Of, Test, Type, Value, Values,
+        Who,
+    },
     effective::{Effect, Later, Place, Where},
+    merging::MergeOf,
     needs_person::{Action, Level},
 };
 use orchard_store::{
@@ -26,7 +30,7 @@ use orchard_store::{
     ChosenOver, ComesLater, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt,
     NewAction, NewRule, NewWish, NotNow, OfKind, Refusal, RestsAt, RulePlace, Running, Saving,
     Seen, Store, Tapped, ToActFor, ToContinue, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
-    Worker, Would,
+    Wished, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -113,6 +117,31 @@ impl Post {
         let act = self.kind.acts.get_mut(SEND).unwrap();
         act.runs = "merge".into();
         act.effect = Effect::Merge;
+    }
+
+    async fn checked_and_reviewed(&mut self) -> Result<()> {
+        let good = |name: &str, test| Condition {
+            of: Of::Field(name.into()),
+            test,
+        };
+        self.kind.fields.push(Field {
+            name: "on_hold".into(),
+            of: Type::YesNo,
+            per_version: false,
+        });
+        self.kind.merge = Some(MergeOf {
+            hold: "on_hold".into(),
+            unopposed: vec![good("pages", Test::AtLeast(0.0))],
+            checked: vec![good("pages", Test::AtLeast(0.0))],
+            reviewed: vec![good("signed", Test::Is(Value::YesNo(true)))],
+            ..MergeOf::default()
+        });
+        let mut look = signed(1).look();
+        let free = ("on_hold".into(), Value::YesNo(false));
+        look.reading.fields.extend([free]);
+        let at = ("home", &*self.ids.artifact);
+        outside::see_as(&self.desk.store, at, 1, &self.kind, &look).await?;
+        Ok(())
     }
 
     async fn allow_changes(&self) -> Result<()> {
@@ -675,6 +704,7 @@ async fn what_merges_by_another_way_needs_a_person_too() -> Result<()> {
             });
         }
         post.kind.acts.insert(post.does.into(), act);
+        post.checked_and_reviewed().await?;
         post.let_act(Who::ByItself).await?;
         let store = &post.desk.store;
         let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
@@ -1052,6 +1082,8 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
+    /// Another change of the task is still open.
+    OneChangeAccepted,
     Accepted,
     Merged,
     Complete,
@@ -1065,19 +1097,21 @@ enum End {
 async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
     let over = NotNow::TaskIsOver;
     for (end, by_itself, by_agents) in [
-        (End::Accepted, None, over.clone()),
-        (End::Merged, None, over.clone()),
-        (End::Complete, Some(over.clone()), over.clone()),
-        (End::Dropped, Some(over.clone()), over),
+        (End::OneChangeAccepted, None, None),
+        (End::Accepted, None, Some(over.clone())),
+        (End::Merged, None, Some(over.clone())),
+        (End::Complete, Some(over.clone()), Some(over.clone())),
+        (End::Dropped, Some(over.clone()), Some(over)),
         (
             End::Unlinked,
             Some(NotNow::Rule(No::NotConfirmed)),
-            NotNow::Outdated,
+            Some(NotNow::Outdated),
         ),
     ] {
         for who in [Who::ByItself, Who::Lead, Who::Worker] {
             let mut post = Post::open().await?;
             post.declare_merge();
+            post.checked_and_reviewed().await?;
             let Post { desk, task, .. } = &post;
             let lead = post.lead().await?;
             post.let_act(who).await?;
@@ -1106,6 +1140,13 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 }
                 End::Unlinked => {
                     done(desk.store.unlink(tap(), &post.ids.link, 2, 1).await?);
+                }
+                End::OneChangeAccepted => {
+                    desk.finish(&handed).await?;
+                    desk.another_change(task).await?;
+                    for position in 1..3 {
+                        desk.accept(task, position).await?;
+                    }
                 }
                 _ => {
                     desk.finish(&handed).await?;
@@ -1142,9 +1183,10 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 Who::ByItself => by_itself.clone(),
                 // Each of these ends its run before, and its right with it.
                 Who::Worker if end != End::Unlinked => Some(NotNow::Fenced),
-                _ => Some(by_agents.clone()),
+                _ => by_agents.clone(),
             };
-            let is_there = no.is_none();
+            // The rule is still there for this one, whichever run asks.
+            let is_there = no.is_none() || end == End::OneChangeAccepted;
             assert_eq!(here.contains(task), is_there, "{end:?} {who:?}");
             match (post.by_rule(ask, 1).await?, no) {
                 (Allowed::Now { .. }, None) => {}
@@ -1168,6 +1210,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     let mut post = Post::open().await?;
     if way == Returns::OpenedAgain {
         post.declare_merge();
+        post.checked_and_reviewed().await?;
     }
     let Post { desk, task, .. } = &post;
     let store = &desk.store;
@@ -2037,11 +2080,14 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     let new = NewWish {
         call: "one",
         task: &task,
+        change: None,
         input: &Values::new(),
         why: "It is done.",
         how: "gh",
     };
-    post.desk.store.wish_to_create(&worker, new, 3).await?;
+    let Wished::There(asked) = post.desk.store.wish_to_create(&worker, new, 3).await? else {
+        panic!("the worker asks for its own change")
+    };
     let third = link(&post.desk.store, "home", outside::letter("three", &task)).await?;
     see(&post.desk.store, "home", &third.artifact, 1, &signed(1)).await?;
     let here = (RulePlace::Artifact(&third.artifact), 0);
@@ -2056,7 +2102,13 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
     post.desk.lets_rules_act_as_listed(&task).await?;
     began(post.by_rule(None, 5).await?);
-    let wish = post.desk.store.wish("home", &task).await?.expect("asked");
+    let wish = post
+        .desk
+        .store
+        .wish("home", &asked.line)
+        .await?
+        .expect("asked");
+    assert_eq!(wish.id, asked.id);
     assert!(!wish.is_left, "{wish:?}");
     post.ids.artifact = third.artifact;
     began(post.by_rule(Some(of(&draft, &worker)), 6).await?);
@@ -3110,34 +3162,49 @@ async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
 /// it. So the page does not name its news, and ending the setting changes nothing about that.
 #[tokio::test]
 async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
-    for (dropped, ends_before) in [(true, true), (true, false), (false, true), (false, false)] {
-        let how = format!("dropped {dropped}, the setting ends first {ends_before}");
-        let post = Post::open().await?;
-        let (desk, store) = (&post.desk, &post.desk.store);
-        let rests = NewsRests::begin(&post, true).await?;
-        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
-        reads.bind(&rests.task).execute(&desk.raw).await?;
-        if dropped {
-            desk.drop(&rests.task).await?;
-        } else {
-            let task = store.task("home", &rests.task).await?.unwrap();
-            let rest = task.rest.expect("the rest only reads");
-            done(store.leave_out(tap(), &rests.task, &rest).await?);
+    for (dropped, of_phase) in [(true, true), (false, true), (false, false)] {
+        for ends_before in [true, false] {
+            let how = format!(
+                "dropped {dropped}, of phase {of_phase}, the setting ends first {ends_before}"
+            );
+            let post = Post::open().await?;
+            let (desk, store) = (&post.desk, &post.desk.store);
+            let rests = NewsRests::begin(&post, of_phase).await?;
+            let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+            reads.bind(&rests.task).execute(&desk.raw).await?;
+            if dropped {
+                desk.drop(&rests.task).await?;
+            } else {
+                let task = store.task("home", &rests.task).await?.unwrap();
+                let rest = task.lines[0].rest.clone().expect("the rest only reads");
+                done(store.leave_out(tap(), &rests.task, &rest).await?);
+            }
+            if ends_before {
+                assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+            }
+            if dropped {
+                desk.take_up(&rests.task).await?;
+            } else {
+                let task = store.task("home", &rests.task).await?.unwrap();
+                let left_out = task.lines[0].left_out.clone().unwrap().id;
+                done(store.bring_back(tap(), &rests.task, &left_out).await?);
+            }
+            if !ends_before {
+                assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+            }
+            assert_eq!(store.to_continue("home").await?, [], "{how}");
+            if !dropped {
+                let all = store.news_of_task("home", &rests.task).await?;
+                let link = all
+                    .iter()
+                    .find(|one| one.link.id == rests.link.link)
+                    .unwrap();
+                assert!(
+                    link.waiting.iter().any(|one| one.event == "signed"),
+                    "{how}: {link:?}"
+                );
+            }
         }
-        if ends_before {
-            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
-        }
-        if dropped {
-            desk.take_up(&rests.task).await?;
-        } else {
-            let task = store.task("home", &rests.task).await?.unwrap();
-            let left_out = task.left_out.unwrap().id;
-            done(store.bring_back(tap(), &rests.task, &left_out).await?);
-        }
-        if !ends_before {
-            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
-        }
-        assert_eq!(store.to_continue("home").await?, [], "{how}");
     }
     Ok(())
 }
@@ -3456,6 +3523,33 @@ async fn a_prepared_action_loses_its_permission_even_if_the_owner_gives_it_again
 }
 
 #[tokio::test]
+async fn a_grant_covers_every_change_of_its_task_and_no_other_task() -> Result<()> {
+    let post = Post::open().await?;
+    let desk = &post.desk;
+    let task = &post.task;
+    desk.another_change(task).await?;
+    let other = desk.ready("Another letter").await?;
+    link(&desk.store, "home", outside::letter("one", &other)).await?;
+    let access = async |task: &str| {
+        desk.store
+            .link_access("home", &post.ids.artifact, task, &post.kind)
+            .await
+    };
+    for step in 0..6 {
+        assert_eq!(
+            access(task).await?.unwrap().change,
+            Some(true),
+            "step {step}"
+        );
+        assert_eq!(access(&other).await?.unwrap().change, Some(false));
+        desk.accept(task, step).await?;
+    }
+    assert!(access(task).await?.is_none());
+    assert_eq!(access(&other).await?.unwrap().change, Some(false));
+    Ok(())
+}
+
+#[tokio::test]
 async fn acceptance_ends_a_grant_and_reopening_cannot_return_it() -> Result<()> {
     let post = Post::open().await?;
     post.let_act(Who::ByItself).await?;
@@ -3529,7 +3623,8 @@ async fn fifty_newer_declines_leave_the_older_decision_on_the_artifact() -> Resu
 
 #[tokio::test]
 async fn an_agent_cannot_turn_a_change_into_a_merge_with_its_own_words() -> Result<()> {
-    let post = Post::open().await?;
+    let mut post = Post::open().await?;
+    post.checked_and_reviewed().await?;
     let worker = done(post.desk.start(&post.task, 0).await?).worker;
     let mut choice = if_signed(Who::Worker);
     choice.input = BTreeMap::from([("text".into(), Limit::Open)]);
@@ -3780,6 +3875,7 @@ async fn a_possible_merge_waits_for_the_owner_even_with_change() -> Result<()> {
     let mut post = Post::open().await?;
     post.kind.acts.get_mut(SEND).unwrap().fixed =
         Values::from([("text".into(), Value::Text("/merge".into()))]);
+    post.checked_and_reviewed().await?;
     post.let_act(Who::ByItself).await?;
     assert_eq!(
         post.by_rule(None, 1).await?,
@@ -3841,7 +3937,7 @@ async fn a_declared_merge_waits_for_first_approval_even_before_linking() -> Resu
     assert_eq!(before[0].2, orchard_store::RuleAccess::ApproveFirst(None));
     post.task = task;
     post.ids = link(store, "home", outside::letter("two", &post.task)).await?;
-    post.see(&signed(1)).await?;
+    post.checked_and_reviewed().await?;
     assert_eq!(
         post.by_rule(None, 1).await?,
         Allowed::No(NotNow::NeedsAccess)

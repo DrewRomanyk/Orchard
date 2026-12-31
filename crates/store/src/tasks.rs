@@ -14,7 +14,8 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{APPROVED, back_to_earlier, ends},
+    left_out::ends,
+    lines::{self, ChangesShown},
     optional::{self, Advice, Choice, Optional},
     rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
@@ -97,7 +98,8 @@ pub struct Approve<'a> {
     pub stops: &'a [(String, i64)],
     /// The results nobody decided yet, which this makes outdated, in any order.
     pub outdates: &'a [String],
-    /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
+    /// What the owner went on without, see [`crate::LeftOut`]. It ends with this. With several changes
+    /// [`ChangesShown::left_out`] has all of them.
     pub left_out: Option<&'a str>,
     /// What the owner knows of a review. `None` where no step of the workflow reviews a design.
     pub review: Option<Reviewed<'a>>,
@@ -110,6 +112,8 @@ pub struct Approve<'a> {
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
     /// schedule of the design in its order, or none.
     pub rollouts: &'a [MayMove<'a>],
+    /// The changes that the design names, and what becomes of those that are there.
+    pub changes: ChangesShown<'a>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,7 +324,7 @@ impl Store {
         shown: Approve<'_>,
         links: &crate::ApprovalLinks,
         effects: &str,
-        agrees: impl FnOnce(Option<(String, Option<crate::ToCreate>)>) -> F,
+        agrees: impl FnOnce(Vec<(String, Option<crate::ToCreate>)>) -> F,
     ) -> Result<Tapped<Published>> {
         let space = tap.space;
         let closes: BTreeSet<_> = shown.closes.iter().map(|(id, v)| (&**id, *v)).collect();
@@ -347,6 +351,7 @@ impl Store {
             }
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts)
+            + &lines::told(shown.changes)
             + &match shown.accepted {
                 0 => String::new(),
                 accepted => json(&("accepted", accepted)),
@@ -424,12 +429,16 @@ impl Store {
         .bind(shown.publication)
         .fetch_optional(&mut *tx)
         .await?;
+        let of = (task, shown.revision);
+        let (changes, skipped) =
+            match lines::as_shown(&mut tx, space, of, (shown.changes, shown.left_out)).await? {
+                Ok(changes) => changes,
+                Err(refusal) => return Ok(refusal.into()),
+            };
         let is_another = counted != Some(shown.revision);
         // The same design with another choice of what is optional leaves every step that stays on as it is.
-        let why = is_another.then_some(APPROVED);
         if !same
             || shown.accepted != newest_yes(&mut tx, space, task).await?
-            || !back_to_earlier(&mut tx, space, task, (shown.left_out, why)).await?
             || known.as_deref() != saw
             || without && !needs
             || !optional::fits(&mut tx, space, task, shown.optional).await?
@@ -451,6 +460,21 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         };
         let number = shown.publication + 1;
+        // The first reason sticks. Going on without a step came before this approval.
+        for line in skipped {
+            crate::left_out::end_for_line(&mut tx, space, task, &line, crate::left_out::WENT_ON)
+                .await?;
+        }
+        if is_another {
+            crate::artifact_links::ends_waits(
+                &mut tx,
+                space,
+                task,
+                None,
+                crate::left_out::APPROVED,
+            )
+            .await?;
+        }
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         if !access.is_empty() {
@@ -458,6 +482,7 @@ impl Store {
             crate::artifact_access::give(&mut tx, tap, access, at).await?;
         }
         optional::came_in(&mut tx, space, task, &was_off).await?;
+        let added = lines::approve(&mut tx, space, (task, number), changes).await?;
         let approved = (number, shown.revision);
         let flags = match is_another {
             true => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
@@ -492,6 +517,17 @@ impl Store {
             if starts.keep {
                 keep_agent(&mut tx, space, &project, starts).await?;
             }
+            // Nobody could name the steps of a change that this very tap makes. The page says that the
+            // yes is for them too.
+            let phases = [
+                starts.phases,
+                &lines::to_start(&mut tx, space, &added).await?,
+            ]
+            .concat();
+            let starts = ByItself {
+                phases: &phases,
+                ..starts
+            };
             if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
                 return Ok(refusal.into());
             }
@@ -499,7 +535,7 @@ impl Store {
         if let Some(right) = shown.drafts {
             draft_rights::give(&mut tx, tap, task, right).await?;
         }
-        let ending = crate::wishes::ending(&mut tx, space, task, before).await?;
+        let ending = crate::wishes::endings(&mut tx, space, task, before).await?;
         if !agrees(ending).await {
             return Ok(Refusal::EffectsChanged.into());
         }
@@ -622,13 +658,14 @@ pub(crate) async fn insert(
             .execute(&mut *tx)
             .await?;
     }
+    let line = lines::add(tx, space, &id).await?;
     let mut phases = Vec::new();
     for (position, phase) in (1..).zip(new.phases) {
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,review,skills,part_of,shares_agent,designs)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills,part_of,shares_agent,designs,line)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -644,6 +681,7 @@ pub(crate) async fn insert(
         .bind(phase.part_of)
         .bind(phase.shares_agent)
         .bind(phase.designs)
+        .bind((!phase.designs).then_some(&line))
         .execute(&mut *tx)
         .await?;
         phases.push(phase_id);

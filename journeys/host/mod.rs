@@ -187,10 +187,17 @@ impl OwnerDesk for Desk {
         }
     }
 
-    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
+    async fn pull_request(
+        &self,
+        task: &str,
+        accepting: Option<&str>,
+        change: Option<&str>,
+    ) -> Reply<PullRequest> {
+        let of = change.map(|change| format!(" of {change}"));
         self.note(format!(
-            "pull_request {task} {}",
-            accepting.unwrap_or("accepted")
+            "pull_request {task} {}{}",
+            accepting.unwrap_or("accepted"),
+            of.unwrap_or_default()
         ));
         Ok(samples::pull_request())
     }
@@ -338,6 +345,8 @@ impl OwnerDesk for Desk {
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
+        tap hold_merge(HoldMerge) -> Artifact = samples::artifact();
+        tap end_hold(EndHold) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
         tap see_news(SeeNews) -> Artifact = samples::artifact();
         tap look_again(LookAgain) -> Artifact = samples::artifact();
@@ -651,6 +660,7 @@ impl WorkerDesk for Desk {
             goes_on: None,
             project: Some("Orchard".into()),
             task: None,
+            change: None,
             phase: "Build".into(),
             purpose: "Make it work".into(),
             proof: "The parser's cases".into(),

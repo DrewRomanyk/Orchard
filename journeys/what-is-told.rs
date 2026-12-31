@@ -1813,14 +1813,26 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .and_then(|right| right.get(0)?.get("command"))
         .is_some();
     let one = match field {
-        "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
+        "acceptUnder" => json!(99),
+        "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
+        "checks" | "checksShown" | "was" if commands => {
+            json!({ "name": "Another", "command": ["true"] })
+        }
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
         "endsYes" => json!(true),
+        "afterHold" if right.is_none_or(Value::is_null) => return vec![json!("A different rule.")],
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
+        "changes" => {
+            return vec![
+                json!({ "named": [{ "name": "another" }], "out": [], "leftOut": [] }),
+                json!({ "named": [], "out": [{ "id": "t99-1" }], "leftOut": [] }),
+                json!({ "named": [], "out": [], "leftOut": ["l99"] }),
+            ];
+        }
         "access" => return vec![json!([{"linkId":"k99","shown":"another","change":true}])],
         "wish" | "no" => json!("c99"),
         "uses" => json!("a99"),
@@ -1995,6 +2007,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             let mut more = all.clone();
             more.push(one);
             let mut wrong = vec![json!(more)];
+            if field == "checksShown" {
+                wrong.push(Value::Null);
+            }
             if let Some((_, fewer)) = all.split_first() {
                 wrong.push(json!(fewer));
             }
@@ -2687,9 +2702,24 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let names = &ready["afterDraft"]["byItself"];
     assert_eq!(names[0]["action"], "set_percent", "{ready:#}");
     let path = switch::at(&other, "/after-draft");
-    let yes = json!({"version": ready["version"], "again": ready["afterDraft"]["again"], "byItself": names});
+    let yes = json!({"version": ready["version"], "reading":ready["reading"], "again": ready["afterDraft"]["again"], "byItself": names});
     let ready = taps.tap("POST /api/artifacts/:id/after-draft", &path, &yes);
     assert_eq!(ready["afterDraft"], Value::Null, "{ready:#}");
+    let path = switch::at(&other, "/hold");
+    let held = taps.tap("POST /api/artifacts/:id/hold", &path, &json!({}));
+    let path = switch::at(&other, "/hold/end");
+    let end =
+        json!({"number": held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]});
+    let free = taps.tap("POST /api/artifacts/:id/hold/end", &path, &end);
+    assert_eq!(free["hold"]["own"], Value::Null);
+    assert!(
+        free["afterDraft"].is_null(),
+        "a hold must not end the earlier yes"
+    );
+    assert_eq!(
+        orchard.refused(&switch::at(&other, "/after-draft"), &yes).0,
+        409
+    );
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 
@@ -3720,6 +3750,8 @@ finish
     let task = orchard.task(&id);
     let shown = approval(&task);
     let mut starts = later(&task);
+    starts["checksAccept"] = true.into();
+    starts["checksShown"] = checks.clone();
     for part in ["publication", "newest", "plan"] {
         starts[part] = shown[part].clone();
     }

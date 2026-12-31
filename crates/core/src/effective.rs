@@ -939,16 +939,22 @@ impl Effective {
         check_input(&self.inputs, given)?;
         let mut all = given.clone();
         for (input, value) in &self.fixed {
-            let value = match text(input, value) {
-                Some(text) => Value::Text(text.replace(VERSION, version)),
-                None => value.clone(),
-            };
+            let value = at_version(input, value, version);
             if !input.takes(&value) {
                 return Err(format!("{} cannot be this value.", input.title));
             }
             all.insert(input.name.clone(), value);
         }
         Ok(all)
+    }
+
+    /// What is fixed, as the program gets it for this version. Without a version it is as the owner wrote it.
+    pub fn fixed_at(&self, version: Option<&str>) -> Values {
+        let fixed = self.fixed.iter().map(|(input, value)| {
+            let value = version.map_or_else(|| value.clone(), |one| at_version(input, value, one));
+            (input.name.clone(), value)
+        });
+        fixed.collect()
     }
 
     /// The part of it that somebody said.
@@ -968,6 +974,13 @@ fn credit(account: Option<&str>) -> String {
     match account.map(str::trim).filter(safe) {
         Some(name) => format!("From Orchard, for {name}\n\n"),
         None => "From Orchard\n\n".into(),
+    }
+}
+
+fn at_version(input: &Input, value: &Value, version: &str) -> Value {
+    match text(input, value) {
+        Some(text) => Value::Text(text.replace(VERSION, version)),
+        None => value.clone(),
     }
 }
 

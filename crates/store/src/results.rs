@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use orchard_core::{
     delivery::{DECISION, DESIGN, INTERPRETATION, NOTE},
     phase::Status,
+    request_checks::Stands,
     review::{Misfit, Word, may_end},
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ use crate::{
     left_out::{OPENED, back_to_earlier, ends},
     pauses::For,
     read::HowToTry,
+    request_checks,
     requests::GoesOn,
     reviews::is_of_pull_request,
     runs::{Ending, close_run},
@@ -93,6 +95,8 @@ pub struct Decide<'a> {
     pub commit: &'a str,
     pub publication: i64,
     pub checks: &'a [CheckShown],
+    /// Evidence for the final question even when the owner decides first.
+    pub touched: Option<&'a orchard_core::touched::Touched>,
     pub verdict: Verdict,
     pub note: &'a str,
 }
@@ -540,21 +544,28 @@ impl Store {
             role: "owner",
             permission: "own_tap",
             setting: setting.map(|one| one.number),
+            beforehand: None,
             generation: None,
             reason: "",
         };
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
-        if let Some(choice) = pending {
-            sqlx::query("UPDATE result_decisions SET pending_send=? WHERE space=? AND result=?")
-                .bind(choice)
+        if accepted && decide.touched.is_some() || pending.is_some() {
+            sqlx::query("UPDATE result_decisions SET owner_files=?,pending_send=? WHERE space=? AND result=?")
+                .bind(decide.touched.filter(|_| accepted).map(crate::lead_accepts::kept))
+                .bind(pending)
                 .bind(space)
                 .bind(decide.result)
                 .execute(&mut *tx)
                 .await?;
         }
-        if only_accept {
+        if only_accept
+            && crate::lines::of_task(&mut tx, space, found.task())
+                .await?
+                .len()
+                < 2
+        {
             draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
         }
         if !accepted {
@@ -682,15 +693,7 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !back_to_earlier(
-                &mut tx,
-                space,
-                found.task(),
-                (undoes.left_out, Some(OPENED)),
-            )
-            .await?
-        {
+        if !open_for(&mut tx, space, found.task(), undoes.opens).await? {
             return Ok(Refusal::Outdated.into());
         }
         if !found.is_accepted || found.facts.publication != undoes.publication {
@@ -719,6 +722,15 @@ impl Store {
             seen => seen.is_none() && !designs,
         };
         if !same {
+            return Ok(Refusal::Outdated.into());
+        }
+        if designs {
+            // Before building, the design belongs to the whole task and no change can have steps left out.
+            if undoes.left_out.is_some() {
+                return Ok(Refusal::Outdated.into());
+            }
+            crate::artifact_links::ends_waits(&mut tx, space, found.task(), None, OPENED).await?;
+        } else if !back_to_earlier(&mut tx, space, found.task(), result, undoes.left_out).await? {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {
@@ -1006,6 +1018,8 @@ pub(crate) struct Decided<'a> {
     pub role: &'a str,
     pub permission: &'a str,
     pub setting: Option<i64>,
+    /// The owner's yes that lets the checks accept it.
+    pub beforehand: Option<i64>,
     pub generation: Option<i64>,
     pub reason: &'a str,
 }
@@ -1023,7 +1037,7 @@ pub(crate) async fn later(
         "SELECT l.phase, l.active, l.save, (SELECT id FROM results r WHERE r.space=l.space
             AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
         FROM phase_facts l JOIN phase_facts p
-        ON p.space=l.space AND p.task=l.task AND l.position>p.position
+        ON p.space=l.space AND p.task=l.task AND p.line IS l.line AND l.position>p.position
         WHERE p.space=? AND p.phase=?",
     )
     .bind(space)
@@ -1040,7 +1054,7 @@ pub(crate) async fn open_later(
 ) -> Result<Vec<(String, i64)>> {
     sqlx::query_as(
         "SELECT q.id, q.version FROM requests q JOIN phases l ON l.space=q.space
-            AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task
+            AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task AND p.line IS l.line
         WHERE p.space=? AND p.id=? AND l.position>p.position AND q.state='open'",
     )
     .bind(space)
@@ -1063,7 +1077,7 @@ impl Proposal {
         // One that is off counts for nothing now. What it had is as old, should it be on again.
         let off: Vec<String> = sqlx::query_scalar(
             "SELECT l.id FROM phases p JOIN steps_off o ON o.space=p.space AND o.task=p.task
-            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.position>p.position
+            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.line IS p.line AND l.position>p.position
             WHERE p.space=? AND p.id=?",
         )
         .bind(space)
@@ -1108,14 +1122,18 @@ impl Proposal {
         let rested_on = checks
             .iter()
             .map(|(name, state, run)| (name, state.name(), run));
+        let not_run = match request_checks::of_result(tx, space, self.task(), &self.phase).await? {
+            Stands::NotRun(names) => Some(names),
+            _ => None,
+        };
         let turn = tick(tx).await?;
         sqlx::query(
-            "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
-                checks,turn,only_accept,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
+            "INSERT INTO result_decisions(space,result,role,permission,setting,beforehand,generation,reason,
+                checks,turn,only_accept,not_run,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
-                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
+                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND q.line IS p.line AND o.files=r.files
                     AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.id=?",
@@ -1123,16 +1141,25 @@ impl Proposal {
         .bind(decided.role)
         .bind(decided.permission)
         .bind(decided.setting)
+        .bind(decided.beforehand)
         .bind(decided.generation)
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))
         .bind(turn)
         .bind(decided.only_accept)
+        .bind(not_run)
         .bind(space)
         .bind(result)
         .execute(&mut *tx)
         .await?;
         if decided.verdict == "accepted" {
+            // sent_once allows just one current sending for this change.
+            let current: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM sendings WHERE space=? AND line=(SELECT line FROM phases WHERE space=?1 AND id=?2) AND state='opened' AND later IS NULL",
+            ).bind(space).bind(&self.phase).fetch_optional(&mut *tx).await?;
+            if let Some(sending) = current {
+                crate::holds::record_acceptance(tx, space, &sending, result).await?;
+            }
             settle(tx, space, &[self.task()], New::default()).await?;
         }
         Ok(())

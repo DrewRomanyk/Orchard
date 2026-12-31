@@ -66,6 +66,10 @@
                   "maxLength": 200
                 }
               },
+              "whyFailed": {
+                "description": "Only for a kind with `checks`. Orchard wants to read what the checks that failed said.",
+                "const": true
+              },
               "measure": {
                 "description": "Only for a kind with `measures`. Orchard wants to know how the number was in this time.",
                 "type": "object",
@@ -153,6 +157,10 @@
         },
         "question": {
           "const": "act"
+        },
+        "merges": {
+          "description": "Only for a kind with `merge`: this takes the work in, also if it is only a comment for a bot. Ask the source for a hold right before it.",
+          "const": true
         },
         "account": { "type": "string", "minLength": 1 },
         "artifact": {

@@ -209,7 +209,7 @@ async fn other_task_cannot_reuse_receipts_or_reactivate_obsolete_work() -> sqlx:
 mod desk;
 
 use desk::{Desk, done, named, order, tap};
-use orchard_store::{Approve, Order, Refusal, Tap, Tapped};
+use orchard_store::{Approve, ChangesShown, Order, Refusal, Tap, Tapped};
 
 fn first_design() -> Approve<'static> {
     Approve {
@@ -227,6 +227,7 @@ fn first_design() -> Approve<'static> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     }
 }
 

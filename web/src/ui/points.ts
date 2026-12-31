@@ -30,9 +30,12 @@ export function noes<W extends Said>(words: W[], about: About, point: Outside): 
 export const counts = (words: (Said & Pick<Word, "fresh">)[], about: About, point: Outside): Extract<PointRead, "reached" | "not_yet" | "unknown"> =>
   (noes(words, about, point).length ? "not_yet" : heard(words, about, point).some((w) => w.reached && w.fresh) ? "reached" : "unknown");
 
-/** What one tap says: a yes also to every point before it, and a no also to every later one. */
-export function ownerSays<W extends Said>(words: W[], about: About, point: Outside, reached: boolean): { sets: Outside[]; overrules: W[] } {
-  const all = outside(about.flag);
+/**
+ * What one tap says: a yes also to every point before it, and a no also to every later one. Of `several` changes each is merged
+ * for itself, so a word about the flag says nothing about that.
+ */
+export function ownerSays<W extends Said>(words: W[], about: About, point: Outside, reached: boolean, several = false): { sets: Outside[]; overrules: W[] } {
+  const all = outside(about.flag).filter((one) => !several || one !== "merged");
   const at = all.indexOf(point);
   const sets = reached ? all.slice(0, at + 1) : all.slice(at);
   return { sets, overrules: reached ? sets.flatMap((one) => noes(words, about, one)) : [] };

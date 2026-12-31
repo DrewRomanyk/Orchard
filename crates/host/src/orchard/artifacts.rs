@@ -119,6 +119,8 @@ struct Parts {
     contains: Vec<String>,
     /// The time that somebody wants to know something of.
     over: Over,
+    /// What the checks that failed said goes back to an agent, and nobody read it yet.
+    why_failed: bool,
 }
 
 impl Parts {
@@ -146,6 +148,7 @@ impl Parts {
             contains: self.contains.clone(),
             measure: self.over.number,
             logs: self.over.logs,
+            why_failed: self.why_failed,
         }
     }
 }
@@ -154,15 +157,15 @@ impl Parts {
 /// about the very same deployment. A change or a missing answer cannot allow deletion.
 fn in_batches(
     mut all: Vec<packs::ToLook>,
-    mut read: impl FnMut(&[packs::ToLook]) -> (BTreeMap<String, Seen>, Option<String>),
-) -> (BTreeMap<String, Seen>, Option<String>) {
+    mut read: impl FnMut(&[packs::ToLook]) -> Reply<(BTreeMap<String, Seen>, Option<String>)>,
+) -> Reply<(BTreeMap<String, Seen>, Option<String>)> {
     let mut more = vec![];
     for (index, one) in all.iter_mut().enumerate() {
         if one.contains.len() > MOST_CHANGES {
             more.push((index, one.contains.split_off(MOST_CHANGES)));
         }
     }
-    let (mut seen, why) = read(&all);
+    let (mut seen, why) = read(&all)?;
     for (index, rest) in more {
         let one = &mut all[index];
         let Some(first @ Seen::Reading(_)) = seen.get_mut(&one.id) else {
@@ -170,7 +173,7 @@ fn in_batches(
         };
         for batch in rest.chunks(MOST_CHANGES) {
             one.contains = batch.to_vec();
-            let next = read(std::slice::from_ref(one)).0.remove(&one.id);
+            let next = read(std::slice::from_ref(one))?.0.remove(&one.id);
             if let (Seen::Reading(a), Some(Seen::Reading(b))) = (&mut *first, next)
                 && a.place == b.place
                 && a.reading == b.reading
@@ -187,7 +190,7 @@ fn in_batches(
             }
         }
     }
-    (seen, why)
+    Ok((seen, why))
 }
 
 /// What its program says about each of these, and why if it could read nothing.
@@ -195,15 +198,34 @@ fn look_at_all(
     kind: &OfPacks,
     ask: Ask<'_>,
     all: &[packs::ToLook],
-) -> (BTreeMap<String, Seen>, Option<String>) {
-    let together = kind.look(ask, all);
+    store: &store::Store,
+    ids: &BTreeMap<String, (String, i64)>,
+) -> Reply<(BTreeMap<String, Seen>, Option<String>)> {
+    // Even the first single answer after a failed batch can be overtaken by a lift
+    // while the next program runs. Keep its hold before asking anything else.
+    let look = |some: &[packs::ToLook]| -> Reply<_> {
+        let mut recorded = Ok(());
+        let answer = kind.look_and_note(ask, some, |theirs, reading| {
+            if let Some((id, look)) = ids.get(theirs) {
+                let observation = store::Observation::Reading(*look, reading, kind.merge.as_ref());
+                let result =
+                    Handle::current().block_on(store.observe_merge(SPACE, id, observation));
+                if let Err(why) = result {
+                    recorded = Err(why);
+                }
+            }
+        });
+        recorded?;
+        Ok(answer)
+    };
+    let together = look(all)?;
     let Err(problem) = together else {
-        return (together.unwrap_or_default(), None);
+        return Ok((together.unwrap_or_default(), None));
     };
     let why = problem.why.to_string();
     let failed = |why: &str| Seen::Unknown(why.into(), None);
     if let [one] = all {
-        return ([(one.id.clone(), failed(&why))].into(), Some(why));
+        return Ok(([(one.id.clone(), failed(&why))].into(), Some(why)));
     }
     // One of them can be the reason, and the others are fine.
     let mut each = BTreeMap::new();
@@ -212,7 +234,7 @@ fn look_at_all(
         let alone = if ask.stop.load(Ordering::Relaxed) {
             Err(why.clone())
         } else {
-            let alone = kind.look(ask, std::slice::from_ref(one));
+            let alone = look(std::slice::from_ref(one))?;
             alone.map_err(|problem| problem.why.to_string())
         };
         match alone {
@@ -224,7 +246,7 @@ fn look_at_all(
         }
     }
     let all_failed = each.values().all(|seen| matches!(seen, Seen::Unknown(..)));
-    (each, last.filter(|_| all_failed))
+    Ok((each, last.filter(|_| all_failed)))
 }
 
 /// What a kind's program finds in its environment, and nothing else. With the two folders its `gh` has
@@ -376,7 +398,7 @@ impl Orchard {
             views.push(there);
         }
         let first = parts.iter().map(|one| one.at(&one.version)).collect();
-        let (mut seen, mut why) = self.see(known, first).await;
+        let (mut seen, mut why) = self.see(known, &views, &looks, first).await?;
         // Where it is and which version is there is known only now. Other values count at another
         // place, and a part belongs to one version.
         let (mut anew, mut again) = (BTreeSet::new(), Vec::new());
@@ -397,7 +419,8 @@ impl Orchard {
             again.push(now.at(version));
         }
         if !again.is_empty() {
-            let (again, why_again) = self.see(known, again).await;
+            fault::point("looks again for parts");
+            let (again, why_again) = self.see(known, &views, &looks, again).await?;
             for (id, again) in again {
                 let first = seen.remove(&id);
                 let counts = of_two(first, again, anew.contains(&id));
@@ -476,6 +499,8 @@ impl Orchard {
             present: vec![],
             contains: vec![],
             over: Over::default(),
+            why_failed: known.kind.checks.is_some()
+                && self.store.asks_why(SPACE, &there.id).await?,
         };
         if known.kind.contains {
             if flag.is_none() {
@@ -529,14 +554,24 @@ impl Orchard {
     async fn see(
         &self,
         known: &Arc<Known>,
+        views: &[ArtifactView],
+        looks: &[i64],
         all: Vec<packs::ToLook>,
-    ) -> (BTreeMap<String, Seen>, Option<String>) {
+    ) -> Reply<(BTreeMap<String, Seen>, Option<String>)> {
+        let ids = views
+            .iter()
+            .zip(looks)
+            .map(|(v, look)| (v.theirs.clone(), (v.id.clone(), *look)))
+            .collect();
+        let orchard = self.clone();
         let asked = self.ask_kind(known, move |kind, ask| {
-            in_batches(all, |batch| look_at_all(kind, ask, batch))
+            in_batches(all, |batch| {
+                look_at_all(kind, ask, batch, &orchard.store, &ids)
+            })
         });
         match asked.await {
             Ok(asked) => asked,
-            Err(why) => (BTreeMap::new(), Some(why)),
+            Err(why) => Ok((BTreeMap::new(), Some(why))),
         }
     }
 
@@ -783,7 +818,7 @@ impl Orchard {
         // Only with its turn, because the look that comes by itself can be first.
         let turn = self.artifacts.turn(artifact).await;
         let there = self.store.artifact(SPACE, artifact).await?;
-        if there.is_some_and(|there| there.artifact.reading == 0) {
+        if there.is_some_and(|there| there.artifact.read_at.is_none()) {
             self.look_with(&turn, all, artifact).await?;
         }
         Ok(())
@@ -911,6 +946,7 @@ impl Orchard {
         };
         drop(turn);
         self.changed();
+        self.rules_soon(&artifact);
         self.show_artifact(&self.all_kinds().await?, &artifact)
             .await
     }
@@ -987,7 +1023,8 @@ impl Orchard {
                 });
             }
         }
-        let rules = self.rules_at(known, there).await?;
+        let (rules, auto_merge) = self.rules_at(known, there).await?;
+        let (hold, stops) = self.merge_hold(all, there, auto_merge).await?;
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())
@@ -998,8 +1035,16 @@ impl Orchard {
                 .map(|one| news(known, there, one))
                 .collect(),
             can: known.map_or_else(Vec::new, |known| {
-                actions(known, known.actions_at(&whole.artifact))
+                let of_kind = known.of_kind(there);
+                let mut all = known.actions_at(there);
+                for one in &mut all {
+                    if stops.is_some() && known.merges((&known.kind.name, &of_kind), one) {
+                        one.rests = one.rests.take().or_else(|| stops.clone());
+                    }
+                }
+                actions(known, all)
             }),
+            hold,
             actions: actions_here(known, there, &whole.actions),
             after_draft: match known {
                 Some(known) => self.after_draft(known, there, &rules).await?,
@@ -1025,7 +1070,7 @@ impl Orchard {
     /// waits for it, so nobody is asked about one that nothing can happen to.
     async fn after_draft(
         &self,
-        known: &Known,
+        known: &Arc<Known>,
         there: &ArtifactView,
         rules: &[RuleHere],
     ) -> Reply<Option<AfterDraft>> {
@@ -1044,7 +1089,7 @@ impl Orchard {
         if !still && !rules.iter().any(waits) {
             return Ok(None);
         }
-        let by_itself = self.acts_after_draft(known, there).await?;
+        let by_itself = self.acts_after_draft(known, there, Some(rules)).await?;
         if !still && by_itself.is_empty() {
             return Ok(None);
         }
@@ -1096,11 +1141,12 @@ impl Orchard {
         id: &str,
         all: &AllKinds,
         artifact: &ArtifactView,
+        accepting: Option<&str>,
     ) -> Reply<Option<(String, AcceptanceEffect)>> {
         if let Some(known) = all.named(&artifact.kind)
             && known.kind.icon.as_deref() == Some("pull_request")
             && super::show::is_open_for(id, artifact)
-            && let Some(merge) = self.merging(known, artifact).await?
+            && let Some(merge) = self.merging(known, artifact, accepting).await?
         {
             let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
             let name = at
@@ -1109,12 +1155,17 @@ impl Orchard {
                 .replace("/pull/", "#");
             let effect = AcceptanceEffect {
                 fact: AcceptanceFact {
-                    // The linked merge is itself the effect. Its current progress and the
-                    // rule that started it are not actions that follow from this tap.
+                    // Progress is independent of the tap. A rule freed by this acceptance
+                    // belongs to the facts the owner must have seen.
                     kind: AcceptanceKind::Merge,
                     target: format!("{}@{}", artifact.id, artifact.version),
                     later: merge.later,
-                    then: vec![],
+                    then: merge
+                        .rule
+                        .iter()
+                        .filter(|_| merge.on_acceptance)
+                        .map(|rule| rule.fact.clone())
+                        .collect(),
                 },
                 rules: merge.rule.and_then(|one| one.rule).map(|rule| vec![rule]),
                 says: format!("{name} — {}", merge.says),
@@ -1124,20 +1175,37 @@ impl Orchard {
         Ok(None)
     }
 
-    pub(super) async fn linked_merges(&self, id: &str) -> Reply<Vec<AcceptanceEffect>> {
-        let linked = self
+    pub(super) async fn linked_merges(
+        &self,
+        view: &store::OneChange,
+        result: &str,
+    ) -> Reply<Vec<AcceptanceEffect>> {
+        let id = &view.summary.id;
+        let mut linked = self
             .store
             .news_on_page_except(SPACE, id, false, super::show::QUIET)
             .await?;
         if linked.is_empty() {
             return Ok(vec![]);
         }
+        if view.line.name.is_some() || view.of > 1 {
+            let ids: Vec<_> = linked
+                .iter()
+                .map(|one| one.link.artifact.as_str())
+                .collect();
+            let lines = self.store.linked_changes(SPACE, &ids).await?;
+            linked.retain(|one| {
+                lines
+                    .get(&one.link.artifact)
+                    .is_some_and(|set| set.contains(&view.line.id))
+            });
+        }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
         let mut merges = vec![];
         for one in linked {
             if let Some(artifact) = there.iter().find(|a| a.id == one.link.artifact)
-                && let Some((_, effect)) = self.merge_on(id, &all, artifact).await?
+                && let Some((_, effect)) = self.merge_on(id, &all, artifact, Some(result)).await?
             {
                 merges.push(effect);
             }
@@ -1147,17 +1215,16 @@ impl Orchard {
     }
 
     /// What is linked to a task, and what its phases wait for.
-    pub(super) async fn with_artifacts(
-        &self,
-        mut task: Task,
-    ) -> Reply<(Task, Vec<AcceptanceEffect>)> {
-        let mut merges = Vec::new();
-        if let Some(sent) = &mut task.pull_request
-            && sent.stands == Some(Stands::Open)
-            && sent.artifact_id.is_none()
-            && let Some(address) = &sent.address
-        {
-            sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
+    pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+        let changes = task.changes.iter_mut().flatten().map(|one| &mut one.facts);
+        for facts in changes.chain([&mut task.change]) {
+            if let Some(sent) = &mut facts.pull_request
+                && sent.stands == Some(Stands::Open)
+                && sent.artifact_id.is_none()
+                && let Some(address) = &sent.address
+            {
+                sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
+            }
         }
         let id = &task.summary.id;
         let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
@@ -1167,7 +1234,7 @@ impl Orchard {
             .await?;
         let waits = self.store.news_waits(SPACE, Some(id)).await?;
         if linked.is_empty() && waits.is_empty() {
-            return Ok((task, merges));
+            return Ok(task);
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
@@ -1193,17 +1260,29 @@ impl Orchard {
             } else {
                 None
             };
-            if !over && let Some((says, effect)) = self.merge_on(id, &all, artifact).await? {
-                if task.merging.is_none()
+            if !over
+                && (task.changes.is_some()
+                    || task.change.merging.is_none()
                     || task
+                        .change
                         .pull_request
                         .as_ref()
                         .and_then(|sent| sent.artifact_id.as_ref())
-                        == Some(&artifact.id)
-                {
-                    task.merging = Some(says);
+                        == Some(&artifact.id))
+                && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await?
+            {
+                if let Some(all) = &mut task.changes {
+                    let linked = self.store.linked_changes(SPACE, &[&artifact.id]).await?;
+                    for one in all.iter_mut().filter(|one| {
+                        linked
+                            .get(&artifact.id)
+                            .is_some_and(|lines| lines.contains(&one.id))
+                    }) {
+                        one.facts.merging = Some(says.clone());
+                    }
+                } else {
+                    task.change.merging = Some(says);
                 }
-                merges.push(effect);
             }
             task.artifacts.push(TaskArtifact {
                 proposal,
@@ -1214,9 +1293,8 @@ impl Orchard {
                 asks_again: one.asks_again,
             });
         }
-        merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
         if waits.is_empty() {
-            return Ok((task, merges));
+            return Ok(task);
         }
         let ready = self.store.to_continue(SPACE).await?;
         let titles = |id: &str| {
@@ -1235,7 +1313,7 @@ impl Orchard {
             let came = came(&wait, &task.artifacts);
             phase.waits_for = Some(shown_wait(&wait, titles, came, starts, stuck));
         }
-        Ok((task, merges))
+        Ok(task)
     }
 }
 
@@ -1595,6 +1673,7 @@ mod tests {
             contains: None,
             measured: None,
             logs: None,
+            why_failed: None,
         }))
     }
 
@@ -1650,7 +1729,7 @@ mod tests {
                 sizes.push(one.contains.len());
                 let version = if sizes.len() == 1 { Some("v1") } else { last };
                 let Some(version) = version else {
-                    return (BTreeMap::new(), None);
+                    return Ok((BTreeMap::new(), None));
                 };
                 let Seen::Reading(mut view) = look(version, 1) else {
                     unreachable!()
@@ -1661,8 +1740,9 @@ mod tests {
                         .map(|id| artifact::Contained::cannot_tell(id, "Test"))
                         .collect(),
                 );
-                ([(one.id.clone(), Seen::Reading(view))].into(), None)
-            });
+                Ok(([(one.id.clone(), Seen::Reading(view))].into(), None))
+            })
+            .unwrap();
             assert_eq!(sizes, [MOST_CHANGES, 1]);
             match seen.remove(&place.id).unwrap() {
                 Seen::Reading(view) if last == Some("v1") => {

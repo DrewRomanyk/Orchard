@@ -94,7 +94,13 @@
       }
     ],
     "workflow": {
+      "checksTogether": [
+        "Verify"
+      ],
       "id": "engineering/build-a-change",
+      "leadByHand": [
+        "Build"
+      ],
       "name": "Build a change",
       "pack": "engineering",
       "packFrom": "orchard",

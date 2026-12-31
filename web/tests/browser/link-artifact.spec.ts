@@ -339,7 +339,7 @@ test("a late-loading known list does not steal focus when the owner moved to Sea
   await expect(box.getByText("Loading what Orchard already read…")).toBeVisible();
 
   // Open Search and start typing while `/api/artifacts` is still in flight; releasing it must not hijack focus or press Space on the list.
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   const search = page.getByRole("combobox", { name: "Search" });
   await expect(search).toBeFocused();
   await page.keyboard.type("men");

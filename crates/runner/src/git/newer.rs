@@ -32,6 +32,20 @@ pub struct WouldJoin {
     pub taken_back: Vec<String>,
 }
 
+/// What a newer base branch comes into.
+#[derive(Debug, Clone, Copy)]
+pub struct WorkSoFar<'a> {
+    /// Where it began.
+    pub start: &'a Commit,
+    pub files: &'a Commit,
+    /// What was sent of it, the newest first.
+    pub sent: &'a [Sent],
+    /// It began on work of somebody that the base branch got since, maybe as another commit, because a
+    /// squash makes one. Then the start says what of it is this task's own, also if the base branch does
+    /// not have that commit.
+    pub on_merged: bool,
+}
+
 #[derive(Default)]
 struct Meets {
     /// `None` if there was no work yet. Then the newer commit has all of it.
@@ -73,22 +87,20 @@ pub(super) fn by_git<'a>(name: &'a [u8], sides: &[&str]) -> Option<&'a [u8]> {
 }
 
 impl Project {
-    /// `None` if the work has the newer one already. The work began at `start`, and `sent` is what
-    /// was sent of it, the newest first. Git ends after `limit`, and that is an error. It writes a
-    /// commit and moves nothing.
+    /// `None` if the work has the newer one already. Git ends after `limit`, and that is an error. It
+    /// writes a commit and moves nothing.
     pub fn join(
         &self,
         limit: Duration,
-        sides: (&Commit, &Commit),
+        work: WorkSoFar<'_>,
         newer: &Commit,
-        sent: &[Sent],
         note: &str,
     ) -> Result<Option<Joined>> {
-        let Some(meets) = self.meets(None, limit, sides, newer, sent)? else {
+        let Some(meets) = self.meets(None, limit, work, newer)? else {
             return Ok(None);
         };
         let commit = match &meets.tree {
-            Some(tree) => self.commit_on(tree, &[sides.1, newer], note)?,
+            Some(tree) => self.commit_on(tree, &[work.files, newer], note)?,
             None => newer.clone(),
         };
         Ok(Some(Joined {
@@ -102,14 +114,13 @@ impl Project {
     pub fn would_join(
         &self,
         limit: Duration,
-        sides: (&Commit, &Commit),
+        work: WorkSoFar<'_>,
         newer: &Commit,
-        sent: &[Sent],
     ) -> Result<WouldJoin> {
-        let Some(commits) = self.more_than(sides.1, newer)? else {
+        let Some(commits) = self.more_than(work.files, newer)? else {
             return failed("Orchard's copy of the project does not hold both commits");
         };
-        let meets = self.to_ask(|objects| self.meets(Some(objects), limit, sides, newer, sent))?;
+        let meets = self.to_ask(|objects| self.meets(Some(objects), limit, work, newer))?;
         let meets = meets.unwrap_or_default();
         Ok(WouldJoin {
             commits,
@@ -122,23 +133,23 @@ impl Project {
         &self,
         objects: Option<&Path>,
         limit: Duration,
-        (start, work): (&Commit, &Commit),
+        of: WorkSoFar<'_>,
         newer: &Commit,
-        sent: &[Sent],
     ) -> Result<Option<Meets>> {
-        self.goes_on(start, newer)?;
+        let (start, work) = (of.start, of.files);
+        let from = self.goes_on(of, newer)?;
         if self.is_ancestor(newer, work)? {
             return Ok(None);
         }
         let (tree, conflicts) = if self.is_ancestor(work, newer)? {
             (None, Names::new())
         } else {
-            let (tree, conflicts) = self.merge(limit, objects, None, work, newer)?;
+            let (tree, conflicts) = self.merge(limit, objects, from, work, newer)?;
             (Some(tree), conflicts.real)
         };
         let after = tree.as_deref().unwrap_or(newer.as_str());
         let lost = self.differ(objects, work.as_str(), after)?;
-        let (mut taken_back, _) = self.gone(limit, sent, newer, (newer, start, work))?;
+        let (mut taken_back, _) = self.gone(limit, of.sent, newer, (newer, start, work))?;
         taken_back.retain(|name| lost.contains(name) && !conflicts.contains(name));
         Ok(Some(Meets {
             tree,
@@ -148,10 +159,14 @@ impl Project {
     }
 
     /// Everything since the start counts as the task's own work. So a base branch without the start
-    /// would make what others did look like that.
-    fn goes_on(&self, start: &Commit, newer: &Commit) -> Result<()> {
-        match self.contained(std::slice::from_ref(start), newer)?.first() {
-            Some(Some(true)) => Ok(()),
+    /// would make what others did look like that. Gives where both went apart, if git cannot tell.
+    fn goes_on<'a>(&self, of: WorkSoFar<'a>, newer: &Commit) -> Result<Option<&'a Commit>> {
+        match self
+            .contained(std::slice::from_ref(of.start), newer)?
+            .first()
+        {
+            Some(Some(true)) => Ok(None),
+            Some(Some(false)) if of.on_merged => Ok(Some(of.start)),
             Some(Some(false)) => refused(
                 "The base branch does not have the commit that this work began at. Somebody \
                  rewrote its history, or the project has another base branch now. So Orchard cannot \

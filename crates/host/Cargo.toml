@@ -65,6 +65,10 @@ name = "after-a-limit"
 path = "../../journeys/after-a-limit.rs"
 
 [[test]]
+name = "nobody-taps-between"
+path = "../../journeys/nobody-taps-between.rs"
+
+[[test]]
 name = "tries-again"
 path = "../../journeys/tries-again.rs"
 
@@ -163,6 +167,10 @@ path = "../../journeys/room-on-the-disk.rs"
 [[test]]
 name = "held-checks"
 path = "../../journeys/held-checks.rs"
+
+[[test]]
+name = "one-agent-several-changes"
+path = "../../journeys/one-agent-several-changes.rs"
 
 [[test]]
 name = "build-on-others"

@@ -135,6 +135,7 @@ impl Desk {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(one.approve(tap(), &task, shown).await?);
         let phases = one.task("home", &task).await?.unwrap().phases;
@@ -195,6 +196,7 @@ impl Desk {
     ) -> Result<()> {
         let checks = [("test".to_string(), state, attempt)];
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,

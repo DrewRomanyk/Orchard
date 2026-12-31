@@ -494,3 +494,20 @@ test("with nobody at work one tap in the menu pauses a project, and nobody is as
   await expect(page.getByRole("menuitem", { name: "New initiative" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Pause" })).toHaveCount(0);
 });
+
+test("a start that depends on looking at the files is listed with the plan and stays conditional", async ({ page, orchard }) => {
+  approved(orchard, "t-logs");
+  orchard.mock.pause("prj-orchard");
+  const condition = "Starts if the files need no decision from you.";
+  await page.route("**/api/projects/prj-orchard/pause", async (route) => {
+    const response = await route.fetch();
+    const reply = await response.json();
+    reply.starts[0].detail = condition;
+    await route.fulfill({ response, json: reply });
+  });
+  await orchard.open("projects/prj-orchard");
+  await expect(card(page)).toContainText("Build of Keep long logs readable, on Codex, approved ");
+  await expect(card(page)).toContainText(condition);
+  await expect(card(page)).not.toContainText("as soon as you tap");
+  await expect(card(page).getByRole("button", { name: "Resume", exact: true })).toBeEnabled();
+});

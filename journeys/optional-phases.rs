@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use desk::*;
 use orchard_core::{phase::Status, point::Point, question::State, tries::Next, wait::Step};
 use orchard_store::{
-    Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, Finished, Fixed, Handed,
-    NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
+    Advice, Approve, ByItself, ChangesShown, CheckOn, CheckState, Chosen, Decide, Finished, Fixed,
+    Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
     Published, Refusal, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict, Waiting,
     WaitsFor,
 };
@@ -84,10 +84,13 @@ async fn approves_with(
             keep: false,
             starts_from: &from,
             tries: 0,
+            checks_accept: None,
+            request_checks: false,
         }),
         drafts: None,
         optional: chosen,
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     desk.store.approve(tap, task, shown).await
 }
@@ -109,6 +112,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         drafts: None,
         optional: chosen,
         rollouts: &[],
+        changes: ChangesShown::default(),
     }
 }
 
@@ -196,6 +200,7 @@ async fn does(desk: &Desk, task: &str, name: &str) -> Result<String> {
     desk.store.lease(&handed.worker, order_policy()).await?;
     let result = desk.propose(&handed).await?;
     let decide = Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication,
@@ -547,6 +552,7 @@ async fn ends(desk: &Desk, handed: &Handed, commit: &str, accepts: bool) -> Resu
             WHERE id=?)";
         let publication = sqlx::query_scalar(publication).bind(&handed.worker.phase);
         let decide = Decide {
+            touched: None,
             result: &result,
             commit,
             publication: publication.fetch_one(&desk.raw).await?,
@@ -593,6 +599,54 @@ async fn work_that_was_built_without_a_step_counts_no_more_once_it_comes_in() ->
     done(approves(&desk, &task, &chosen(true, true), None).await?);
     let (_, from) = begins(&desk, &task, "Check the logs").await?;
     assert_eq!(from, "rolled out");
+    Ok(())
+}
+
+/// Another change of the task was not built on what came in.
+#[tokio::test]
+async fn a_step_that_comes_in_undoes_no_work_of_another_change() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    let block = |name| format!("```change\nname: {name}\ntitle: {name}\nstands on: nothing\n```\n");
+    let design = format!("{}{}", block("data"), block("page"));
+    let writes = sqlx::query("UPDATE revisions SET text=? WHERE task=?");
+    let writes = writes.bind(&design).bind(&task);
+    writes.execute(&desk.raw).await?;
+    let one = format!("{task}-1");
+    let named = [("data".into(), Some(one.clone())), ("page".into(), None)];
+    let off = chosen(false, false);
+    let new = Approve {
+        changes: ChangesShown {
+            named: &named,
+            ..ChangesShown::default()
+        },
+        ..first(&off)
+    };
+    done(desk.store.approve(tap(), &task, new).await?);
+    let named = "UPDATE phases SET name='Build the other' WHERE line=?||'-2' AND name='Build'";
+    sqlx::query(named).bind(&task).execute(&desk.raw).await?;
+    let (build, _) = begins(&desk, &task, "Build the other").await?;
+    ends(&desk, &build, "built", true).await?;
+    let two = Some(format!("{task}-2"));
+    let named = [("data".into(), Some(one)), ("page".into(), two)];
+    let on = chosen(true, false);
+    let again = Approve {
+        publication: 1,
+        plan: desk.plan(&task).await?.version,
+        changes: ChangesShown {
+            named: &named,
+            ..ChangesShown::default()
+        },
+        ..first(&on)
+    };
+    done(desk.store.approve(tap(), &task, again).await?);
+    let undone: i64 = sqlx::query_scalar("SELECT redo_after FROM phases WHERE id=?")
+        .bind(&build.worker.phase)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(undone, 0);
+    let (_, from) = begins(&desk, &task, "Build").await?;
+    assert_eq!(from, "main");
     Ok(())
 }
 
@@ -799,6 +853,8 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
             keep: false,
             starts_from: &from,
             tries: 1,
+            checks_accept: None,
+            request_checks: false,
         }),
         ..first(&off)
     };
@@ -818,6 +874,8 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
     };
     let attempt = desk.store.start_check(on, &build).await?.unwrap();
     (desk.store.end_check(on, attempt, CheckState::Fail, "no")).await?;
+    // Another change of the task changes files later, and that is no matter of this one.
+    desk.another_change(&task).await?;
     let view = desk.store.task("home", &task).await?.unwrap();
     let next = &view.summary.phases[0].tries.next;
     assert!(matches!(next, Next::Again(_)), "{next:?}");
@@ -909,7 +967,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
         let view = desk.store.task("home", &task).await?.unwrap();
         done(
             desk.store
-                .leave_out(tap(), &task, &view.rest.unwrap())
+                .leave_out(tap(), &task, view.lines[0].rest.as_ref().unwrap())
                 .await?,
         );
         let over = if merged {
@@ -944,12 +1002,13 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             closes: &[],
             stops: &[],
             outdates: &[],
-            left_out: view.left_out.as_ref().map(|one| &*one.id),
+            left_out: view.lines[0].left_out.as_ref().map(|one| &*one.id),
             review: None,
             starts: None,
             drafts: None,
             optional: &off,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(desk.store.approve(tap(), &task, shown).await?);
         assert_eq!(fixed(&desk, &task).await?, [Some(over); 2]);
@@ -979,6 +1038,7 @@ fn sending(result: &str) -> NewSending {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        stands_on: None,
         draft: false,
         chose: None,
         shown: None,
@@ -1073,7 +1133,7 @@ async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice(
             &Default::default(),
             "[]",
             |ending| {
-                assert_eq!(ending, Some((result.clone(), None)));
+                assert_eq!(ending, [(result.clone(), None)]);
                 std::future::ready(false)
             },
         )
@@ -1092,7 +1152,7 @@ async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice(
                 shown(),
                 &Default::default(),
                 "[]",
-                |ending| std::future::ready(ending == Some((result.clone(), None))),
+                |ending| std::future::ready(ending == [(result.clone(), None)]),
             )
             .await?,
     );

@@ -116,6 +116,8 @@ struct Asked {
     contains: Vec<String>,
     measure: Option<Between>,
     logs: Option<Read>,
+    #[serde(default, rename = "whyFailed")]
+    why_failed: bool,
 }
 
 #[derive(Deserialize)]
@@ -190,6 +192,8 @@ struct Action {
     operation: String,
     account: Option<String>,
     settings: Option<Json>,
+    #[serde(default)]
+    merges: bool,
 }
 
 #[derive(Deserialize)]
@@ -290,6 +294,7 @@ struct Shown {
     logs: bool,
     not_whole: bool,
     no_logs: bool,
+    why_failed: bool,
     did: BTreeSet<String>,
     asked: BTreeSet<String>,
     refused: BTreeSet<String>,
@@ -335,6 +340,10 @@ impl Shown {
             need(self.not_whole, "a log that is not whole".into());
             let not = "a time of which it knows no log, without `logs`";
             need(self.no_logs, not.into());
+        }
+        if kind.checks.is_some() {
+            let what = "what a check that failed said, in `whyFailed`";
+            need(self.why_failed, what.into());
         }
         for action in &kind.actions {
             let name = &action.name;
@@ -455,8 +464,8 @@ impl<'a> Play<'a> {
                 .as_str()
                 .is_some_and(|name| self.kind.asks_before.contains(name));
         let mut granted = false;
-        let mut yes = || {
-            granted = true;
+        let mut yes = |send| {
+            granted = send;
             Ok(())
         };
         let said = self.kind.ask_with(
@@ -571,6 +580,10 @@ impl<'a> Play<'a> {
                     asked.moments()?;
                     ensure(self.kind.logs, || "logs needs logs in kind.json".into())?;
                 }
+                let why = artifacts.iter().any(|one| one.why_failed);
+                ensure(!why || self.kind.checks.is_some(), || {
+                    "whyFailed needs checks in kind.json".into()
+                })?;
                 Ok(())
             }
             Question::Act(act) | Question::DidIt(act) => {
@@ -589,6 +602,10 @@ impl<'a> Play<'a> {
                     && self.kind.asks_before.contains(&act.action);
                 ensure(act.account.is_none() || hears_account, || {
                     "only act hears of the account, and only if kind.json says asksBefore".into()
+                })?;
+                let hears_merge = matches!(question, Question::Act(_)) && self.kind.merge.is_some();
+                ensure(!act.merges || hears_merge, || {
+                    "only act hears that it merges, and only if kind.json has merge".into()
                 })?;
                 let input = values_of(&act.input)?;
                 check_input(&action.inputs, &input)?;
@@ -656,7 +673,8 @@ impl<'a> Play<'a> {
                         shown.did.insert(name)
                     }
                     Acted::AccountChanged(_) | Acted::Refused(_) => shown.refused.insert(name),
-                    Acted::Unsure(_) | Acted::DidNot(_) => false,
+                    // It says nothing about an older version.
+                    Acted::Held(..) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::DidIt(act) => {
@@ -680,7 +698,7 @@ impl<'a> Play<'a> {
                     }
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
-                    Acted::AccountChanged(_) | Acted::Refused(_) => false,
+                    Acted::AccountChanged(_) | Acted::Refused(_) | Acted::Held(..) => false,
                 };
             }
             Question::End {
@@ -698,7 +716,10 @@ impl<'a> Play<'a> {
                         shown.did.insert(END.into())
                     }
                     Acted::Refused(_) => shown.refused.insert(END.into()),
-                    Acted::AccountChanged(_) | Acted::Unsure(_) | Acted::DidNot(_) => false,
+                    Acted::AccountChanged(_)
+                    | Acted::Unsure(_)
+                    | Acted::DidNot(_)
+                    | Acted::Held(..) => false,
                 };
             }
             Question::Create { place, .. } => {
@@ -707,7 +728,7 @@ impl<'a> Play<'a> {
                     Acted::AccountChanged(_) | Acted::Refused(_) => {
                         shown.refused.insert(CREATE.into())
                     }
-                    Acted::Unsure(_) | Acted::DidNot(_) => false,
+                    Acted::Held(..) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::Moment {
@@ -748,12 +769,13 @@ impl<'a> Play<'a> {
                 contains: one.contains.clone(),
                 measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
                 logs: one.logs.as_ref().and_then(|one| one.moments().ok()),
+                why_failed: one.why_failed,
             })
             .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
         let unknown = lines.iter().filter(|line| line.contains_key("unknown"));
         let unknown = unknown.count();
-        let seen = self.kind.looked(&all, lines)?;
+        let seen = self.kind.looked(&all, lines, |_, _| {})?;
         let mut events = vec![];
         let mut unread = vec![];
         for (id, seen) in seen {
@@ -774,6 +796,7 @@ impl<'a> Play<'a> {
                         shown.not_whole |= whole == Some(false);
                         shown.no_logs |= whole.is_none();
                     }
+                    shown.why_failed |= look.why_failed.iter().any(|all| !all.is_empty());
                     let mut contains = look.contains.take().unwrap_or_default();
                     shown
                         .contains

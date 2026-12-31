@@ -1,5 +1,5 @@
 // Which automatic checks count for a pull request, and what they come to.
-import { send } from "./github.mjs";
+import { send, textOf } from "./github.mjs";
 
 const OUTCOMES = { SUCCESS: "passed", NEUTRAL: "skipped", SKIPPED: "skipped", PENDING: "running", EXPECTED: "running" };
 
@@ -30,20 +30,68 @@ const EVENTS = ["push", "pull_request", "pull_request_review", "pull_request_tar
 const run = (check) => check.checkSuite?.workflowRun;
 const called = (check) => check.context ?? check.name;
 const sameWorkflow = (one, other) => one.workflow.databaseId === other.workflow.databaseId;
-const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && other.runNumber > one.runNumber);
+const sameEvent = (one, other) => sameWorkflow(one, other) && one.event === other.event;
+const runKey = (one) => JSON.stringify([one.workflow.databaseId, one.event, one.runNumber]);
+// A run keeps its number on a retry. An attempt can finish after one that started later.
+const later = (one, other) => (Date.parse(one.at) - Date.parse(other.at) || one.runNumber - other.runNumber) > 0;
+const pending = (check) => check.status !== "COMPLETED";
+const replied = (check) => !pending(check) && OUTCOMES[check.conclusion] !== "skipped";
 
-/** What counts on one commit. It is not `whole` if a run that counts shows no check, such as one that waits for somebody's yes. */
-export function countedOn(rollup, contexts) {
-  const suites = rollup?.commit.checkSuites;
+/**
+ * What counts on one commit, whose `suites` are unknown without a list. It is not `whole` if a run that counts shows no
+ * check. `stopped` has the workflows of those that ended so, such as one that waits for somebody's yes.
+ */
+export function countedOn(suites, contexts) {
   const counted = (suites?.nodes ?? []).filter(({ workflowRun }) => EVENTS.includes(workflowRun?.event));
-  const runs = counted.map(({ workflowRun }) => workflowRun);
-  const silent = counted.some(({ conclusion, workflowRun: one }) => newest(one, runs) && !["passed", "skipped"].includes(OUTCOMES[conclusion])
-    && !contexts.some((check) => run(check) && sameWorkflow(run(check), one) && run(check).runNumber === one.runNumber));
+  const jobs = contexts.filter((check) => EVENTS.includes(run(check)?.event));
+  const visible = Map.groupBy(jobs, (check) => runKey(run(check)));
+  const runs = counted.map(({ workflowRun, updatedAt, conclusion }) => {
+    const own = visible.get(runKey(workflowRun)) ?? [];
+    const starts = own.map((job) => job.startedAt).filter(Boolean);
+    return { ...workflowRun, at: starts.sort()[0] ?? updatedAt, conclusion, own };
+  });
+  const byRun = new Map(runs.map((one) => [runKey(one), one]));
+  const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && later(other, byRun.get(runKey(one)) ?? one));
+  const attempt = (check) => ({ ...run(check), at: check.startedAt ?? check.completedAt ?? byRun.get(runKey(run(check)))?.at });
+  // GitHub can record the cancellation after it queues the replacement, before that run has any job.
+  // Only a higher number of this workflow and event replaces the cancellation, even if its job names differ.
+  const replaced = (one) => runs.some((other) => sameEvent(one, other) && other.runNumber > one.runNumber
+    && (!other.conclusion || (other.conclusion === "SUCCESS" && other.own.some(replied))));
+  const cancelled = new Set(runs.filter((one) => one.conclusion === "CANCELLED" && replaced(one)).map(runKey));
+  const counting = runs.filter((one) => !cancelled.has(runKey(one)));
+  const selected = new Map();
+  const skipped = [];
+  const key = (check) => JSON.stringify([run(check).workflow.databaseId, run(check).event, check.checkSuite.app?.databaseId, called(check)]);
+  const remaining = jobs.filter((check) => check.conclusion !== "CANCELLED" || !replaced(run(check)));
+  for (const same of Map.groupBy(remaining, key).values()) {
+    const latest = same.filter((check) => !cancelled.has(runKey(run(check))) && newest(run(check), counting.filter(({ event }) => event === run(check).event)));
+    const current = latest.some((check) => newest(run(check), counting));
+    // A skipped job leaves the previous answer in place. A job still running can give another answer yet.
+    const done = same.filter(replied);
+    const last = done.map(attempt).reduce((last, one) => !last || later(one, last) ? one : last, null);
+    const idle = !last && !same.some(pending);
+    if (idle) skipped.push(...same.map(attempt));
+    for (const check of same) {
+      const running = pending(check);
+      const answered = last && replied(check) && !later(last, attempt(check));
+      const missing = !latest.length && check.conclusion === "SUCCESS";
+      if (running || (answered && !missing) || (idle && (latest.length ? latest.includes(check) : check === same[0]))) selected.set(check, current);
+    }
+  }
+  // A workflow can be queued or between jobs. A stopped one with no job needs an answer of its own event.
+  const silent = counting.filter((one) => {
+    if (!one.conclusion) return !one.own.some(pending);
+    if (one.own.length || ["passed", "skipped"].includes(OUTCOMES[one.conclusion])) return false;
+    if (one.conclusion === "CANCELLED") return true;
+    // With no names on the stopped run, any job that only skipped could be the one that stopped.
+    if (skipped.some((job) => sameEvent(job, one) && later(job, one))) return true;
+    return !counting.some((other) => sameEvent(other, one) && later(other, one) && other.conclusion && other.own.some(replied));
+  });
   return {
-    // A failure for another event stays, but only the newest run of all can meet a requirement.
-    checks: contexts.filter((check) => !run(check) || (EVENTS.includes(run(check).event) && newest(run(check), runs.filter(({ event }) => event === run(check).event))))
-      .map((check) => ({ ...check, current: !run(check) || newest(run(check), runs) })),
-    whole: !silent && !suites?.pageInfo.hasNextPage,
+    checks: contexts.filter((check) => !run(check) || selected.has(check)).map((check) => ({ ...check, current: selected.get(check) ?? true })),
+    running: silent.filter(({ conclusion }) => !conclusion).length,
+    stopped: silent.filter(({ conclusion }) => conclusion).map((one) => one.workflow.name),
+    whole: !silent.length && suites?.pageInfo.hasNextPage === false,
   };
 }
 
@@ -63,6 +111,7 @@ export function checksOf(head, test, required) {
       app: check.checkSuite?.app?.name ?? null,
       workflow: run(check)?.workflow.name ?? null,
       state: OUTCOMES[done] ?? "failed",
+      ...(!OUTCOMES[done] && { ended: done.toLowerCase() }),
       // GitHub does not say if its own answer looks at the app.
       required: wanted.length && !check.context ? wanted.some((one) => meets(check, one)) : check.isRequired,
       says: check.description ?? done.toLowerCase(),
@@ -97,10 +146,75 @@ export function outcome(checks, known) {
   return (required.length ? required : checks).every(({ state }) => state === "passed") ? "passed" : "passed_some_skipped";
 }
 
+/** One name for a check wherever it is named, so that the same one can be found again. Nothing in it looks like the end of one. */
+const named = ({ name, on }) => `${name.replace(/;/g, ",").replace(/[\s\p{C}]+/gu, " ").trim().slice(0, 80).trim() || "a check without a name"}${on === "test_merge" ? " (test merge)" : ""}`;
+
+/** Orchard cuts a field at 500 characters. So only whole names are there, and how many more there are. */
+function listed(names) {
+  const text = (most) => [...names.slice(0, most), ...(names.length > most ? [`and ${names.length - most} more`] : [])].join("; ");
+  let most = Math.min(names.length, 20);
+  while (text(most).length > 500) most -= 1;
+  return text(most);
+}
+
 /** The names of those that did not pass, for the question before a merge. */
 export function notPassed(checks) {
-  const names = checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(({ name, on }) => `${name.slice(0, 80)}${on === "test_merge" ? " (test merge)" : ""}`);
-  return [...names.slice(0, 20), ...(names.length > 20 ? [`and ${names.length - 20} more`] : [])].join("; ");
+  return listed(checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(named));
+}
+
+/** Only this says no to the work. After any other end somebody has to look, such as after a cancelled run or a service that broke. */
+const SAYS_NO = "failure";
+
+/**
+ * What did not pass, by the reason. With `whole` false there can be more that nobody saw, so an empty list is unknown then.
+ * `workflows` ended without any check, so there is no other name for what they would have checked.
+ * One name can be there twice, such as after a second run for another event. The worst of them counts.
+ */
+export function apart(checks, workflows, whole, between = 0) {
+  const left = { failed: [], stopped: [...new Set(workflows.map((name) => named({ name })))], not_run: [] };
+  for (const check of checks) {
+    const { state, ended } = check;
+    const where = state === "failed" ? (ended === SAYS_NO ? "failed" : "stopped") : ["missing", "skipped"].includes(state) ? "not_run" : null;
+    if (where && !left[where].includes(named(check))) left[where].push(named(check));
+  }
+  const running = between + checks.filter(({ state }) => state === "running").length;
+  return {
+    checks_running: whole || running ? running : null,
+    checks_failed: whole || left.failed.length ? listed(left.failed) : null,
+    checks_stopped: whole || left.stopped.length ? listed(left.stopped) : null,
+    checks_not_run: whole ? listed(left.not_run) : null,
+  };
+}
+
+/** How many failed checks it tells about, and how much of a log it reads and says. */
+const MOST_FAILED = 3;
+const LONGEST_SAID = 4_000;
+
+/**
+ * The end of the log of each job that failed. Only a job of GitHub Actions has one that GitHub gives out. The words
+ * are those of whatever ran there, so they are nothing but text. That it failed is no word about why.
+ */
+export async function whyFailed(host, repository, checks) {
+  const job = new RegExp(`^https://[^/]+/${repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/actions/runs/\\d+/job/(\\d+)$`, "i");
+  const failed = checks.filter(({ ended }) => ended === SAYS_NO);
+  const first = failed.filter((check, at) => failed.findIndex((one) => named(one) === named(check)) === at);
+  const all = [];
+  for (const check of first.slice(0, MOST_FAILED)) {
+    const { says, link, ended } = check;
+    const [, id] = link?.match(job) ?? [];
+    const log = id && await textOf(host, `/repos/${repository}/actions/jobs/${id}/logs`).catch(() => null);
+    const end = log ? endOf(log) : says !== ended && says;
+    if (end) all.push({ name: named(check), says: end });
+  }
+  return all;
+}
+
+/** What a job printed until its last error. Behind that GitHub only cleans up. */
+function endOf(log) {
+  const lines = log.split(/\r?\n/).map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, "").replace(/\x1b\[[\d;]*[A-Za-z]/g, ""));
+  const last = lines.findLastIndex((line) => line.startsWith("##[error]"));
+  const text = lines.slice(0, last < 0 ? lines.length : last + 1).join("\n").trim();
+  return text.length > LONGEST_SAID ? `…${text.slice(1 - LONGEST_SAID)}` : text;
 }
 
 /** One that did not begin is newer than any time, and what GitHub lists first is the newer one of the same second. */

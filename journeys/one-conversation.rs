@@ -637,8 +637,8 @@ impl Hosts {
         hosts.one.ready("home", PHASE).await?;
         let steps = "UPDATE phases SET part_of='Build', shares_agent=1;
             INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
-                part_of,shares_agent)
-            SELECT space,'fix',project,task,2,'Fix','','',0,'[\"implement\"]','Build',1 FROM phases";
+                part_of,shares_agent,line)
+            SELECT space,'fix',project,task,2,'Fix','','',0,'[\"implement\"]','Build',1,line FROM phases";
         sqlx::raw_sql(steps).execute(&hosts.raw).await?;
         Ok(hosts)
     }

@@ -25,10 +25,10 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
-    Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry, LeadShown,
-    LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE, MOST_SHOWN,
-    MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
+    Answered, Approve, Asked, Asking, Attached, Begun, Call, ChangesShown, CheckOn, CheckState,
+    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
+    LeadShown, LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE,
+    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
     PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
     Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
     Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote,
@@ -403,6 +403,7 @@ impl Team {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         self.one.approve(tap, task, shown).await
     }
@@ -542,6 +543,7 @@ impl Team {
         };
         let checks: Vec<_> = checks.into_iter().map(seen).collect();
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,
@@ -1000,6 +1002,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         let yes = [choice(&question, Some(0), "")];
         let answer = team.one.answer(tap(), &yes, ENDED);
@@ -1213,6 +1216,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -1270,6 +1274,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
     done(team.approve(tap(), &team.task, 2, 2, &[]).await?);
     for publication in [2, 3] {
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "r1",
             publication,
@@ -1556,6 +1561,7 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
     assert_eq!((next.after, &*next.files), (2, "c1"));
     let result = team.finish(&next.worker, 2, "c2").await?;
     let wrong = Decide {
+        touched: None,
         result: &result,
         commit: "c2",
         publication: 2,
@@ -1606,6 +1612,7 @@ async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Resul
     let build = &team.phases[0];
     let accept = async |result: &str, publication| {
         let decide = Decide {
+            touched: None,
             result,
             commit: "c1",
             publication,
@@ -1843,6 +1850,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let running = shown(CheckState::Running, CheckState::Pass).await?;
     let decide = async |request, checks: &[_], verdict| {
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "c1",
             publication: 1,
@@ -2309,7 +2317,9 @@ async fn an_edit_names_what_it_touches_and_what_approving_it_closes() -> Result<
 
 /// A database that answers at once lets nothing pause, so nothing could be cut. Here each write
 /// counts for a while first.
-async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
+async fn slow_team() -> Result<Team> {
+    let team = Team::open().await?;
+    let raw = &team.raw;
     let tables = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'";
     for table in sqlx::query_scalar::<_, String>(tables)
         .fetch_all(raw)
@@ -2324,7 +2334,7 @@ async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
             sqlx::raw_sql(&slow).execute(raw).await?;
         }
     }
-    Ok(())
+    Ok(team)
 }
 
 /// Cut each operation after every pause it makes, then repeat it as the client or worker would.
@@ -2334,9 +2344,12 @@ async fn cuts(
     work: impl AsyncFn(&Team, &Store, &str, Option<&Worker>, &str) -> Result<bool>,
     count: &'static str,
 ) -> Result<()> {
-    let team = Team::open().await?;
-    writes_take_a_moment(&team.raw).await?;
-    for pauses in 0..400 {
+    let mut team = slow_team().await?;
+    for pauses in 0usize..400 {
+        // Reading the board of all earlier tasks can add pauses faster than we advance the cut.
+        if pauses > 0 && pauses.is_multiple_of(20) {
+            team = slow_team().await?;
+        }
         let (phase, worker, about) = prepare(&team).await?;
         let rows = async || {
             sqlx::query_scalar::<_, i64>(count)
@@ -2453,6 +2466,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 drafts: None,
                 optional: &[],
                 rollouts: &[],
+                changes: ChangesShown::default(),
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -2472,6 +2486,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
         finished,
         async |_, host, _, _, result| {
             let decide = Decide {
+                touched: None,
                 result,
                 commit: "c1",
                 publication: 1,
@@ -4239,6 +4254,7 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
         let phase = &team.phases_of(&task).await?[0];
         let result = team.finish(&team.start(phase).await?, 0, "c1").await?;
         let decide = Decide {
+            touched: None,
             result: &result,
             commit: "c1",
             publication: 1,
@@ -4766,6 +4782,7 @@ async fn reopening_leaves_nothing_of_the_work_it_discards_to_answer() -> Result<
             let next = team.resume(build).await?;
             let result = team.finish(&next.worker, 1, "c2").await?;
             let decide = Decide {
+                touched: None,
                 result: &result,
                 commit: "c2",
                 publication,
@@ -5008,6 +5025,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -5055,6 +5073,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

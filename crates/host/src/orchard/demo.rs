@@ -31,7 +31,7 @@ macro_rules! kind {
 type Files = &'static [(&'static str, &'static [u8])];
 const FLAG_FILE: Files = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
+const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "labels.mjs" "act.mjs" "create.mjs" "panel.html");
 /// These are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
 const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
 const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");
@@ -297,6 +297,10 @@ fn without_sign_in(folder: &Path, outside: &str) -> io::Result<()> {
         };
         action["effect"] = effect.into();
     }
+    if kind["name"] == "orchard/pull-request" {
+        // Show the played checks finishing before the minute that confirms their answer.
+        kind["every"] = 15.into();
+    }
     if folder.join("demo.mjs").exists() {
         kind["command"] = serde_json::json!(["node", "./demo.mjs"]);
         kind["finds"][0]["says"] = "Its link".into();
@@ -438,6 +442,7 @@ mod tests {
             .iter()
             .find(|kind| kind.name == "orchard/pull-request");
         let kind = kind.unwrap();
+        assert_eq!(kind.every, Duration::from_secs(15));
         orchard_packs::read_override(kind, OVERRIDES).unwrap();
         use orchard_core::effective::Effect;
         assert_eq!(kind.action("merge").unwrap().effect, Some(Effect::Merge));
@@ -479,7 +484,8 @@ mod tests {
         assert_eq!(numbers.len(), 4, "{numbers:?}");
         let find = json!({ "question": "find", "text": opened["html_url"] });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
-        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let labels = json!({ "hold_labels": "hold" });
+        let look = json!({ "question": "look", "artifacts": [{ "id": id, "settings": labels }] });
         let reading = ask(&pull, node, &look)["reading"].clone();
         let fields = &reading["fields"];
         let now = [&fields["checks"], &fields["review"]];
@@ -502,8 +508,7 @@ mod tests {
             let id = ask(&pull, node, &json!({ "question": "find", "text": link }))["found"]["id"]
                 .clone();
             let look = |follow: Value| {
-                let look =
-                    json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow }] });
+                let look = json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow, "settings": labels }] });
                 ask(&pull, node, &look)["reading"].clone()
             };
             let before = look(json!([]));
@@ -539,7 +544,8 @@ mod tests {
             let link = format!("https://github.com/ridgeline/doors/pull/{number}");
             let find = json!({ "question": "find", "text": link });
             let id = ask(&pull, node, &find)["found"]["id"].clone();
-            let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+            let look =
+                json!({ "question": "look", "artifacts": [{ "id": id, "settings": labels }] });
             (id, ask(&pull, node, &look)["reading"].clone())
         };
         let (id, missing) = look(43);

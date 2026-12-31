@@ -9,7 +9,7 @@ One rule in [core](../../crates/core/src/needs_person.rs): any level is enough, 
 | Action | Who asks |
 |---|---|
 | Start an agent | A start that was approved before, one after an answer, one after news, one after a usage limit, a try, a log reader before a flag opens further, and the Lead for a question or a result |
-| Accept a result | The Lead's yes, and giving it a result at all |
+| Accept a result | The Lead's yes, giving it a result at all, and [accepting a step by its checks](012-who-decides.md#the-checks-accept-a-step) |
 | Push a commit, open a pull request | The right to open something new, before it is written down, before the push and before the opening. It pushes first, so either of the two is enough. |
 | Answer on a pull request, merge it, anything else outside | Rules for artifacts, for themselves, the Lead and a worker. See [what counts as a merge](#what-counts-as-a-merge-and-as-a-flag). |
 | Open a flag for more people | Each step of a schedule, also the first, and a rule for any kind with a `share` |
@@ -53,5 +53,5 @@ It does not end, it rests, and the page says in one sentence which setting keeps
 ## Where the next things go
 
 - **What a workflow allows** is asked before this and never instead: an action happens only if the workflow lets it and `held` says nothing.
-- **A hold on one merge** ([many changes](../proposals/many-changes.md#the-way-of-one-change)), as a button or a label, is one level below the initiative: a row for one change in the same table and one more arm in `held`. A label is read before each merge, so it needs no row.
+- **A hold on one merge** ([many changes](../proposals/many-changes.md#the-way-of-one-change)), as a button or a label, is a row for one change in the same table. It is no level of this, because it stops the owner's own tap too, see [023](023-hold-a-merge.md).
 - **Orchard's own answers to reviewers, later commits and drafts by itself** are `Answer`, `Push` and `Open`. They need no new switch.

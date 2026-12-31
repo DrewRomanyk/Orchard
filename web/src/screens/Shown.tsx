@@ -11,6 +11,7 @@ import { Inert, OneName } from "../text/Text.tsx";
 import { menuOf } from "../ui/more.tsx";
 import { Commit, comparisonOf, ExactLink, readComparison, type Target } from "../ui/comparison.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
+import { ofStep } from "../ui/changes.ts";
 import { href, usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
@@ -51,12 +52,13 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
   return (
     <DockBeside>
       <Wait of={loaded} what="the task">
-        {(task) => {
+        {(whole) => {
+          const task = ofStep(whole, phaseId);
           const matches = task.phaseDetails.filter((one) => one.id === phaseId && one.taskId === taskId);
           const phase = task.id === taskId && matches.length === 1 ? matches[0] : undefined;
           return (
             <div className="@container flex min-h-full flex-col [--gutter:1rem]">
-              <PanelTitle inTab={what === "talk" && !!phase && path[0] === "tasks" && path[1] === task.id} name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} /></span>}</PanelTitle>
+              <PanelTitle inTab={what === "talk" && !!phase && path[0] === "tasks" && path[1] === task.id} name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} />{task.change && <>, <Inert text={task.change.title} /></>}</span>}</PanelTitle>
               <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />

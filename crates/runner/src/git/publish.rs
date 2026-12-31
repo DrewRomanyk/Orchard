@@ -819,6 +819,17 @@ impl Request {
         Ok(self.stands_and_says(number)?.map(|(one, _)| one))
     }
 
+    /// For ancestry only. A merge of another head is no proof that the accepted work arrived.
+    pub fn merge_commit(&self, number: u64) -> Result<Option<Commit>> {
+        let Ok(one) = self.numbered(number)? else {
+            return Ok(None);
+        };
+        if one.merged_at.is_none() || one.base.name != self.place.branch {
+            return Ok(None);
+        }
+        Ok(one.merge_commit_sha.and_then(|id| Commit::parse(&id).ok()))
+    }
+
     pub fn stands_and_says(
         &self,
         number: u64,

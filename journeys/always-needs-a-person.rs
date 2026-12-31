@@ -798,7 +798,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "start_lead",
         ],
     ),
-    (ByItself::Asks(&[Action::Accept]), &["accept_as_lead"]),
+    (
+        ByItself::Asks(&[Action::Accept]),
+        &["accept_as_lead", "accept_by_checks"],
+    ),
     (
         ByItself::No("checks for a past reply and fences an overdue run"),
         &["prior_reply"],
@@ -812,6 +815,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     (
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],
+    ),
+    (
+        ByItself::Asks(&[Action::Merge, Action::Outside]),
+        &["may_still_merge"],
     ),
     (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
     (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),
@@ -846,6 +853,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "forget_by_use",
             "person_is_unknown",
             "end_interrupt",
+            "observe_merge",
         ],
     ),
     (
@@ -855,6 +863,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "wait_for",
             "end_waits",
             "next_try_waits",
+            "wait_for_request_checks",
             "offer_result",
             "plan",
             "interpret",
@@ -933,6 +942,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         SAYS,
         &[
             "rule_did_not_start",
+            "merge_interrupted",
             "answer_logs",
             "end_action",
             "cut_off_actions",

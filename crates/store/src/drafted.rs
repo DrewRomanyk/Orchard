@@ -16,15 +16,22 @@ use crate::{
 };
 
 /// With this in a query, `a` is an artifact, and this says whether Orchard itself put a later commit
-/// there than the one that was read last, or is at it. If a look had found the later one before, somebody took
-/// it out again, unless it is on its way once more. That look can have been one under another kind, which reads
-/// the earlier one too by now.
+/// there than the one that was read last, or is at it. Two pull requests can have the same commit, and what
+/// went onto that of one change says nothing about one that is known to be of others, because Orchard sent it
+/// for them or the owner has it at their steps. Addresses do not tell them apart, because one can be missing or
+/// from before the repository got another name.
 macro_rules! overtaken {
     () => {
         "EXISTS (SELECT 1 FROM sendings s JOIN sendings n ON n.space=s.space AND n.rowid>s.rowid
             AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
             AND n.commit_id<>s.commit_id AND (n.state='sending' OR n.branch_there<>'no')
-            WHERE s.space=a.space AND s.commit_id=a.version AND n.rowid>coalesce((SELECT max(k.rowid)
+            WHERE s.space=a.space AND s.commit_id=a.version
+            AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id
+                    AND c.line=s.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space=a.space AND c.artifact=a.id
+                    AND c.line=s.line)
+                OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space=a.space AND c.artifact=a.id)) AND n.rowid>coalesce((SELECT max(k.rowid)
                 FROM artifacts t JOIN sendings k ON k.space=t.space AND k.id=t.newest_sent
                 WHERE t.space=a.space AND t.version=a.version
                     AND (t.id=a.id OR lower(t.link)=lower(a.link))), 0))"
@@ -33,6 +40,8 @@ macro_rules! overtaken {
 
 /// The rule numbers are immutable within their project. Keep the live ones and a count or the last
 /// number issued, so adding and then withdrawing a rule cannot bring an old yes back.
+/// Include the changes at a shared task. Inserting at an occupied index leaves a
+/// single-change task's previous terms byte for byte as they were.
 /// Only the owner changes the terms. A pending link may still hold an action at send time.
 macro_rules! terms {
     ($actions:literal) => { terms!($actions, "") };
@@ -41,6 +50,10 @@ macro_rules! terms {
             SELECT t.id, t.project FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
             WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.confirmed ", $change, "
+        ), changes AS (
+            SELECT DISTINCT c.line FROM changes_of_artifacts c JOIN linked t ON t.id=c.task
+            WHERE c.space=a.space AND c.artifact=a.id
+                AND EXISTS (SELECT 1 FROM lines o WHERE o.space=c.space AND o.task=c.task AND o.id<>c.line)
         ), rules AS (
             SELECT r.project, r.number, r.ended_at FROM action_rules r
             WHERE r.space=a.space AND r.kind=a.kind AND r.binds IS NULL
@@ -49,13 +62,13 @@ macro_rules! terms {
                 AND (r.task IS NULL OR r.task=l.id))
         ), personal AS (
             SELECT n.number, n.ended_at FROM needs_person n
-            WHERE n.space=a.space AND n.action IN (SELECT value FROM json_each(", $actions, "))
+            WHERE n.space=a.space AND n.artifact IS NULL AND n.action IN (SELECT value FROM json_each(", $actions, "))
             AND (n.project IS NULL
                 OR n.initiative IS NULL AND n.project IN (SELECT project FROM linked)
                 OR n.initiative IN (SELECT initiative FROM members
                     WHERE space=a.space AND task IN (SELECT id FROM linked)))
         )
-        SELECT json_array(
+        SELECT json_insert(json_array(
             (SELECT json_group_array(json_array(project,number) ORDER BY project,number)
                 FROM rules WHERE ended_at IS NULL),
             (SELECT count(*) FROM rules),
@@ -63,7 +76,9 @@ macro_rules! terms {
             (SELECT max(number) FROM personal),
             (SELECT json_array(number,digest) FROM kind_yes WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),
             (SELECT number FROM kind_overrides WHERE space=a.space AND kind=a.kind AND ended_at IS NULL),
-            (SELECT max(number) FROM kind_overrides WHERE space=a.space AND kind=a.kind)))")
+            (SELECT max(number) FROM kind_overrides WHERE space=a.space AND kind=a.kind)),
+            CASE WHEN EXISTS (SELECT 1 FROM changes) THEN '$[#]' ELSE '$[0]' END,
+            (SELECT json_group_array(line ORDER BY line) FROM changes)))")
     };
 }
 
@@ -105,6 +120,8 @@ pub struct DraftYes<'a> {
     pub artifact: &'a str,
     /// What was on screen.
     pub version: &'a str,
+    /// The reading on which this was tapped. Older pages omit it.
+    pub reading: i64,
     /// [`DraftKept::again`] on screen.
     pub again: i64,
     /// What the owner read that happens there from then on without asking them.
@@ -221,7 +238,7 @@ impl Store {
         }
         let found = sqlx::query(&format!(
             "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
-                link, was_draft, drafted_again, {HAS_YES}
+                link, was_draft, drafted_again, reading, merge_after, {HAS_YES}
             FROM artifacts a WHERE space=? AND id=?"
         ))
         .bind(tap.space)
@@ -242,7 +259,9 @@ impl Store {
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
         let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
-        if !readable
+        let current = row.try_get::<i64, _>("merge_after")?..=row.try_get::<i64, _>("reading")?;
+        if !current.contains(&yes.reading)
+            || !readable
             || overtaken
             || !on_screen
             || !read
@@ -619,11 +638,11 @@ pub(crate) async fn forget_drafts(
     Ok(())
 }
 
-fn mark_of_id(kind: &str, theirs: &str) -> String {
+pub(crate) fn mark_of_id(kind: &str, theirs: &str) -> String {
     mark(&format!("id\n{kind}\n{theirs}"))
 }
 
-fn mark_of_link(link: &str) -> String {
+pub(crate) fn mark_of_link(link: &str) -> String {
     mark(&format!("link\n{}", link.to_lowercase()))
 }
 

@@ -245,8 +245,14 @@ impl Shop {
             })
             .collect();
         let view = store.task("home", &self.task).await?.unwrap();
-        let left_out = view.left_out.map(|left_out| left_out.id);
+        let left_out = view
+            .change(None)
+            .unwrap()
+            .line
+            .left_out
+            .map(|left_out| left_out.id);
         let shown = Approve {
+            changes: orchard_store::ChangesShown::default(),
             revision,
             newest: revision,
             accepted: 0,
@@ -301,9 +307,9 @@ impl Shop {
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,
-                merge)
+                merge,line)
             SELECT 'home',?2,?1,?3,'github','github.com','cafe/shop',0,'main','b','p','[]','Kim','A','',
-                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*) FROM sendings",
+                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*),?1||'-1' FROM sendings",
         )
         .bind(&self.task)
         .bind(&commit)
@@ -676,7 +682,14 @@ impl Shop {
     /// The owner goes on without the last steps, which only read. Gives the result of the whole task.
     async fn leaves_out_the_rest(&self) -> Result<String> {
         let store = &self.desk.store;
-        let rest = store.task("home", &self.task).await?.unwrap().rest;
+        let rest = store
+            .task("home", &self.task)
+            .await?
+            .unwrap()
+            .change(None)
+            .unwrap()
+            .line
+            .rest;
         let rest = rest.expect("the rest only reads");
         done(store.leave_out(tap(), &self.task, &rest).await?);
         Ok(rest.result)
@@ -829,6 +842,7 @@ fn look(
         place: None,
         measured: None,
         logs: None,
+        why_failed: None,
     }
 }
 
@@ -2139,7 +2153,15 @@ async fn taking_a_flag_out_starts_no_agent_that_waited() -> Result<()> {
     let began = store.wait_for(&run.worker, saving, &on, 7, 1).await?;
     assert_eq!(began, Waiting::Began);
     store.confirm_stopped(&run.worker).await?;
-    let rest = store.task("home", &shop.task).await?.unwrap().rest.unwrap();
+    let rest = store
+        .task("home", &shop.task)
+        .await?
+        .unwrap()
+        .change(None)
+        .unwrap()
+        .line
+        .rest
+        .unwrap();
     done(store.leave_out(tap(), &shop.task, &rest).await?);
     shop.records(&rest.result).await?;
     store

@@ -1529,9 +1529,9 @@ async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Resu
     desk.time_goes_by().await?;
     let ready = desk.store.to_go_on("home").await?;
     assert_eq!(ready.len(), 1);
-    let rest = desk.store.task("home", &task).await?.unwrap().rest.unwrap();
+    let rest = only_line(&desk.store, &task).await?.rest.unwrap();
     done(desk.store.leave_out(tap(), &task, &rest).await?);
-    let left = desk.store.task("home", &task).await?.unwrap().left_out;
+    let left = only_line(&desk.store, &task).await?.left_out;
     let left = left.unwrap().id;
     let back = desk.store.bring_back(tap(), &task, &left);
     done(back.await?);
@@ -2019,8 +2019,11 @@ async fn approve_after(
         keep: false,
         starts_from: &desk.starts_from().await?,
         tries: 0,
+        checks_accept: None,
+        request_checks: false,
     };
     let shown = Approve {
+        changes: orchard_store::ChangesShown::default(),
         revision: 1,
         newest: 1,
         publication: 1,
@@ -2097,6 +2100,8 @@ async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String>
     let plan = desk.plan(&task).await?;
     let shown = orchard_store::StartsByItself {
         starts: orchard_store::ByItself {
+            checks_accept: None,
+            request_checks: false,
             account: order.account,
             phases: &[(phase.clone(), 0)],
             policy: order.policy,
@@ -2293,6 +2298,7 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
         ("approval needs a person", None),
         ("news needs a person", None),
         ("paused", None),
+        ("waits for another task", None),
         ("archived", None),
         ("dropped", None),
         ("finished", None),
@@ -2302,6 +2308,7 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
         ("goes on now", None),
         ("B stuck", None),
         ("B needs a person", None),
+        ("B paused", None),
         ("B runs", None),
         ("B at its limit", Some(900)),
         ("both at their limits", Some(900)),
@@ -2390,7 +2397,13 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
                         .await?,
                 );
             }
-            "paused" | "archived" => {
+            "waits for another task" => {
+                let other = desk.ready("Bells").await?;
+                done(desk.set(&task, None, &[on(&other)]).await?.unwrap());
+                let phases = desk.phases(&task).await?;
+                assert!(matches!(phases[0].1, Status::Blocked(_)));
+            }
+            "paused" | "B paused" | "archived" => {
                 desk.by_hand(
                     "INSERT INTO pauses(space,project,at,by)
                     SELECT space,id,1,'Kim' FROM projects",
@@ -2416,6 +2429,10 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
             .store
             .accounts_with_waits("home", |_| Some(current.into()), |_| None)
             .await?;
+        if case == "waits for another task" {
+            let view = desk.store.task("home", &task).await?.unwrap();
+            assert_eq!(waits.ask(&view.summary.phases[0]), None);
+        }
         if moved {
             let view = desk.store.task("home", &task).await?.unwrap();
             let now = &view.summary.phases[0];
@@ -2977,5 +2994,78 @@ async fn each_name_needs_its_own_success_for_approvals_and_interrupts() -> Resul
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_answer_can_go_on_while_another_change_waits_for_its_account() -> Result<()> {
+    let desk = desk().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    let mut phases = Vec::new();
+    for (position, account) in [(0, "codex"), (3, "codex-2")] {
+        let worker = done(
+            desk.start_on(&task, position, account, &Asks::NOTHING)
+                .await?,
+        )
+        .worker;
+        desk.store.runs_for(&worker, "drew").await?;
+        owner_answers(&desk, &worker, Order { account, ..order() }).await?;
+        phases.push(worker.phase);
+    }
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[0]);
+
+    let other = desk.ready("Bells").await?;
+    let worker = desk.starts_as(&other, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[1]);
+    assert!(!due[0].limited);
+    let on = Order {
+        account: "codex-2",
+        ..order()
+    };
+    let next = desk
+        .store
+        .start_approved("home", &phases[1], "base", on, Some("drew"))
+        .await?
+        .unwrap();
+    assert!(desk.store.to_start("home").await?.is_empty());
+    desk.store
+        .end_run(&next.worker, Ending::Failed, "", None)
+        .await?;
+    desk.store.confirm_stopped(&next.worker).await?;
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[0]);
+    assert!(due[0].limited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reset_read_for_one_worker_says_nothing_about_its_replacement() -> Result<()> {
+    let desk = desk().await?;
+    let task = desk.ready("Alarms").await?;
+    let first = desk.starts_as(&task, "team").await?;
+    let until = desk.soon().await?;
+    desk.hits(&first, until).await?;
+    let (_, waits) = desk
+        .store
+        .accounts_with_waits("home", |_| Some("team".into()), |_| None)
+        .await?;
+    let then = desk.store.task("home", &task).await?.unwrap();
+    assert_eq!(
+        waits.ask(&then.summary.phases[0]),
+        Some(orchard_store::AskAfterLimit::At(until))
+    );
+
+    let second = done(desk.start_on(&task, 0, "codex-2", &Asks::NOTHING).await?);
+    assert_eq!(second.worker.phase, first.phase);
+    assert_eq!(second.worker.generation, first.generation + 1);
+    let now = desk.store.task("home", &task).await?.unwrap();
+    assert_eq!(waits.ask(&now.summary.phases[0]), None);
     Ok(())
 }

@@ -1,14 +1,15 @@
 //! What happened to a task, for the kinds of what is linked to it. The schema writes each moment in
 //! the same step as what happened, so none is lost. A kind can answer with drafts for the owner.
 
-use orchard_core::artifact::Values;
+use orchard_core::{artifact::Values, needs_person::Action};
 use sqlx::{
     Result, Row,
     sqlite::{SqliteConnection, SqliteRow},
 };
 
 use crate::{
-    Store,
+    OfKind, Store,
+    action_rules::what_it_is,
     artifact_actions::{ActionWords, MOST_WANTED},
     artifacts::values_json,
     values::{json, new_id},
@@ -131,7 +132,7 @@ impl Store {
         space: &str,
         moment: &MomentView,
         proposed: &[KindProposes],
-        digest: &str,
+        kind: &OfKind,
         now: i64,
     ) -> Result<()> {
         let mut tx = self.write().await?;
@@ -152,14 +153,21 @@ impl Store {
             again.execute(&mut *tx).await?;
             return tx.commit().await;
         }
+        let name: String = sqlx::query_scalar("SELECT kind FROM artifacts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&moment.artifact)
+            .fetch_one(&mut *tx)
+            .await?;
         let mut kept = false;
         for one in proposed {
+            let does = what_it_is((&name, kind), &one.action, &one.input).into_iter();
+            let does: Vec<_> = does.map(Action::name).collect();
             let input = values_json(&one.input);
             let id = new_id(&mut tx, "x").await?;
             let new = sqlx::query(
                 "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
-                    state,by,moment,task,why,at)
-                SELECT ?1,?2,?3,?4,?5,?6,?7,?8,'asks','kind',?9,?10,?11,?12
+                    state,by,moment,task,why,at,does)
+                SELECT ?1,?2,?3,?4,?5,?6,?7,?8,'asks','kind',?9,?10,?11,?12,?14
                 WHERE NOT EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=?1
                     AND x.artifact=?3 AND x.action=?4 AND x.input=?5 AND x.version=?6
                     AND (x.state='asks' OR x.moment IS NOT NULL AND x.state<>'outdated'))
@@ -172,13 +180,14 @@ impl Store {
             .bind(&one.action)
             .bind(input)
             .bind(&moment.version)
-            .bind(digest)
+            .bind(&kind.digest)
             .bind(json(&one.words))
             .bind(moment.number)
             .bind(&moment.task)
             .bind(&one.why)
             .bind(now)
             .bind(i64::try_from(MOST_WANTED).unwrap_or(i64::MAX))
+            .bind(json(&does))
             .execute(&mut *tx)
             .await?;
             kept |= new.rows_affected() > 0;

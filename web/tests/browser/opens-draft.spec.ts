@@ -323,3 +323,18 @@ test("the owner can save an unchanged rule again from the card after agreeing to
   await expect(question(page)).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/rules", body: { action: "comment", who: "by_itself", input: thanks } });
 });
+
+test("an unconfirmed link asks before a merge while the draft approval still counts", async ({ page, orchard }) => {
+  lets(orchard, "merge");
+  const { id } = await drafted(page, orchard);
+  const { artifacts } = orchard.mock;
+  const shown = artifacts.shown.bind(artifacts);
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    if (key === id && one.afterDraft) one.afterDraft.byItself[0]!.waitsForLink = true;
+    return one;
+  };
+  artifacts.happens(id, "pushed", { draft: false }, { version: "1".repeat(40) });
+  await expect(rested(page)).toContainText("Merge asks you first because of an unconfirmed link. Without that link, your rule can merge this by itself.");
+  await expect(rested(page).getByRole("button", { name: "Let my rules act" })).toBeEnabled();
+});

@@ -20,9 +20,9 @@ use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Agent, Aim, Allows, Archiving, Asks, Begin, Ending,
     Finished, Given, In, Interrupting, KindProposes, Left, MadeArtifact, NewDraft, NewProject,
-    NewSending, NewWords, OwnWords, PauseShown, Process, Progress, Receiver, Refusal, Running,
-    Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
-    UpstreamView, WaitingWords, Word, Worker,
+    NewSending, NewWords, OfKind, OwnWords, PauseShown, Process, Progress, Receiver, Refusal,
+    Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped,
+    There, UpstreamView, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 
@@ -163,6 +163,7 @@ impl Archives for Desk {
             commit: "sent".into(),
             onto: None,
             joined: None,
+            stands_on: None,
             draft: false,
             chose: None,
             shown: None,
@@ -439,6 +440,8 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "an artifact can belong to several projects, and it asks whether one is there still",
     ),
+    ("hold_merge", "only stops a merge"),
+    ("end_hold", "starts nothing"),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
     ("set_keeps", "about an account"),
@@ -1373,7 +1376,11 @@ async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
         },
         why: "It is ready.".into(),
     }];
-    let keep = (desk.store).keep_proposals("home", &moment, &proposes, "files", 5);
+    let files = OfKind {
+        digest: "files".into(),
+        ..OfKind::default()
+    };
+    let keep = (desk.store).keep_proposals("home", &moment, &proposes, &files, 5);
     keep.await?;
     let drafts = desk
         .store

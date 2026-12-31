@@ -13,6 +13,9 @@
     { "says": "Its link on github.com", "example": "https://github.com/cafe/shop/pull/12", "starts": ["https://github.com/", "github.com/"] },
     { "says": "Its link on a GitHub of your company, if gh is signed in there and keeps that sign-in in a file", "example": "https://git.cafe.example/kitchen/menu/pull/12", "starts": ["https://"] }
   ],
+  "settings": [
+    { "name": "hold_labels", "title": "Words in a label that stop a merge, with commas, or a dash", "type": "text", "value": "hold, on hold, do not merge, don't merge, dnm" }
+  ],
   "place": { "title": "Repository", "example": "github.com/cafe/shop" },
   "parts": {
     "title": "Check",
@@ -21,6 +24,7 @@
       "cancelled": "was cancelled", "stale": "never ended, and GitHub gave it up", "neutral": "says neither yes nor no", "skipped": "was skipped"
     }
   },
+  "checks": { "field": "checks", "none": "none", "running": "checks_running", "failed": "checks_failed", "stopped": "checks_stopped", "notRun": "checks_not_run" },
   "fields": [
     { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged", "closed"], "tones": {"merged": "good"} },
     { "name": "draft", "title": "Still a draft", "type": "yes_no" },
@@ -33,6 +37,10 @@
     { "name": "approvals", "title": "People who approved what it is now", "type": "number", "perVersion": true },
     { "name": "older_approvals", "title": "People who approved an earlier state", "type": "number" },
     { "name": "not_passed", "title": "Checks that did not pass", "type": "text", "perVersion": true },
+    { "name": "checks_running", "title": "Checks still at work", "type": "number", "perVersion": true },
+    { "name": "checks_failed", "title": "Checks that failed", "type": "text", "perVersion": true },
+    { "name": "checks_stopped", "title": "Checks that ended without a yes or a no", "type": "text", "perVersion": true },
+    { "name": "checks_not_run", "title": "Checks that did not run", "type": "text", "perVersion": true },
     { "name": "changes_requested", "title": "Reviewers who want changes first", "type": "number" },
     { "name": "reviews_awaited", "title": "Reviews still to come", "type": "number" },
     { "name": "asked_without_approval", "title": "Asked for a review and did not approve what it is now", "type": "number", "perVersion": true },
@@ -52,6 +60,8 @@
     { "name": "head", "title": "Its own branch", "type": "text" },
     { "name": "author", "title": "Author", "type": "text" },
     { "name": "labels", "title": "Labels", "type": "text" },
+    { "name": "on_hold", "title": "A label puts it on hold", "type": "yes_no" },
+    { "name": "held_by", "title": "On hold because of", "type": "text" },
     { "name": "merge_methods", "title": "Allowed ways to merge", "type": "text" }
   ],
   "entries": [
@@ -181,7 +191,7 @@
         {
           "name": "as_soon_as_possible",
           "title": "As soon as it can",
-          "says": "Once all checks ended without a failure, the reviews that GitHub demands are there and nobody wants changes. If GitHub demands no review, it merges without one.",
+          "says": "Once all checks ended without a failure, the reviews that GitHub demands are there and nobody wants changes. It needs somebody who approved exactly this content at GitHub, or a review of it in Orchard.",
           "conditions": [{ "field": "checks_ended_well", "is": true }]
         },
         {
@@ -241,6 +251,15 @@
     "canBeUndone": false
   },
   "draft": { "field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "make_ready" },
+  "merge": {
+    "hold": "on_hold",
+    "heldBy": "held_by",
+    "underWay": [{ "field": "in_queue", "is": true }, { "field": "auto_merge", "is": true }],
+    "unopposed": [{ "field": "changes_requested", "atMost": 0 }],
+    "checked": [{ "field": "checks_ended_well", "is": true }],
+    "noChecks": [{ "field": "checks", "is": "none" }],
+    "reviewed": [{ "field": "approvals", "atLeast": 1 }]
+  },
   "moments": ["result_accepted"],
   "reaches": [
     "Reads pull requests on github.com, and on each other GitHub that you link one from.",

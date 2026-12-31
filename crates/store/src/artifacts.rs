@@ -10,7 +10,9 @@ use orchard_core::{
     },
     delivery::NEWS,
     effective::Where,
+    merging::MergeOf,
     own_work::{Own, gave, whose},
+    request_checks::ChecksOf,
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -23,7 +25,9 @@ use crate::{
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
     flag_ends,
+    holds::{self, STILL_READ},
     overrides::BY_ITSELF,
+    request_checks,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
 };
@@ -43,6 +47,9 @@ pub struct OfKind {
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
     pub draft: Option<DraftOf>,
+    pub checks: Option<ChecksOf>,
+    /// What it says about a merge, if it can merge something.
+    pub merge: Option<MergeOf>,
     /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
@@ -138,6 +145,8 @@ pub struct ArtifactView {
     /// it yet.
     pub reading: i64,
     pub version: String,
+    /// A program can report a hold before another reading replaces the fields.
+    pub held_at_source: bool,
     /// What the last reading knew.
     pub fields: Values,
     /// There are older entries that nobody read.
@@ -344,38 +353,47 @@ impl Store {
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
     /// until what failed there is asked for again. What waits for its answer needs no task at all. An
-    /// archived project needs nothing.
+    /// archived project needs nothing. Whatever says whether somebody holds the same change is there as
+    /// long as that is, or a word from long ago would hold it.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
+        let requests = self.next_of_requests(space).await?;
+        let pending: Vec<_> = requests.iter().map(|(id, _)| id).collect();
         let rows = sqlx::query(&format!(
-            "{LOOKS} AND (EXISTS (SELECT 1 FROM action_requests q
+            "{LOOKS} AND a.id IN (WITH needed AS (SELECT a.id FROM artifacts a
+            WHERE a.space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
             OR EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
                 JOIN tasks t ON t.space=l.space AND t.id=l.task
                 WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
-                AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
-                    WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
-                    AND q.next_at IS NOT NULL)
+                AND (p.done IS NULL OR a.id IN (SELECT value FROM json_each(?3))
                 OR EXISTS (SELECT 1 FROM waits w JOIN plans waiting ON waiting.space=w.space AND waiting.task=w.task
                     JOIN rollouts r ON r.space=w.space AND r.task=w.other
                     WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
                     AND waiting.done IS NULL AND r.ended='done'
                     AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)))
-                OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
+                OR EXISTS (SELECT 1 FROM merge_failures f WHERE f.space=a.space
+                    AND f.artifact=a.id AND f.version=a.version AND f.next_at IS NOT NULL)
+                OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
                     AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
-                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF})
+                    OR (a.look_after_hold IS NOT NULL OR a.changed_at>?2) AND a.kind IN ({BY_ITSELF})
                     OR {STILL_WANTED})
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
-                    AND j.project=t.project)))
-            ORDER BY coalesce(asked_at,0), id"
+                    AND j.project=t.project))))
+            SELECT o.id FROM artifacts o
+            WHERE o.space=?1 AND (o.id IN (SELECT id FROM needed) OR o.hold IS NOT 'none'
+                AND o.id IN (SELECT s.other FROM needed n JOIN same_changes s
+                    ON s.space=?1 AND s.artifact=n.id) AND {STILL_READ}))
+            ORDER BY coalesce(a.asked_at,0), a.id"
         ))
         .bind(space)
         .bind(now - STAYS)
+        .bind(json(&pending))
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {
@@ -444,6 +462,7 @@ impl Store {
             return Ok(Kept::Late);
         }
         let before = Before {
+            look,
             number: before.try_get("reading")?,
             version: before.try_get("version")?,
             known: values(before.try_get("known")?)?,
@@ -530,6 +549,9 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                if !before.gone {
+                    holds::mark_if_held(&mut tx, space, id).await?;
+                }
                 requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
@@ -620,6 +642,8 @@ type Since<'a> = ((&'a str, &'a str), &'a [Own]);
 /// What was known before a look.
 struct Before {
     row: SqliteRow,
+    /// The look that is kept now.
+    look: i64,
     number: i64,
     version: String,
     known: Values,
@@ -752,11 +776,29 @@ async fn keep_reading(
         links: (row.try_get("link")?, look.link.as_deref()),
         first,
     };
+    let links = read.links;
     keep_drafted(tx, (space, id), read).await?;
+    let interrupted = before.version != reading.version || before.why_since.is_some() || anew;
+    request_checks::read_on(
+        tx,
+        (space, id),
+        kind,
+        look,
+        now,
+        (interrupted, row.try_get("data")?),
+    )
+    .await?;
+    let at = (space, id, before.look);
+    holds::read_hold(tx, at, kind, &reading.fields, links).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    Ok((number, news, own))
+    let kept = sqlx::query_scalar("SELECT reading FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+    Ok((kept, news, own))
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.
@@ -1046,6 +1088,7 @@ async fn views(
             acts_as: row.try_get("acts_as")?,
             reading: row.try_get("reading")?,
             version: row.try_get("version")?,
+            held_at_source: row.try_get::<Option<&str>, _>("hold")? == Some("yes"),
             fields: values(row.try_get("fields")?)?,
             more: row.try_get("more")?,
             data: row.try_get("data")?,

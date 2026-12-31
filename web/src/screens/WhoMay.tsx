@@ -57,7 +57,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
 
 /** Where a request stands, for whoever only looks at its rule. */
 function Going({ of: { tries, nextAt, ...request } }: { of: AskedOutside }) {
-  return <>It {requestSaid(request)}, <When at={request.since ?? tries.at(-1)!.at} />{tries.length > 1 && <>, as try {tries.length}</>}.{nextAt !== undefined && <> The next try comes <When at={nextAt} />.</>}</>;
+  return <>It {requestSaid(request)}, <When at={request.since ?? tries.at(-1)!.at} />{tries.length > 1 && <>, as try {tries.length}</>}.{request.retryWaits !== undefined && <> <Inert text={request.retryWaits} /></>}{nextAt !== undefined && <> The next try comes <When at={nextAt} />.</>}</>;
 }
 
 const Sign = ({ holds: does }: { holds: boolean | undefined }) => <span aria-hidden="true">{does ? "✓" : does === undefined ? "?" : "○"}</span>;

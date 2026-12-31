@@ -1469,7 +1469,7 @@ fn edits_from_before_a_result_that_arrived_are_counted_too() {
     assert_eq!(delete(&host, &archived), None);
 }
 
-fn until(what: &str, is: impl Fn() -> bool) {
+fn until(what: &str, mut is: impl FnMut() -> bool) {
     let deadline = Instant::now() + LONG;
     while !is() {
         assert!(Instant::now() < deadline, "{what}");
@@ -1563,19 +1563,28 @@ fn a_look_leaves_a_project_alone_that_went_meanwhile() {
     host.tap(&path("upstream"), &json!({ "upstream": upstream }));
     assert!(host.stop().success());
 
-    let (_, held) = Hold::at(&place, "");
+    let (at, held) = Hold::at(&place, "project looked at|project look finished");
     held.on();
-    let (host, _) = Orchard::start_and_hold_at(&place, "project looked at|upstream asked");
+    let mut host = Orchard::start_with(
+        &own(env!("CARGO_BIN_EXE_orchard")),
+        &place,
+        &[
+            ("ORCHARD_HOLD_AT", &at),
+            ("ORCHARD_DIE_AT", "upstream asked"),
+        ],
+    );
     held.until_there();
     let archived = archive(&host, &project);
     held.on();
     held.go_on();
-    // It would be there at once.
-    sleep(Duration::from_secs(1));
-    assert!(
-        held.is_wanted(),
-        "GitHub is asked about an archived project"
-    );
+    until("the look at the archived project finishes", || {
+        assert!(
+            !host.has_ended(),
+            "GitHub was asked about the archived project"
+        );
+        held.is_there()
+    });
+    held.go_on();
     assert_eq!(delete(&host, &archived), None);
     assert!(host.stop().success());
 }

@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     effective::{Again, Part, PartState},
+    merging::Merging,
     request::{Last, Unmet, unmet},
     wait::and,
 };
@@ -182,6 +183,8 @@ pub struct Look {
     pub measured: Option<Measurement>,
     /// The same for the text of a log.
     pub logs: Option<Logs>,
+    /// What each check that failed on this version said last. `None` if nobody asked.
+    pub why_failed: Option<Vec<WhyFailed>>,
 }
 
 /// What a log says between two moments. Strangers can have written any of it.
@@ -190,6 +193,13 @@ pub struct Logs {
     pub text: String,
     /// Nothing of that time is missing, as its source says it.
     pub whole: bool,
+}
+
+/// The words of a check, which come from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhyFailed {
+    pub name: String,
+    pub says: String,
 }
 
 /// A quiet source can confirm it is still reporting without supplying a value for a step.
@@ -806,6 +816,8 @@ pub struct Standing {
     /// The action ends a draft, so from then on everything else can act.
     pub ends_draft: bool,
     pub drafted: Drafted,
+    /// What speaks against it, if this merges.
+    pub merging: Merging,
     pub paused: bool,
     /// The files of its kind changed since the owner chose.
     pub rests: bool,
@@ -820,6 +832,8 @@ pub struct Standing {
     pub last_ago: Option<i64>,
     /// Actions here since the last tap of the owner.
     pub in_a_row: i64,
+    /// The program stopped before a merge. True if only the owner can retry it.
+    pub interrupted: Option<bool>,
     /// How the last request for this action went. `None` if there was none, or if it only does things.
     pub last: Option<Last>,
     /// A run of its part is at work.
@@ -843,6 +857,8 @@ pub enum No {
     OnlyOwner,
     /// Nothing acts at a draft, nor at one that was a draft before the owner's yes to what is there.
     Draft(Drafted),
+    /// It would merge, and that needs more than the rule, or somebody holds it.
+    Merging(Merging),
     Paused,
     Rests,
     Unplaced,
@@ -928,9 +944,15 @@ impl Choice {
             (!standing.confirmed, No::NotConfirmed),
             (standing.ends_draft, No::OnlyOwner),
             (standing.drafted != Drafted::No, No::Draft(standing.drafted)),
+            (
+                standing.merging != Merging::Free,
+                No::Merging(standing.merging),
+            ),
             (standing.paused, No::Paused),
             (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),
+            (standing.interrupted == Some(true), No::NoMoreTries),
+            (standing.interrupted == Some(false), No::Pause),
             (by_itself && already, No::Already),
             (too_soon, No::TooSoon),
             (standing.in_a_row >= IN_A_ROW, No::TooOften),

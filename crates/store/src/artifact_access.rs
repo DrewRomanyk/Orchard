@@ -31,7 +31,7 @@ pub(crate) async fn upgrade(tx: &mut SqliteConnection) -> Result<()> {
          FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
          JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
          WHERE l.ended IS NULL AND l.confirmed AND NOT EXISTS
-             (SELECT 1 FROM task_results r WHERE r.space=l.space AND r.task=l.task)
+             (SELECT 1 FROM accepted_tasks r WHERE r.space=l.space AND r.task=l.task)
          AND NOT EXISTS (SELECT 1 FROM plans p WHERE p.space=l.space AND p.task=l.task AND p.done IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM members m JOIN initiatives i ON i.space=m.space AND i.id=m.initiative
              WHERE m.space=l.space AND m.task=l.task AND i.confirmed IS NOT NULL)
@@ -203,7 +203,7 @@ async fn permissions(
          (SELECT through FROM earlier_publications e WHERE e.space=l.space AND e.link=l.id
             AND e.kind_number=?4 AND EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
                 AND s.task=l.task AND s.artifact=l.artifact AND s.stood='open' AND s.state='opened' AND s.onto IS NULL)) AS published,
-         EXISTS (SELECT 1 FROM task_results r WHERE r.space=l.space AND r.task=l.task)
+         EXISTS (SELECT 1 FROM accepted_tasks r WHERE r.space=l.space AND r.task=l.task)
              OR EXISTS (SELECT 1 FROM plans p WHERE p.space=l.space AND p.task=l.task AND p.done IS NOT NULL) AS finished,
          EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=l.space AND x.task=l.task
              AND x.made=l.artifact AND x.created AND x.state='did' AND x.id=l.who)
@@ -220,7 +220,7 @@ async fn permissions(
     let Some(row) = row else {
         let (approved, finished): (bool, bool) = sqlx::query_as(
             "SELECT EXISTS(SELECT 1 FROM publications WHERE space=?1 AND task=?2),
-             EXISTS(SELECT 1 FROM task_results WHERE space=?1 AND task=?2)
+             EXISTS(SELECT 1 FROM accepted_tasks WHERE space=?1 AND task=?2)
              OR EXISTS(SELECT 1 FROM plans WHERE space=?1 AND task=?2 AND done IS NOT NULL)",
         )
         .bind(space)

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import type { Task } from "../../src/api/types.ts";
 import { dock, takes, SEND, sendAs } from "../browser/orchard.ts";
-import { expect, HELD, letGo, loses, test, toApprove } from "./orchard.ts";
+import { acceptsEach, expect, HELD, letGo, loses, test, toApprove } from "./orchard.ts";
 
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
@@ -179,6 +179,7 @@ for (const passes of [false, true]) test(`a worker that has its result right aft
   writeFileSync(join(orchard.dir, "scripts", "signed-in"), "kim");
   await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n", last, "call take_messages {}\nsay I read it.\nhang\n"], HELD);
   const task = new URL(page.url()).hash.split("/")[2]!.split("?")[0]!;
+  await acceptsEach(page);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   await expect(page.getByText("I look around first.")).toBeVisible();

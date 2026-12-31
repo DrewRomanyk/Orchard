@@ -146,7 +146,8 @@ impl Orchard {
             })
         });
         let proposed: Vec<_> = proposed.collect();
-        let kept = (self.store).keep_proposals(SPACE, one, &proposed, &known.digest, now());
+        let of_kind = known.of_kind(&there);
+        let kept = (self.store).keep_proposals(SPACE, one, &proposed, &of_kind, now());
         kept.await?;
         self.changed();
         Ok(())

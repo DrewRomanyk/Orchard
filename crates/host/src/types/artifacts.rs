@@ -89,6 +89,14 @@ pub struct ActsThen {
     )]
     #[cfg_attr(test, ts(optional))]
     pub asks_to_merge: Option<bool>,
+    /// An unconfirmed link asks now. The approval still allows the rule to act once that link ends.
+    #[serde(
+        default,
+        rename = "waitsForLink",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(test, ts(optional))]
+    pub waits_for_link: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -525,6 +533,41 @@ sent! {
         /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
         /// until then.
         after_draft: AfterDraft,
+        /// Absent if nothing here merges it, or if it is merged already.
+        hold: MergeHold,
+    }
+
+    /// What stops every merge of this one, also one that the owner taps. `KindAction.rests` says it too.
+    struct MergeHold {
+        /// Nobody can tell now whether somebody holds it where it is. Nothing merges then.
+        unknown: bool,
+        /// It can still be merged: its source does that by itself now, or Orchard asked for it, also at an
+        /// earlier version. No hold in Orchard stops that any more.
+        under_way: bool,
+        ;
+        /// The owner took back the result sent as this commit. Only their own tap can merge it.
+        taken_back: String,
+        /// A rule can merge this once every hold is gone.
+        by_itself: bool,
+        /// What can merge by itself if the owner releases the hold, across the whole address.
+        after_hold: String,
+        /// The address that reported a queue entry, which can be different from this card.
+        stop_at: String,
+        /// The owner set it in Orchard.
+        own: OwnHold,
+        /// What holds it where it is and who set that, in words of others, or which other artifact in
+        /// Orchard knows of a hold on the same change. Empty if its kind does not say.
+        there: String,
+    }
+
+    struct OwnHold {
+        number: i64,
+        by: String,
+        at: String,
+        ;
+        /// The title of the other artifact on which the owner set it, if that is not this one. It is the same
+        /// change, and the hold ends there. Empty if the project of that one is deleted.
+        on: String,
     }
 
     struct AfterDraft {
@@ -780,6 +823,8 @@ sent! {
         again_of: Id,
         /// A later attempt has taken over this question or settled it.
         tried_again: bool,
+        /// Three starts ended before permission. Only a tap can retry this merge.
+        merge_stopped: bool,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,
         /// A draft with words that do the same as this other action, which the owner gave the same ones.
@@ -804,6 +849,8 @@ sent! {
         until: String,
         /// Orchard asks again by itself then, if everything else is right.
         next_at: String,
+        /// Why the retry has to wait instead of coming at a known time.
+        retry_waits: String,
         stopped: AskedStop,
         /// The version that was there when it happened, if that is another one.
         happened_to: String,
@@ -971,11 +1018,25 @@ received! {
         request_id: RequestId,
         /// `ArtifactSummary.version` on screen. The yes is for that one alone.
         version: String,
+        /// A hold that came after this reading ends the tap, even if it has since been lifted.
+        reading: Option<i64>,
         /// `AfterDraft.again` on screen. The yes ends once it was a draft more often.
         again: i64,
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    /// Nothing merges it from then on, also no tap. It counts from an old page too.
+    struct HoldMerge { request_id: RequestId, }
+
+    /// After a fresh look the owner's rules count again.
+    struct EndHold {
+        request_id: RequestId,
+        /// `OwnHold.number` on screen.
+        number: i64,
+        /// The automatic merge and its conditions as shown by `MergeHold`.
+        after_hold: Option<String>,
     }
 
     /// It also takes back the yes.

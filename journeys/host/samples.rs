@@ -224,6 +224,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             note: Some(s("Again, please.")),
             lead_said: (kind == ResultVerdict::Accepted)
                 .then(|| s("It does what Scope says. I read all six files.")),
+            by_checks: None,
             checks: Some(vec![CheckThen {
                 name: s("test"),
                 state: CheckState::Pass,
@@ -250,6 +251,18 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             }),
             Some(ResultVerdict::Accepted) => None,
         },
+        checks_first: None,
+        check_uncertain: (decision == Some(ResultVerdict::SentBack)).then_some(true),
+        files_incomplete: (decision == Some(ResultVerdict::SentBack)).then_some(true),
+        checks_touched: (decision == Some(ResultVerdict::SentBack)).then(|| vec![s("check.sh")]),
+        tests_touched: (decision == Some(ResultVerdict::SentBack))
+            .then(|| vec![s("tests/ring.rs")]),
+        checks_left: (decision == Some(ResultVerdict::SentBack))
+            .then(|| s("The result names a gap.")),
+        request_checks: (decision != Some(ResultVerdict::Accepted)).then(|| RequestChecks {
+            says: s("The checks of the pull request passed."),
+            passed: decision.is_none().then_some(true),
+        }),
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
             take: s("git …"),
@@ -494,6 +507,7 @@ pub fn summary() -> TaskSummary {
                 s("The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there \
                    is room.")
             }),
+            change_id: (status == PhaseStatus::Working).then(|| s("t-1-2")),
         }
         }),
         stage: TaskStage::Open,
@@ -508,6 +522,7 @@ pub fn summary() -> TaskSummary {
         priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
         agent: None,
+        changes_merged: None,
     }
 }
 
@@ -524,6 +539,7 @@ pub fn summaries() -> Vec<TaskSummary> {
         stage,
         initiative_id: Some(s("i-1")),
         agent: Some(s("codex")),
+        changes_merged: Some(ChangesMerged { merged: 1, of: 3 }),
         ..summary()
     })
 }
@@ -808,6 +824,10 @@ pub fn news() -> NewsLine {
 
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
+        checks_choice: None,
+        checks_under: None,
+        checks_together: None,
+        lead_by_hand: None,
         summary: summary(),
         outcome: s("People sleep."),
         design,
@@ -819,16 +839,11 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pace: 2,
         starts_itself: None,
         starts_before: None,
-        pull_request: None,
-        wish: None,
-        after_acceptance: None,
-        after_ending: None,
-        merging: None,
-        said_no: None,
+        change: ChangeFacts::default(),
+        changes: None,
+        names_changes: None,
         rules_rest: None,
         drafts: None,
-        left_out: None,
-        rest: None,
         drafted_by: None,
         came_from: None,
         review: None,
@@ -987,6 +1002,7 @@ pub fn off_step() -> OffStep {
         generation: 0,
         read_only: true,
         part_of: Some(s("Rollout")),
+        change_id: Some(s("t-1-2")),
     }
 }
 
@@ -1537,6 +1553,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
+        change_id: full.then(|| s("t-1-2")),
         unreviewed: full.then_some(Unreviewed::Changed),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
@@ -2020,7 +2037,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "YesAfterDraft",
-            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
+            json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
+        ),
+        ("HoldMerge", json!({"requestId": "1"})),
+        (
+            "EndHold",
+            json!({"requestId": "1", "number": 7, "afterHold":"Without the hold it merges by itself once checks and reviews are good."}),
         ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
@@ -2187,7 +2209,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "RenewChecks",
-            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
+            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": [], "acceptUnder": 3}),
         ),
         (
             "TryCheck",
@@ -2232,14 +2254,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "text": "# d", "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 0}}),
+            "asks": asks(), "startsFrom": "main", "tries": 0, "checksAccept": false, "requestChecks": false}}),
         ),
         (
             "Approval",
             json!({"requestId": "1", "effects":[acceptance_effect().fact], "access": [{"linkId": "l", "shown": "was", "comment": false, "change": true}], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
+            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
+                "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3},
+            "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
             "drafts": {"says": "s", "shown": "mark"},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
@@ -2388,7 +2412,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ByItself",
             json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0}),
+            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]}),
         ),
         (
             "AwaitedFlag",
@@ -2399,7 +2423,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -2551,7 +2575,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3, "checksAccept": [{"key": "format", "step": "Build"}], "requestChecks": true,
             "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}],
             "drafts": {"says": "s", "shown": "mark"}}),
         ),
@@ -2559,6 +2583,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "UsualAgent",
             json!({"agent": {"accountId": "a", "asks": asks()}}),
         ),
+        ("CheckedStep", json!({"key":"format","step":"Build"})),
         (
             "LineStart",
             json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
@@ -2589,6 +2614,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
+            checks_together: full.then(|| vec![s("Verify")]),
+            lead_by_hand: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),
             name: s("Build a change"),
             pack: s("engineering"),
@@ -2827,6 +2854,7 @@ pub fn pull_request() -> PullRequest {
             }],
             onto: None,
             joined: None,
+            stands_on: Some(s("c0")),
             becomes: Some(Becomes {
                 kind_id: s("orchard/pull-request"),
                 title: s("Pull request"),
@@ -2923,38 +2951,8 @@ pub fn an_account() -> Account {
     account(AccountKind::Codex, Budget::Left, Starts::Ask, true)
 }
 
-pub fn full_task() -> Task {
-    let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
-    Task {
-        artifacts: vec![task_artifact()],
-        starts_itself: Some(StartsItself {
-            number: 3,
-            account_id: s("codex"),
-            phase_ids: vec![s("p-1")],
-            asks: Some(asks()),
-            by: s("Drew"),
-            at: s(AT),
-            holds: true,
-            tries: 3,
-            tries_used: 1,
-            says: s("Build starts by itself with Codex once “Alarms” is merged."),
-            stuck: Some(s("Codex has reached its limit for now.")),
-        }),
-        starts_before: Some(StartsShown {
-            number: 3,
-            holds: true,
-        }),
-        pull_request: Some(sent(SendingState::Half)),
-        wish: Some(Wish {
-            id: s("w1"),
-            by: WishBy::Lead,
-            state: WishState::Asks,
-            at: s(AT),
-            why: Some(s("The team reads it there.")),
-            problem: Some(s("No check ran on it.")),
-            allowed: Some(true),
-        }),
-        rules_rest: Some(rules_rest()),
+pub fn change_facts() -> ChangeFacts {
+    ChangeFacts {
         after_ending: Some(Box::new(AfterAcceptance {
             ends_with: Some(s("r")),
             accept: vec![acceptance_effect()],
@@ -2974,18 +2972,22 @@ pub fn full_task() -> Task {
             has_work: false,
         })),
         merging: Some(s("The merge is in progress.")),
+        pull_request: Some(sent(SendingState::Half)),
+        wish: Some(Wish {
+            id: s("w1"),
+            by: WishBy::Lead,
+            state: WishState::Asks,
+            at: s(AT),
+            why: Some(s("The team reads it there.")),
+            problem: Some(s("No check ran on it.")),
+            allowed: Some(true),
+        }),
         said_no: Some(SaidNo {
             id: s("w0"),
             by: s("Drew"),
             at: s(AT),
             rule: Some(1),
             says: Some(s("Orchard opens a pull request by itself.")),
-        }),
-        drafts: Some(AllowsDrafts {
-            number: 1,
-            says: s("As soon as the work of this task is handed in, Orchard opens it."),
-            by: s("Drew"),
-            at: s(AT),
         }),
         left_out: Some(LeftOut {
             id: s("l-1"),
@@ -2999,6 +3001,88 @@ pub fn full_task() -> Task {
             result_id: s("r-1"),
             phase_ids: vec![s("p-2")],
             last: Some(s("l-1")),
+        }),
+    }
+}
+
+/// A second change of a task, on top of the first one.
+pub fn task_change(state: ChangeState) -> TaskChange {
+    TaskChange {
+        id: s("t-1-2"),
+        title: s("Quiet hours on the phone"),
+        stage: TaskStage::Open,
+        state,
+        says: s("Its result waits for you"),
+        phase_ids: vec![s("p-4"), s("p-5")],
+        facts: change_facts(),
+        stands_on: Some(s("t-1-1")),
+        out: Some(true),
+    }
+}
+
+pub fn named_changes() -> NamedChanges {
+    NamedChanges {
+        changes: vec![named_change()],
+        out: vec![ChangeOut {
+            id: s("t-1-3"),
+            title: s("Quiet hours on the watch"),
+            says: s("Its pull request stays open, and nobody works on it."),
+            pull_request: Some(8),
+            unfinished: Some(true),
+        }],
+        if_starts: Some(s(
+            "What you let start by itself counts for the new change too.",
+        )),
+        wrong: Some(s("Two changes are called “phone”.")),
+    }
+}
+
+pub fn named_change() -> NamedChange {
+    NamedChange {
+        name: s("phone"),
+        title: s("Quiet hours on the phone"),
+        says: s("goes on"),
+        id: Some(s("t-1-2")),
+        stands_on: Some(s("Quiet hours in the settings")),
+        anew: Some(true),
+        merged: Some(true),
+    }
+}
+
+pub fn full_task() -> Task {
+    let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
+    Task {
+        checks_together: Some(vec![s("Verify")]),
+        lead_by_hand: Some(vec![s("Build")]),
+        checks_choice: Some(false),
+        checks_under: Some(vec![s("Build")]),
+        artifacts: vec![task_artifact()],
+        starts_itself: Some(StartsItself {
+            number: 3,
+            account_id: s("codex"),
+            phase_ids: vec![s("p-1")],
+            asks: Some(asks()),
+            by: s("Drew"),
+            at: s(AT),
+            holds: true,
+            tries: 3,
+            tries_used: 1,
+            says: s("Build starts by itself with Codex once “Alarms” is merged."),
+            stuck: Some(s("Codex has reached its limit for now.")),
+        }),
+        starts_before: Some(StartsShown {
+            number: 3,
+            holds: true,
+        }),
+        change: change_facts(),
+        changes: Some(vec![task_change(ChangeState::Yours)]),
+        names_changes: Some(named_changes()),
+        rules_rest: Some(rules_rest()),
+        drafts: Some(AllowsDrafts {
+            number: 1,
+            says: s("As soon as the work of this task is handed in, Orchard opens it."),
+            by: s("Drew"),
+            at: s(AT),
         }),
         drafted_by: Some(s("Claude Code")),
         designing: Some(designing()),
@@ -3495,6 +3579,7 @@ fn merges() -> ActsThen {
         decision: None,
         task_id: None,
         asks_to_merge: None,
+        waits_for_link: None,
         asks: None,
         action: s("merge"),
         title: s("Merge"),
@@ -3509,6 +3594,7 @@ pub fn acts_then() -> ActsThen {
         decision: None,
         task_id: None,
         asks_to_merge: None,
+        waits_for_link: None,
         asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),
@@ -3624,6 +3710,23 @@ pub fn artifact() -> Artifact {
                 },
             ],
         }),
+        hold: Some(MergeHold {
+            taken_back: None,
+            by_itself: Some(true),
+            after_hold: Some(s(
+                "Without the hold it merges by itself once checks and reviews are good.",
+            )),
+            stop_at: Some(s("https://example.org/changes/7")),
+            unknown: false,
+            under_way: true,
+            own: Some(OwnHold {
+                number: 7,
+                by: s("Kim"),
+                at: s(AT),
+                on: Some(s("The card")),
+            }),
+            there: Some(s("the label “hold”, set by lee")),
+        }),
     }
 }
 
@@ -3660,6 +3763,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
         tried_again: matches!(state, ActionState::Unsure).then_some(true),
+        merge_stopped: matches!(state, ActionState::Outdated).then_some(true),
         request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
     }
@@ -3684,6 +3788,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
         since: Some(s(AT)),
         until: Some(s(AT)),
         next_at: Some(s(AT)),
+        retry_waits: None,
         stopped: Some(AskedStop::LastTry),
         happened_to: Some(s("9c1e")),
     }

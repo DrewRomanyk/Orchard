@@ -76,6 +76,8 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Accept the Lead's list of new tasks with one tap, without what I leave out, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
+| Let a task have several changes, and keep what becomes of one away from the others | [`several-changes`](several-changes.rs), with a task from before |
+| Hold the merge of one change, and know that nothing merges that nobody checked and reviewed | [`hold-a-merge`](hold-a-merge.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
 | Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
