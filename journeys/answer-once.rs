@@ -23,14 +23,13 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, ChangesShown, CheckOn,
-    CheckState, CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed,
-    HowToTry, LeadShown, LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE,
-    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Offered, Order,
-    PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published,
-    Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside,
-    Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
-    Wrote, Yes,
+    Answered, Approve, Asked, Asking, Attached, Begun, Call, ChangesShown, CheckOn, CheckState,
+    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
+    LeadShown, LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE,
+    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
+    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
+    Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
+    Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote,
 };
 use sqlx::Result;
 use tracing_core::{

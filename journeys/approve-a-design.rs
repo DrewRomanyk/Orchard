@@ -17,11 +17,11 @@ use orchard_core::{
     wait,
 };
 use orchard_store::{
-    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, ChangesShown, Designed,
-    DraftRight, Ending, Finding, FindingAnswer, Finished, First, Handed, Impossible, KnownAs,
-    MayMove, NeedsAt, NewLimitChoice, NewPhase, NewTask, NewWait, NextAfterLimit, Optional, Order,
-    Part, PauseShown, Published, Refusal, Reviewed, Saving, Shown, StartsByItself, StartsShown,
-    Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording, Worker,
+    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, ChangesShown, Designed, Ending,
+    Finding, FindingAnswer, Finished, First, Handed, Impossible, KnownAs, MayMove, NewLimitChoice,
+    NewPhase, NewTask, NewWait, NextAfterLimit, Optional, Order, Part, PauseShown, Published,
+    Refusal, Reviewed, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView,
+    Undoes, Weight, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -1551,6 +1551,7 @@ async fn a_design_goes_without_a_review_only_by_a_word_of_the_owner() -> Result<
         starts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let store = &work.desk.store;
     let bound = orchard_core::may_create::Bound::default();
@@ -1758,6 +1759,7 @@ async fn a_late_tap_never_counts_for_another_brief() -> Result<()> {
             optional: &[],
             drafts: None,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         store.approve(tap, &work.task, shown).await
     };
