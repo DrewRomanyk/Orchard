@@ -933,6 +933,31 @@ function answers(mock: Mock): void {
   mock.changed();
 }
 
+test("the previous answer is available as soon as the next one appears", async ({ page, orchard }) => {
+  answers(orchard.mock);
+  await orchard.open("answers");
+  const title = page.locator("h1");
+  await expect(title).toHaveText("Question 2?");
+  await expect(page.getByRole("button", { name: "Fine", exact: true })).toBeEnabled();
+  // Press the key at the first change of the title, before the browser can paint the next answer.
+  const second = await page.evaluate(() => new Promise<string>((resolve) => {
+    const first = document.querySelector("h1")!.textContent;
+    const change = new MutationObserver(() => {
+      const question = document.querySelector("h1")?.textContent;
+      if (!question || question === first) return;
+      change.disconnect();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true }));
+      resolve(question);
+    });
+    change.observe(document.getElementById("main")!, { childList: true, subtree: true });
+    document.getElementById("fine")!.querySelector("button")!.click();
+  }));
+  expect(second).toBe("Question 3?");
+  await expect(title).toHaveText("Question 2?");
+  await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
+  expect(orchard.sent()).toHaveLength(1);
+});
+
 test("the owner looks through the answers of the Lead one at a time, and none comes back", async ({ page, orchard }) => {
   answers(orchard.mock);
   await orchard.open();
