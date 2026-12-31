@@ -234,7 +234,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 83; // logs before a step
+pub const VERSION: i64 = 87; // events before a wait
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -566,6 +566,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "tries",
             "INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0)",
         ),
+        ("news_waits", "through", "INTEGER"),
         ("runs", "signed_in", "TEXT"),
         (
             "runs",
@@ -838,6 +839,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
                 )
                 .await?;
+            }
+            if (table, column) == ("news_waits", "through") {
+                // Earlier Hosts already marked incoming news. Count later arrivals even
+                // when a request finishes without changing the reading.
+                tx.execute("UPDATE news_waits SET through=(SELECT coalesce(max(seq),0) FROM events) WHERE ended IS NULL").await?;
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;

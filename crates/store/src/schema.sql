@@ -1267,6 +1267,7 @@ CREATE TABLE IF NOT EXISTS news_waits (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,
     for_events TEXT NOT NULL CHECK (json_valid(for_events)),
+    through INTEGER,
     since INTEGER NOT NULL,
     until INTEGER NOT NULL,
     ended INTEGER,

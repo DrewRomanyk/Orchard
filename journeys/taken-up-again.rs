@@ -1145,3 +1145,98 @@ async fn a_wait_meets_the_clock_only_once_nobody_else_can_write() -> Result<()> 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_cancelled_wait_cannot_wake_the_next_one_from_a_second_batch() -> Result<()> {
+    cancelled_with_backlog("longer").await
+}
+
+#[tokio::test]
+async fn an_independent_wake_survives_the_cancelled_wait() -> Result<()> {
+    cancelled_with_backlog("signed").await
+}
+
+async fn cancelled_with_backlog(event: &'static str) -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    let task = desk.ready("Letters").await?;
+    let a = Waits::for_event(&desk, task.clone(), 0, event).await?;
+    for _ in 0..50 {
+        outside::draft(store, "home", &a.phase).await?;
+    }
+    a.news_comes(store).await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let next = done(desk.start(&task, 0).await?);
+    let batch = store.lease(&next.worker, order().policy).await?.unwrap();
+    assert_eq!(events(&batch), ["drafted"; 50]);
+    let b = outside::followed(store, "home", &a.phase, &Letter::default()).await?;
+    let on = [WaitsFor {
+        artifact: b.artifact.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: next.after,
+        files: "base",
+        note: "",
+        handled: &batch.ids,
+    };
+    assert_eq!(
+        store.wait_for(&next.worker, saving, &on, 7, 3).await?,
+        Waiting::Began
+    );
+    assert!(store.confirm_stopped(&next.worker).await?);
+    host_looks(store).await?;
+    if event == "signed" {
+        assert_eq!(store.to_continue("home").await?.len(), 1);
+        return Ok(());
+    }
+    assert_eq!(store.to_continue("home").await?, []);
+    let signed = Letter {
+        signed: true,
+        ..Letter::default()
+    };
+    assert_eq!(
+        outside::see(store, "home", &b.artifact, 4, &signed).await?,
+        1
+    );
+    assert_eq!(host_looks(store).await?, [a.phase]);
+    let resumed = store
+        .continue_awaited(&next.worker, order())
+        .await?
+        .unwrap();
+    let both = store.lease(&resumed.worker, order().policy).await?.unwrap();
+    assert_eq!(events(&both), ["longer", "signed"]);
+    let saving = Saving {
+        after: resumed.after,
+        files: "base",
+        note: "",
+        handled: &both.ids,
+    };
+    store.finish(&resumed.worker, saving, "", &[], None).await?;
+    store.confirm_stopped(&resumed.worker).await?;
+    let left = store.news_of_task("home", &task).await?;
+    assert!(
+        left.iter()
+            .all(|one| one.waiting.is_empty() && one.given.is_empty())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_wait_hears_new_events_even_without_a_new_reading() -> Result<()> {
+    let mut desk = free().await?;
+    let a = Waits::for_event(&desk, desk.ready("Letters").await?, 0, "longer").await?;
+    sqlx::raw_sql("ALTER TABLE news_waits DROP COLUMN through; PRAGMA user_version=83;")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    a.news_comes(&desk.store).await?;
+    // A request outcome can arrive on the same reading.
+    sqlx::query("UPDATE artifact_news SET reading=1 WHERE event='longer'")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(host_looks(&desk.store).await?, [a.phase]);
+    Ok(())
+}
