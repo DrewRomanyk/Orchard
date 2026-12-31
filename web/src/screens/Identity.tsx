@@ -53,7 +53,7 @@ export function IdentityPart({ project }: { project: Project }) {
           ))}
         </div>
         <fieldset className="grid min-w-0 gap-1.5">
-          <legend className="mb-1.5 font-semibold">Icon</legend>
+          <legend className="mb-1.5 font-semibold">Icon{mark.progress}</legend>
           <div className="flex flex-wrap gap-1">
             {(Object.keys(ICONS) as ProjectIcon[]).map((icon) => (
               <label key={icon} title={ICONS[icon].name} className={TILE}>
@@ -68,7 +68,7 @@ export function IdentityPart({ project }: { project: Project }) {
         </Field>
         {mark.status}
         <fieldset className="grid min-w-0 gap-1.5">
-          <legend className="mb-1.5 font-semibold">Color</legend>
+          <legend className="mb-1.5 font-semibold">Color{colorChoice.progress}</legend>
           <div className="flex flex-wrap items-center gap-1">
             {Object.entries(COLORS).map(([color, name]) => (
               <label key={color} title={name} className={TILE}>

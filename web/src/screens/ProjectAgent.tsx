@@ -23,7 +23,7 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const account = accounts?.find((a) => a.id === next?.accountId);
   const now = accounts?.find((a) => a.id === agent?.accountId);
   return (
-    <Fold id="agent" name="Agent for new tasks" called="the agent for new tasks" written={choice.written}
+    <Fold id="agent" name={<>Agent for new tasks{choice.progress}</>} called="the agent for new tasks" written={choice.written}
       says={agent ? now ? <Shown account={now} of={nextAs(agent.asks)} /> : <Inert text={agent.accountId} /> : "You choose at each start"}>{() => (
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (

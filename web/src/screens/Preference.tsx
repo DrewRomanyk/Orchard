@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { same } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Project, RenameProject, SetAgent, SetIdentity } from "../api/types.ts";
@@ -98,8 +98,18 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
     }
   }
 
-  const status = <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-    {!draft || received ? "Saved" : invalid ? invalid : !online ? "Offline. Not saved." : busy ? "Saving…" : conflict ? <>
+  const [edited, remember] = useState<string>();
+  useEffect(() => {
+    if (draft) return remember(key);
+    if (edited !== key) return;
+    const timer = setTimeout(() => remember(undefined), 1800);
+    return () => clearTimeout(timer);
+  }, [draft, key, edited]);
+  const progress = <span role="status" aria-live="polite" className="ml-2 text-sm font-normal text-muted-foreground empty:ml-0">
+    {draft ? busy && online && !invalid ? "Saving…" : "" : edited === key ? "Saved" : ""}
+  </span>;
+  const status = draft && !received && (invalid || !online || !busy) && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+    {invalid ? invalid : !online ? "Offline. Not saved." : conflict ? <>
       <span>Saved elsewhere: <Inert text={spec.describe(saved)} /></span>
       <span>Yours: <Inert text={spec.describe(value)} /></span>
       <Button size="sm" variant="outline" onClick={() => schedule({ was: saved, value }, 0)}>Keep mine</Button>
@@ -109,5 +119,5 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       <Button size="sm" variant="outline" onClick={() => schedule({ was: reconciled ? saved : draft.was, value }, 0)}>Retry</Button>
     </>}
   </div>;
-  return { value, edit, status, written: !!draft && !received };
+  return { value, edit, progress, status, written: !!draft && !received };
 }

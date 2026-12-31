@@ -1322,3 +1322,22 @@ test("a refused preference remains editable and retry sends only the name", asyn
   await expect(page.locator("h1")).toHaveText("Settings of Rejected");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/name"]);
 });
+
+test("the save status appears only beside the edited preference and moves no controls", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  const saved = page.getByText("Saved", { exact: true });
+  await expect(saved).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await name.focus();
+  const before = await name.boundingBox();
+  await name.fill("Bells");
+  await expect(page.getByRole("status").filter({ hasText: "Saving…" })).toBeAttached();
+  expect(await name.boundingBox()).toEqual(before);
+  await expect(saved).toBeVisible();
+  expect(await name.boundingBox()).toEqual(before);
+  await expect(saved).toHaveCount(0);
+  expect(await name.boundingBox()).toEqual(before);
+  await toGroup(page, "Work");
+  await expect(saved).toHaveCount(0);
+});
