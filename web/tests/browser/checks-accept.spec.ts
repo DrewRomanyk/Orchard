@@ -9,6 +9,24 @@ const OF_REQUEST = "The checks on the pull request count too.";
 const starts = (orchard: Orchard) => (orchard.sent().at(-1)!.body as { startsItself: object }).startsItself;
 const approve = (page: Page) => dock(page).getByRole("button", { name: "Approve and start with Codex" });
 
+const reminder = (page: Page) => dock(page).getByRole("button", { name: "The checks may accept steps." });
+
+test("the dock names the right before the tap and brings its tick into view", async ({ page, orchard }) => {
+  usual(orchard);
+  await orchard.open("tasks/t-guide");
+  await expect(approve(page)).toBeInViewport({ ratio: 1 });
+  await expect(reminder(page)).toBeInViewport({ ratio: 1, timeout: 3000 });
+  await reminder(page).click();
+  await expect(tick(page)).toBeInViewport({ ratio: 1 });
+  await expect(tick(page)).toBeFocused();
+  await tick(page).uncheck();
+  await expect(reminder(page)).toHaveCount(0);
+  await expect(approve(page)).toBeInViewport({ ratio: 1 });
+  await approve(page).click();
+  await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
+  expect(starts(orchard)).not.toHaveProperty("checksAccept");
+});
+
 test("the yes to start lets the checks accept, and says what still waits for the owner", async ({ page, orchard }) => {
   usual(orchard);
   await orchard.open("tasks/t-guide?show=design");
@@ -17,6 +35,8 @@ test("the yes to start lets the checks accept, and says what still waits for the
   await expect(page.getByRole("main")).toContainText("The checks may accept Build. You accept the other steps.");
   await expect(page.getByRole("main")).toContainText(OF_REQUEST);
   await audit(page);
+  await expect(reminder(page)).toBeInViewport({ ratio: 1 });
+  await expect(approve(page)).toBeInViewport({ ratio: 1 });
   await approve(page).click();
   await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
   expect(starts(orchard)).toMatchObject({ checksAccept: true, requestChecks: true, checksShown: orchard.mock.project("prj-orchard").checks });

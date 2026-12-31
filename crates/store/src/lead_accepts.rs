@@ -208,6 +208,7 @@ pub(crate) fn kept(touched: &Touched) -> String {
         &touched.others,
         &touched.unread,
         touched.incomplete,
+        touched.uncertain,
     ))
 }
 
@@ -219,9 +220,11 @@ pub(crate) fn read(touched: &str) -> Result<Touched> {
         Vec<String>,
         Vec<String>,
         #[serde(default)] bool,
+        #[serde(default)] bool,
     );
-    let Files(steering, checks, others, unread, incomplete) = from_json(touched)?;
+    let Files(steering, checks, others, unread, incomplete, uncertain) = from_json(touched)?;
     Ok(Touched {
+        uncertain,
         incomplete,
         steering,
         checks,

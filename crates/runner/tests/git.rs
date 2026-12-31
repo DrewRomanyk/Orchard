@@ -4621,3 +4621,53 @@ fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
         assert!(can_go().unwrap());
     }
 }
+
+#[test]
+fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there() {
+    for (path, link) in [("scripts", true), ("vendor/tools", false)] {
+        let desk = Desk::new();
+        if link {
+            symlink("elsewhere", desk.owner.join(path)).unwrap();
+            git(&desk.owner, &["add", path]);
+        } else {
+            let entry = format!("160000,{},{}", "1".repeat(40), path);
+            git(
+                &desk.owner,
+                &["update-index", "--add", "--cacheinfo", &entry],
+            );
+        }
+        git(&desk.owner, &["commit", "-qm", "add"]);
+        let at = desk.project.fetch_base(&desk.owner, "main").unwrap();
+        for (from, to) in [(&desk.base, &at), (&at, &desk.base)] {
+            assert_eq!(desk.project.changes(from, to).unwrap().links, [path]);
+        }
+        let name = path.rsplit('/').next().unwrap();
+        let (_, stopped) = desk
+            .project
+            .referenced_names(&at, vec![name.into()], |_, _| {
+                panic!("a link is never opened")
+            })
+            .unwrap();
+        assert!(stopped);
+        let (before, after) = if link {
+            fs::remove_file(desk.owner.join(path)).unwrap();
+            symlink("another", desk.owner.join(path)).unwrap();
+            git(&desk.owner, &["add", path]);
+            ("link", "target")
+        } else {
+            let entry = format!("160000,{},{}", "2".repeat(40), path);
+            git(
+                &desk.owner,
+                &["update-index", "--add", "--cacheinfo", &entry],
+            );
+            ("submodule", "commit")
+        };
+        git(&desk.owner, &["commit", "-qm", "change"]);
+        let now = desk.project.fetch_base(&desk.owner, "main").unwrap();
+        assert_eq!(
+            desk.project.changes(&at, &now).unwrap().links,
+            [path],
+            "{before} {after}"
+        );
+    }
+}

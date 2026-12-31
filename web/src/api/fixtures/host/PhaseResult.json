@@ -137,6 +137,7 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "checkUncertain": true,
     "checksLeft": "The result names a gap.",
     "checksTouched": [
       "tests/ring.rs"

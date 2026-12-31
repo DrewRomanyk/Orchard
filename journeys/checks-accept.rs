@@ -540,6 +540,7 @@ async fn a_step_that_passed_leads_to_the_next_one_and_the_review_to_the_owner() 
         assert_eq!(decision.rested_on.unwrap().checks.len(), 1);
         let looked = CheckLook {
             incomplete: false,
+            uncertain: false,
             because: None,
             tests: vec!["tests/loud.rs".into()],
         };
@@ -1301,11 +1302,14 @@ async fn a_check_that_ran_again_or_a_new_commit_is_looked_at_anew() -> Result<()
     assert_eq!(trial.found().await?, []);
     trial.stays_open(&result).await?;
 
-    let other = ToAccept {
-        commit: "another".into(),
-        ..one
-    };
-    assert!(!trial.look(&other, &nothing()).await?);
+    let trial = Trial::open().await?;
+    trial.built(DESIGN, true).await?;
+    trial.check(CheckState::Pass).await?;
+    let mut fresh = trial.one().await?;
+    let commit = std::mem::replace(&mut fresh.commit, "another".into());
+    assert!(!trial.look(&fresh, &nothing()).await?);
+    fresh.commit = commit;
+    assert!(trial.look(&fresh, &nothing()).await?);
     Ok(())
 }
 

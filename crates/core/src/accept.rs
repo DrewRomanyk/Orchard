@@ -148,6 +148,7 @@ pub enum Doubt {
     OtherChecks,
     UnknownChange,
     Incomplete,
+    Uncertain,
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
     Unread(Vec<String>),
@@ -211,6 +212,7 @@ impl Doubt {
             Self::OtherChecks => {
                 "A check changed or ran again after Orchard looked at the result.".into()
             }
+            Self::Uncertain => "Orchard can't tell which files this check uses.".into(),
             Self::Incomplete => "Orchard could not read the change.".into(),
             Self::UnknownChange => {
                 "Orchard cannot tell where this work began, so nobody knows what it changed.".into()
@@ -285,7 +287,8 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (!seen.same_account, Doubt::OtherAccount),
         (!seen.same_checks, Doubt::OtherChecks),
         (seen.touched.is_none(), Doubt::UnknownChange),
-        (touched.incomplete, Doubt::Incomplete),
+        (touched.incomplete && !touched.uncertain, Doubt::Incomplete),
+        (touched.uncertain, Doubt::Uncertain),
         (
             !touched.steering.is_empty(),
             Doubt::Steering(touched.steering.clone()),
@@ -486,6 +489,14 @@ mod tests {
         assert_eq!(one(|s| s.of_pull_request = true), [Doubt::OfPullRequest]);
         assert_eq!(one(|s| s.touched = None), [Doubt::UnknownChange]);
         for (files, doubt) in [
+            (Touched::unknown(), Doubt::Incomplete),
+            (
+                Touched {
+                    uncertain: true,
+                    ..Touched::default()
+                },
+                Doubt::Uncertain,
+            ),
             (
                 Touched {
                     steering: vec!["AGENTS.md".into()],

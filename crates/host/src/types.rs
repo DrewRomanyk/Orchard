@@ -1984,6 +1984,8 @@ sent! {
         request_checks: RequestChecks,
         /// Orchard could only name part of what the checks might use.
         files_incomplete: bool,
+        /// Orchard could read the change, but not tell which files a check uses.
+        check_uncertain: bool,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
