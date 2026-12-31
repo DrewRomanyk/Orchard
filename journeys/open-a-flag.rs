@@ -1108,9 +1108,9 @@ fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
 
 const EVERY_DAY: i64 = 14 * DAY;
 
-/// A worker changes the menu, and everything after it is accepted. The owner takes it into `main`, and the
-/// shop gets it if it `runs`. Gives the commit.
-fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: bool) -> String {
+/// A worker changes the menu and the owner accepts the result. The pull
+/// request reports the merge before the local repository sees it.
+fn builds_and_sends(shop: &Shop, host: &Orchard, task: &str, menu: &str) -> String {
     let done = r#"call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}"#;
     let ends = format!("{done}\nfinish\n");
     shop.place
@@ -1137,8 +1137,6 @@ fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: 
     });
     let branch = text(&phase(&shown, "Implement")["branch"]);
     let commit = shop.place.git(&["rev-parse", branch]).trim().to_owned();
-    shop.place
-        .git(&["update-ref", "refs/heads/main", commit.as_str()]);
     // As if a pull request had been merged, so that a place can be asked about its commit. The second one
     // follows the first, as it does when a change is sent after a merge.
     let before = format!("SELECT id FROM sendings WHERE task='{task}' AND later IS NULL");
@@ -1154,10 +1152,21 @@ fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: 
             AND p.id=r.phase WHERE p.task='{task}' AND r.decision='accepted' AND r.superseded=0
             ORDER BY p.position DESC LIMIT 1) WHERE id='{commit}'"
     ));
-    if runs {
-        shop.runs(&[&commit]);
-    }
     commit
+}
+
+fn repository_sees_merge(shop: &Shop, commit: &str) {
+    shop.place.git(&["update-ref", "refs/heads/main", commit]);
+    let seen = format!(
+        "SELECT EXISTS(SELECT 1 FROM words w JOIN sendings s
+         ON w.space=s.space AND w.task=s.task AND w.result=s.result
+         WHERE s.id='{commit}' AND w.source='repository' AND w.point='merged' AND w.reached AND w.fresh)"
+    );
+    let end = Instant::now() + Duration::from_secs(60);
+    while shop.place.number(&seen) != Some(1) {
+        assert!(Instant::now() < end, "no repository report for {commit}");
+        sleep(Duration::from_millis(50));
+    }
 }
 
 /// The same as [`OFTEN`], and it also reads the repository each second. Only that says that a change is merged.
@@ -1183,7 +1192,9 @@ fn until_end(host: &Orchard, task: &str, says: &str) -> Value {
 /// The flag has gone to everyone, its days are over, and an agent took it out of the code. That is merged
 /// and does not run yet. Gives the commit.
 fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
-    builds_and_merges(shop, host, task, "if on(menu)", true);
+    let commit = builds_and_sends(shop, host, task, "if on(menu)");
+    repository_sees_merge(shop, &commit);
+    shop.runs(&[&commit]);
     shop.passes(HOUR, 0.01);
     // The time of a step begins with the look that saw it, and not with the file.
     let seen = |share: &str| {
@@ -1214,7 +1225,55 @@ fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     let after = host.tap(&path, &body);
     let says = text(&after["takesOut"][0]);
     assert!(says.contains("going back takes a new change"), "{after}");
-    builds_and_merges(shop, host, task, "always", false)
+    let commit = builds_and_sends(shop, host, task, "always");
+    repository_sees_merge(shop, &commit);
+    commit
+}
+
+#[test]
+fn a_merge_report_before_the_first_increase_refuses_it_once_then_retries() {
+    let shop = Shop::new();
+    let (at, hold) = Hold::at(&shop.place, "a flag moves");
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(
+        &program,
+        &shop.place,
+        &[REPOSITORY_TOO, ("ORCHARD_HOLD_AT", &at)],
+    );
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let commit = builds_and_sends(&shop, &host, &task, "if on(menu)");
+    hold.on();
+    shop.runs(&[&commit]);
+    shop.passes(HOUR, 0.01);
+    hold.until_there();
+    // Keep the poller from refreshing the deployment between the new merge
+    // report and the last check. Its successful answer is still on file.
+    let place = format!("WHERE kind='{PLACE}'");
+    shop.place.sql(&format!(
+        "UPDATE artifacts SET not_before={} {place}",
+        shop.now() + HOUR
+    ));
+    repository_sees_merge(&shop, &commit);
+    hold.go_on();
+    let card = until_seen(&host, &task, |one| one["nextAt"].is_string());
+    assert!(
+        text(&card["now"]).contains("Something changed before it could be sent."),
+        "{card}"
+    );
+    assert!(
+        text(&card["now"]).contains("Orchard tries again."),
+        "{card}"
+    );
+    assert_eq!(shop.flag(), (false, 0));
+    assert_eq!(shop.moves(), ["10.0 refused"]);
+    shop.place
+        .sql(&format!("UPDATE artifacts SET not_before=NULL {place}"));
+    shop.passes(2 * MINUTE, 0.01);
+    until_share(&shop, &host, &task, 10);
+    assert_eq!(shop.moves(), ["10.0 refused", "10.0 did"]);
+    host.stop();
 }
 
 /// The question for the delete, with what the Host found in the code that is there now. It stands there a
