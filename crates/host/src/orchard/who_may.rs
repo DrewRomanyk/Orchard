@@ -955,6 +955,7 @@ fn of_draft(drafted: Drafted) -> Option<&'static str> {
 fn of_merge(merging: Merging) -> Option<&'static str> {
     match merging {
         Merging::Free => None,
+        Merging::TakenBack => Some("You took this work back. It cannot merge by itself."),
         Merging::Held => Some("It is on hold, so nothing merges it."),
         Merging::HoldUnknown => {
             Some("Nobody can tell now whether somebody holds this merge, so nothing merges it.")

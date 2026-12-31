@@ -80,7 +80,7 @@ test("what nobody can tell is no yes, and a merge under way is not stopped by a 
   await expect(held(page)).toHaveCount(0);
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
-  await expect(held(page)).toContainText("The merge was already sent. It can still be merged. Stop it there.");
+  await expect(held(page)).toContainText("It can still be merged outside Orchard. Stop it there.");
   await expect(page.getByText("What goes on already can still merge it.")).toBeAttached();
   await audit(page);
 });
@@ -140,7 +140,7 @@ test("holding a queued pull request still points to the place to stop it", async
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(overview(page).getByRole("status")).toContainText("In merge queue");
-  await expect(held(page)).toContainText("The merge was already sent. It can still be merged.");
+  await expect(held(page)).toContainText("It can still be merged outside Orchard.");
   const link = held(page).getByRole("link", { name: "Open the pull request" });
   const url = orchard.mock.artifacts.all.get("art-pull")!.link!;
   await expect(link).toHaveAttribute("href", url);
@@ -206,4 +206,26 @@ test("a new automatic rule stops a release from the old page", async ({ page, or
   await expect(page.getByRole("button", { name: "I read what changed" })).toBeVisible();
   await page.reload();
   await expect(held(page)).toContainText(words);
+});
+
+test("the owner sees which work they took back and can still merge it", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  const shown = artifacts.shown.bind(artifacts);
+  artifacts.shown = (key) => {
+    const one = shown(key);
+    if (one.hold) one.hold.takenBack = "You took this work back. Orchard will not start a merge by itself.";
+    return one;
+  };
+  await orchard.open(PULL);
+  await expect(page.getByText("You took this work back. Orchard will not start a merge by itself.")).toBeVisible();
+  await expect(held(page)).toHaveCount(0);
+  reads(orchard, { in_queue: true });
+  await expect(page.getByRole("region", { name: "Merge under way" })).toContainText("It can still be merged outside Orchard. Stop it there.");
+  reads(orchard, { in_queue: false });
+  await page.getByText(/^All actions and permissions/).click();
+  await expect(merges(page)).toBeEnabled();
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(held(page)).toContainText("You took this work back.");
+  await expect(merges(page)).toHaveCount(0);
 });

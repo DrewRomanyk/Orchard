@@ -3517,6 +3517,7 @@ pub fn artifact() -> Artifact {
             ],
         }),
         hold: Some(MergeHold {
+            taken_back: None,
             by_itself: Some(true),
             after_hold: Some(s(
                 "Without the hold it merges by itself once checks and reviews are good.",

@@ -535,6 +535,8 @@ sent! {
         /// earlier version. No hold in Orchard stops that any more.
         under_way: bool,
         ;
+        /// The owner took back the result sent as this commit. Only their own tap can merge it.
+        taken_back: String,
         /// A rule can merge this once every hold is gone.
         by_itself: bool,
         /// What can merge by itself if the owner releases the hold, across the whole address.

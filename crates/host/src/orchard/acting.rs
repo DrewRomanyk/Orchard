@@ -300,7 +300,7 @@ impl Orchard {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
         };
-        let (old, only_asks) = (asked.id.clone(), asked.only_asks);
+        let (old, only_asks, merges) = (asked.id.clone(), asked.only_asks, asked.merges);
         let host = tokio::runtime::Handle::current();
         let orchard = self.clone();
         let ran = self.ask_kind(known, move |kind, ask| {
@@ -315,16 +315,16 @@ impl Orchard {
                     return Ok(());
                 }
                 fault::point("a merge starts");
+                if orchard.is_closing() {
+                    return Err("Orchard is stopping.".into());
+                }
                 let may = match (&asked.last, begun.as_deref()) {
                     (Last::Began(of_kind) | Last::Tap(of_kind), Some(id)) => host.block_on(
                         orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, None),
                     ),
-                    _ => Ok(false),
+                    _ => Ok(Err("Missing merge.")),
                 };
-                match may {
-                    Ok(true) => Ok(()),
-                    _ => Err("Somebody set a hold, or something else changed before it could begin".into()),
-                }
+                may.map_err(|_| "The last check failed.")?.map_err(String::from)
             };
             let mut decide = |send: bool| {
                 let saved = matches!(decision, Decision::Saved);
@@ -388,9 +388,10 @@ impl Orchard {
                     };
                     let id = id.as_deref().ok_or("Missing merge.")?;
                     let may = orchard.store.may_still_merge(SPACE, id, &asked.operation, of_kind, plan);
-                    if !host.block_on(may).map_err(|_| "The last check failed.")? {
-                        return Err("Somebody set a hold, or the change is no longer ready.".into());
+                    if orchard.is_closing() {
+                        return Err("Orchard is stopping.".into());
                     }
+                    host.block_on(may).map_err(|_| "The last check failed.")??;
                     fault::point("a merge was sent");
                 }
                 Ok(())
@@ -400,16 +401,16 @@ impl Orchard {
                 && !kind.asks_before.contains(&asked.runs)
                 && let Err(why) = decide(true)
             {
-                return (id, Acted::Refused(why), decision);
+                return (id, Acted::Refused(why), decision, false);
             }
-            let (acted, _) =
-                kind.act_checked(
+            let (acted, _, refused) = kind.act_observed(
                 Ask {
                     may_start: &may_start,
                     ..ask
                 },
                 &asked.of(),
                 asked.account.as_deref(),
+                None,
                 &mut decide,
             );
             let end = match acted {
@@ -422,15 +423,36 @@ impl Orchard {
                 }
                 acted => acted,
             };
-            (id, end, decision)
+            (id, end, decision, refused)
         });
-        let (mut id, acted, decision) = ran
+        let (mut id, acted, decision, refused) = ran
             .await
-            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
-        if let Acted::Held(_, _) = &acted {
+            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed, false));
+        if let Acted::Held(why, _) = &acted {
+            let receipt = id.as_deref().map(|id| (id, why.as_str()));
             self.store
-                .observe_merge(SPACE, artifact, orchard_store::Observation::Held)
+                .observe_merge(SPACE, artifact, orchard_store::Observation::Held(receipt))
                 .await?;
+        } else if merges
+            && !refused
+            && let Acted::Refused(why) | Acted::AccountChanged(why) = &acted
+        {
+            if let Some(id) = id.as_deref() {
+                let why = if self.is_closing() {
+                    "Orchard stopped before it sent this merge."
+                } else {
+                    why
+                };
+                self.store
+                    .observe_merge(
+                        SPACE,
+                        artifact,
+                        orchard_store::Observation::Stopped(id, why),
+                    )
+                    .await?;
+            } else if matches!(acted, Acted::Refused(_)) {
+                return Ok(Finished::Undecided);
+            }
         }
         if let Some(plan) = pending {
             match (decision, &acted) {

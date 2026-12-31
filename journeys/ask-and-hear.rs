@@ -335,10 +335,7 @@ impl World {
             let part = self.kind.acts[action]
                 .later
                 .as_ref()
-                .unwrap()
-                .later
-                .part
-                .as_deref();
+                .and_then(|request| request.later.part.as_deref());
             let none = Values::new();
             let may =
                 (here.rule.choice).allows(Asker::Orchard, &none, &here.fields, here.standing, part);
@@ -394,6 +391,7 @@ impl World {
             store
                 .may_still_merge("home", id, operation, &self.kind, None)
                 .await?
+                .is_ok()
         );
         Ok(())
     }
@@ -2130,5 +2128,323 @@ async fn a_prepared_action_that_needs_a_person_by_now_waits_for_the_owner() -> R
     // It is asked once, and nothing is prepared for it any more.
     let again = store.prepare_action("home", ByRule { look, ..wanted() }, now);
     assert!(again.await?.is_none());
+    Ok(())
+}
+
+/// Each history begins with a genuine failed request. All of the obstacles
+/// below come after its retry falls due, but before it has permission to leave.
+#[tokio::test]
+async fn a_cancelled_retry_keeps_its_due_time_and_its_place() -> Result<()> {
+    for event in ["hold", "stop", "pause", "draft", "new commit", "last check"] {
+        let world = World::can_send().await?;
+        let previous = world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Failed, Some("timed_out")).await?;
+        let before = world.request(&previous).await?;
+        assert!(before.next_at.is_some(), "{event}");
+        assert!(world.asks(MERGE).await?.is_none());
+        world.wait(5);
+        let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+            panic!("retry: {event}")
+        };
+        let store = &world.desk.store;
+        let artifact = &world.ids.artifact;
+        let action = store.action("home", &id).await?.unwrap();
+        let operation = action.operation.unwrap();
+        match event {
+            "hold" => {
+                let number = done(store.hold_merge(tap(), artifact).await?);
+                done(store.end_hold(tap(), artifact, number).await?);
+            }
+            "stop" => {
+                store
+                    .observe_merge(
+                        "home",
+                        artifact,
+                        orchard_store::Observation::Stopped(&id, "Orchard is stopping."),
+                    )
+                    .await?
+            }
+            "pause" => {
+                sqlx::query("INSERT INTO pauses(space,project,at,by) SELECT 'home',id,1,'Kim' FROM projects").execute(&world.desk.raw).await?;
+            }
+            "draft" => {
+                let mut look = world.reads();
+                look.reading
+                    .fields
+                    .insert("draft".into(), Value::YesNo(true));
+                world.look_in_vain(Seen::Reading(&look)).await?;
+            }
+            "new commit" => {
+                world.version.set(2);
+                world.look().await?;
+            }
+            _ => {
+                let mut look = world.reads();
+                look.reading
+                    .fields
+                    .insert("reviewed".into(), Value::YesNo(false));
+                world.look_in_vain(Seen::Reading(&look)).await?;
+            }
+        }
+        assert!(
+            store
+                .may_still_merge("home", &id, &operation, &world.kind, None)
+                .await?
+                .is_err(),
+            "{event}"
+        );
+        let stopped = store.action("home", &id).await?.unwrap();
+        assert_eq!(stopped.state, ActionState::Refused, "{event}");
+        assert!(stopped.request.is_none(), "{event}");
+        if event == "new commit" || event == "draft" {
+            continue;
+        }
+        if event == "pause" {
+            sqlx::query("UPDATE pauses SET ended_at=2,ended_by='Kim'")
+                .execute(&world.desk.raw)
+                .await?;
+        }
+        world.checks.set("passed");
+        world.look().await?;
+        let restored = world.request(&previous).await?;
+        assert_eq!(restored.next_at, before.next_at, "{event}");
+        assert!(!restored.replaced, "{event}");
+        let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+            panic!("free to retry: {event}")
+        };
+        world.permit_merge(&id).await?;
+        world.ends(&id, ActionState::Asked).await?;
+        assert_eq!(
+            world
+                .all()
+                .await?
+                .iter()
+                .filter(|one| one.request.is_some())
+                .count(),
+            2
+        );
+    }
+    Ok(())
+}
+
+/// Before the handoff every form of the order sees the same result. After the
+/// handoff, Orchard reports what can still happen instead of claiming to undo it.
+#[tokio::test]
+async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
+    for how in ["rule", "bot", "retry", "already sent"] {
+        for (case, allowed) in [
+            ("outside", true),
+            ("first", true),
+            ("back", false),
+            ("same by checks", false),
+            ("same by owner", true),
+            ("different", true),
+        ] {
+            let mut world = World::can_send().await?;
+            if how == "rule" {
+                world.only_does();
+            }
+            let desk = &world.desk;
+            let store = &desk.store;
+            let id = &world.ids.artifact;
+            let send = async |result: &str, commit: &str| {
+                sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
+                    .bind(result)
+                    .execute(&desk.raw)
+                    .await?;
+                sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+                    parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
+                    branch_there,request_there,artifact)
+                    SELECT space,id,?2,id,'github','github.com','acme/site',0,'main','orchard/x','base',
+                    files,'Kim','Menu','','',1,'Kim',?3,'opened',12,'open','yes','yes',?4
+                    FROM results WHERE id=?1")
+                    .bind(result).bind(&world.task).bind(commit).bind(id).execute(&desk.raw).await?;
+                Ok::<_, sqlx::Error>(())
+            };
+            if case != "outside" {
+                let result = desk.accept_all(&world.task).await?;
+                send(&result, "c1").await?;
+            }
+            if how == "retry" {
+                world.asks(MERGE).await?.unwrap();
+                world.job("1", PartState::Failed, Some("timed_out")).await?;
+                world.wait(5);
+            }
+            let Allowed::Now { id: op, .. } = world.begins(MERGE).await? else {
+                panic!("ready: {how} {case}")
+            };
+            if how == "already sent" {
+                world.permit_merge(&op).await?;
+                world.ends(&op, ActionState::Asked).await?;
+            }
+            if case != "outside" && case != "first" {
+                desk.take_back(&world.task).await?;
+                if case != "back" {
+                    let result = desk.accept_all(&world.task).await?;
+                    if case != "same by owner" {
+                        sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
+                            .bind(&result).execute(&desk.raw).await?;
+                    }
+                    send(&result, if case == "different" { "c2" } else { "c1" }).await?;
+                }
+            }
+            let view = store.merge_view("home", id, ("pulls", &world.kind)).await?;
+            let same = allowed && case != "different";
+            assert_eq!(view.taken_back.is_none(), same, "{how} {case}");
+            if how == "already sent" {
+                assert!(view.under_way, "{case}");
+                assert_eq!(
+                    store.action("home", &op).await?.unwrap().state,
+                    ActionState::Asked
+                );
+                continue;
+            }
+            let operation = store.action("home", &op).await?.unwrap().operation.unwrap();
+            let answer = store
+                .may_still_merge("home", &op, &operation, &world.kind, None)
+                .await?;
+            assert_eq!(answer.is_ok(), same, "{how} {case}: {answer:?}");
+            if case == "different" {
+                world.version.set(2);
+                world.look().await?;
+                let next = store.merge_view("home", id, ("pulls", &world.kind)).await?;
+                assert_eq!(next.taken_back, None);
+                let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+                    panic!("new commit: {how}")
+                };
+                world.permit_merge(&id).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A failed order is the only real try. Arbitrary changes on the way to
+/// the next permission cannot turn an unsent reservation into another one.
+#[tokio::test]
+async fn two_hundred_histories_on_the_way_to_a_retry() -> Result<()> {
+    #[derive(Debug, Clone, Copy)]
+    enum Event {
+        Due,
+        Retry,
+        Commit,
+        OtherCard,
+        Pause,
+        Stop,
+        Draft,
+        Refuse,
+        Hold,
+    }
+    use Event::*;
+    let events = [
+        Due, Retry, Commit, OtherCard, Pause, Stop, Draft, Refuse, Hold,
+    ];
+    let mut seed = 19_u64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for _ in 0..200 {
+        let mut history = vec![Due, Retry];
+        for _ in 0..2 + next(4) {
+            let at = next(history.len() + 1);
+            history.insert(at, events[next(events.len())]);
+        }
+        let world = World::can_send().await?;
+        let previous = world.asks(MERGE).await?.unwrap();
+        world.job("1", PartState::Failed, Some("timed_out")).await?;
+        let desk = &world.desk;
+        let store = &desk.store;
+        let artifact = &world.ids.artifact;
+        let mut waiting = None;
+        let mut other = None;
+        let mut paused = false;
+        for event in &history {
+            match event {
+                Due => world.wait(5),
+                Retry if waiting.is_none() => {
+                    if let Allowed::Now { id, .. } = world.begins(MERGE).await? {
+                        waiting = Some(id);
+                    }
+                }
+                Commit => {
+                    world.version.set(world.version.get() + 1);
+                    world.look().await?;
+                }
+                OtherCard if other.is_none() => {
+                    let mut new = outside::letter("another", &world.task);
+                    new.kind = "pulls";
+                    new.link = Some("https://github.com/acme/site/pull/12");
+                    other = Some(outside::link(store, "home", new).await?.artifact);
+                }
+                Pause if !paused => {
+                    sqlx::query("INSERT INTO pauses(space,project,at,by) SELECT 'home',id,1,'Kim' FROM projects").execute(&desk.raw).await?;
+                    paused = true;
+                }
+                Stop => {
+                    if let Some(id) = waiting.take() {
+                        store
+                            .observe_merge(
+                                "home",
+                                artifact,
+                                orchard_store::Observation::Stopped(&id, "Orchard is stopping."),
+                            )
+                            .await?;
+                    }
+                }
+                Draft => {
+                    let mut look = world.reads();
+                    look.reading
+                        .fields
+                        .insert("draft".into(), Value::YesNo(true));
+                    world.look_in_vain(Seen::Reading(&look)).await?;
+                }
+                Refuse => {
+                    if let Some(id) = waiting.take() {
+                        let mut look = world.reads();
+                        look.reading
+                            .fields
+                            .insert("reviewed".into(), Value::YesNo(false));
+                        world.look_in_vain(Seen::Reading(&look)).await?;
+                        let operation =
+                            store.action("home", &id).await?.unwrap().operation.unwrap();
+                        assert!(
+                            store
+                                .may_still_merge("home", &id, &operation, &world.kind, None)
+                                .await?
+                                .is_err(),
+                            "{history:?}"
+                        );
+                    }
+                }
+                Hold => {
+                    let at = other.as_ref().unwrap_or(artifact);
+                    let number = done(store.hold_merge(tap(), at).await?);
+                    done(store.end_hold(tap(), at, number).await?);
+                    if let Some(id) = waiting.take() {
+                        assert_eq!(
+                            store.action("home", &id).await?.unwrap().state,
+                            ActionState::Refused,
+                            "{history:?}"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        store
+            .cut_off_actions("home", "Stopped.", world.now.get())
+            .await?;
+        let tried: Vec<_> = world
+            .all()
+            .await?
+            .into_iter()
+            .filter(|one| one.request.is_some())
+            .map(|one| one.id)
+            .collect();
+        assert_eq!(tried, [previous], "{history:?}");
+    }
     Ok(())
 }

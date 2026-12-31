@@ -1188,14 +1188,14 @@ fn going_back_before_merge_holds_restores_the_original_actions_and_settings() {
             "SELECT sql FROM sqlite_schema WHERE name IN
         ('needs_person','needs_person_once','needs_person_insert','needs_person_update',
         'actions_for_owner','artifact_actions','artifacts','same_changes','artifact_addresses',
-        'artifacts_at_address') ORDER BY name",
+        'artifacts_at_address','sending_results','sending_result_changed','drafts_insert') ORDER BY name",
         )
     };
     let old = schema();
-    assert_eq!(old.len(), 7);
+    assert_eq!(old.len(), 8);
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{previous}")].into());
-    assert_eq!(schema().len(), 10);
+    assert_eq!(schema().len(), 13);
     assert_eq!(orchard.get(&here), kept);
     assert_eq!(orchard.task(&task)["id"], task);
     orchard.stop();

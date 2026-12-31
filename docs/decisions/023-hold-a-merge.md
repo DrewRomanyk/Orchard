@@ -26,6 +26,7 @@ The conditions of a rule are the owner's. These come on top, and no rule can lea
 | Reviewed | Somebody who may write there approved exactly this commit | Every review that the workflow asks for found nothing in these files. If it asks for none, the owner accepted them |
 
 - **What Orchard knows counts for a commit that Orchard sent to this pull request,** because that has exactly the files of the result. Somebody else's commit on top has none of it.
+- **Taking a result back bars its commit from automatic merging.** A push in progress gives the old commit no right. The next commit needs its own checks and reviews. If the task uses the very same commit again, only the owner's own new acceptance counts. The owner can still merge it with a tap when nothing holds it. A request already with GitHub can still go through and the card says so.
 - **Every review counts, not the newest one.** While one that the workflow asks for has not ended with "clear" on exactly this commit, nothing merges it by itself, also with an approval at GitHub. A step that is off or was left out asks for nothing. If the owner accepted a review that found something, the merge waits for their tap.
 - **What an agent says about its own work counts for nothing,** and neither does a Lead's yes to a result.
 - A kind that says nothing about merges gets no merge by itself, except with both from Orchard.
@@ -37,6 +38,8 @@ The rule is in [core](../../crates/core/src/merging.rs) and what it is asked abo
 
 A complete reading can report a hold even if the rest of the batch fails or another look follows for parts. An answer rejected as older changes nothing. The store checks the final action and input in the transaction that starts it and once more before sending. A rollout refuses merges.
 
-A pending merge reserves its place until the last permission. A hold or a restart cancels the reservation in the same write that restores any previous retry. The cancelled request spends no try and supplies no reason to block the next merge. When an unconfirmed link alone makes a rule ask, a replacement question lasts only as long as the link too. An explicit decline still counts.
+A draft can change results without changing files. Each sending keeps the results it named, in the same write that changes them. An older draft has no such record. If its files were taken back and Orchard cannot tell which commit that was, it waits for the owner's new acceptance and says why. A change linked from outside has no such result to check.
+
+A pending merge reserves its place until the last permission. A hold, a stop or a failed last check cancels the reservation in the same write that restores any previous retry. Only the program's own refusal can spend a try before permission. The operation that saw a label keeps its words. Other cards say only that a hold stopped them. Those words never decide what can happen. The cancelled request spends no try and supplies no reason to block the next merge. When an unconfirmed link alone makes a rule ask, a replacement question lasts only as long as the link too. An explicit decline still counts.
 
 The pull request program reads the labels and commit itself just before sending. Orchard can miss a label that comes and goes between readings, or a change after that last look. A hold cannot recall a request already with a bot or a queue. The page shows where to stop one that Orchard knows about.

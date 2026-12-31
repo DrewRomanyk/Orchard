@@ -32,6 +32,8 @@ pub struct InOrchard {
     pub hold_unknown: bool,
     /// A reviewer found something, or the owner sent it back.
     pub opposed: bool,
+    /// Orchard sent this exact commit for a result that the owner took back.
+    pub taken_back: bool,
     /// Every check of its project passed on it.
     pub checked: bool,
     /// Every review that its workflow asks for found nothing. If it asks for none, the owner accepted it.
@@ -65,6 +67,7 @@ pub enum Merging {
     Opposed,
     Unchecked,
     Unreviewed,
+    TakenBack,
 }
 
 impl MergeOf {
@@ -111,6 +114,7 @@ impl Merging {
             return Self::Unchecked;
         }
         match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
+            true if here.taken_back => Self::TakenBack,
             true => Self::Free,
             false => Self::Unreviewed,
         }
@@ -167,6 +171,7 @@ mod tests {
         held: false,
         hold_unknown: false,
         opposed: false,
+        taken_back: false,
         checked: false,
         reviewed: false,
         awaited: false,
@@ -175,6 +180,7 @@ mod tests {
         held: false,
         hold_unknown: false,
         opposed: false,
+        taken_back: false,
         checked: true,
         reviewed: true,
         awaited: false,

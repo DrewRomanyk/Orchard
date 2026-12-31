@@ -3249,6 +3249,8 @@ export type MergeHold = {
    * earlier version. No hold in Orchard stops that any more.
    */
   underWay: boolean,
+  /** The owner took back the result sent as this commit. Only their own tap can merge it. */
+  takenBack?: string,
   /** A rule can merge this once every hold is gone. */
   byItself?: boolean,
   /** What can merge by itself if the owner releases the hold, across the whole address. */

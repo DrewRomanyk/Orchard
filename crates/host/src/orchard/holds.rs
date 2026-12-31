@@ -164,6 +164,13 @@ impl Orchard {
                 }
             }
         }
+        let taken_back = view.taken_back.map(|why| match why {
+            store::TakenBack::Commit => "You took this work back. Orchard will not start a merge by itself.".to_owned(),
+            store::TakenBack::OlderDraft => "You took back these files. Orchard cannot tell which commit it was. Accept this result yourself before it can merge by itself.".to_owned(),
+        });
+        if taken_back.is_some() {
+            auto_merge.clear();
+        }
         auto_merge.sort();
         auto_merge.dedup();
         let after_hold = auto_merge.first().map(|first| {
@@ -181,6 +188,7 @@ impl Orchard {
                 return Ok((None, None));
             };
             let only_own = Some(MergeHold {
+                taken_back,
                 by_itself: after_hold.as_ref().map(|_| true),
                 after_hold,
                 own: Some(own),
@@ -214,6 +222,7 @@ impl Orchard {
         let source = latest(known, &view);
         let asked = !is_merged && view.under_way;
         let hold = MergeHold {
+            taken_back,
             by_itself: after_hold.as_ref().map(|_| true),
             after_hold,
             there: match source {
