@@ -232,7 +232,12 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
   const words = <><span className="sr-only">{kind}: </span>{title}</>;
   const draw = (about: ReactNode, quick?: ReactNode) => (
     // The question that a button asks makes the row higher. The rest of a double tap then meets the link, and would open it.
-    <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
+    // Chrome can also count taps on two different menus at the same screen position as a double tap. MenuArea checks where each press began.
+    <tr role="row" onClickCapture={(tap) => {
+      if (tap.detail < 2 || (tap.target instanceof Element && tap.target.closest("button[data-more]"))) return;
+      tap.preventDefault();
+      tap.stopPropagation();
+    }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
         <p><RowTitle task={task} ticket={ticket} near={item?.taskId}><RowLink of={task ?? one.initiative ?? one.thread} id={id} href={to} panel={panel} onClick={open} className={COVERS}>{words}</RowLink></RowTitle></p>

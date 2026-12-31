@@ -516,6 +516,31 @@ test("a summary that the row cuts is read whole before the yes", async ({ page, 
   expect(orchard.sent()).toHaveLength(1);
 });
 
+test("a finding on a Review result on Home opens the file in the Build that made the change", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const [build] = orchard.mock.phase("t-late-build");
+  const [review] = orchard.mock.phase("t-late-review");
+  const path = "crates/store/src/saves.rs";
+  const { commit } = build.result!;
+  build.status = "done";
+  review.status = "result";
+  review.baseCommit = commit;
+  review.result = {
+    ...build.result!, id: "review-late", review: { word: "findings", generation: 1 },
+    findings: [{ weight: "blocks", text: "A save gets lost.", evidence: "Stopped it twice.", place: { file: path, line: 42 } }],
+  };
+  await orchard.open();
+  const result = row(page, LATE);
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  const file = result.getByRole("link", { name: path, exact: true });
+  const panel = `changes.t-late.t-late-build.${commit}~` + JSON.stringify({ from: build.baseCommit, to: commit, file: path });
+  await expect(file).toHaveAttribute("href", (new URL(page.url()).hash || "#/") + "?" + new URLSearchParams({ panel }));
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  await expect(page.locator("details:visible").filter({ has: page.getByRole("link", { name: path, exact: true }) })).toContainText("phase.worker_may_write(save.worker)?;");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("what a reviewer found is read before the yes, with its weight and its place", async ({ page, orchard }) => {
   plain(orchard.mock);
   Object.assign(orchard.mock.phase("t-late-build")[0].result!, { review: { word: "findings", generation: 1 }, findings: [
@@ -796,6 +821,25 @@ for (const [kind, name, key] of [
     await expect(page.getByRole("menu")).toBeVisible();
   });
 }
+
+test("a second click on Home can open a menu but cannot follow the row or answer it", async ({ page, orchard }) => {
+  await orchard.open();
+  const result = row(page, LATE);
+  const title = result.getByRole("link", { name: /^Result: Refuse late saves/ });
+  const accept = result.getByRole("button", { name: "Accept…", exact: true });
+  await expect(accept).toBeVisible();
+  const here = page.url();
+  await accept.dispatchEvent("click", { detail: 2 });
+  await title.dispatchEvent("click", { detail: 2 });
+  await expect(page).toHaveURL(here);
+  await expect(accept).toBeVisible();
+  if (phone()) {
+    const more = result.getByRole("button", { name: /^More about Refuse late saves/ });
+    await more.dispatchEvent("click", { detail: 2 });
+    await expect(page.getByRole("menuitem", { name: "Open", exact: true })).toHaveAttribute("href", "#/tasks/t-late");
+  }
+  expect(orchard.sent()).toEqual([]);
+});
 
 test("the ticket that a task follows stands before its title, once the owner knows of it", async ({ page, orchard }) => {
   ticket(orchard.mock, "t-late", "WEB-142");
