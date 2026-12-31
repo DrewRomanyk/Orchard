@@ -754,6 +754,12 @@ impl Orchard {
     }
 
     pub(super) async fn full_task(&self, task: &str) -> Reply<Task> {
+        // Many actions return this view. Keeping it inline in each one overflows
+        // a debug worker's stack when the demo plays several actions together.
+        Box::pin(self.read_full_task(task)).await
+    }
+
+    async fn read_full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
         let mut around = self.around(Some(&project)).await?;

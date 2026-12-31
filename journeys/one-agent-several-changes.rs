@@ -379,7 +379,10 @@ fn accepts(orchard: &Orchard, id: &str, change: usize) {
             let (path, body) = start(&task, name);
             orchard.tap(&path, &body);
         } else if phase(&task, name)["status"] == "continue" {
-            let (path, body) = resume(&task, name);
+            until("the worker can continue", || {
+                phase(&now(), name).get("handoffBlocked").is_none()
+            });
+            let (path, body) = resume(&now(), name);
             orchard.tap(&path, &body);
         }
         until("it has a result", || {
@@ -801,15 +804,17 @@ fn what_began_on_main_waits_for_what_it_stands_on_now() {
     orchard.stop();
 }
 
-/// The middle one took the work of the lowest one along. That one is still open at GitHub.
-#[test]
-fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
+fn open_stack(count: usize) -> (opening::Desk, Orchard, String, String) {
     let desk = opening::Desk::new();
     desk.set("kind-counts", true);
     follows_its_branch(&desk.there, &desk.github);
     desk.place.script("implement", BUILDS);
     desk.place.script("verify", READS);
     desk.place.script("review", CLEAR);
+    let path = desk.place.data().join("kinds/pull/kind.json");
+    let mut kind: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    kind["icon"] = "pull_request".into();
+    std::fs::write(path, kind.to_string()).unwrap();
     let orchard = Orchard::start(&desk.place);
     opening::agree(&orchard);
     let project = orchard.add_project_with(&desk.place, &json!([]));
@@ -829,7 +834,7 @@ fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
     orchard.tap(&format!("/api/tasks/{id}/approve"), &seen);
     let path = opening::pull_request(&id);
     let sent = |at: usize| orchard.task(&id)["changes"][at]["pullRequest"].clone();
-    for at in 0..3 {
+    for at in 0..count {
         accepts(&orchard, &id, at);
         let task = orchard.task(&id);
         let line = text(&task["changes"][at]["id"]);
@@ -837,10 +842,10 @@ fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
         orchard.tap(&path, &send_all(&ready));
         until("it is linked", || !sent(at)["artifactId"].is_null());
     }
-    let artifact = format!("/api/artifacts/{}", text(&sent(2)["artifactId"]));
-    let middle = sent(1);
-    orchard.stop();
+    (desk, orchard, project, id)
+}
 
+fn merge_by_hand(desk: &opening::Desk, sent: &Value, index: usize) {
     let mine = desk.place.path("mine");
     desk.place.git(&[
         "clone",
@@ -848,16 +853,16 @@ fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
         desk.there.to_str().unwrap(),
         mine.to_str().unwrap(),
     ]);
-    let branch = format!("origin/{}", text(&middle["branch"]));
+    let branch = format!("origin/{}", text(&sent["branch"]));
     git(
         &mine,
         &["merge", "--quiet", "--no-ff", "-m", "Together", &branch],
     );
     git(&mine, &["push", "--quiet", "origin", "HEAD:main"]);
     let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
-    all[1]["state"] = "closed".into();
-    all[1]["merged_at"] = "2026-01-01T00:00:00Z".into();
-    all[1]["merge_commit_sha"] = git(&mine, &["rev-parse", "HEAD"]).trim().into();
+    all[index]["state"] = "closed".into();
+    all[index]["merged_at"] = "2026-01-01T00:00:00Z".into();
+    all[index]["merge_commit_sha"] = git(&mine, &["rev-parse", "HEAD"]).trim().into();
     std::fs::write(desk.github.join("all"), all.to_string()).unwrap();
     for one in all.as_array().unwrap() {
         std::fs::write(
@@ -866,6 +871,66 @@ fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn accepting_the_upper_review_names_the_merge_after_the_lower_one() {
+    let (desk, orchard, project, id) = open_stack(2);
+    let page = || of(&orchard.task(&id), 1);
+    let task = page();
+    let review = phase(&task, "Review");
+    let upper = &task["changes"][1]["pullRequest"]["artifactId"];
+    let at = format!("/api/artifacts/{}", text(upper));
+    orchard.tap(
+        &format!("/api/phases/{}/reopen", text(&review["id"])),
+        &json!({"resultId":review["result"]["id"], "publication":1, "undoes":[], "closes":[], "saves":[], "note":"Check again."}),
+    );
+    let mut rule = opening::rule_by_itself(&orchard, "merge");
+    rule["artifactId"] = upper.clone();
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    orchard.tap(&format!("{at}/look"), &json!({}));
+    until("the worker can continue", || {
+        phase(&page(), "Review").get("handoffBlocked").is_none()
+    });
+    let (path, body) = resume(&page(), "Review");
+    orchard.tap(&path, &body);
+    until("it has a result", || {
+        phase(&page(), "Review")["status"] == "result"
+    });
+    let shown = page();
+    let effect = &shown["afterAcceptance"]["accept"][0];
+    let says = "Once “Quiet hours in the data” is merged, Orchard will merge this change.";
+    assert_eq!(effect["fact"]["then"][0]["action"], "merge", "{effect}");
+    assert!(text(&effect["says"]).contains(says), "{effect}");
+    let (path, mut body) = decide(&shown, "Review", "accept");
+    body["despiteChecks"] = true.into();
+    let mut blind = body.clone();
+    blind["effects"] = json!([]);
+    assert_eq!(orchard.refused(&path, &blind).0, 409);
+    let accepted = orchard.tap(&path, &body);
+    assert_eq!(accepted["changes"][1]["merging"], says);
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
+    merge_by_hand(&desk, &task["changes"][0]["pullRequest"], 0);
+    let orchard = Orchard::start(&desk.place);
+    until("Orchard merges the upper change", || {
+        orchard.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    orchard.stop();
+    assert_eq!(desk.merges(), 1);
+}
+
+/// The middle one took the work of the lowest one along. That one is still open at GitHub.
+#[test]
+fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
+    let (desk, orchard, _, id) = open_stack(3);
+    let sent = |at: usize| orchard.task(&id)["changes"][at]["pullRequest"].clone();
+    let artifact = format!("/api/artifacts/{}", text(&sent(2)["artifactId"]));
+    let middle = sent(1);
+    orchard.stop();
+
+    merge_by_hand(&desk, &middle, 1);
     let orchard = Orchard::start(&desk.place);
     until("the middle one was merged", || {
         let task = orchard.task(&id);

@@ -666,7 +666,7 @@ pub(crate) async fn merging(
     if !merges(kind, action, says) {
         return Ok(Merging::Free);
     }
-    let here = in_orchard(tx, (space, artifact), version, None).await?;
+    let (here, _) = in_orchard(tx, (space, artifact), version, None).await?;
     Ok(Merging::of(kind.1.merge.as_ref(), now, here))
 }
 
@@ -869,7 +869,7 @@ async fn in_orchard(
     (space, artifact): (&str, &str),
     version: &str,
     accepting: Option<&str>,
-) -> Result<InOrchard> {
+) -> Result<(InOrchard, String)> {
     let own =
         hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
@@ -922,18 +922,22 @@ async fn in_orchard(
         .as_ref()
         .filter(|(_, result)| Some(result.as_str()) == accepting);
     let (back, sending) = sending_state(tx, space, artifact, version, preview).await?;
-    Ok(InOrchard {
-        taken_back: back.is_some(),
-        work,
-        sending,
-        held: own || other.as_ref().is_some_and(|one| one.held),
-        hold_unknown: waiting || other.is_some_and(|one| !one.held),
-        checked,
-        opposed,
-        reviewed: if asked { !awaited } else { by_owner },
-        awaited,
-        place: place(tx, (space, artifact), version).await?.0,
-    })
+    let (place, below) = place(tx, (space, artifact), version).await?;
+    Ok((
+        InOrchard {
+            taken_back: back.is_some(),
+            work,
+            sending,
+            held: own || other.as_ref().is_some_and(|one| one.held),
+            hold_unknown: waiting || other.is_some_and(|one| !one.held),
+            checked,
+            opposed,
+            reviewed: if asked { !awaited } else { by_owner },
+            awaited,
+            place,
+        },
+        below,
+    ))
 }
 
 /// What the last look says, and nothing if that could not read it.
@@ -1047,8 +1051,31 @@ impl Store {
         result: &str,
     ) -> Result<Merging> {
         let mut tx = self.0.begin().await?;
-        let here = in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
+        let (here, _) =
+            in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
         Ok(Merging::of(kind.merge.as_ref(), &there.fields, here))
+    }
+
+    /// A forecast only. The change below still stops a real merge.
+    pub async fn merge_after_lower(
+        &self,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        accepting: Option<&str>,
+    ) -> Result<Option<(Merging, String)>> {
+        use orchard_core::merging::Place;
+        let mut tx = self.0.begin().await?;
+        let (mut here, below) =
+            in_orchard(&mut tx, (space, &there.id), &there.version, accepting).await?;
+        if here.place != Place::OnOpen || here.work != Work::Accepted {
+            return Ok(None);
+        }
+        here.place = Place::Free;
+        Ok(Some((
+            Merging::of(kind.merge.as_ref(), &there.fields, here),
+            below,
+        )))
     }
 
     /// Home may ask for a tap only if the same change is free for it.

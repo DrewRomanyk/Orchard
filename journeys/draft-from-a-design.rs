@@ -2413,6 +2413,64 @@ fn the_release_warns_while_a_push_has_no_answer() {
 }
 
 #[test]
+fn acceptance_names_the_merge_that_waits_for_checks() {
+    let (desk, host, project) = begun(|place| {
+        show_pull_request(place);
+        let path = place.data().join("kinds/pull/kind.json");
+        let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kind["fields"].as_array_mut().unwrap().push(json!({
+            "name":"checks", "title":"Checks", "type":"choice", "values":["waiting","passed"]
+        }));
+        fs::write(path, kind.to_string()).unwrap();
+        Orchard::start(place)
+    });
+    let task = drafts(&host, &project, "Alarms");
+    merges_by_itself(&host, &project);
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    at_github(&desk, |one| one["draft"] = false.into());
+    let checks = |passed| {
+        let state = if passed { "passed" } else { "waiting" };
+        fs::write(
+            desk.github.join("kind-checks"),
+            json!([{"checked":passed,"checks":state}]).to_string(),
+        )
+        .unwrap();
+        host.tap(&format!("{at}/look"), &json!({}))
+    };
+    let page = checks(false);
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+    );
+    host.accept(&task, "Implement", true);
+    for name in ["Verify", "Review"] {
+        host.start_phase(&task, name);
+        host.until_status(&task, name, "result");
+        if name == "Verify" {
+            host.accept(&task, name, true);
+        }
+    }
+    let page = host.until(&task, "Review", checks_ended);
+    let shown = &page["afterAcceptance"]["accept"];
+    assert_eq!(shown[0]["fact"]["kind"], "merge", "{shown}");
+    assert_eq!(shown[0]["fact"]["then"][0]["action"], "merge");
+    let why = "Orchard is waiting for the checks before it can merge.";
+    assert!(text(&shown[0]["says"]).contains(why), "{shown}");
+    let (path, mut body) = decide(&page, "Review", "accept");
+    body["effects"] = json!([]);
+    body["despiteChecks"] = true.into();
+    assert_eq!(host.refused(&path, &body).0, 409);
+    let accepted = host.accept(&task, "Review", true);
+    assert_eq!(accepted["merging"], why);
+    assert_eq!(desk.merges(), 0);
+    checks(true);
+    until("the checks free the announced merge", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
 fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
     for (held, requested) in [(false, 0), (false, 1), (true, 0)] {
         let (desk, host, project) = begun(|place| {
