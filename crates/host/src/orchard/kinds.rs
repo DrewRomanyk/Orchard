@@ -299,6 +299,13 @@ impl Known {
             (Some(Layer::Place), Place::At(place)) => Reach::Place(place),
             _ => Reach::Everywhere,
         };
+        let rollout_inputs = self.kind.share.as_ref().map(|share| {
+            here.actions
+                .iter()
+                .find(|one| one.name == share.set)
+                .map(|one| one.inputs.clone())
+                .unwrap_or_default()
+        });
         let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
@@ -343,6 +350,7 @@ impl Known {
             acts: acts.collect(),
             settings: here.settings,
             share: self.kind.share.clone(),
+            rollout_inputs,
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }
@@ -424,9 +432,13 @@ impl Linked {
         standing.map(|known| known.kind.name.clone()).collect()
     }
 
+    pub fn known(&self, name: &str) -> Option<&Arc<Known>> {
+        self.kinds.as_ref()?.named(name)
+    }
+
     pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
         self.artifacts.iter().filter(|one| {
-            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            let known = self.known(&one.kind);
             known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
         })
     }
@@ -563,7 +575,15 @@ impl Orchard {
         let different = self.store.overrides(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         let copied = self.copied_kinds();
-        blocking(move || read(&own, &attached, &copied, yeses, different)).await
+        let all = blocking(move || read(&own, &attached, &copied, yeses, different)).await?;
+        let places: Vec<_> = all
+            .known
+            .iter()
+            .filter(|one| one.kind.contains)
+            .map(|one| one.kind.name.clone())
+            .collect();
+        self.store.deployment_kinds(SPACE, &places).await?;
+        Ok(all)
     }
 
     /// Whether the owner's yes is still there and its files are still those. This is a look and no lock,

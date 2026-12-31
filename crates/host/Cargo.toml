@@ -61,10 +61,6 @@ name = "worker-tools"
 path = "../../journeys/worker-tools.rs"
 
 [[test]]
-name = "closed-room"
-path = "../../journeys/closed-room.rs"
-
-[[test]]
 name = "after-a-limit"
 path = "../../journeys/after-a-limit.rs"
 

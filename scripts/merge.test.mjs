@@ -33,6 +33,12 @@ function gitHub(path) {
   const value = flag => args[args.indexOf(flag) + 1], asked = one => Object.fromEntries(value("--json").split(",").map(name => [name, one[name]])), answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const [, sha] = /(\w{40})/.exec(what) ?? [];
+  if (now.stopAtEnd && fields.context === "Mac" && fields.state !== "pending") {
+    now.stopAtEnd = false;
+    fs.writeFileSync(path, JSON.stringify(now));
+    process.kill(process.ppid, "SIGINT");
+    process.exit(1);
+  }
   if (what.includes("/issues?")) now.issues.forEach(answer);
   else if (what.endsWith("/issues")) {
     const number = 100 + now.issues.length;
@@ -80,6 +86,7 @@ function gitHub(path) {
     if (!now.isBusy) one.state = "MERGED";
   } else process.exit(1);
   fs.writeFileSync(path, JSON.stringify(now));
+  if (now.stopAtPending && fields.context === "Mac" && fields.state === "pending") process.kill(process.ppid, "SIGTERM");
 }
 
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -845,6 +852,68 @@ test("one step without room on the disk excuses no other, also on a Mac", () => 
     [stepOf("Rust: a", `${full}\n${RUST("a b")}`) + TRIES + tableOf("Rust: a"), "exit 1", "error No result: the disk was full"],
     [stepOf(build, full) + stepOf("Rust: a", RUST("a b")) + tableOf(build, "Rust: a"), "exit 1", "failure Failed: a b"],
   ], { free: 0 });
+});
+
+test("a stop as the Mac status goes pending leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  const watch = `import cp from "node:child_process"; import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const spawn = cp.spawn;
+    cp.spawn = (...args) => { fs.writeFileSync("started", args[0]); return spawn(...args); };
+    syncBuiltinESMExports();`;
+  change(now => now.stopAtPending = true);
+  const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(watch), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() });
+  assert.deepEqual(ofMac(head), ["error No result: somebody stopped it", "pending The Mac's part runs, or waits for its turn"]);
+  assert.equal(result.status, 1);
+  assert(!existsSync(join(repo, "started")));
+});
+
+test("a stop during the last Mac status loses neither a pass, a failure nor an earlier stop, also on a Mac", () => {
+  const head = pull();
+  for (const [stopAtPending, text, expected] of [
+    [false, MACS(), "success Passed the Mac's part: 5 tests, 1 skipped, in 22 min"],
+    [true, MACS(), "error No result: somebody stopped it"],
+    [false, MACS("FAIL"), "failure Failed: Rust: the Mac's part"],
+  ]) {
+    macSays(text);
+    change(now => Object.assign(now, { stopAtPending, stopAtEnd: true, statuses: [] }));
+    const result = run("mac", "1");
+    assert.deepEqual(ofMac(head), [expected, "pending The Mac's part runs, or waits for its turn"]);
+    assert.equal(result.code, expected.startsWith("success") ? 0 : 1);
+    assert.equal(hub().stopAtEnd, false);
+  }
+});
+
+test("a Mac group that refuses a signal must have no live member to count as gone, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  for (const state of ["Z", "S", "unknown"]) {
+    const denied = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
+      const start = cp.spawn, ask = cp.execFileSync;
+      cp.spawn = (...args) => {
+        const child = start(...args);
+        process.kill = pid => {
+          if (pid !== -child.pid) throw Error("wrong group");
+          throw Object.assign(Error("EPERM"), { code: "EPERM" });
+        };
+        cp.execFileSync = (file, ...args) => file === "ps" ? "1 Ss\\n" + child.pid + " Z\\n" + child.pid + " ${state}" : ask(file, ...args);
+        syncBuiltinESMExports();
+        child.once("spawn", () => process.emit("SIGTERM", "SIGTERM"));
+        return child;
+      };
+      syncBuiltinESMExports();`;
+    const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(denied), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(ofMac(head)[0], state === "Z" ? "error No result: somebody stopped it" : "error No result: the Mac's part could not be stopped");
+    assert.equal(result.stderr.includes("EPERM"), state !== "Z", result.stderr);
+  }
+});
+
+test("a Mac check that cannot start leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  const missing = 'data:text/javascript,import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; const spawn = cp.spawn; cp.spawn = () => spawn("/no/such/lockf"); syncBuiltinESMExports();';
+  assert.equal(spawnSync(process.execPath, [...AS_A_MAC, "--import", missing, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() }).status, 1);
+  assert.equal(ofMac(head)[0], "error No result: the Mac's part could not start");
 });
 
 test("whoever stops the Mac's part after a test failed leaves it red, also on a Mac", async () => {

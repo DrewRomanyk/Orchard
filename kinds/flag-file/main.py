@@ -240,6 +240,10 @@ def edit(fd, name, key, q):
     location, flag, reading = read(text, key)
     if reading["version"] != q["artifact"]["version"]:
         return {"refused": "This flag has changed. Look again."}
+    if q.get("question") == "end":
+        # Shared rules stay, because another flag may use them.
+        problem = install(fd, name, text, info, patch(text, {location: REMOVE}))
+        return problem or {"did": {"says": "The flag is no longer in the file."}}
     after = patch(text, change(location, flag, reading, q["action"], q["input"]))
     version = read(after, key)[2]["version"]
     problem = install(fd, name, text, info, after) if after != text else None
@@ -248,6 +252,8 @@ def edit(fd, name, key, q):
 
 def did_it(q):
     """A reading can confirm the target. The file has no log to distinguish a restore from no write."""
+    if q["action"] == "end":
+        return did_end(q)
     now = look(q["artifact"]["id"]).get("reading")
     if q["action"] != "roll_out" or not now:
         return {"unsure": "Nobody can read this flag now."}
@@ -257,6 +263,21 @@ def did_it(q):
     if now["version"] == q["artifact"]["version"]:
         return {"unsure": "The flag is as it was before. Somebody may have restored it."}
     return {"unsure": "The flag changed, and it says something else."}
+
+
+def did_end(q):
+    """A file that is absent says nothing: somebody can have moved it, with the flag in it."""
+    path, key = split(q["artifact"]["id"])
+    try:
+        with directory(path) as fd:
+            now = read(snapshot(fd, os.path.basename(path))[0], key)[2]
+    except Gone:
+        return {"unsure": "The flag is gone. Nobody knows who removed it."}
+    except (Refusal, *errors):
+        return {"unsure": "Nobody can read this file now."}
+    if now["version"] == q["artifact"]["version"]:
+        return {"unsure": "The flag is there as before. Somebody may have restored it."}
+    return {"unsure": "There is a flag with this name, and it says something else."}
 
 
 def look(identity):
@@ -272,7 +293,8 @@ def look(identity):
     except Gone:
         return dict(id=identity, gone="The flag is absent.")
     except FileNotFoundError:
-        return dict(id=identity, gone="The file is absent at this path.")
+        # Somebody can have moved it, with the flag in it. A flag that is gone ends the work on it for good.
+        return dict(id=identity, unknown="The file is absent at this path.")
     except Refusal as error:
         return dict(id=identity, unknown=str(error))
     except errors:
@@ -300,7 +322,7 @@ def answer(q):
         return [{"failed": "Cannot find a readable flag at this path and key."}]
     if q["question"] == "look":
         return [look(a["id"]) for a in q["artifacts"]]
-    if q["question"] == "act":
+    if q["question"] in ("act", "end"):
         try:
             return [act(q)]
         except Refusal as error:

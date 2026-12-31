@@ -1,9 +1,10 @@
 // Guards leaves: words of others never pass for what Orchard says
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ArtifactField, ArtifactSummary } from "../../src/api/types.ts";
 import { addresses } from "../../src/text/inert.ts";
-import { artifactAt, besideTask, inOneLine, keyOf, ofArtifact, ofThread, openableAddress, ownAt, ticketOf } from "../../src/ui/chips.ts";
+import { artifactAt, besideTask, inOneLine, keyOf, ofArtifact, ofThread, openableAddress, ownAt, ticketOf, verifiedAddress } from "../../src/ui/chips.ts";
 
 const PULL = "https://github.example/orchard/orchard/pull/482";
 const field = (name: string, value: string | boolean): ArtifactField => ({ name, title: name, type: typeof value === "boolean" ? "yes_no" : "text", value });
@@ -36,6 +37,8 @@ test("a long text without an end is read once and not again from each of its sig
 test("only the very same address is the thing that Orchard knows", () => {
   const all = [thing()];
   assert.equal(artifactAt(PULL, all)?.id, "a1");
+  assert.equal(artifactAt(PULL, [...all, thing({ id: "other" })]), undefined);
+  assert.equal(artifactAt(PULL + "\n", all), undefined);
   assert.equal(artifactAt(PULL + "/", all)?.id, "a1");
   assert.equal(artifactAt(PULL.replace("github.example", "GitHub.Example"), all)?.id, "a1", "a host has no case");
   for (const other of [
@@ -74,6 +77,12 @@ test("what cannot be read now is not said as if it still held, and keeps its ope
     assert.deepEqual(words.state, { word });
     assert.equal(words.address, PULL);
   }
+});
+
+test("outside addresses keep their spelling", () => {
+  const file = new URL("../../../contracts/artifact/addresses.json", import.meta.url);
+  const cases = JSON.parse(readFileSync(file, "utf8")) as [string, boolean][];
+  for (const [address, offered] of cases) assert.equal(openableAddress(address), offered ? address : undefined, address);
 });
 
 test("only an exact http or https address without hidden signs or credentials can be opened", () => {
@@ -125,4 +134,19 @@ test("it opens beside the task that it is shown for, or else one that the owner 
   assert.equal(besideTask({ id: "a1", links }, "t1"), "artifact.t1.a1");
   assert.equal(besideTask({ id: "a1", links }), "artifact.t2.a1");
   assert.equal(besideTask({ id: "a1", links: [] }), undefined);
+  const shared = thing({ links: ["t1", "t2"].map((taskId) => ({ ...thing().links[0]!, taskId })) });
+  assert.equal(besideTask(shared), undefined);
+  assert.equal(besideTask(shared, "t2"), "artifact.t2.a1");
+});
+
+test("only the exact address of the built-in object can stand without its full text", () => {
+  const place = "github.example/acme/shop";
+  const link = `https://${place}/pull/12`;
+  const pull = { kindId: "orchard/pull-request", place, theirs: "acme/shop#12", link };
+  assert.equal(verifiedAddress(pull), link);
+  for (const other of [{ link: link + "?next=elsewhere" }, { theirs: "acme/shop#1" }, { kindId: "custom" }, { place: "github.example/acme" }]) {
+    assert.equal(verifiedAddress({ ...pull, ...other }), undefined);
+  }
+  const deployment = `https://${place}/deployments/live`;
+  assert.equal(verifiedAddress({ kindId: "orchard/deployment", place, theirs: place + "/live", link: deployment }), deployment);
 });
