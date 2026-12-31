@@ -26,6 +26,7 @@ mod evidence;
 pub(crate) mod fault;
 mod first;
 mod fits;
+mod flag_ends;
 mod follow;
 mod found;
 pub mod go_back;
@@ -172,6 +173,8 @@ pub struct Parts {
     reads_logs: log_readers::Kept,
     /// The rollouts that go on by themselves right now.
     moving: Mutex<BTreeSet<String>>,
+    /// The files that have the name of a flag, by its rollout.
+    flag_names: Mutex<HashMap<String, flag_ends::Named>>,
     /// Those whose logs somebody gets now.
     fetching: Mutex<BTreeSet<String>>,
     /// Something can be read now that could not be read before.
@@ -425,6 +428,7 @@ impl Orchard {
             artifacts: artifacts::Looks::default(),
             reads_logs: log_readers::Kept::default(),
             moving: Mutex::default(),
+            flag_names: Mutex::default(),
             fetching: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
@@ -465,6 +469,7 @@ impl Orchard {
             work: watch::Sender::new(()),
             closing: watch::Sender::new(false),
         }));
+        orchard.all_kinds().await?;
         Ok(orchard)
     }
 
@@ -628,6 +633,7 @@ impl Orchard {
             if let Err(refusal) = self.move_flags().await {
                 eprintln!("The flags could not be looked up: {}", refusal.message);
             }
+            self.watch_ends_soon();
             if swept.is_none_or(|at| at.elapsed() >= sweep) {
                 swept = Some(tokio::time::Instant::now());
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {

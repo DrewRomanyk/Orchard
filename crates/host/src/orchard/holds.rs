@@ -168,7 +168,7 @@ impl Orchard {
             store::TakenBack::Commit => "You took this work back. Orchard will not start a merge by itself.".to_owned(),
             store::TakenBack::OlderDraft => "You took back these files. Orchard cannot tell which commit it was. Accept this result yourself before it can merge by itself.".to_owned(),
         });
-        if taken_back.is_some() || view.sending {
+        if taken_back.is_some() {
             auto_merge.clear();
         }
         auto_merge.sort();

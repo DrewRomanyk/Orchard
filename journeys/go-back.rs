@@ -1516,7 +1516,8 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         "{why}"
     );
     is_as_before();
-    for typed in ["\n", "99\n", "no\n"] {
+    let missing = format!("{}\n", orchard_store::VERSION + 1);
+    for typed in ["\n", &missing, "no\n"] {
         let left = go_back(&place, &[], typed, "");
         let said = String::from_utf8(left.stdout).unwrap();
         assert!(left.status.success(), "{said}");
@@ -1972,4 +1973,55 @@ fn going_back_restores_the_rollouts_from_before_missing_numbers() {
     went_back(&place, &[], &format!("{previous}\n"));
     assert_eq!(number(&place), previous);
     assert_eq!(columns(), old);
+}
+
+#[test]
+fn going_back_before_flag_ends_restores_the_rollout_schema() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let today = number(&place);
+    let previous = make_older(&place);
+    for change in [
+        "DROP TRIGGER only_the_owner_deletes",
+        "DROP TRIGGER flag_ends_update",
+        "DROP TABLE flag_deletes",
+        "DROP TABLE flag_ends",
+        "DROP TABLE flag_sources",
+        "DROP TABLE deployment_kinds",
+        "ALTER TABLE artifact_links DROP COLUMN deploy_after",
+        "ALTER TABLE rollouts DROP COLUMN seen_look",
+        "ALTER TABLE rollouts DROP COLUMN expects",
+        "ALTER TABLE rollouts DROP COLUMN as_agreed",
+    ] {
+        place.rows(change);
+    }
+    let schema = || {
+        place.rows(
+            "SELECT sql FROM sqlite_schema WHERE name IN
+            ('artifact_links','rollouts','flag_ends','flag_sources','deployment_kinds','flag_deletes','flag_ends_update','only_the_owner_deletes')
+            ORDER BY name",
+        )
+    };
+    let old = schema();
+    assert_eq!(old.len(), 2);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert_eq!(number(&place), today);
+    assert_eq!(schema().len(), 8);
+    assert!(
+        place
+            .rows("SELECT as_agreed,seen_look,expects FROM rollouts")
+            .is_empty()
+    );
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(schema(), old);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
 }

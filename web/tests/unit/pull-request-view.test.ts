@@ -238,7 +238,7 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
     ],
     end: "A model wrote this review with Orchard. I read it before I sent it.",
   };
-  const replyChanges: Changes = { of: "sent", from: "b", to: "c1234567", files: [{ path: "scripts/schedule.sh", added: 8, removed: 0, patch: PATCH }], more: [] };
+  const replyChanges: Changes = { of: "c1234567", from: "b", to: "c1234567", files: [{ path: "scripts/schedule.sh", added: 8, removed: 0, patch: PATCH }], more: [] };
   const replyHtml = await renderScreen("ReviewText", "ReviewTextPart", { task: reviewTask },
     [paths.read.reviewText(reviewTask.id), paths.read.changes("t-rev-0", "c1234567")],
     { ...baseAnswers, [paths.read.reviewText(reviewTask.id)]: replyPayload, [paths.read.changes("t-rev-0", "c1234567")]: replyChanges });

@@ -730,9 +730,11 @@ impl Store {
             let merges = crate::holds::merges((&there.kind, kind), action, &says);
             let needs_answer = !asked.is_empty()
                 || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
+            // A rest or an unanswered push can end without another tap. The
+            // warning at release must cover what the rule can do then.
             let merges_by_itself = merges
-                && !matches!(standing.merging, Merging::TakenBack | Merging::Sending)
-                && standing.interrupted.is_none()
+                && standing.merging != Merging::TakenBack
+                && standing.interrupted != Some(true)
                 && questions.always.is_none()
                 && came_back.is_none()
                 && !needs_answer

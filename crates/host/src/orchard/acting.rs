@@ -33,6 +33,9 @@ pub(super) enum Last {
     Began(Box<store::OfKind>),
     Tap(Box<store::OfKind>),
     Rollout,
+    /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
+    /// tap began.
+    End(String, store::DeleteNow),
     Already,
 }
 
@@ -373,6 +376,12 @@ impl Orchard {
                                 return Err("Something changed before it could be sent.".into());
                             }
                         }
+                        Last::End(rollout, started) => {
+                            let may = host.block_on(orchard.may_still_end(rollout, started, now()));
+                            if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                                return Err("Something changed before it could be sent.".into());
+                            }
+                        }
                         Last::Began(_) | Last::Already => {
                             return Err("No pending approval.".into());
                         }
@@ -403,7 +412,15 @@ impl Orchard {
             {
                 return (id, Acted::Refused(why), decision, false);
             }
-            let (acted, _, refused) = kind.act_observed(
+            let (acted, _, refused) = match asked.last {
+                Last::End(..) => match decide(false) {
+                    Ok(()) => {
+                        let (acted, why) = kind.end(ask, &asked.of());
+                        (acted, why, false)
+                    }
+                    Err(why) => (Acted::Refused(why), String::new(), false),
+                },
+                _ => kind.act_observed(
                 Ask {
                     may_start: &may_start,
                     ..ask
@@ -412,7 +429,8 @@ impl Orchard {
                 asked.account.as_deref(),
                 None,
                 &mut decide,
-            );
+            ),
+            };
             let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
@@ -553,7 +571,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         for one in open {
             let known = all.named(&one.kind).filter(|known| known.may_run());
-            let action = known.and_then(|known| known.kind.action(&one.runs));
+            let action = known.and_then(|known| known.kind.described(&one.runs));
             let (Some((known, action)), Some(operation)) = (known.zip(action), one.operation)
             else {
                 continue;

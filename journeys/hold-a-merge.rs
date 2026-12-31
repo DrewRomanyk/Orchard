@@ -2451,3 +2451,54 @@ async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Res
     assert_eq!(withdrawal(&change).await?, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_inbox_only_offers_a_merge_while_the_same_change_can_be_merged() -> Result<()> {
+    let change = Change::open().await?;
+    let db = &change.desk.raw;
+    for question in ["proposal", "interrupted", "last try"] {
+        sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,does,operation,decided_by)
+            VALUES ('home','last',?,'merge','{}','one','files','{}',?,'rule',?,1,?,'send','rule')")
+            .bind(&change.id)
+            .bind(match question { "proposal" => "asks", "interrupted" => "outdated", _ => "asked" })
+            .bind(&change.task)
+            .bind((question != "interrupted").then_some(r#"["merge"]"#))
+            .execute(db).await?;
+        if question == "interrupted" {
+            sqlx::query("INSERT INTO merge_failures VALUES ('home',?,'merge','one','last',3,NULL)")
+                .bind(&change.id)
+                .execute(db)
+                .await?;
+        } else if question == "last try" {
+            sqlx::query("INSERT INTO action_requests(space,action,artifact,name,version,later,holds,seen,state,stopped,bound,new_count)
+                VALUES ('home','last',?,'merge','one','{}',1,'{}','failed','last_try','{}',0)")
+                .bind(&change.id).execute(db).await?;
+        }
+        assert_eq!(change.at_home().await?, 1, "{question}");
+        let cases = [
+            "UPDATE artifacts SET fields=json_set(fields,'$.state','closed')",
+            "UPDATE artifacts SET fields=json_set(fields,'$.state','merged')",
+            "UPDATE artifacts SET hold='yes'",
+            "UPDATE artifacts SET version='two'",
+            "UPDATE artifacts SET gone=1, why='Gone', why_since=2",
+            "INSERT INTO drops(space,task,at,by,note) SELECT space,id,2,'owner','Done' FROM tasks",
+            "UPDATE artifact_links SET ended=2",
+        ];
+        for sql in cases {
+            let mut tx = db.begin().await?;
+            sqlx::query(sql).execute(&mut *tx).await?;
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM actions_for_owner")
+                .fetch_one(&mut *tx)
+                .await?;
+            assert_eq!(count, 0, "{question} {sql}");
+            tx.rollback().await?;
+        }
+        sqlx::query("DELETE FROM action_requests")
+            .execute(db)
+            .await?;
+        sqlx::query("DELETE FROM artifact_actions WHERE id='last'")
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}

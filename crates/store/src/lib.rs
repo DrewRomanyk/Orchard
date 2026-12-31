@@ -22,6 +22,7 @@ mod drops;
 mod events;
 mod favorites;
 mod findings;
+mod flag_ends;
 mod holds;
 mod home;
 mod host;
@@ -76,8 +77,8 @@ pub use archives::{
     UnfinishedRequest,
 };
 pub use artifact_actions::{
-    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    SentYes, Wanted, WantedAction,
+    ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
+    Made as MadeArtifact, NewAction, SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
@@ -112,6 +113,9 @@ pub use favorites::Favorite;
 pub use findings::{
     ChangeReview, FindingAnswer, FindingBecame, FindingChoice, FindingChosen, ReviewedFinding,
     Sends,
+};
+pub use flag_ends::{
+    DeleteNow, EndLooked, EndPlace, EndTap, EndView, FlagOver, NewDelete, ReadsIn, TriedToDelete,
 };
 pub use holds::{HeldElsewhere, HoldView, MergeSource, MergeView, Observation, TakenBack, merges};
 pub use home::{Ranks, Step};
@@ -326,11 +330,19 @@ impl Store {
     /// again. Only for a Host that starts and has the data for itself, or it would take this away
     /// from the one that runs.
     pub async fn forget_reads(&self) -> Result<()> {
-        self.change(sqlx::query(
-            "UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'",
-        ))
-        .await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
+            SELECT a.space,a.id,EXISTS(SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id),a.looks
+            FROM artifacts a WHERE a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space) OR EXISTS (
+                SELECT 1 FROM rollouts r WHERE r.space=a.space AND (r.artifact=a.id OR r.place=a.id))
+                OR EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id)
+            ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
+        ).execute(&mut *tx).await?;
+        tx.commit().await
     }
 
     pub async fn close(self) {
@@ -848,6 +860,23 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        // Nobody looks at one again that ended, so what counted for it goes on counting.
+        (
+            "rollouts",
+            "as_agreed",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1))",
+        ),
+        (
+            "flag_ends",
+            "readings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings))",
+        ),
+        ("rollouts", "seen_look", "INTEGER"),
+        ("rollouts", "expects", "TEXT"),
+        ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag_ends", "gone_look", "INTEGER"),
+        ("flag_ends", "after_look", "INTEGER NOT NULL DEFAULT 0"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
@@ -1016,10 +1045,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP TRIGGER drafts_insert").await?;
     }
     let no_addresses = !known.contains_key("artifact_addresses");
+    // Asked by the table and not by the version, so the number of this change can be any.
+    let knows_ends =
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='flag_ends')";
+    let knows_ends: bool = sqlx::query_scalar(knows_ends).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if !knows_ends {
+        flag_ends::from_before(&mut tx).await?;
+        rollouts::restore_expectations(&mut tx).await?;
+    }
     if older_actions {
         // An older Host allowed a plain tap after a refused retry. Touch only
         // matching questions: even an unchanged row reports a change.

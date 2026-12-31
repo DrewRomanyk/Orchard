@@ -467,10 +467,26 @@ impl Desk {
         self.finish(&handed).await
     }
 
+    /// The same for a later approval.
+    pub async fn accept_for(
+        &self,
+        task: &str,
+        position: usize,
+        publication: i64,
+    ) -> Result<String> {
+        let handed = done(self.start_with(task, position, publication).await?);
+        self.finish_for(&handed, publication).await
+    }
+
     pub async fn finish(&self, handed: &Handed) -> Result<String> {
+        self.finish_for(handed, 1).await
+    }
+
+    async fn finish_for(&self, handed: &Handed, publication: i64) -> Result<String> {
         self.store.lease(&handed.worker, order().policy).await?;
         let result = self.propose(handed).await?;
-        done(self.decide(&self.store, tap(), &result).await?);
+        let decided = Self::decide_at(&self.store, tap(), &result, "base", publication);
+        done(decided.await?);
         Ok(result)
     }
 
@@ -499,7 +515,7 @@ impl Desk {
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
         let commit = sqlx::query_scalar("SELECT files FROM results WHERE id=?");
         let commit: String = commit.bind(result).fetch_one(&self.raw).await?;
-        Self::decide_at(store, tap, result, &commit).await
+        Self::decide_at(store, tap, result, &commit, 1).await
     }
 
     pub async fn decide_files(
@@ -508,7 +524,7 @@ impl Desk {
         result: &str,
         files: &str,
     ) -> Result<Tapped<()>> {
-        Self::decide_at(&self.store, tap, result, files).await
+        Self::decide_at(&self.store, tap, result, files, 1).await
     }
 
     async fn decide_at(
@@ -516,11 +532,12 @@ impl Desk {
         tap: Tap<'_>,
         result: &str,
         commit: &str,
+        publication: i64,
     ) -> Result<Tapped<()>> {
         let decide = Decide {
             result,
             commit,
-            publication: 1,
+            publication,
             checks: &[],
             verdict: Verdict::Accept {
                 despite_checks: false,
