@@ -276,10 +276,7 @@ export function linkMeaning({ kind, would }: {
   kind: Pick<Kind, "actions" | "override"> | undefined;
   would: WouldAct;
 }): { summary: string; agentNotes: string[] } {
-  if (would.endsYes) {
-    return { summary: "Linking changes the rules you approved. They need your approval again before anything can merge by itself.", agentNotes: [] };
-  }
-  if (would.byItself.length === 0 && would.lead.length === 0 && would.worker.length === 0) {
+  if (!would.endsYes && would.byItself.length === 0 && would.lead.length === 0 && would.worker.length === 0) {
     return {
       summary: kind && kind.actions.length === 0 && kind.override === undefined
         ? "Orchard may read it and show updates here. Nothing more is allowed: this type changes nothing outside."
@@ -293,7 +290,7 @@ export function linkMeaning({ kind, would }: {
   const asks = [...new Set(agents.filter((one) => one.asks).map((one) => one.title))];
   if (asks.length) agentNotes.push(`Orchard asks you before ${list(asks.map((title) => `“${title}”`))}.`);
   return {
-    summary: "Orchard may read it and show updates here.",
+    summary: would.endsYes ? "Linking changes the rules you approved. They need your approval again." : "Orchard may read it and show updates here.",
     agentNotes,
   };
 }

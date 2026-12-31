@@ -3263,6 +3263,8 @@ pub fn artifact_step() -> ArtifactStep {
 
 pub fn artifact_link() -> ArtifactLink {
     ArtifactLink {
+        lead: Some(vec![acts_then()]),
+        worker: Some(vec![acts_then()]),
         confirm_ends_yes: None,
         unlink_ends_yes: None,
         id: s("link-1"),

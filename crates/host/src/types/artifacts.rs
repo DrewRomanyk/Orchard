@@ -646,6 +646,8 @@ sent! {
         /// What can happen by itself once the owner confirms it. Only at one artifact, and only if there
         /// is any. `ChangeLink` sends it back.
         by_itself: Vec<ActsThen>,
+        lead: Vec<ActsThen>,
+        worker: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
     }
@@ -968,6 +970,7 @@ received! {
         lead: Option<Vec<ActsThen>>,
         /// `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now.
         worker: Option<Vec<ActsThen>>,
+        ends_yes: Option<bool>,
     }
 
     /// Also confirms a link that an agent made.
@@ -979,9 +982,16 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
+        lead: Option<Vec<ActsThen>>,
+        worker: Option<Vec<ActsThen>>,
+        ends_yes: Option<bool>,
     }
 
-    struct Unlink { request_id: RequestId, number: i64, }
+    struct Unlink {
+        request_id: RequestId,
+        number: i64,
+        ends_yes: Option<bool>,
+    }
 
     struct LookAgain { request_id: RequestId, }
 

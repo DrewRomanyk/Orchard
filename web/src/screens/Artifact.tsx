@@ -23,7 +23,7 @@ import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "
 import { isFinished, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
-import { actsChanged, ActsThen } from "./ActsThen.tsx";
+import { actsChanged, ActsThen, leadChanged, workerChanged } from "./ActsThen.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { OneOf } from "./Choices.tsx";
@@ -507,12 +507,21 @@ function WasDraft({ artifact, after: { again, byItself: acts, beforeUpdate }, pr
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
   const from = link.madeBy;
   const change = useChange();
-  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
+  const byItself = link.byItself ?? [];
+  const lead = link.lead ?? [];
+  const worker = link.worker ?? [];
+  const shown = useShown(
+    { number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself, lead, worker, endsYes: !!link.confirmEndsYes },
+    { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase",
+      byItself: actsChanged, lead: leadChanged, worker: workerChanged, endsYes: "what happens to your approval" },
+  );
+  const actions = [...byItself, ...lead.map((one) => ({ ...one, who: "lead" as const })), ...worker.map((one) => ({ ...one, who: "worker" as const }))];
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
       <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { panel: artifactPanel(link.taskId, from.artifactId) })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
-      {link.confirmEndsYes ? <p>Confirming changes the rules you approved. They need your approval again.</p> : <ActsThen of={link.byItself ?? []} />}
-      <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
+      {link.confirmEndsYes && <p>Confirming changes the rules you approved. They need your approval again.</p>}
+      <ActsThen of={actions} />
+      <Act change={change} shown={shown} look="go" onAct={({ phaseId, ...read }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { ...read, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );
 }
@@ -752,13 +761,13 @@ export function PhaseWaits({ phase, kept }: { phase: Phase; kept: KeptForPerson[
 
 function Leave({ link, artifact, task, cancel }: { link: ArtifactLink; artifact: Artifact; task: Task; cancel?: () => void }) {
   const change = useChange();
-  const shown = useShown({ number: link.number }, { number: "how it is linked" });
+  const shown = useShown({ number: link.number, endsYes: !!link.unlinkEndsYes }, { number: "how it is linked", endsYes: "what happens to your approval" });
   return (
     <div className="grid gap-2.5 text-sm">
       <p>Take <Inert text={artifact.title} /> off this task? Nothing changes outside. The task stops tracking updates from it.</p>
       {link.unlinkEndsYes && <p>This changes the rules you approved. They need your approval again.</p>}
       <div className="flex flex-wrap items-end gap-2">
-        <Act change={change} shown={shown} look="stop" onAct={({ number }) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, { number }, {
+        <Act change={change} shown={shown} look="stop" onAct={(read) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, read, {
           say: `“${artifact.title}” is off this task`, next: (now) => {
             const other = now.afterDraft?.still === false && now.links.find((one) => one.confirmed);
             location.hash = (other ? href(["tasks", other.taskId], { panel: artifactPanel(other.taskId, now.id) }) : href(["tasks", task.id])).slice(1);

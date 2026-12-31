@@ -33,19 +33,19 @@ macro_rules! overtaken {
 
 /// The rule numbers are immutable within their project. Keep the live ones and a count or the last
 /// number issued, so adding and then withdrawing a rule cannot bring an old yes back.
-/// Personal settings on any task that shares the artifact count, even before confirmation.
+/// Only the owner changes the terms. A pending link may still hold an action at send time.
 macro_rules! terms {
     ($actions:literal) => { terms!($actions, "") };
     ($actions:literal, $change:literal) => {
         concat!("(WITH linked AS MATERIALIZED (
-            SELECT t.id, t.project, l.confirmed FROM artifact_links l
+            SELECT t.id, t.project FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
-            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL ", $change, "
+            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.confirmed ", $change, "
         ), rules AS (
             SELECT r.project, r.number, r.ended_at FROM action_rules r
             WHERE r.space=a.space AND r.kind=a.kind AND r.binds IS NULL
             AND (r.artifact IS NULL OR r.artifact=a.id)
-            AND EXISTS (SELECT 1 FROM linked l WHERE l.confirmed AND r.project=l.project
+            AND EXISTS (SELECT 1 FROM linked l WHERE r.project=l.project
                 AND (r.task IS NULL OR r.task=l.id))
         ), personal AS (
             SELECT n.number, n.ended_at FROM needs_person n
@@ -165,7 +165,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM artifacts a JOIN draft_yeses y ON y.space=a.space AND y.artifact=a.id
             WHERE a.space=?1 AND a.id=?2 AND y.ended IS NULL AND ", given!(),
             " AND y.names->'terms'<>", terms!("y.names->'actions'", "AND t.id<>?3
-            UNION ALL SELECT id,project,1 FROM tasks WHERE space=?1 AND id=?3 AND ?4"), ")"
+            UNION ALL SELECT id,project FROM tasks WHERE space=?1 AND id=?3 AND ?4"), ")"
         )).bind(space).bind(artifact).bind(task).bind(add).fetch_one(&self.0).await
     }
 

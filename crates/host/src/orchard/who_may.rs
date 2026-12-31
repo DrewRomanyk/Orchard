@@ -394,56 +394,52 @@ impl Orchard {
     ) -> Reply<(WouldAct, Option<String>)> {
         let mut there = self.store.artifacts(SPACE).await?.into_iter();
         let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
-        let later = there.as_ref().is_some_and(|one| known.names_later(one));
         let counted = there.as_ref().and_then(|one| one.place.counted());
         let of = Where {
             place: counted.or(place).map(Into::into),
             before: None,
         };
-        let id = there.as_ref().map(|one| &*one.id);
-        let at = store::RulesFor::Task(task, id);
-        let (mut by_itself, mut lead, mut worker) = (Vec::new(), Vec::new(), Vec::new());
-        for place in known.places(&of).into_iter().filter(|_| !later) {
-            let of_kind = known.of_kind_in(place);
-            let whose = [Who::ByItself, Who::Lead, Who::Worker];
-            let here = self
+        let rules = self
+            .link_rules(known, there.as_ref(), task, known.places(&of))
+            .await?;
+        Ok((rules, of.place))
+    }
+
+    /// The same permissions appear on an owner's new link and on an agent's link awaiting confirmation.
+    pub(super) async fn link_rules(
+        &self,
+        known: &Known,
+        there: Option<&ArtifactView>,
+        task: &str,
+        places: Vec<Place<'_>>,
+    ) -> Reply<WouldAct> {
+        let mut would = WouldAct {
+            by_itself: vec![],
+            lead: vec![],
+            worker: vec![],
+            ends_yes: None,
+        };
+        if there.is_some_and(|one| known.names_later(one)) {
+            return Ok(would);
+        }
+        let at = store::RulesFor::Task(task, there.map(|one| &*one.id));
+        let whose = [Who::ByItself, Who::Lead, Who::Worker];
+        for mut act in self.acts_for(known, places, at, &whose).await? {
+            let list = match act.who.take() {
+                Some(WhoMay::Lead) => &mut would.lead,
+                Some(WhoMay::Worker) => &mut would.worker,
+                _ => &mut would.by_itself,
+            };
+            list.push(act);
+        }
+        if let Some(one) = there.filter(|one| one.draft.given) {
+            would.ends_yes = self
                 .store
-                .without_asking(SPACE, at, (&known.kind.name, &of_kind), &whose);
-            for (rule, needs) in here.await? {
-                let title = known.action_in(place, &rule.action).map(|one| one.title);
-                let act = ActsThen {
-                    title: title.unwrap_or_default(),
-                    action: rule.action,
-                    shown: rule.digest,
-                    asks: needs.always.map(|_| true),
-                    asks_to_merge: needs.asks_to_merge.then_some(true),
-                    who: None,
-                };
-                match rule.choice.who {
-                    Who::ByItself => by_itself.push(act),
-                    Who::Lead => lead.push(act),
-                    Who::Worker => worker.push(act),
-                    Who::Owner => {}
-                }
-            }
+                .link_ends_yes(SPACE, &one.id, task, true)
+                .await?
+                .then_some(true);
         }
-        let ends_yes = match there.as_ref().filter(|one| one.draft.given) {
-            Some(one) => self.store.link_ends_yes(SPACE, &one.id, task, true).await?,
-            None => false,
-        };
-        if ends_yes {
-            for one in by_itself.iter_mut().chain(&mut lead).chain(&mut worker) {
-                // A warning that the rules will wait is no yes to them acting at once.
-                one.shown.push_str(":wait");
-            }
-        }
-        let would = WouldAct {
-            ends_yes: ends_yes.then_some(true),
-            by_itself: in_order(by_itself),
-            lead: in_order(lead),
-            worker: in_order(worker),
-        };
-        Ok((would, of.place))
+        Ok(would)
     }
 
     /// The same at a place where the artifact is now, once the owner says that this is right. For every
@@ -492,31 +488,6 @@ impl Orchard {
             }
         }
         Ok(in_order(all))
-    }
-
-    /// The same once this link counts.
-    pub(super) async fn acts_once_confirmed(
-        &self,
-        known: &Known,
-        there: &ArtifactView,
-        task: &str,
-    ) -> Reply<(Vec<ActsThen>, bool)> {
-        if known.names_later(there) {
-            return Ok((vec![], false));
-        }
-        if there.draft.given
-            && self
-                .store
-                .link_ends_yes(SPACE, &there.id, task, true)
-                .await?
-        {
-            return Ok((vec![], true));
-        }
-        let at = store::RulesFor::Task(task, Some(&there.id));
-        let actions = self
-            .acts_then(known, known.places(&there.place), at)
-            .await?;
-        Ok((actions, false))
     }
 
     /// Something was a draft, and somebody else than the owner ended that, or it is another version since.

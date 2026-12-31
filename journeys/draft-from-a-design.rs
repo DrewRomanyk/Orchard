@@ -776,7 +776,7 @@ fn a_link_while_the_draft_ends_names_what_acts() {
         "reading": now["reading"], "shown": ready["shown"], "byItself": [] });
     let link = |names: &Value| {
         let new = json!({ "kindId": KIND, "theirs": "node-7", "taskId": other, "role": "Mine too",
-            "wants": [], "byItself": names });
+            "wants": [], "byItself": names, "endsYes": true });
         orchard.try_tap("/api/artifacts", &with_id(&new)).unwrap()
     };
     hold.on();
@@ -1185,7 +1185,7 @@ fn links_after_yes(orchard: &Orchard, project: &str, at: &str) {
         let named = orchard.get(&would);
         assert_eq!(named["endsYes"] == true, changed, "{named}");
         let add = json!({"kindId":KIND, "theirs":"node-7", "taskId":other, "role":"Mine too",
-            "wants":[], "byItself":named["byItself"], "lead":named["lead"], "worker":named["worker"]});
+            "wants":[], "byItself":named["byItself"], "lead":named["lead"], "worker":named["worker"], "endsYes":named["endsYes"]});
         orchard.tap("/api/artifacts", &add);
         approve(changed);
         let page = orchard.get(at);
@@ -1209,5 +1209,145 @@ fn links_after_yes(orchard: &Orchard, project: &str, at: &str) {
             take_off(orchard, link);
             approve(true);
         }
+    }
+}
+
+#[test]
+fn the_card_and_the_worker_agree_on_what_a_link_allows() {
+    for origin in ["owner", "agent", "confirmed"] {
+        let (desk, host, project) = begun(Orchard::start);
+        let task = drafts(&host, &project, "Alarms");
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        let id = text(&sent["artifactId"]);
+        let at = format!("/api/artifacts/{id}");
+        let mut rule = rule_by_itself(&host, "comment");
+        rule["who"] = "worker".into();
+        host.tap(&format!("/api/projects/{project}/rules"), &rule);
+        at_github(&desk, |one| one["draft"] = false.into());
+        host.tap(&format!("{at}/look"), &json!({}));
+        let approve = || {
+            let page = host.get(&at);
+            let yes = json!({"version":page["version"], "again":0, "byItself":page["afterDraft"]["byItself"]});
+            let page = host.tap(&format!("{at}/after-draft"), &yes);
+            assert!(page["afterDraft"].is_null(), "{page}");
+        };
+        approve();
+        let other = host.add_task(&project, "Beside it");
+        let scope = host.tap(
+            &format!("/api/projects/{project}/initiatives"),
+            &json!({"name":"Bells", "goal":"Alert on time.", "reachedWhen":"The bells ring."}),
+        );
+        host.tap(
+            &format!("/api/tasks/{other}/initiative"),
+            &json!({"initiativeId":scope["id"]}),
+        );
+        host.tap(
+            &format!("/api/initiatives/{}/needs-person", text(&scope["id"])),
+            &json!({"action":"merge"}),
+        );
+        desk.place.script("implement", "hang\n");
+        let work = host.start_phase(&other, "Implement");
+        let run = phase(&work, "Implement");
+        let ask = |tool, body: Value| call(&desk.place, run, tool, &body).unwrap();
+        let propose = |worker: &Value, words: &str| {
+            let ask = |tool, body: Value| call(&desk.place, worker, tool, &body).unwrap();
+            let page = ask("read_artifact", json!({"artifact":id, "look":true}));
+            ask(
+                "propose_action",
+                json!({"artifact":id, "action":"comment", "reading":page["reading"],
+                "input":[{"name":"text","value":words}],"why":"It was checked."}),
+            )
+        };
+        let current = || {
+            let page = host.get(&at);
+            page["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["taskId"] == other)
+                .unwrap()
+                .clone()
+        };
+        if origin == "owner" {
+            let named = host.get(&format!(
+                "/api/artifacts/would?task={other}&kind={KIND}&theirs=node-7"
+            ));
+            assert_eq!(named["endsYes"], true, "{named}");
+            assert_eq!(named["worker"][0]["action"], "comment", "{named}");
+            let mut body = json!({"kindId":KIND,"theirs":"node-7","taskId":other,"role":"Mine too",
+                "wants":[],"worker":named["worker"]});
+            assert_eq!(host.refused("/api/artifacts", &body).0, 409);
+            body["endsYes"] = true.into();
+            host.tap("/api/artifacts", &body);
+        } else {
+            let mine = host.add_task(&project, "Already linked");
+            let named = host.get(&format!(
+                "/api/artifacts/would?task={mine}&kind={KIND}&theirs=node-7"
+            ));
+            assert_ne!(named["endsYes"], true, "{named}");
+            host.tap(
+                "/api/artifacts",
+                &json!({"kindId":KIND,"theirs":"node-7","taskId":mine,"role":"Here",
+                "wants":[],"worker":named["worker"]}),
+            );
+            let link = ask(
+                "link_artifact",
+                json!({"names":"https://github.com/tide/timer/pull/7","role":"Mine too"}),
+            );
+            assert_eq!(link["artifact"], id, "{link}");
+            let page = host.get(&at);
+            assert!(page["afterDraft"].is_null(), "{page}");
+            let here = current();
+            assert_eq!(here["confirmEndsYes"], true, "{here}");
+            assert_ne!(here["unlinkEndsYes"], true, "{here}");
+            assert_eq!(here["worker"][0]["action"], "comment", "{here}");
+            assert_eq!(here["worker"][0]["asksToMerge"], true, "{here}");
+            let pending = host.get(&format!(
+                "/api/artifacts/would?task={mine}&kind={KIND}&theirs=node-7"
+            ));
+            assert_eq!(
+                pending, named,
+                "the terms of a confirmed link stay the same"
+            );
+            assert_eq!(propose(run, "Before confirmation")["state"], "asks");
+            assert_eq!(desk.comments(), 0);
+            if origin == "agent" {
+                let work = host.start_phase(&mine, "Implement");
+                let worker = phase(&work, "Implement");
+                let done = propose(worker, "Checked");
+                assert_eq!(done["state"], "did", "{done}");
+                let kept = propose(worker, "/merge");
+                assert_eq!(kept["state"], "asks", "{kept}");
+                assert_eq!(desk.comments(), 1);
+                take_off(&host, &here);
+                assert!(host.get(&at)["afterDraft"].is_null());
+                continue;
+            }
+            let path = format!("/api/links/{}", text(&here["id"]));
+            let mut body =
+                json!({"number":here["number"],"role":here["role"],"wants":[],"endsYes":true});
+            assert_eq!(host.refused(&path, &body).0, 409);
+            body["worker"] = here["worker"].clone();
+            body["endsYes"] = false.into();
+            assert_eq!(host.refused(&path, &body).0, 409);
+            body["endsYes"] = true.into();
+            host.tap(&path, &body);
+        }
+        assert!(host.get(&at)["afterDraft"].is_object());
+        approve();
+        let done = propose(run, "Checked");
+        assert_eq!(done["state"], "did", "{done}");
+        let kept = propose(run, "/merge");
+        assert_eq!(kept["state"], "asks", "{kept}");
+        assert_eq!(desk.comments(), 1);
+        let link = current();
+        assert_eq!(link["unlinkEndsYes"], true, "{link}");
+        let unlink = format!("/api/links/{}/unlink", text(&link["id"]));
+        assert_eq!(
+            host.refused(&unlink, &json!({"number":link["number"]})).0,
+            409
+        );
+        take_off(&host, &link);
+        assert!(host.get(&at)["afterDraft"].is_object());
     }
 }

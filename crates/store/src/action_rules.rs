@@ -743,7 +743,7 @@ impl Store {
         for rule in rules {
             let about = match at {
                 RulesFor::Project(project) => About::Project(project),
-                RulesFor::Task(task, artifact) => About::Artifact {
+                RulesFor::Task(task, artifact) => About::Terms {
                     artifact: artifact.unwrap_or_default(),
                     task,
                 },

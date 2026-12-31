@@ -364,13 +364,17 @@ impl Store {
             Err(tapped) => return Ok(tapped),
         };
         let rests = kept::resting(&mut tx, tap.space, &task).await?;
-        sqlx::query("UPDATE artifact_links SET ended=? WHERE space=? AND id=?")
-            .bind(now)
-            .bind(tap.space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
+        let confirmed: bool = sqlx::query_scalar(
+            "UPDATE artifact_links SET ended=? WHERE space=? AND id=? RETURNING confirmed",
+        )
+        .bind(now)
+        .bind(tap.space)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if confirmed {
+            end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
+        }
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
@@ -1484,7 +1488,9 @@ pub(crate) async fn link(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    end_changed_terms(tx, space, &artifact).await?;
+    if confirmed {
+        end_changed_terms(tx, space, &artifact).await?;
+    }
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 

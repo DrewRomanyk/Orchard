@@ -1015,6 +1015,7 @@ impl Visitor {
         let then = desk.would_act(task_id, &one.kind_id, &one.theirs, place);
         let then = then.await?;
         let link = LinkArtifact {
+            ends_yes: None,
             by_itself: Some(then.by_itself),
             lead: Some(then.lead),
             worker: Some(then.worker),

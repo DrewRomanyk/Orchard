@@ -217,6 +217,13 @@ test("link meaning faithfully reflects the Host's WouldAct answer and never miss
   assert.doesNotMatch(withWorker.summary, /Nothing more|adds no new rights/);
   assert.deepEqual(withWorker.agentNotes, ["By your rules, the worker may then do “Run CI” and “Write a comment” without asking you."]);
 
+  const changed = linkMeaning({
+    kind: writableKind,
+    would: { endsYes: true, byItself: [], lead: [], worker: [act("comment", "Write a comment")] },
+  });
+  assert.equal(changed.summary, "Linking changes the rules you approved. They need your approval again.");
+  assert.deepEqual(changed.agentNotes, ["By your rule, the worker may then do “Write a comment” without asking you."]);
+
   // When both Lead and worker rules count, name each separately.
   const withBoth = linkMeaning({
     kind: writableKind,
