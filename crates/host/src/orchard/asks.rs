@@ -1,7 +1,8 @@
 //! Which model a run asks for, and how hard it thinks. The owner chooses, in the tool's own words.
 //! Orchard never puts another one in the place of what they chose.
 
-use orchard_core::beforehand::{Model, Moment, Payer, decide};
+use super::resolve_start::{Step, When, model_state, resolve_start};
+use orchard_core::beforehand::{Model, Moment};
 use orchard_runner::is_a_model;
 use orchard_store::{self as store, AccountView};
 
@@ -45,7 +46,6 @@ pub(super) enum For {
     Later,
     /// It is such a start. Only a list from this moment counts, because a model can have gone since.
     Start,
-    Approved(Moment),
 }
 
 impl Orchard {
@@ -58,23 +58,32 @@ impl Orchard {
         asks: &store::Asks,
         when: For,
     ) -> Reply<()> {
-        if *asks == store::Asks::NOTHING {
-            return Ok(());
-        }
         for (name, what) in [(&asks.model, "a model"), (&asks.effort, "an effort")] {
             if let Some(name) = name.as_ref().filter(|name| !is_a_model(name)) {
                 let why = format!("{name:?} cannot be the name of {what}.");
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         }
-        let unfit = unfit(account, asks, when);
-        let (orchard, id) = (self.clone(), account.id.clone());
+        let when = match when {
+            For::Tap => When::Tap,
+            For::Later => When::Confirm,
+            For::Start => When::Approved(Moment::Start),
+        };
+        let current = self.tools.show(account, &[]);
+        let asks = asks.clone();
+        let orchard = self.clone();
         let look = move || {
-            let offered = match when {
-                For::Tap | For::Later => orchard.tools.models(&id),
-                For::Start | For::Approved(_) => orchard.tools.models_for_a_start(&id, &unfit),
+            let list = if asks == store::Asks::NOTHING {
+                vec![]
+            } else if matches!(when, When::Tap | When::Confirm) {
+                orchard.tools.models(&current.id).models
+            } else {
+                orchard
+                    .tools
+                    .models_for_a_start(&current.id, |list| unlisted(&current, list, &asks))
+                    .models
             };
-            unfit(&offered.models)
+            unfit(&current, &asks, when)(&list)
         };
         blocking(look).await?.map_or(Ok(()), |why| Err(no(why)))
     }
@@ -89,7 +98,9 @@ impl Orchard {
         if *asks == store::Asks::NOTHING {
             return Ok(());
         }
-        let unfit = unfit(account, asks, For::Start);
+        let current = self.tools.show(account, &[]);
+        let asks = asks.clone();
+        let unfit = move |list: &[OfferedModel]| unlisted(&current, list, &asks);
         let (orchard, id) = (self.clone(), account.id.clone());
         let why = blocking(move || orchard.tools.known_misfit(&id, unfit)).await?;
         why.map_or(Ok(()), |why| Err(no(why)))
@@ -140,35 +151,38 @@ pub(super) fn evidence(list: &[OfferedModel], name: &str, can_name: bool) -> Mod
     }
 }
 
-/// Why a tool that offers these cannot be asked for this. `listed` if its list has to have the model.
-fn unfit(
-    account: &AccountView,
+pub(super) fn unlisted(
+    account: &Account,
+    list: &[OfferedModel],
     asks: &store::Asks,
-    when: For,
-) -> impl Fn(&[OfferedModel]) -> Option<String> + use<> {
-    let listed = when != For::Tap;
-    let (by, asks) = (account.name.clone(), asks.clone());
-    let can_name = matches!(
-        account.kind,
-        orchard_core::AccountKind::Claude | orchard_core::AccountKind::Codex
-    );
+) -> Option<String> {
+    if let Some(model) = &asks.model
+        && model_state(account, list, model) != Model::Known
+    {
+        return Some(format!("{} does not list the model {model}.", account.name));
+    }
+    misfit(list, asks)
+}
+
+fn unfit<'a>(
+    account: &'a Account,
+    asks: &'a store::Asks,
+    when: When,
+) -> impl Fn(&[OfferedModel]) -> Option<String> + 'a {
     move |offered| {
-        let missing = || {
-            let name = asks.model.as_ref().filter(|_| listed)?;
-            let at = match when {
-                For::Later => Moment::Approve,
-                For::Approved(at) => at,
-                For::Start => Moment::Start,
-                For::Tap => return None,
-            };
-            let model = evidence(offered, name, can_name);
-            let model = match (when, model) {
-                (For::Start, Model::Alias | Model::Unreadable) => Model::Legacy,
-                _ => model,
-            };
-            decide(at, Payer::Same, model).reason(at, &by, name)
+        let agent = Agent {
+            account_id: account.id.clone(),
+            asks: shown(asks),
         };
-        misfit(offered, &asks).or_else(missing)
+        let step = Step {
+            own: Some(&agent),
+            ..Step::default()
+        };
+        match resolve_start(step, when, &[(account.clone(), offered.to_vec())]) {
+            Ok(pick) if matches!(when, When::Approved(_)) => pick.wait,
+            Ok(_) => None,
+            Err(wait) => Some(wait.why),
+        }
     }
 }
 
@@ -260,6 +274,11 @@ mod tests {
             at_limit: None,
             keeps: None,
         };
+        let dir = tempfile::tempdir().unwrap();
+        let tools =
+            crate::orchard::accounts::Tools::of_demo(std::path::Path::new("/orchard"), dir.path());
+        let mut account = tools.show(&account, &[]);
+        account.billed = Billed::Plan;
         let offers = |full: &str| {
             [OfferedModel {
                 name: "opus".into(),
@@ -270,25 +289,28 @@ mod tests {
             }]
         };
         let alias = asks("opus", "high");
-        assert!(unfit(&account, &alias, For::Later)(&offers("claude-opus-5")).is_some());
-        assert!(unfit(&account, &alias, For::Later)(&[]).is_some());
-        assert!(unfit(&account, &asks("latest-opus", "high"), For::Later)(&[]).is_some());
+        assert!(unfit(&account, &alias, When::Confirm)(&offers("claude-opus-5")).is_some());
+        assert!(unfit(&account, &alias, When::Confirm)(&[]).is_some());
+        assert!(unfit(&account, &asks("latest-opus", "high"), When::Confirm)(&[]).is_some());
         assert_eq!(
-            unfit(&account, &alias, For::Tap)(&offers("claude-opus-5")),
+            unfit(&account, &alias, When::Tap)(&offers("claude-opus-5")),
             None
         );
+        let mut short = offers("claude-opus-5");
+        short[0].stands_for = None;
+        assert!(unfit(&account, &alias, When::Confirm)(&short).is_some());
         let asked = asks("claude-opus-5", "high");
         for list in [offers("claude-opus-5").to_vec(), vec![]] {
             assert_eq!(
-                unfit(&account, &alias, For::Start)(&list),
+                unfit(&account, &alias, When::Legacy(Moment::Start))(&list),
                 None,
                 "older approvals keep the name they stored"
             );
             for at in [Moment::Start, Moment::Retry, Moment::Answer] {
-                assert!(unfit(&account, &alias, For::Approved(at))(&list).is_some());
+                assert!(unfit(&account, &alias, When::Approved(at))(&list).is_some());
             }
         }
-        let unfit = unfit(&account, &asked, For::Start);
+        let unfit = unfit(&account, &asked, When::Legacy(Moment::Start));
         assert_eq!(unfit(&offers("claude-opus-5")), None);
         // The short name stands for a newer one by now. Nothing takes its place.
         let why = unfit(&offers("claude-opus-6")).unwrap();

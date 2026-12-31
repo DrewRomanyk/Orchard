@@ -3880,6 +3880,8 @@ received! {
     /// The choice the Host resolved, before a short model name became a full one.
     struct StepChoice {
         phase_id: Id,
+        step_name: Option<String>,
+        project_id: Option<Id>,
         source: String,
         account_id: Id,
         model: Option<String>,

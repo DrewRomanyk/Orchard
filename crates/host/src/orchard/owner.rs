@@ -2698,7 +2698,15 @@ impl OwnerDesk for Orchard {
         }
         let starts = accept.starts_itself.as_ref();
         let asks = starts.map_or(store::Asks::NOTHING, |s| {
-            super::step_plan::task_asks(s.asks.as_ref(), s.choices.as_deref(), s.agents.as_deref())
+            if s.keep == Some(true) {
+                asks::asked(s.asks.as_ref())
+            } else {
+                super::step_plan::task_asks(
+                    s.asks.as_ref(),
+                    s.choices.as_deref(),
+                    s.agents.as_deref(),
+                )
+            }
         });
         let steps = starts.and_then(|s| s.agents.as_deref());
         self.can_ask_steps(tap, steps).await?;
@@ -2749,7 +2757,15 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &approval.request_id);
         let starts = approval.starts_itself.as_ref();
         let asks = starts.map_or(store::Asks::NOTHING, |s| {
-            super::step_plan::task_asks(s.asks.as_ref(), s.choices.as_deref(), s.agents.as_deref())
+            if s.keep == Some(true) {
+                asks::asked(s.asks.as_ref())
+            } else {
+                super::step_plan::task_asks(
+                    s.asks.as_ref(),
+                    s.choices.as_deref(),
+                    s.agents.as_deref(),
+                )
+            }
         });
         let steps = starts.and_then(|s| s.agents.as_deref());
         self.can_ask_steps(tap, steps).await?;

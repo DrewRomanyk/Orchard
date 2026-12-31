@@ -9,6 +9,7 @@ use orchard_core::beforehand::{Decision, Model, Moment, Payer, decide};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum When {
     Propose,
+    Confirm,
     Tap,
     Approved(Moment),
     Resume(Moment),
@@ -46,9 +47,10 @@ pub(super) struct Resolved {
 pub(super) struct Wait {
     pub why: String,
     pub model: Option<Model>,
+    pub attempted: Option<Box<(Agent, bool)>>,
 }
 
-fn available(account: &Account) -> Payer {
+pub(super) fn available(account: &Account) -> Payer {
     if account.kept.is_some() || account.asking == Some(true) {
         Payer::Uncertain
     } else if account.plugin.is_some() || (!account.available && account.limit.is_none()) {
@@ -95,8 +97,9 @@ pub(super) fn resolve_start(
             format!("{name}. {message}")
         },
         model: None,
+        attempted: None,
     };
-    let choose = || stop(&format!("Choose an account for {name}."));
+    let choose = || stop("Choose an account.");
     let proposal = at == When::Propose;
     let (source, choice) = if let Some(agent) = step.own {
         ("step", Some(agent))
@@ -137,7 +140,7 @@ pub(super) fn resolve_start(
     };
     let moment = match at {
         When::Approved(m) | When::Resume(m) | When::Legacy(m) => m,
-        When::Propose => Moment::Approve,
+        When::Propose | When::Confirm => Moment::Approve,
         When::Tap => Moment::Start,
     };
     let mut payer = available(account);
@@ -166,6 +169,7 @@ pub(super) fn resolve_start(
         return Err(Wait {
             why: format!("Choose a model for {name}."),
             model: Some(Model::Unreadable),
+            attempted: None,
         });
     }
     if proposal && !step.same {
@@ -186,6 +190,13 @@ pub(super) fn resolve_start(
         (When::Legacy(_), Model::Alias | Model::Unreadable) => Model::Legacy,
         _ => model,
     };
+    let budget = spending(&account.name, show::spending(account.budget));
+    let may_spend = budget.is_ok();
+    let agent = Agent {
+        account_id: account.id.clone(),
+        asks: (asked.model.is_some() || asked.effort.is_some()).then(|| asked.clone()),
+    };
+    let attempted = || proposal.then(|| Box::new((agent.clone(), may_spend)));
     let decision = decide(moment, payer, model);
     let target = if matches!(decision, Decision::Refuse(_)) {
         asked.model.as_deref().unwrap_or(name)
@@ -198,14 +209,16 @@ pub(super) fn resolve_start(
                 Decision::Refuse(m) => Some(m),
                 _ => None,
             },
+            attempted: attempted(),
             ..stop(&why)
         });
     }
     if let Some(why) = asks::misfit(list, &asks::asked(Some(&asked))) {
-        return Err(stop(&why));
+        return Err(Wait {
+            attempted: attempted(),
+            ..stop(&why)
+        });
     }
-    let budget = spending(&account.name, show::spending(account.budget));
-    let may_spend = budget.is_ok();
     let wait = if step.paused && !matches!(at, When::Resume(_)) {
         Some(stop("Resume the project.").why)
     } else if step.limited && at != When::Tap {
@@ -216,10 +229,7 @@ pub(super) fn resolve_start(
         budget.err().map(|why| stop(&why.message).why)
     };
     Ok(Resolved {
-        agent: Agent {
-            account_id: account.id.clone(),
-            asks: (asked.model.is_some() || asked.effort.is_some()).then_some(asked),
-        },
+        agent,
         tool: account.kind,
         person: account.signed_in.clone(),
         pays: account.billed,
@@ -266,12 +276,7 @@ impl Orchard {
                 orchard
                     .tools
                     .models_for_a_start(&account.id, |models| {
-                        if let Some(model) = &asks.model
-                            && model_state(&account, models, model) != Model::Known
-                        {
-                            return Some(model.clone());
-                        }
-                        asks::misfit(models, &asks)
+                        asks::unlisted(&account, models, &asks)
                     })
                     .models
             })
