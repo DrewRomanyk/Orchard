@@ -467,7 +467,7 @@ impl Orchard {
         };
         let waits = self.store.news_waits(SPACE, None).await?;
         let stuck = lock(&self.stuck).clone();
-        let accounts = self.store.accounts(SPACE).await?;
+        let accounts = self.accounts_on_current_plans().await?;
         let until = |one: &store::AccountView| {
             let limit = one.limit.as_ref()?;
             Some((one.id.clone(), (!limit.guessed).then_some(limit.until_at)))
@@ -648,6 +648,7 @@ impl Orchard {
         owner: &str,
         phase: &str,
         decision: ResultDecision,
+        pending: Option<&str>,
     ) -> Reply<()> {
         let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &decision.request_id);
@@ -674,9 +675,11 @@ impl Orchard {
         };
         let (findings, continues) = (decision.findings.as_ref(), decision.continues.as_ref());
         let (chosen, asks) = self.sent(tap, findings, continues).await?;
-        let done = match sends(findings, &chosen, continues, &asks) {
-            None => self.store.decide(tap, decide).await?,
-            Some(sends) => self.store.send_back_with(tap, decide, sends).await?,
+        let done = match (sends(findings, &chosen, continues, &asks), pending) {
+            (None, None) => self.store.decide(tap, decide).await?,
+            (None, Some(choice)) => self.store.accept_for_sending(tap, decide, choice).await?,
+            (Some(back), None) => self.store.send_back_with(tap, decide, back).await?,
+            (Some(_), Some(_)) => return Err(outdated("Only an accepted result can be sent.")),
         };
         did(done)?;
         drop(turn);
@@ -709,7 +712,7 @@ impl Orchard {
     /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
     /// again, so there it would be for good.
     async fn can_go_on(&self, on: &Continues) -> Reply<()> {
-        let all = self.store.accounts(SPACE).await?;
+        let all = self.accounts_on_current_plans().await?;
         if all
             .iter()
             .any(|one| one.id == on.account_id && one.plugin.is_some())
@@ -773,7 +776,7 @@ impl Orchard {
     }
 
     pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
-        let all = self.store.accounts(SPACE).await?;
+        let all = self.accounts_on_current_plans().await?;
         let found = all.iter().find(|account| account.id == id);
         Ok(self
             .tools
@@ -1406,7 +1409,7 @@ impl OwnerDesk for Orchard {
     async fn accounts(&self) -> Reply<Vec<Account>> {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
-        let accounts = self.store.accounts(SPACE).await?;
+        let accounts = self.accounts_on_current_plans().await?;
         let shown = accounts.iter().map(|a| self.tools.show(a, &accounts));
         Ok(shown.collect())
     }
@@ -2938,7 +2941,7 @@ impl OwnerDesk for Orchard {
             ));
         }
         let done = match decision.sends.take() {
-            None => self.decide(owner, phase, decision).await,
+            None => self.decide(owner, phase, decision, None).await,
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,
         };
         // Only now, or a right to open could send it before the owner's own words are on record.
@@ -3331,7 +3334,9 @@ impl OwnerDesk for Orchard {
         self.everything_changed();
         self.maybe_free.notify_one();
         Ok(ToolAnswer {
-            account: self.tools.show(&view, &self.store.accounts(SPACE).await?),
+            account: self
+                .tools
+                .show(&view, &self.accounts_on_current_plans().await?),
             at,
             answered: self.tools.answered_since(account, called),
         })
