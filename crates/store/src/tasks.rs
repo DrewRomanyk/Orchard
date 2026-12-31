@@ -441,6 +441,13 @@ impl Store {
             return Ok(Refusal::NotReviewed.into());
         }
         let Some(access) = links.checked(&mut tx, space, task).await? else {
+            // The last look can both reveal an open flag and make the link stale.
+            if is_another
+                && let Some(title) =
+                    crate::rollouts::left_unwatched(&mut tx, space, task, shown.rollouts).await?
+            {
+                return Ok(Refusal::FlagIsOpen(title).into());
+            }
             return Ok(Refusal::Outdated.into());
         };
         let number = shown.publication + 1;

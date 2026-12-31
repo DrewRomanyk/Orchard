@@ -786,6 +786,30 @@ async fn have_their_end(
     rows.iter().map(|row| row.try_get("schedule")).collect()
 }
 
+pub(crate) async fn left_unwatched(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    rights: &[MayMove<'_>],
+) -> Result<Option<String>> {
+    let open: Vec<(String, bool, String)> = sqlx::query_as(&format!(
+        "SELECT r.artifact, {CAN_BE_OPEN}, a.title FROM rollouts r
+        JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+        WHERE r.space=? AND r.task=? AND r.ended IS NULL"
+    ))
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let nobody_watches = |(flag, can_be_open, _): &(String, bool, String)| {
+        *can_be_open && rights.iter().all(|one| one.flag != flag)
+    };
+    Ok(open
+        .into_iter()
+        .find(nobody_watches)
+        .map(|(_, _, title)| title))
+}
+
 /// The first approval of a version of the design. What an earlier one let Orchard do ends with it, but not
 /// what holds the flag.
 pub(crate) async fn begin(
@@ -817,20 +841,8 @@ pub(crate) async fn begin(
     if !rights.iter().all(is_as_shown) {
         return Ok(Err(Refusal::Outdated));
     }
-    let open: Vec<(String, bool, String)> = sqlx::query_as(&format!(
-        "SELECT r.artifact, {CAN_BE_OPEN}, a.title FROM rollouts r
-        JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
-        WHERE r.space=? AND r.task=? AND r.ended IS NULL"
-    ))
-    .bind(space)
-    .bind(task)
-    .fetch_all(&mut *tx)
-    .await?;
-    let nobody_watches = |(flag, can_be_open, _): &&(String, bool, String)| {
-        *can_be_open && rights.iter().all(|one| one.flag != flag)
-    };
-    if let Some((_, _, title)) = open.iter().find(nobody_watches) {
-        return Ok(Err(Refusal::FlagIsOpen(title.clone())));
+    if let Some(title) = left_unwatched(tx, space, task, rights).await? {
+        return Ok(Err(Refusal::FlagIsOpen(title)));
     }
     let now = rights.first().map(|one| one.now);
     end(
