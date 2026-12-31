@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { RUNS_EVERYWHERE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { EndDoes, EndFlag, FlagEnd, PlaceIs, Rollout, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -88,7 +89,7 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
           ) : (
             <>
               {can.includes("take_out") && <Act look="go" change={change} shown={shown} onAct={does("take_out")}>Take it out of the code</Act>}
-              {can.includes("is_live") && <Act look="go" change={change} shown={shown} onAct={does("is_live")}>It runs everywhere</Act>}
+              {can.includes("is_live") && <Act look="go" change={change} shown={shown} onAct={does("is_live")}>{RUNS_EVERYWHERE}</Act>}
               {can.includes("delete") && <Act look="stop" change={change} shown={shown} onAct={() => { ask(true); focusOn(question); }}>Delete the flag…</Act>}
               {keeps}
             </>

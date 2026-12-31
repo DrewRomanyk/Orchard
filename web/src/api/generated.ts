@@ -13,6 +13,8 @@ export const LONGEST_FOR_LEAD = 60000;
 export const NOT_READ = "A message came for you that you have not read.";
 export const NOT_ANSWERED = "The owner wrote to you and waits for an answer.";
 
+export const RUNS_EVERYWHERE = "It runs everywhere";
+
 /** What a message to a Lead is about. */
 export type About = {
   kind: AboutKind,

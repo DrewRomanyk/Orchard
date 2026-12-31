@@ -121,10 +121,13 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
   }
   return (
     <section aria-labelledby={heading} className={CARD}>
-      <div className="flex min-h-8 items-center gap-2.5">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
         {fold}
         <KindIcon icon="flag" />
-        <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 wrap-anywhere font-semibold outline-none"><a {...menuOf(artifactPanel(task.id, artifactId))} href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={title} /></a></h3>
+        <h3 id={heading} tabIndex={-1} className={cn("min-w-0 flex-1 wrap-anywhere font-semibold outline-none", source && "basis-36")}>
+          <a {...menuOf(artifactPanel(task.id, artifactId))} href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a>
+          {source && <span className="block text-sm font-normal text-muted-foreground"><Inert text={source} /></span>}
+        </h3>
         <MoreAbout about={artifactPanel(task.id, artifactId)} name={flag} className="size-touch shrink-0" />
         {!gone && <span className="shrink-0 text-sm">{state === "done" && (!end || end.over) ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>

@@ -169,7 +169,14 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
         return says_next(one, end, Next::Stands(Why::TakenBack(at)));
     }
     let says = if end.missing_place {
-        "Nothing shows that the cleanup is live. Link the deployment again. You can also start the waiting task by hand if there is one.".into()
+        let confirm = if next == Next::Asks(Ask::IsLive) {
+            format!(", or choose “{RUNS_EVERYWHERE}” if you have checked every place")
+        } else {
+            String::new()
+        };
+        format!(
+            "Orchard cannot tell whether the code without the flag runs everywhere. Link the deployment again{confirm}. You can also start the waiting task by hand if there is one."
+        )
     } else {
         says_next(one, end, next)
     };
@@ -1190,9 +1197,19 @@ mod tests {
         let mut view = end(Next::Asks(Ask::IsLive));
         view.runs_everywhere = false;
         view.missing_place = true;
+        let mut waiting = view.clone();
+        waiting.next = Some(Next::Stands(Why::FlagUnknown));
+        let blocked = shown(&flag("menu"), &says(), waiting);
+        assert!(!blocked.can.contains(&EndDoes::IsLive));
+        assert!(!blocked.now.contains("It runs everywhere"));
+        assert!(blocked.now.contains("Link the deployment again"));
         let page = shown(&flag("menu"), &says(), view);
+        assert!(page.can.contains(&EndDoes::IsLive));
         assert!(
-            page.now.contains("Nothing shows that the cleanup is live")
+            page.now
+                .contains("Orchard cannot tell whether the code without the flag runs everywhere")
+                && page.now.contains("choose “It runs everywhere”")
+                && page.now.contains("checked every place")
                 && page.now.contains("Link the deployment again")
                 && page.now.contains("start the waiting task by hand")
         );

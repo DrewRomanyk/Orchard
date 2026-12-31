@@ -193,7 +193,9 @@ fn the_page_has_the_types_of_the_host() {
     );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!("{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\n{all}\n{known}");
+    let text = format!(
+        "{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\nexport const RUNS_EVERYWHERE = {RUNS_EVERYWHERE:?};\n\n{all}\n{known}"
+    );
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }

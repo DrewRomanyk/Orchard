@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::page;
 use super::{Agent, Asks, Id, KeptForPerson, RequestId};
 
+/// The owner's confirmation when no deployment can answer for the change.
+pub const RUNS_EVERYWHERE: &str = "It runs everywhere";
+
 words! {
     /// - `waits`: nobody has it yet, and Orchard waits for the change.
     /// - `opens`: some have it, and the time of its step runs.
