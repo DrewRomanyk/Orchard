@@ -347,7 +347,7 @@ test("turning off announces the answer for this flag", async ({ page, orchard })
   orchard.mock.rolls(orchard.mock.task("t-index"));
   await orchard.open("tasks/t-index");
   await flag(page).getByRole("button", { name: "Turn off for everyone" }).click();
-  await expect(page.locator("span.unseen[role=status]")).toHaveText(/things need you/);
+  await expect(page.locator("span.unseen[aria-live=polite][aria-atomic=true]")).toHaveText(/things need you/);
   await expect(page.locator("p.unseen[role=status]")).toHaveText("It is off for everyone. Shall it begin again with 10%?");
 });
 

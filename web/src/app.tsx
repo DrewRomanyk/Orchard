@@ -176,7 +176,7 @@ function Needs({ count }: { count: number | undefined }): ReactNode {
       : "");
   }, [count, last]);
   // A tap can make the count go up. Its answer must not be replaced by the count.
-  return <span className="unseen top-0" role="status" aria-live="polite">{notice}</span>;
+  return <span className="unseen top-0" aria-live="polite" aria-atomic="true">{notice}</span>;
 }
 
 function Offline() {
