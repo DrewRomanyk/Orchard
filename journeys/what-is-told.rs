@@ -1816,6 +1816,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
+        "endsYes" => json!(true),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -2675,12 +2676,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         (
             format!("/api/links/{}", text(&link["id"])),
             link["number"].clone(),
-            link["byItself"].clone(),
+            link,
         )
     };
-    let (path, number, by_itself) = link(&menu);
+    let (path, number, shown) = link(&menu);
     let seen = json!({"number": number, "role": "The switch of the menu", "wants": [],
-        "byItself": by_itself});
+        "byItself": shown["byItself"], "lead":shown["lead"], "worker":shown["worker"]});
     taps.tap("POST /api/links/:id", &path, &seen);
     outside.change("new-menu", |switch| switch["on"] = false.into());
     switch::look(&orchard, &menu);
@@ -3857,7 +3858,10 @@ call request_help {"kind": "clarification", "goal": "Test it", "situation": "One
 finish
 "#,
     );
-    place.script("lead", "call get_brief {}\nhang\n");
+    place.script(
+        "lead",
+        "call get_brief {}\nunless refused say I have read the brief.\nhang\n",
+    );
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
@@ -3873,6 +3877,14 @@ finish
         }
     };
     until("it starts", &|lead| lead["status"] == "working");
+    // Working includes preparation. If the question expires then, the Lead need never begin.
+    let log = format!("/api/projects/{project}/lead/log");
+    until("it read the brief", &|_| {
+        orchard
+            .get(&log)
+            .to_string()
+            .contains("I have read the brief.")
+    });
     let waits = lead()["waiting"].clone();
     assert_eq!(waits[0]["kind"], "question");
     assert_eq!(waits[0]["text"], "Where do the cases go?");

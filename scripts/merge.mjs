@@ -595,6 +595,19 @@ function atGitHub(commit) {
   gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", "state=pending", "-f", "description=The Mac's part runs on GitHub's Macs, or waits for one", "-f", `target_url=${url}`);
   console.log(`GitHub's Macs play ${short(commit)}: ${url}\nThis tells you once it ended: node scripts/wait.mjs run ${id}`);
 }
+/** macOS can return EPERM until the parent collects an exited child. A live group or a failed look is no such case. */
+function groupEnded(pid) {
+  try {
+    const rows = ask("ps", ["-A", "-o", "pgid=,stat="]).split("\n");
+    return rows.every(line => {
+      const row = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
+      return row && (Number(row[1]) !== pid || row[2].startsWith("Z"));
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
 async function mac(given, where, ...more) {
   if (where !== undefined && where !== "--at-github" || more.length > 0) refuse(`After the number, ${TRUNK} or the commit only --at-github can stand.`);
@@ -610,31 +623,56 @@ async function mac(given, where, ...more) {
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
   const say = (state, description) => again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${description.slice(0, 139)}`));
   console.log(`${isCommit ? `${TRUNK} was` : `${given === TRUNK ? TRUNK : `#${given}`} is`} at ${short(commit)}. This waits for the lock for heavy jobs, then takes minutes. The log: ${log}`);
-  say("pending", "The Mac's part runs, or waits for its turn");
   writeFileSync(log, "");
-  const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
-    [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
-    cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
-  });
-  // The lock, the shell and the check are one group.
-  let stopped;
-  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => {
-    // What the signal itself breaks is no failure.
-    stopped ??= readFileSync(log, "utf8");
-    process.kill(-child.pid, name);
-  });
-  const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   const ends = ({ state, says, bad = [], more }) => {
     say(state, says);
     if (state === "success") return console.log(says);
     for (const one of bad) console.log(`== ${one.name}\n${whyFailed(one.said).text}\n`);
     refuse(state === "error" ? `${says}. It may run again at the same commit.${more ? `\n${more}` : ""}` : `${says}\n${HELPS}`);
   };
-  // What ran there can be of another commit.
-  if (code === MOVED) return ends({ state: "error", says: `No result: somebody took ${folder.replace(homedir(), "~")} to another commit` });
-  const cut = stopped !== undefined ? "somebody stopped it" : code === CHANGED ? `somebody changed files in ${folder.replace(homedir(), "~")}` : code > 128 ? `a signal ended it with ${code}` : undefined;
-  ends(macsVerdict(stopped ?? readFileSync(log, "utf8"), { code, cut, isFull: !hasRoom(folder) }));
+  let child, stopped, code, denied;
+  const stop = name => {
+    // What the signal itself breaks is no failure.
+    stopped ??= readFileSync(log, "utf8");
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      process.kill(-child.pid, name);
+    } catch (error) {
+      if (error.code === "ESRCH" || error.code === "EPERM" && groupEnded(child.pid)) return;
+      // Keep waiting for the part and publish a result even when we could not stop it.
+      denied = true;
+      console.error(`Could not stop the Mac's part: ${error.message}`);
+    }
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const name of signals) process.on(name, stop);
+  try {
+    say("pending", "The Mac's part runs, or waits for its turn");
+    // Cross a poll phase so a stop during the synchronous call can prevent even the launcher from starting.
+    await new Promise(done => setImmediate(() => setImmediate(done)));
+    if (stopped !== undefined) return ends({ state: "error", says: "No result: somebody stopped it" });
+    try {
+      child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
+        [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
+        cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
+        env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+      });
+      code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
+    } catch (error) {
+      say("error", "No result: the Mac's part could not start");
+      throw error;
+    } finally {
+      child = undefined;
+    }
+    // What ran there can be of another commit.
+    if (code === MOVED) return ends({ state: "error", says: `No result: somebody took ${folder.replace(homedir(), "~")} to another commit` });
+    const cut = denied ? "the Mac's part could not be stopped" : stopped !== undefined ? "somebody stopped it" : code === CHANGED ? `somebody changed files in ${folder.replace(homedir(), "~")}` : code > 128 ? `a signal ended it with ${code}` : undefined;
+    const said = stopped !== undefined && !denied ? stopped : readFileSync(log, "utf8");
+    ends(macsVerdict(said, { code, cut, isFull: !hasRoom(folder) }));
+  } finally {
+    // A terminal interrupt can also kill gh during the final write. Stay alive for its retries.
+    for (const name of signals) process.off(name, stop);
+  }
 }
 
 /** What failed by chance on a commit, as GitHub's check of `main` left it there. */

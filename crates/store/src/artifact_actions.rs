@@ -135,6 +135,8 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
     /// What the owner read that their rules do here from then on, if it ends a draft.
     pub names: &'a [String],
+    /// As in [`DraftYes::places`].
+    pub places: &'a [OfKind],
     /// The tasks whose rules those are.
     pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
@@ -380,7 +382,9 @@ impl Store {
         }
         let is_yes = new.kind.ends_draft(new.runs);
         if is_yes
-            && (is_overtaken(&mut tx, tap.space, new.artifact).await?
+            && (!crate::drafted::can_name_actions(&mut tx, tap.space, new.artifact, new.kind)
+                .await?
+                || is_overtaken(&mut tx, tap.space, new.artifact).await?
                 || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
         {
             return Ok(Refusal::Outdated.into());
@@ -492,6 +496,7 @@ impl Store {
                 version: new.version,
                 again,
                 names: new.names,
+                places: new.places,
                 tasks: new.tasks,
                 kind: new.kind,
             };

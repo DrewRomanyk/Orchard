@@ -92,10 +92,25 @@ fn words(id: &str, text: &str) -> OwnerWords {
 /// Everything up to the end: what became of the words, and how it ended.
 fn all(events: &Receiver<Event>) -> (Vec<Steered>, Vec<String>, Ended) {
     let (mut steered, mut lines) = (Vec::new(), Vec::new());
+    let mut warned = false;
     loop {
         match events.recv_timeout(20 * SECOND).expect("No ending arrived") {
             Event::Steered(one) => steered.push(one),
-            Event::Line(line) => lines.push(line.text),
+            Event::Line(line) if line.kind == LineKind::Said => lines.push(line.text),
+            Event::Line(line) => {
+                assert!(
+                    cfg!(target_os = "macos") && !warned,
+                    "Unexpected line: {line:?}"
+                );
+                assert_eq!(
+                    line,
+                    LogLine::new(
+                        LineKind::Problem,
+                        "Orchard could not look which programs work in this run's folder."
+                    )
+                );
+                warned = true;
+            }
             Event::Ended(ended) => return (steered, lines, ended),
             _ => {}
         }

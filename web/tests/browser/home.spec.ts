@@ -148,6 +148,7 @@ const GOES_ON = "Then Build goes on with Codex, which chooses the model, as whoe
 const ON_PAGE = "Build goes on with Codex, which chooses the model.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
+  orchard.watchNavigation();
   const { mock } = orchard;
   const access = "Commands can use the shared temporary folder.";
   mock.world.accounts.find(({ id }) => id === "acc-codex")!.extraAccess = access;
