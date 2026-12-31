@@ -282,6 +282,10 @@ fn without_sign_in(folder: &Path, outside: &str) -> io::Result<()> {
     let manifest = folder.join("kind.json");
     let mut kind: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     kind.as_object_mut().map(|kind| kind.remove("token"));
+    if kind["name"] == "orchard/pull-request" {
+        // Show the played checks finishing before the minute that confirms their answer.
+        kind["every"] = 15.into();
+    }
     if folder.join("demo.mjs").exists() {
         kind["command"] = serde_json::json!(["node", "./demo.mjs"]);
         kind["finds"][0]["says"] = "Its link".into();
@@ -417,7 +421,9 @@ mod tests {
             .ready
             .iter()
             .find(|kind| kind.name == "orchard/pull-request");
-        orchard_packs::read_override(kind.unwrap(), OVERRIDES).unwrap();
+        let kind = kind.unwrap();
+        assert_eq!(kind.every, Duration::from_secs(15));
+        orchard_packs::read_override(kind, OVERRIDES).unwrap();
 
         let [pull, flag, jira, slack, deployment, number] = demo.kinds();
         let node = &["node", "main.mjs"];
