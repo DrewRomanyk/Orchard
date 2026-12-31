@@ -176,7 +176,16 @@ pub(crate) enum ByItself<'a> {
     /// This action at this artifact.
     Act(&'a str, &'a str),
     /// Open something for this result.
-    Open(&'a str),
+    Open { line: &'a str, result: &'a str },
+}
+
+impl<'a> ByItself<'a> {
+    fn at(self) -> (&'a str, &'a str, &'a str, &'a str) {
+        match self {
+            Self::Act(artifact, action) => (artifact, action, "", ""),
+            Self::Open { line, result } => ("", "", line, result),
+        }
+    }
 }
 
 /// **The same question for what happens by itself.** After the tap that lets rules act, it is also yes for what the owner
@@ -191,13 +200,10 @@ pub(crate) async fn still_asks(
     if let Some(because) = came_back(tx, space, task).await? {
         return Ok(Some(because));
     }
-    let (artifact, action, result) = match what {
-        ByItself::Act(artifact, action) => (artifact, action, ""),
-        ByItself::Open(result) => ("", "", result),
-    };
+    let (artifact, action, line, result) = what.at();
     let row: Option<bool> = sqlx::query_scalar(
         "SELECT initiative IS NOT NULL FROM still_resting
-        WHERE space=?1 AND task=?2 AND artifact=?3 AND ?5<=rules
+        WHERE space=?1 AND task=?2 AND artifact=?3 AND line=?7 AND ?5<=rules
             AND NOT EXISTS (SELECT 1 FROM json_each(seen) WHERE value=?4)
             AND (EXISTS (SELECT 1 FROM json_each(asked) WHERE value=?4)
                 OR iif(artifact='', result=?6, stands<>'other' OR ?5<=uncertain_through))",
@@ -208,6 +214,7 @@ pub(crate) async fn still_asks(
     .bind(action)
     .bind(rule)
     .bind(result)
+    .bind(line)
     .fetch_optional(tx)
     .await?;
     Ok(row.map(why))
@@ -258,21 +265,23 @@ pub(crate) async fn linked_late(
     Ok(())
 }
 
-/// A rule asked the owner about this action there, or about opening something if both are empty.
+/// A rule asked the owner about this action there, or about opening this change.
 pub(crate) async fn asked_there(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    (artifact, action): (&str, &str),
+    what: ByItself<'_>,
 ) -> Result<()> {
+    let (artifact, action, line, _) = what.at();
     sqlx::query(
         "UPDATE still_resting SET asked=json_insert(asked,'$[#]',?4) WHERE space=?1 AND task=?2 AND artifact=?3
-            AND NOT EXISTS (SELECT 1 FROM json_each(asked) WHERE value=?4)",
+            AND line=?5 AND NOT EXISTS (SELECT 1 FROM json_each(asked) WHERE value=?4)",
     )
     .bind(space)
     .bind(task)
     .bind(artifact)
     .bind(action)
+    .bind(line)
     .execute(tx)
     .await?;
     Ok(())
@@ -327,8 +336,10 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
     .await?;
     let opens = wishes::asks_for_rest(tx, space, task).await?;
     // They saw that the right opens this work, so what an agent asked for about the same work before does not hold it back.
-    if let Some((id, false)) = &opens {
-        wishes::answered(tx, space, id).await?;
+    for one in &opens {
+        if one.by == wishes::WishBy::Rule {
+            wishes::answered(tx, space, &one.id).await?;
+        }
     }
     let goes_on = sendings::rests(tx, space, task).await?;
     if came_back(tx, space, task).await?.is_some() {
@@ -337,10 +348,11 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
             "INSERT INTO still_resting(space,task,artifact,at,initiative)
             SELECT r.space, r.task, l.artifact, r.at, r.initiative FROM resting_rules r JOIN artifact_links l
                 ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?1 AND r.task=?2",
-            "INSERT INTO still_resting(space,task,artifact,at,initiative,result,sending,opened)
-            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id, s.id FROM resting_rules r
-            LEFT JOIN task_results t ON t.space=r.space AND t.task=r.task
-            LEFT JOIN sendings s ON s.space=r.space AND s.task=r.task AND s.later IS NULL
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,result,sending,opened,line)
+            SELECT r.space, r.task, '', r.at, r.initiative, coalesce(t.result,s.result), s.id, s.id, l.id
+            FROM resting_rules r JOIN lines l ON l.space=r.space AND l.task=r.task
+            LEFT JOIN task_results t ON t.space=l.space AND t.line=l.id
+            LEFT JOIN sendings s ON s.space=l.space AND s.line=l.id AND s.later IS NULL
                 AND s.state<>'set_aside' AND s.artifact IS NULL
             WHERE r.space=?1 AND r.task=?2 AND coalesce(t.result,s.result) IS NOT NULL",
             "DELETE FROM resting_rules WHERE space=?1 AND task=?2",
@@ -386,22 +398,29 @@ async fn lets_act(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<
         .execute(&mut *tx)
         .await?;
     }
-    if goes_on.is_some() {
+    for sending in goes_on {
         sqlx::query(
-            "UPDATE still_resting SET sending=NULL WHERE space=? AND task=? AND artifact=''",
+            "UPDATE still_resting SET sending=NULL WHERE space=? AND task=? AND artifact='' AND sending=?",
         )
         .bind(space)
         .bind(task)
+        .bind(sending)
         .execute(&mut *tx)
         .await?;
     }
     // What an agent asked for waits for its own yes.
-    if let Some((_, false)) = opens {
-        sqlx::query("DELETE FROM still_resting WHERE space=? AND task=? AND artifact=''")
-            .bind(space)
-            .bind(task)
-            .execute(tx)
-            .await?;
+    for one in opens
+        .into_iter()
+        .filter(|one| one.by == wishes::WishBy::Rule)
+    {
+        sqlx::query(
+            "DELETE FROM still_resting WHERE space=? AND task=? AND artifact='' AND line=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(one.line)
+        .execute(&mut *tx)
+        .await?;
     }
     Ok(())
 }
@@ -496,10 +515,11 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
             },
         ));
     }
-    if let Some((id, still_asks)) = wishes::asks_for_rest(tx, space, task).await? {
-        all.push((id, Would::Open { still_asks }));
+    for one in wishes::asks_for_rest(tx, space, task).await? {
+        let still_asks = one.by != wishes::WishBy::Rule;
+        all.push((one.id, Would::Open { still_asks }));
     }
-    if let Some(sending) = sendings::rests(tx, space, task).await? {
+    for sending in sendings::rests(tx, space, task).await? {
         all.push((sending, Would::GoOn));
     }
     Ok(all)

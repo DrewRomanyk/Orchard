@@ -1508,6 +1508,48 @@ async fn letting_rules_act_is_no_yes_to_what_was_asked_for_another_reason() -> R
 }
 
 #[tokio::test]
+async fn letting_rules_act_only_opens_the_changes_that_were_shown() -> Result<()> {
+    let mut office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("Two").await?;
+    desk.another_change(&task).await?;
+    for position in 0..6 {
+        desk.accept(&task, position).await?;
+    }
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let store = &desk.store;
+    let at = RestsAt::Task(&task);
+    let old = as_shown(store.resting_rules("home", at).await?.remove(0));
+    let due = store.to_create("home").await?;
+    assert_eq!(due.len(), 2);
+    let asks = (HOW, CameBack::TakenUp.says());
+    assert!(store.wait_for_owner("home", &due[0], None, asks, 5).await?);
+    let stale = store.let_rules_act(tap(), at, &[old]).await?;
+    assert_eq!(stale, Tapped::Refused(Refusal::Outdated));
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then.len(), 1);
+    let shown = [as_shown(rest)];
+    let yes = tap();
+    done(store.let_rules_act(yes, at, &shown).await?);
+    office.desk.restart().await?;
+    let store = &office.desk.store;
+    done(store.let_rules_act(yes, at, &shown).await?);
+    let after = store.to_create("home").await?;
+    assert_eq!(after.len(), 2);
+    for one in &after {
+        assert_eq!(one.came_back.is_none(), one.line == due[0].line);
+    }
+    assert!(store.wait_for_owner("home", &due[1], None, asks, 6).await?);
+    assert_eq!(store.resting_rules("home", at).await?[0].then.len(), 1);
+    office.desk.lets_rules_act(&task).await?;
+    let all = store.to_create("home").await?;
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|one| one.came_back.is_none()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_right_rests_for_a_task_that_is_taken_up_again() -> Result<()> {
     rests_after(false).await
 }

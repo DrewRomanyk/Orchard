@@ -1,5 +1,29 @@
 -- Restore the schema before changes of a task, from data version 85.
 -- The columns and the table go separately for the partial upgrades.
+ALTER TABLE still_resting RENAME TO waits_by_change;
+CREATE TABLE IF NOT EXISTS still_resting (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    initiative TEXT,
+    stands TEXT NOT NULL DEFAULT 'same' CHECK (stands IN ('same', 'unread', 'other')),
+    result TEXT,
+    sending TEXT,
+    opened TEXT,
+    rules INTEGER NOT NULL DEFAULT 0,
+    uncertain_through INTEGER,
+    seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
+    asked TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asked)),
+    PRIMARY KEY (space, task, artifact),
+    CHECK ((artifact = '') = (result IS NOT NULL)),
+    CHECK (artifact = '' OR sending IS NULL AND opened IS NULL),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+INSERT INTO still_resting (space,task,artifact,at,initiative,stands,result,sending,opened,rules,uncertain_through,seen,asked)
+    SELECT space,task,artifact,at,initiative,stands,result,sending,opened,rules,uncertain_through,seen,asked FROM waits_by_change;
+DROP TABLE waits_by_change;
 DROP TRIGGER a_change_stays_with_its_task;
 DROP TRIGGER a_change_goes_with_its_task;
 DROP TRIGGER a_step_stays_with_its_change;
