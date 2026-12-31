@@ -83,9 +83,14 @@ impl Orchard {
                     .models_for_a_start(&current.id, |list| unlisted(&current, list, &asks))
                     .models
             };
-            unfit(&current, &asks, when)(&list)
+            if matches!(when, When::Approved(_))
+                && let Some(why) = model_issue(&current, &list, &asks)
+            {
+                return Some(why);
+            }
+            unfit(&current, &asks, when)(&list).map(no)
         };
-        blocking(look).await?.map_or(Ok(()), |why| Err(no(why)))
+        blocking(look).await?.map_or(Ok(()), Err)
     }
 
     /// The same for a start that nobody taps, from what the tool said last. Look at this first, or a
@@ -100,10 +105,10 @@ impl Orchard {
         }
         let current = self.tools.show(account, &[]);
         let asks = asks.clone();
-        let unfit = move |list: &[OfferedModel]| unlisted(&current, list, &asks);
+        let unfit = move |list: &[OfferedModel]| model_issue(&current, list, &asks);
         let (orchard, id) = (self.clone(), account.id.clone());
         let why = blocking(move || orchard.tools.known_misfit(&id, unfit)).await?;
-        why.map_or(Ok(()), |why| Err(no(why)))
+        why.map_or(Ok(()), Err)
     }
 
     /// Before the tap that approves work which starts by itself. One that was made before only shows
@@ -156,12 +161,33 @@ pub(super) fn unlisted(
     list: &[OfferedModel],
     asks: &store::Asks,
 ) -> Option<String> {
-    if let Some(model) = &asks.model
-        && model_state(account, list, model) != Model::Known
-    {
-        return Some(format!("{} does not list the model {model}.", account.name));
+    model_issue(account, list, asks).map(|why| why.message)
+}
+
+/// A failed lookup cannot prove that a stored choice is gone. Only a readable list can do that.
+pub(super) fn model_issue(
+    account: &Account,
+    list: &[OfferedModel],
+    asks: &store::Asks,
+) -> Option<Refusal> {
+    if let Some(name) = &asks.model {
+        let state = model_state(account, list, name);
+        if state != Model::Known {
+            return Some(model_refusal(state, &account.name, name));
+        }
     }
-    misfit(list, asks)
+    misfit(list, asks).map(no)
+}
+
+fn model_refusal(state: Model, account: &str, name: &str) -> Refusal {
+    let why = match state {
+        Model::Unreadable => {
+            format!("Orchard cannot read the models of {account} now. It will try again.")
+        }
+        Model::Alias => format!("{name} is a short name on {account}. Choose its full name."),
+        _ => format!("{account} does not list the model {name}."),
+    };
+    super::resolve_start::refusal(Some(state), why)
 }
 
 fn unfit<'a>(

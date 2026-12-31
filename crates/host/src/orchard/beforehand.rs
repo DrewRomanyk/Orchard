@@ -126,7 +126,7 @@ impl Orchard {
         }
     }
 
-    fn tasks_changed(&self, tasks: Vec<String>) {
+    pub(super) fn tasks_changed(&self, tasks: Vec<String>) {
         if !tasks.is_empty()
             && let Some(outside) = self.outside.get()
         {
@@ -140,6 +140,10 @@ impl Orchard {
     async fn start_approved(&self) {
         // What it accepts can bring the next step its turn.
         self.accept_by_checks().await;
+        let waiting: Vec<_> = lock(&self.lead_model_waits).keys().cloned().collect();
+        for project in waiting {
+            self.wake_lead(&project).await;
+        }
         let found = match self.store.to_start(SPACE).await {
             Ok(found) => found,
             Err(error) => return eprintln!("What may start by itself is not known: {error}"),

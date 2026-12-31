@@ -176,6 +176,8 @@ pub struct Parts {
     moving: Mutex<BTreeSet<String>>,
     /// Those whose logs somebody gets now.
     fetching: Mutex<BTreeSet<String>>,
+    lead_model_waits: Mutex<BTreeMap<String, String>>,
+    log_model_waits: Mutex<BTreeMap<String, String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
     /// Something happened that a kind may want to hear.
@@ -430,6 +432,8 @@ impl Orchard {
             reads_logs: log_readers::Kept::default(),
             moving: Mutex::default(),
             fetching: Mutex::default(),
+            lead_model_waits: Mutex::default(),
+            log_model_waits: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),

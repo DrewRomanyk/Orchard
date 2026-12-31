@@ -53,6 +53,16 @@ pub(super) struct Wait {
     pub attempted: Option<Box<(Agent, bool)>>,
 }
 
+/// Only positive evidence of removal can retire a stored choice.
+pub(super) fn refusal(model: Option<Model>, why: String) -> Refusal {
+    let problem = if model == Some(Model::Missing) {
+        Problem::Blocked
+    } else {
+        Problem::Busy
+    };
+    Refusal::new(problem, why)
+}
+
 pub(super) fn available(account: &Account) -> Payer {
     if account.kept.is_some() || account.asking == Some(true) {
         Payer::Uncertain
@@ -300,7 +310,9 @@ impl Orchard {
         let previous = view.phases[position].same_agent.as_ref();
         let recorded;
         let conversation = if let Some(last) = previous
-            && (bound.asks.model.is_none() || last.asked == bound.asks.model)
+            && (bound.asks.model.is_none()
+                || last.asked == bound.asks.model
+                || last.model == bound.asks.model)
             && last.account == bound.account.id
             && last.person.is_some()
             && last.person == self.signed_in_now(bound.account).await?
@@ -329,18 +341,16 @@ impl Orchard {
         let id = &bound.account.id;
         let current = self.tools.show(bound.account, &[]);
         let mut asks = bound.asks.clone();
-        let name_asked = asks.model.as_deref();
-        asks.model =
-            orchard_core::same_agent::kept_model((name_asked, name_asked), conversation.flatten())
-                .map(str::to_owned);
+        let mut chosen = asks.clone();
+        if let Some(recorded) = conversation {
+            // The retained conversation supplies the name, including when an earlier request used
+            // a short name. Keep its effort. A fresh start cannot rely on this evidence.
+            chosen.model = None;
+            asks.model = recorded.map(str::to_owned);
+        }
         let agent = Agent {
             account_id: id.clone(),
-            // The resolver distinguishes a choice the owner made by name from a recorded default.
-            asks: asks::shown(if bound.asks.model.is_none() {
-                bound.asks
-            } else {
-                &asks
-            }),
+            asks: asks::shown(&chosen),
         };
         let list = if asks == orchard_store::Asks::NOTHING
             || (at == When::Tap && conversation.is_none())
@@ -369,16 +379,8 @@ impl Orchard {
             conversation,
             ..Step::default()
         };
-        let decision = resolve_start(held, at, &[(current, list)]).map_err(|wait| {
-            Refusal::new(
-                if matches!(wait.model, Some(Model::Missing | Model::Alias)) {
-                    Problem::Blocked
-                } else {
-                    Problem::Busy
-                },
-                wait.why,
-            )
-        })?;
+        let decision = resolve_start(held, at, &[(current, list)])
+            .map_err(|wait| refusal(wait.model, wait.why))?;
         if let Some(why) = &decision.wait {
             return Err(Refusal::new(Problem::Busy, why.clone()));
         }
@@ -495,6 +497,60 @@ mod tests {
                     assert_eq!(start.is_ok(), who == "in" && (old || model == "known"));
                     if let Err(wait) = start {
                         assert!(wait.why.contains("Build"), "{wait:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_readable_list_can_rule_out_a_model_at_any_start() {
+        for billed in [Billed::Plan, Billed::ByUse] {
+            let (mut account, offered) = claude();
+            account.billed = billed;
+            let mut gone = offered.clone();
+            gone[0].stands_for = Some("claude-opus-6".into());
+            for (list, problem) in [
+                (offered, None),
+                (gone, Some(Problem::Blocked)),
+                (vec![], Some(Problem::Busy)),
+            ] {
+                let asks = orchard_store::Asks {
+                    model: Some("claude-opus-5".into()),
+                    effort: None,
+                };
+                let agent = Agent {
+                    account_id: account.id.clone(),
+                    asks: asks::shown(&asks),
+                };
+                let accounts = [(account.clone(), list.clone())];
+                for start in ["step", "Lead", "log reader", "limit choice"] {
+                    let stopped = match start {
+                        "Lead" | "log reader" => asks::model_issue(&account, &list, &asks),
+                        _ => resolve_start(
+                            Step {
+                                name: "Build",
+                                own: Some(&agent),
+                                ..Step::default()
+                            },
+                            When::Approved(Moment::Start),
+                            &accounts,
+                        )
+                        .err()
+                        .map(|w| refusal(w.model, w.why)),
+                    };
+                    assert_eq!(
+                        stopped.as_ref().map(|why| &why.error),
+                        problem.as_ref(),
+                        "{start} {billed:?}"
+                    );
+                    if let Some(why) = stopped {
+                        assert_eq!(
+                            why.message.contains("cannot read"),
+                            problem == Some(Problem::Busy),
+                            "{start}: {}",
+                            why.message
+                        );
                     }
                 }
             }

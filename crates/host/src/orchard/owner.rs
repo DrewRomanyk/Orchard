@@ -607,6 +607,12 @@ impl Orchard {
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
         let mut shown = show::project(view, &asked, &prepared, unseen, running);
+        if let Some(lead) = &mut shown.lead
+            && lead.starts_itself
+            && lead.detail.is_none()
+        {
+            lead.detail = lock(&self.lead_model_waits).get(&view.id).cloned();
+        }
         if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
             && let Some(run) = &mut shown.run
             && run.ending.is_none()
