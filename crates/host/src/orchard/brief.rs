@@ -901,15 +901,26 @@ mod tests {
     #[test]
     fn the_name_from_the_pull_request_is_quoted_data_on_one_short_line() {
         let one = TryView {
-            generation: 1, n: 1, of: 2, at: String::new(), from: String::new(),
-            to: None, summary: None, is_open: true,
+            generation: 1,
+            n: 1,
+            of: 2,
+            at: String::new(),
+            from: String::new(),
+            to: None,
+            summary: None,
+            is_open: true,
             no: No::Checks(vec![orchard_core::tries::Failed {
-                name: format!("unit\\\"\nnext\r{}tail", "é".repeat(500)), attempt: 0, output: "result".into()
+                name: format!("unit\\\"\nnext\r{}tail", "é".repeat(500)),
+                attempt: 0,
+                output: "result".into(),
             }]),
         };
         let said = sent_back(&one);
         let line = said.lines().find(|line| line.contains("unit")).unwrap();
-        assert!(line.contains(r#""unit\\\"\nnext\r"#) && line.contains("failed"), "{said}");
+        assert!(
+            line.contains(r#""unit\\\"\nnext\r"#) && line.contains("failed"),
+            "{said}"
+        );
         assert!(!said.contains("tail") && !said.contains('\r') && line.len() < 600);
         assert!(said.ends_with("    result"));
     }

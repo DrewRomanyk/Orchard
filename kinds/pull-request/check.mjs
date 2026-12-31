@@ -16,8 +16,11 @@ for (const last of ["SKIPPED", "NEUTRAL"]) {
     const suite = (runNumber, conclusion) => ({ conclusion, workflowRun: { event: "pull_request", runNumber, workflow: { databaseId: 9, name: "Linux" } } });
     const nodes = [suite(1, first), suite(2, last)];
     const jobs = nodes.map((checkSuite) => ({ checkSuite, status: checkSuite.conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion: checkSuite.conclusion, name: "Test" }));
-    const answer = countedOn({ nodes, pageInfo: { hasNextPage: false } }, jobs);
-    assert.deepEqual(answer.stopped, first === "SUCCESS" ? [] : ["Linux"], [last, first].join(" "));
+    for (const conclusion of [last, "SUCCESS"]) {
+      const suites = { nodes: [nodes[0], suite(2, conclusion)], pageInfo: { hasNextPage: false } };
+      const answer = countedOn(suites, jobs);
+      assert.deepEqual(answer.stopped, first === "SUCCESS" ? [] : ["Linux"], [last, first, conclusion].join(" "));
+    }
   }
 }
 

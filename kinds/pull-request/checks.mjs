@@ -40,11 +40,17 @@ export function countedOn(suites, contexts) {
   const counted = (suites?.nodes ?? []).filter(({ workflowRun }) => EVENTS.includes(workflowRun?.event));
   const runs = counted.map(({ workflowRun }) => workflowRun);
   // A later run that did no work cannot settle the last run that did.
-  const unanswered = counted.filter(({ conclusion, workflowRun: one }) => {
-    if (OUTCOMES[conclusion] !== "skipped") return false;
+  const skipped = new Set(counted.filter(({ conclusion, workflowRun: one }) => {
+    if (OUTCOMES[conclusion] === "skipped") return true;
+    if (conclusion !== "SUCCESS") return false;
+    const jobs = contexts.filter((check) => run(check) && sameWorkflow(run(check), one) && run(check).runNumber === one.runNumber);
+    return jobs.length > 0 && jobs.every((job) => OUTCOMES[job.conclusion] === "skipped");
+  }));
+  const unanswered = [...skipped].filter((suite) => {
+    const one = suite.workflowRun;
     const same = counted.filter(({ workflowRun: other }) => sameWorkflow(one, other) && one.event === other.event);
     if (!newest(one, same.map(({ workflowRun }) => workflowRun))) return false;
-    const earlier = same.filter((other) => other.workflowRun.runNumber < one.runNumber && OUTCOMES[other.conclusion] !== "skipped")
+    const earlier = same.filter((other) => other.workflowRun.runNumber < one.runNumber && !skipped.has(other))
       .sort((a, b) => b.workflowRun.runNumber - a.workflowRun.runNumber)[0];
     return earlier && OUTCOMES[earlier.conclusion] !== "passed";
   });

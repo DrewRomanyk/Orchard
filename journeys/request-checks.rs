@@ -1251,10 +1251,18 @@ async fn the_lead_accepts_nothing_past_them() -> Result<()> {
                 if late == PASSED {
                     assert_eq!(trial.store().to_start("home").await?.len(), 1);
                 } else {
-                    let why = if late == FAILED { "unit failed after Implement was accepted." } else { "Linux stopped after Implement was accepted." };
+                    let why = if late == FAILED {
+                        "unit failed after Implement was accepted."
+                    } else {
+                        "Linux stopped after Implement was accepted."
+                    };
                     trial.nothing_starts().await?;
                     let messages = trial.desk.news(&mut last).await?;
-                    assert_eq!(messages.iter().filter(|s| s.as_str() == why).count(), 1, "{messages:?}");
+                    assert_eq!(
+                        messages.iter().filter(|s| s.as_str() == why).count(),
+                        1,
+                        "{messages:?}"
+                    );
                 }
             }
         }
