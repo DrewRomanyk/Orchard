@@ -1,4 +1,4 @@
-// Guards rights, start: the jobs GitHub reported when one run replaced another on the same commit.
+// The jobs GitHub reported when one run replaced another on the same commit.
 import { readFileSync } from "node:fs";
 import { countedOn, checksOf, apart, outcome } from "./checks.mjs";
 
