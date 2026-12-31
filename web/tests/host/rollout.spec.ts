@@ -8,7 +8,6 @@ import { expect, type Real, test } from "./orchard.ts";
 // The link comes once the whole story was played, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
 test.use({ demo: true });
-test.skip(() => test.info().project.name === "phone", "once is enough");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -95,5 +94,6 @@ test("an expected deployment during a rollout needs no acknowledgement", async (
   await expect(page.getByRole("region", { name: "Does it contain this change?" })).toContainText("Yes");
   await expect(page.getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/production of web(, done)?$/);
+  if (test.info().project.name === "phone") await page.goBack();
   await expect(flag).toContainText("10% have it");
 });
