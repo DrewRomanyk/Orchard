@@ -96,14 +96,16 @@ pub enum RuleAccess {
     Owner,
     ApproveFirst(Option<&'static str>),
     Ended(&'static str),
-    PossibleMerge,
+    PossibleMerge { before_approval: bool },
     EndsDraft,
 }
 
 impl RuleAccess {
     pub fn asks_once(self) -> Option<&'static str> {
         match self {
-            Self::PossibleMerge => Some("This might merge work. Only you can do it."),
+            Self::PossibleMerge {
+                before_approval: false,
+            } => Some("This might merge work. Only you can do it."),
             Self::Ended("comment") => Some("Comment ended when the task was accepted."),
             Self::Ended(_) => Some("Change ended when the task was accepted."),
             _ => None,
@@ -136,15 +138,17 @@ pub(crate) fn decide(
         return EndsDraft;
     }
     let fixed = choice.says_already();
-    if access.is_some_and(|one| one.before_approval) {
-        return ApproveFirst(class(name, kind, action, &fixed).map(|index| ACTIONS[index]));
-    }
     let input = actual.unwrap_or(&fixed);
+    let before_approval = access.is_some_and(|one| one.before_approval);
     if act.effect == Effect::Merge {
-        return Allowed;
+        return if before_approval {
+            ApproveFirst(None)
+        } else {
+            Allowed
+        };
     }
     if what_it_is((name, kind), action, input).contains(&Action::Merge) {
-        return PossibleMerge;
+        return PossibleMerge { before_approval };
     }
     let Some(index) = class(name, kind, action, &fixed) else {
         return Owner;
@@ -156,6 +160,9 @@ pub(crate) fn decide(
     let Some(access) = access else { return Allowed };
     if access.finished {
         return Ended(ACTIONS[index]);
+    }
+    if access.before_approval {
+        return ApproveFirst(Some(ACTIONS[index]));
     }
     match [access.comment, access.change][index] {
         Some(true) => Allowed,

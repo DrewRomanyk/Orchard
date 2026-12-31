@@ -119,7 +119,11 @@ pub(super) fn of_core(who: WhoMay) -> Who {
 
 fn for_access(access: store::RuleAccess, words: String) -> String {
     match access {
-        store::RuleAccess::Ended(_) | store::RuleAccess::ApproveFirst(_) => {
+        store::RuleAccess::Ended(_)
+        | store::RuleAccess::ApproveFirst(_)
+        | store::RuleAccess::PossibleMerge {
+            before_approval: true,
+        } => {
             format!("The rule says “{words}”")
         }
         _ => words,
@@ -141,7 +145,7 @@ impl WhereRule {
             Who::Owner => "Only you",
         };
         let line = match access {
-            Allowed if asks => {
+            Allowed | ApproveFirst(None) if asks => {
                 format!("“{title}” asks you first, because you chose that it needs a person here.")
             }
             Allowed if who == Who::ByItself => {
@@ -165,11 +169,11 @@ impl WhereRule {
                 format!("“{title}” starts once you approve the task and its conditions hold.")
             }
             Ended(_) => format!("“{title}” stopped. {}", access.asks_once().unwrap()),
-            PossibleMerge => format!("“{title}” might merge work. Orchard asks you first."),
+            PossibleMerge { .. } => format!("“{title}” might merge work. Orchard asks you first."),
             EndsDraft => format!("“{title}” ends the draft. {ONLY_YOU}"),
         };
         let mut sentence = format!("{} — {line}", self.name);
-        if asks && matches!(access, Needs(_) | ApproveFirst(_)) {
+        if asks && access.missing().is_some() {
             sentence.push_str(" Orchard still asks you first.");
         }
         sentence
@@ -742,12 +746,14 @@ impl Orchard {
                 waits_for,
                 rests: match access {
                     store::RuleAccess::EndsDraft => Some(ONLY_YOU.to_owned()),
-                    store::RuleAccess::PossibleMerge | store::RuleAccess::Ended(_) => {
-                        access.asks_once().map(str::to_owned)
+                    store::RuleAccess::PossibleMerge {
+                        before_approval: false,
                     }
-                    store::RuleAccess::ApproveFirst(_) => {
-                        Some("Waiting for the first approval.".into())
-                    }
+                    | store::RuleAccess::Ended(_) => access.asks_once().map(str::to_owned),
+                    store::RuleAccess::ApproveFirst(_)
+                    | store::RuleAccess::PossibleMerge {
+                        before_approval: true,
+                    } => Some("Waiting for the first approval.".into()),
                     _ if !known.may_run() => Some(FILES.into()),
                     _ => rests(&rule.choice, standing).or_else(|| {
                         access

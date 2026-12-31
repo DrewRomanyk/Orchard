@@ -2112,6 +2112,123 @@ fn the_rule_before_linking_names_the_first_approval() {
 }
 
 #[test]
+fn what_the_rule_says_before_approval_matches_what_it_does_after() {
+    enum Outcome {
+        Asks,
+        Needs(&'static str),
+        Acts,
+    }
+    use Outcome::*;
+    let merge = "might merge work. Orchard asks you first";
+    for (words, kept, comment, change, promise, outcome) in [
+        ("/merge", "", true, true, merge, Asks),
+        ("Thanks", "", false, true, "allow Comment", Needs("comment")),
+        ("/finish", "", true, false, "allow Change", Needs("change")),
+        ("Thanks", "", true, false, "allow Comment", Acts),
+        (
+            "Thanks",
+            "outside",
+            true,
+            true,
+            "still asks you first",
+            Asks,
+        ),
+        ("", "merge", false, false, "asks you first", Asks),
+        ("", "", false, false, "starts once you approve", Acts),
+        ("", "flag", true, false, "allow Change", Needs("change")),
+        ("", "flag", false, true, "allow Change", Acts),
+    ] {
+        let desk = Desk::open(|place| {
+            let path = place.data().join("kinds/ticket/kind.json");
+            let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if kept == "flag" {
+                // Finish turns a flag off. That still needs Change, even though it never widens the share.
+                file["fields"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":"percent","title":"Share","type":"number"}));
+                file["actions"][1]["input"] =
+                    json!([{"name":"to","title":"Share","type":"number"}]);
+                file["share"] = json!({"field":"percent","set":{"action":"move","input":"to"},
+                    "off":{"when":[{"field":"state","is":"done"}],"action":"finish","input":{}}});
+            } else {
+                file["actions"][0]["effect"] = "merge".into();
+            }
+            fs::write(path, file.to_string()).unwrap();
+            Orchard::start(place)
+        });
+        let host = &desk.host;
+        if !kept.is_empty() {
+            host.tap(
+                &format!("/api/projects/{}/needs-person", desk.project),
+                &json!({"action":kept}),
+            );
+        }
+        desk.write("sample", json!({"ready":false,"agreed":false}));
+        let sample = desk.link("sample");
+        let (action, input) = if words.is_empty() {
+            ("finish", json!([]))
+        } else {
+            ("comment", json!([{"name":"text","is":words}]))
+        };
+        let rule = desk.rule(
+            can(&sample, action).unwrap(),
+            "by_itself",
+            json!({"input":input,"conditions":[{"field":"agreed","is":true}]}),
+        );
+        host.tap(&desk.rules(""), &rule);
+        let task = host.draft_task(&desk.project, "Next menu", SMALL_CHANGE, DESIGN);
+        desk.write("second", json!({"ready":true,"agreed":true}));
+        let new = desk.to_link_to(&task, "second", true);
+        let before = text(&new["byItself"][0]["decision"]);
+        let ticket = host.tap("/api/artifacts", &new);
+        let linked = desk.look(&ticket);
+        assert_eq!(linked["rules"][0]["decision"], before);
+        assert_eq!(
+            linked["rules"][0]["rests"],
+            "Waiting for the first approval."
+        );
+        assert_eq!(desk.says("second")["column"], "Open");
+        assert!(desk.comments("second").is_empty());
+        let mut yes = approval(&host.task(&task));
+        yes["access"][0]["comment"] = comment.into();
+        yes["access"][0]["change"] = change.into();
+        host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+        let now = desk.waits(&ticket);
+        let after = &now["rules"][0];
+        assert!(
+            before.contains(promise),
+            "{action} {words} {kept}: {before} -> {after}"
+        );
+        assert_eq!(
+            before.contains("asks you first"),
+            matches!(outcome, Asks),
+            "{before}"
+        );
+        assert_eq!(
+            before.contains("starts once"),
+            kept.is_empty() && action == "finish",
+            "{before}"
+        );
+        match outcome {
+            Asks => assert_eq!(now["actions"][0]["state"], "asks", "{now}"),
+            Needs(tick) => assert_eq!(after["missing"], tick, "{after}"),
+            Acts => assert!(text(&after["decision"]).contains("by itself"), "{after}"),
+        }
+        let acts = matches!(outcome, Acts);
+        assert_eq!(
+            desk.says("second")["column"] == "Done",
+            acts && action == "finish"
+        );
+        assert_eq!(
+            desk.comments("second").len(),
+            usize::from(acts && action == "comment")
+        );
+        desk.host.stop();
+    }
+}
+
+#[test]
 fn the_two_choices_at_first_approval_match_the_rules_that_act() {
     let desk = Desk::open(|place| {
         let done = "call finish_phase {\"summary\":\"Done\",\"gaps\":[],\"handled\":\"$ids\"}";
