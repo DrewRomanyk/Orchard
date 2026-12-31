@@ -161,6 +161,15 @@ pub fn next(last: Option<Facts<'_>>) -> Agent {
     next_with_model(last, false)
 }
 
+/// A repeated request in the same conversation keeps what the tool actually asked for. An
+/// alias may point to a different model today. A different request is still a new choice.
+pub fn kept_model<'a>(
+    (before, now): (Option<&str>, Option<&'a str>),
+    recorded: Option<&'a str>,
+) -> Option<&'a str> {
+    if before == now { recorded.or(now) } else { now }
+}
+
 /// A choice for the retained conversation can supply a name when the tool did not record one.
 pub fn next_with_model(last: Option<Facts<'_>>, keep: bool) -> Agent {
     let Some(last) = last else {
@@ -171,7 +180,8 @@ pub fn next_with_model(last: Option<Facts<'_>>, keep: bool) -> Agent {
         (Some(_), Some(_)) => Some(Why::OtherPerson),
         _ => Some(Why::UnknownPerson),
     };
-    let model = match last.chosen {
+    let now = kept_model(last.chosen, last.had);
+    let model = match (last.chosen.0, now) {
         // By itself the tool can take another one today, so the old one has to be named to it.
         (None, None) => last.had.is_none().then_some(Why::UnknownModel),
         (None, Some(_)) if keep && last.had.is_none() => None,
@@ -302,6 +312,7 @@ mod tests {
     fn the_short_name_of_a_conversation_keeps_its_recorded_model() {
         let original = Some("claude-opus-5-6");
         let short = Some("opus");
+        assert_eq!(kept_model((short, short), original), original);
         let last = Facts {
             chosen: (short, short),
             had: original,

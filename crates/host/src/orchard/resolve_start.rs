@@ -300,7 +300,7 @@ impl Orchard {
         let previous = view.phases[position].same_agent.as_ref();
         let recorded;
         let conversation = if let Some(last) = previous
-            && bound.asks.model.is_none()
+            && (bound.asks.model.is_none() || last.asked == bound.asks.model)
             && last.account == bound.account.id
             && last.person.is_some()
             && last.person == self.signed_in_now(bound.account).await?
@@ -327,15 +327,21 @@ impl Orchard {
         conversation: Option<Option<&str>>,
     ) -> Reply<Resolved> {
         let id = &bound.account.id;
-        let agent = Agent {
-            account_id: id.clone(),
-            asks: asks::shown(bound.asks),
-        };
         let current = self.tools.show(bound.account, &[]);
         let mut asks = bound.asks.clone();
-        if asks.model.is_none() {
-            asks.model = conversation.flatten().map(str::to_owned);
-        }
+        let name_asked = asks.model.as_deref();
+        asks.model =
+            orchard_core::same_agent::kept_model((name_asked, name_asked), conversation.flatten())
+                .map(str::to_owned);
+        let agent = Agent {
+            account_id: id.clone(),
+            // The resolver distinguishes a choice the owner made by name from a recorded default.
+            asks: asks::shown(if bound.asks.model.is_none() {
+                bound.asks
+            } else {
+                &asks
+            }),
+        };
         let list = if asks == orchard_store::Asks::NOTHING
             || (at == When::Tap && conversation.is_none())
         {

@@ -187,6 +187,7 @@ async fn whose_agent_goes_on_is_known_before_the_start() -> Result<()> {
             person: Some("me".into()),
             phase: PHASE.into(),
             generation: 1,
+            asked: None,
             model: model.map(Into::into),
         })
     };

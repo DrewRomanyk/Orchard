@@ -227,10 +227,7 @@ impl Store {
                     same_account: is_same::<String>(last, &own, "account")?,
                     people: (last.try_get("person")?, now.person),
                     chosen: (last.try_get("asked_model")?, own.try_get("asked_model")?),
-                    had: match now.had {
-                        Some(had) => Some(had),
-                        None => last.try_get("had")?,
-                    },
+                    had: last.try_get::<Option<&str>, _>("had")?.or(now.had),
                     tool_can: now.keeps,
                     is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
                     is_over: last.try_get("is_over")?,
@@ -253,7 +250,7 @@ impl Store {
         let decided = match (agent, &before) {
             (Agent::Same, Some(last)) => {
                 let mut goes_on = conversation(last, "had")?;
-                goes_on.model = now.had.map(Into::into).or(goes_on.model);
+                goes_on.model = goes_on.model.or_else(|| now.had.map(Into::into));
                 has(&mut tx, worker, (&goes_on.phase, goes_on.began), None).await?;
                 WhoGoesOn {
                     agent,
@@ -525,6 +522,7 @@ pub struct SameAgent {
     pub person: Option<String>,
     pub phase: String,
     pub generation: i64,
+    pub asked: Option<String>,
     /// The model that it keeps, if anybody knows it.
     pub model: Option<String>,
 }
@@ -568,6 +566,7 @@ pub(crate) async fn could_go_on(
             person: person.map(str::to_owned),
             phase: last.try_get("phase")?,
             generation: last.try_get("generation")?,
+            asked: last.try_get("asked_model")?,
             model: last.try_get("keeps_model")?,
         })),
         _ => Ok(None),

@@ -710,7 +710,7 @@ fn talking(assignment: Assignment, talk: &Talk, standing: &Standing) -> Assignme
     };
     Assignment {
         task: task.into(),
-        model: assignment.model.or_else(|| talk.model.clone()),
+        model: talk.model.clone().or(assignment.model),
         conversation: talk.kept.clone(),
         ..assignment
     }
@@ -1214,8 +1214,7 @@ impl Orchard {
         };
         if account != terms.account
             || request.effort != terms.asks.effort
-            || request.model != terms.asks.model
-                && (!talk.goes_on || terms.asks.model.is_some() || request.model != talk.model)
+            || request.model != terms.asks.model && (!talk.goes_on || request.model != talk.model)
             || terms.same && !talk.goes_on
         {
             return Err(Refusal::new(
