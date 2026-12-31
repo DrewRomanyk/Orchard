@@ -631,6 +631,34 @@ fn a_word_after_the_start_does_not_cover_the_work_already_done() {
     orchard.stop();
 }
 
+#[test]
+fn a_squash_after_acceptance_names_the_way_to_bring_it_in() {
+    let (github, orchard) = at_github(TWO_CHANGES, None);
+    let id = &github.id;
+    let branch = builds(&orchard, id, 0, false);
+    github
+        .place
+        .script("implement", &BUILDS.replace("notes.md", "page.md"));
+    accepts(&orchard, id, 1);
+    let main = github.merge_branch(&branch, true);
+    github.say_lower_merged(&orchard, true);
+    let (code, why) = orchard.try_get(&github.path(&orchard, 1)).unwrap();
+    assert_eq!(code, 422, "{why}");
+    let message = text(&why["message"]);
+    assert!(message.contains("Quiet hours in the data"), "{message}");
+    assert!(
+        message.contains("Reopen Implement, and bring in the newest base branch"),
+        "{message}"
+    );
+    assert!(!message.contains("Push your"), "{message}");
+    assert_eq!(github.opened(), 0);
+    bring_in(&orchard, id, &main);
+    let shown = github.opens(&orchard, 1, 8).unwrap();
+    assert_eq!(shown["sends"]["parent"], main);
+    github.is_there(&orchard, 1, 8);
+    orchard.stop();
+}
+
 fn bring_in(orchard: &Orchard, id: &str, main: &str) {
     reopens(orchard, id, 1);
     until("the newest base is offered", || {

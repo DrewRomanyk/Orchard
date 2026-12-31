@@ -228,6 +228,8 @@ struct Span {
     files: Commit,
     /// It began on the work of another change of its task.
     on: On,
+    /// How to recover if the accepted work below would go along after a hand squash.
+    if_extra: Option<String>,
 }
 
 /// What `Span::parent` is, if a change stands on another one of its task.
@@ -268,6 +270,7 @@ impl Span {
             parent: Commit::parse(parent)?,
             files: Commit::parse(&what.files)?,
             on: On::Base,
+            if_extra: None,
         })
     }
 }
@@ -338,6 +341,7 @@ impl<'a> Finished<'a> {
                 parent: Commit::parse(parent)?,
                 files: Commit::parse(&last.commit)?,
                 on: On::Base,
+                if_extra: None,
             },
             last,
             worked: worked
@@ -2495,6 +2499,10 @@ impl Orchard {
                 .await?;
             return Ok(None);
         }
+        let first = view.summary.steps_of(&view.line.id).next();
+        let first = first.map_or("the first phase", |phase| &phase.name);
+        let bring_in =
+            || format!("Reopen {first}, and bring in the newest base branch when you continue it.");
         // A later design can put work begun on an older base on top of this change.
         // Check what that start contained, independently of where the branch is now.
         if below.merge_settled {
@@ -2522,6 +2530,12 @@ impl Orchard {
                     return Ok(sent.map(|one| one.what.commit.clone()));
                 }
                 if has.contains(&Some(true)) {
+                    if view.below_commit.as_deref() == Some(span.parent.as_str()) {
+                        span.if_extra = Some(format!(
+                            "This would send the work of “{title}” too. {}",
+                            bring_in()
+                        ));
+                    }
                     return Ok(None);
                 }
             }
@@ -2529,14 +2543,13 @@ impl Orchard {
                 return Ok(None);
             }
         }
-        let first = view.summary.steps_of(&view.line.id).next();
-        let first = first.map_or("the first phase", |phase| &phase.name);
         Err(blocked(if waits {
             format!("This stands on “{title}”. Open the pull request of that one first.")
         } else if below.merge_settled {
             format!(
                 "This stands on “{title}”, which was merged as something else than this was built on. \
-                 Reopen {first}, and bring in the newest base branch when you continue it."
+                 {}",
+                bring_in()
             )
         } else {
             format!(
@@ -2666,6 +2679,9 @@ impl Orchard {
             Some(1) => "1 commit that is".to_owned(),
             Some(more) => format!("{more} commits that are"),
         };
+        if let Some(why) = &span.if_extra {
+            return Err(blocked(why.clone()));
+        }
         let help = if project.base == upstream.branch {
             format!("Push your {} first.", project.base)
         } else {
