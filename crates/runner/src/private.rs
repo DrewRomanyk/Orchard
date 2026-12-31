@@ -92,6 +92,7 @@ impl RunFolder {
 }
 
 /// Without this a power failure can take back the name of a new file.
+#[cfg(target_os = "linux")]
 pub(crate) fn sync_folder_of(path: &Path) -> io::Result<()> {
     match path.parent() {
         Some(folder) => fs::File::open(folder)?.sync_all(),
