@@ -35,9 +35,10 @@ function AgentSetting({ project, saved }: { project: Project; saved: () => void 
   const shown = useShown(accounts && { agent }, { agent: "the agent of this project" });
   const now = accounts?.find((a) => a.id === agent?.accountId);
   return (
-    <Fold id="agent" name="Agent for new tasks" called="the agent for new tasks" written={accounts !== undefined && !same(next, agent)}
+    <Fold id="agent" name="Agent for new tasks (default)" called="the agent for new tasks" written={accounts !== undefined && !same(next, agent)}
       says={agent ? now ? <Shown account={now} of={nextAs(agent.asks)} /> : <Inert text={agent.accountId} /> : "You choose at each start"}>{() => (
       <>
+        <p>You can choose another when you approve a task.</p>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <ModelPicker disabled={change.busy} setting called="Agent for new tasks" accounts={accounts} chosen={next} onPick={pick} whyNot={() => undefined}

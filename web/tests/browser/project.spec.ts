@@ -68,6 +68,8 @@ test("the settings name the agent for new work, and the owner chooses another or
   const area = page.getByRole("region", { name: "Agent for new tasks" });
   await expect(area).toContainText("Codex chooses the model · low");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  await expect(area.getByRole("heading")).toHaveText("Agent for new tasks (default)");
+  await expect(area).toContainText("You can choose another when you approve a task.");
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
   await takes(area, /^Ask me each time/);
@@ -141,7 +143,7 @@ test("the settings show one group at a time, each at its own address, and Back l
   const all: [Group, string, string[]][] = [
     ["General", "", ["Name", "Icon, color and key", "Folder", "Archive"]],
     ["Lead", "/lead", ["Project Lead", "Who accepts results"]],
-    ["Work", "/work", ["Agent for new tasks", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
+    ["Work", "/work", ["Agent for new tasks (default)", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
     ["Always needs a person", "/person", ["Start an agent", "Accept a result", "Push a commit", "Open a pull request", "Answer on a pull request", "Merge a pull request", "Open a flag for more people", "Change anything else outside Orchard"]],
     ["Connections", "/connections", ["On GitHub", "Your own tools"]],
   ];
