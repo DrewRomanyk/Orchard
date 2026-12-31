@@ -1,4 +1,6 @@
 // Guards rights, data: what was asked for happens once, only where it may, and never reads as done too early
+// Runs with: none
+// In Orchard: yes
 //! Some actions only ask for something, and what comes of it is known later: a comment asks a bot to
 //! merge, and its job does that or fails. The kind, its bot and the clock are stand-ins, and the clock
 //! moves only when a case says so.

@@ -182,7 +182,7 @@ test("on a usual laptop the sidebar folds while a part is open, so that the lane
   const nav = page.getByRole("navigation", { name: "Orchard" });
   const rows = () => lanes(page).locator(":scope > li").evaluateAll((all) => new Set(all.map((one) => one.getBoundingClientRect().top)).size);
   await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
-  expect(await rows()).toBe(1);
+  await expect.poll(rows).toBe(1);
   await card(page, "Log check").click();
   await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
   await expect.poll(rows).toBe(1);

@@ -1,4 +1,6 @@
 // Guards rights, tap, leaves, data, room: the whole way with the real program
+// Runs with: slow data, rights, start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! The seven steps of the MVP over real HTTP, with the real `orchard` program, real git, real
 //! checks in their sandbox and real processes. Only the agents' thinking is a script.
 
@@ -2359,10 +2361,15 @@ fn a_review_with_findings_or_of_an_older_commit_is_the_owners() {
         "{decided:#}"
     );
 
-    // The Lead has read this review, and then there is a newer commit.
+    // What is small does not take the review from the Lead, who reads it before any yes. Then there is a
+    // newer commit.
+    let small = r#""review": "clear", "findings": [{"weight": "small", "text": "Six is early.", "evidence": "Read it.", "place": {"file": "quiet-test.txt", "line": 1}}]"#;
+    assert!(CLEAR.contains("\"review\": \"clear\""));
+    place.script("review", &CLEAR.replace("\"review\": \"clear\"", small));
     let clear = review();
     assert_eq!(shown("Review")["offer"], json!({ "with": "lead" }));
-    assert_eq!(reads_it(&place, &lead, &clear), "Review: clear");
+    let read = "Review: clear\nFinding 1, small, `quiet-test.txt`, line 1: Six is early.\nEvidence: Read it.";
+    assert_eq!(reads_it(&place, &lead, &clear), read);
     let third = again("From 21 to 6 nothing rings.");
     assert_ne!(shown("Implement")["commit"], second["commit"]);
     let late = call(&place, &lead, "answer_result", &yes(&clear)).unwrap();

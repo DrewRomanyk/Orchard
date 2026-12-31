@@ -1,4 +1,6 @@
 // Guards room, tap, data: a page that is tried has one port and ends, and opens only for a result that still counts
+// Runs with: room
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and `ps`. On macOS also `nettop`.
 //! The owner opens the page of a result before accepting it. All through the real program, with the
 //! sandbox and the leash of real checks and one port that leads there. Only the last case has Orchard's own page.
 
