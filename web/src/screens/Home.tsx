@@ -210,13 +210,13 @@ const ROW = "oneline relative grid items-center gap-x-3 border-t border-border h
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden border-border @xl:inline-flex")}>Open<ChevronRight /></span>;
 
-/** Keep the title and its menu together when the ticket needs a line to itself. */
+/** On a phone the two menus each stand on the line of the thing they open. */
 function RowTitle({ task, ticket, near, children }: { task: TaskSummary | undefined; ticket: ArtifactSummary | undefined; near: string | undefined; children: ReactNode }) {
   return (
-    <span className="touch:flex touch:flex-wrap touch:items-start touch:gap-x-1">
+    <span className={cn("touch:items-start touch:gap-x-1", ticket ? "touch:grid touch:grid-cols-[auto_minmax(0,1fr)]" : "touch:flex touch:flex-wrap")}>
       {task && <><TaskName of={task} className="touch:mt-3.5" /> </>}
-      {ticket && <><ArtifactChip of={ticket} near={near} brief className="relative z-1 touch:my-2.5 touch:mr-2.5 touch:max-w-[calc(100%-0.625rem)]!" /> </>}
-      <span className="touch:flex touch:min-w-[min(100%,9rem)] touch:flex-1 touch:items-start touch:gap-x-1 touch:[&>a]:min-h-touch touch:[&>a]:min-w-0 touch:[&>a]:flex-1 touch:[&>a]:pt-3">{children}</span>
+      {ticket && <><ArtifactChip of={ticket} near={near} brief className="relative z-1 touch:col-start-2 touch:my-2.5 touch:mr-2.5 touch:max-w-[calc(100%-0.625rem)]! touch:justify-self-start" /> </>}
+      <span className="touch:col-span-full touch:flex touch:min-w-[min(100%,9rem)] touch:flex-1 touch:items-start touch:gap-x-1 touch:[&>a]:min-h-touch touch:[&>a]:min-w-0 touch:[&>a]:flex-1 touch:[&>a]:pt-3">{children}</span>
     </span>
   );
 }

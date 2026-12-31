@@ -704,20 +704,22 @@ function ticket(mock: Mock, taskId: string, key: string, confirmed = true): void
   for (const id of ["art-pull", "art-flag"]) all.delete(id);
 }
 
-for (const [kind, name] of [
+for (const [kind, name, key] of [
   ["short", "Refuse late saves"],
   ["long", "Refuse late saves after a worker stops and another one takes over"],
-  ["with a ticket", "Refuse late saves from a stopped worker"],
+  ["with a ticket", "Refuse late saves from a stopped worker after a restart", "WEB-142"],
+  ["working with a long ticket", "Show who pays before every start", "WEB-ACCESSIBILITY-123456"],
 ] as const) {
   test(`the Home menu stays beside the first line of a task title, ${kind}`, async ({ page, orchard }) => {
-    const task = orchard.mock.task("t-late");
+    const working = kind === "working with a long ticket";
+    const task = orchard.mock.task(working ? "t-pays" : "t-late");
     task.title = name;
-    if (kind === "with a ticket") ticket(orchard.mock, task.id, "WEB-142");
+    if (key) ticket(orchard.mock, task.id, key);
     await orchard.open();
-    const result = row(page, task.title);
-    const title = result.getByRole("link", { name: "Result: " + task.title, exact: true });
+    const result = working ? page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: name }) : row(page, name);
+    const title = result.getByRole("link", { name: working ? name : "Result: " + name, exact: true });
     await expect(title).toBeVisible();
-    if (kind === "with a ticket") await expect(result.getByRole("link", { name: /Ticket WEB-142/ })).toBeVisible();
+    if (key) await expect(result.getByRole("link", { name: "Ticket " + key })).toBeVisible();
     const menu = result.getByRole("button", { name: "More about " + task.title, exact: true });
     if (!phone()) return expect(menu).toBeHidden();
 
@@ -726,8 +728,17 @@ for (const [kind, name] of [
     const box = (await title.boundingBox())!;
     expect(Math.min(button.height, button.width, box.height, box.width)).toBeGreaterThanOrEqual(44);
     expect(box.x + box.width).toBeLessThanOrEqual(button.x);
-    const right = await title.evaluate((el) => el.closest("td")!.getBoundingClientRect().right);
-    expect(button.x + button.width).toBeCloseTo(right);
+    const cell = (await result.getByRole("cell").filter({ hasText: name }).boundingBox())!;
+    expect(button.x + button.width).toBeCloseTo(cell.x + cell.width);
+    if (key) {
+      expect(box.width).toBeGreaterThanOrEqual(cell.width - button.width - 5);
+      expect(box.x).toBeCloseTo(cell.x);
+      const number = (await result.locator("[data-task-name]").boundingBox())!;
+      const ticketMenu = (await result.getByRole("button", { name: "More about Ticket " + key }).boundingBox())!;
+      expect(Math.abs(number.y + number.height / 2 - ticketMenu.y - ticketMenu.height / 2)).toBeLessThan(3);
+      expect(ticketMenu.x + ticketMenu.width).toBeLessThanOrEqual(cell.x + cell.width);
+      expect(ticketMenu.y + ticketMenu.height / 2 + 22).toBeLessThanOrEqual(box.y);
+    }
     const lines = await title.locator(".inert").evaluate((el) => [...el.getClientRects()].map(({ top, height }) => top + height / 2));
     expect(Math.abs(lines[0]! - button.y - button.height / 2)).toBeLessThan(3);
     if (kind !== "short") expect(lines.length).toBeGreaterThan(1);
