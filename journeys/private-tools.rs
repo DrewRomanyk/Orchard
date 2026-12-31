@@ -1,4 +1,6 @@
 // Guards rights, data: what began with a private folder stays when that is gone, and nobody else gets it
+// Runs with: accounts
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Somebody keeps their own way of working in a private folder and attaches it to an unchanged
 //! Orchard. The folder can break or go away. What they began with it stays.
 

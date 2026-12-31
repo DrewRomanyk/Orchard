@@ -1,4 +1,6 @@
 // Guards rights, data: what the tools of each agent may do, and a lost reply is never called done
+// Runs with: rights
+// In Orchard: no, A local port
 //! A model works through `orchard mcp`, a real process that speaks MCP, against a real Host.
 #![cfg(unix)]
 

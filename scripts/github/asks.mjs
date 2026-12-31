@@ -97,17 +97,20 @@ export function patientOf(asker, { every, meanwhile = () => {}, pause = ms => se
       await pause(Math.min(left, every));
     }
   };
-  const isAtFloor = () => asker.budget().left <= FLOOR && asker.budget().reset > Date.now();
+  let restedFor;
+  const budget = () => asker.budget() === restedFor ? {} : asker.budget();
+  const isAtFloor = () => budget().left <= FLOOR && budget().reset > Date.now();
   const untilNext = async () => {
-    const { left, reset } = asker.budget();
+    const { left, reset } = budget();
     if (isAtFloor()) console.log(`Only ${left} questions to GitHub are left for everybody in this hour, and those are for whoever merges. This asks again at ${new Date(reset).toTimeString().slice(0, 5)}.`);
     // By the clock, because a computer that slept can end a pause late. After an hour there are new ones for certain, also if somebody set the clock back.
     let rested = 0;
     do {
-      const time = Math.min(HOUR + 60_000, pauseOf(every, asker.budget()));
+      const time = Math.min(HOUR + 60_000 - rested, pauseOf(every, budget()));
       await rest(time);
       rested += time;
     } while (isAtFloor() && rested < HOUR);
+    if (rested >= HOUR) restedFor = asker.budget();
   };
   return {
     /** Until the next look. */
