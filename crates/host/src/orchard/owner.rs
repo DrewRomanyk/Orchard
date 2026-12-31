@@ -106,7 +106,7 @@ fn after_acceptance(
     result: &store::ResultView,
     project: &ProjectView,
     (opening, then): (Option<AcceptanceKind>, Vec<super::who_may::Following>),
-    merges: Vec<AcceptanceEffect>,
+    mut merges: Vec<AcceptanceEffect>,
 ) -> AfterAcceptance {
     let sent = view.line.sending.as_ref().map(|one| show::sent(one, None));
     let sent = sent.as_ref();
@@ -131,22 +131,25 @@ fn after_acceptance(
     } else {
         "Accepting sends nothing."
     };
+    let prefix = match &view.line.name {
+        Some(_) => format!("{}@{}:", view.line.id, result.id),
+        None => String::new(),
+    };
+    for merge in &mut merges {
+        merge.fact.target.insert_str(0, &prefix);
+    }
     let mut accept = merges.clone();
     let mut send = merges.clone();
     let mut send_draft = merges.clone();
     if let Some(to) = &project.upstream {
-        let target = match onto {
+        let mut target = match onto {
             Some(n) => format!("{}/{}#{n}@{}", to.host, to.repository, result.commit),
             None => format!(
                 "{}/{}/{}@{}",
                 to.host, to.repository, to.branch, result.commit
             ),
         };
-        let target = if view.line.name.is_some() {
-            format!("{}@{}:{target}", view.line.id, result.id)
-        } else {
-            target
-        };
+        target.insert_str(0, &prefix);
         let add = |n| format!("Adds this work to #{n} in {}", to.repository);
         let effect = |kind: AcceptanceKind| {
             let later = matches!(kind, AcceptanceKind::Open | AcceptanceKind::Draft)
@@ -753,14 +756,14 @@ impl Orchard {
         let mut shown = self.with_named_changes(shown, &view).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
-        let (mut shown, merges) = self.with_artifacts(shown).await?;
+        let mut shown = self.with_artifacts(shown).await?;
         let mut facts: Vec<_> = match &mut shown.changes {
             Some(changes) => changes.iter_mut().map(|one| &mut one.facts).collect(),
             None => vec![&mut shown.change],
         };
         for (line, facts) in view.lines.iter().zip(&mut facts) {
             if let Some(one) = view.change(Some(&line.id)) {
-                self.finish_facts(&one, &project, facts, &merges).await?;
+                self.finish_facts(&one, &project, facts).await?;
             }
         }
         Ok(shown)
@@ -772,7 +775,6 @@ impl Orchard {
         view: &store::OneChange,
         project: &ProjectView,
         facts: &mut ChangeFacts,
-        merges: &[AcceptanceEffect],
     ) -> Reply<()> {
         if let (Some(sent), Some(one)) = (&mut facts.pull_request, &view.line.sending) {
             if sent.state == SendingState::Half {
@@ -788,13 +790,13 @@ impl Orchard {
         facts.wish = self.wish_on_page(view, project).await?;
         facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;
         let task = &view.summary.id;
-        let merges = self.merges_for(view, merges).await?;
         if (view.line.rest.is_some() || !view.optional.is_empty())
             && let Some(result) = earlier_result(view)
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, project, due.as_ref()).await?;
-            let mut after = after_acceptance(view, result, project, openings, merges.clone());
+            let merges = self.linked_merges(view, &result.id).await?;
+            let mut after = after_acceptance(view, result, project, openings, merges);
             after.ends_with = Some(result.id.clone());
             facts.after_ending = Some(Box::new(after));
         }
@@ -810,6 +812,7 @@ impl Orchard {
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
+            let merges = self.linked_merges(view, &result.id).await?;
             facts.after_acceptance = Some(Box::new(after_acceptance(
                 view, result, project, openings, merges,
             )));
@@ -883,31 +886,6 @@ impl Orchard {
         all == seen
     }
 
-    async fn merges_for(
-        &self,
-        view: &store::OneChange,
-        all: &[AcceptanceEffect],
-    ) -> Reply<Vec<AcceptanceEffect>> {
-        if view.line.name.is_none() && view.of == 1 || all.is_empty() {
-            return Ok(all.to_vec());
-        }
-        let ids: Vec<_> = all
-            .iter()
-            .map(|one| one.fact.target.split('@').next().unwrap_or_default())
-            .collect();
-        let lines = self.store.linked_changes(SPACE, &ids).await?;
-        Ok(all
-            .iter()
-            .zip(ids)
-            .filter(|(_, id)| {
-                lines
-                    .get(*id)
-                    .is_some_and(|set| set.contains(&view.line.id))
-            })
-            .map(|(one, _)| one.clone())
-            .collect())
-    }
-
     async fn effects_now(
         &self,
         task: &str,
@@ -928,9 +906,7 @@ impl Orchard {
         };
         let project = self.project_view(&view.summary.project).await?;
         let openings = self.openings(task, &project, due.as_ref()).await?;
-        let merges = self
-            .merges_for(&view, &self.linked_merges(task).await?)
-            .await?;
+        let merges = self.linked_merges(&view, id).await?;
         Ok(after_acceptance(&view, result, &project, openings, merges).facts(choice))
     }
 
@@ -2153,7 +2129,12 @@ impl OwnerDesk for Orchard {
         self.changed();
         self.create_soon();
         for artifact in self.store.stopped_actions(SPACE, project).await? {
-            self.rules_soon(&artifact);
+            // A reservation made before the pause can still be awaiting its last
+            // check. Only after that turn ends can a fresh reading replace it.
+            self.spawn(|orchard| async move {
+                drop(orchard.artifacts.turn(&artifact).await);
+                orchard.act_by_rules(&[artifact]).await;
+            });
         }
         // Nothing was asked in the pause.
         self.asks_anew_soon().await?;

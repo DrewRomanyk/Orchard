@@ -2260,3 +2260,84 @@ fn the_release_warns_while_a_push_has_no_answer() {
     host.stop();
     assert_eq!(desk.merges(), 1);
 }
+
+#[test]
+fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
+    for (held, requested) in [(false, 0), (false, 1), (true, 0)] {
+        let desk = Desk::new();
+        follows_its_branch(&desk.there, &desk.github);
+        works(&desk, "", None);
+        let kind = desk.place.data().join("kinds/pull/kind.json");
+        let mut pull: Value = serde_json::from_slice(&fs::read(&kind).unwrap()).unwrap();
+        pull["icon"] = "pull_request".into();
+        fs::write(kind, pull.to_string()).unwrap();
+        let host = Orchard::start(&desk.place);
+        agree(&host);
+        let project = project(&host, &desk, PASSES);
+        let task = drafts(&host, &project, "Alarms");
+        merges_by_itself(&host, &project);
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        at_github(&desk, |one| {
+            one["draft"] = false.into();
+            one["extra"] = json!({"approvals":0,"reviews_awaited":requested});
+        });
+        let page = host.tap(&format!("{at}/look"), &json!({}));
+        host.tap(
+            &format!("{at}/after-draft"),
+            &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+        );
+        assert_eq!(desk.merges(), 0);
+        if held {
+            host.tap(&format!("{at}/hold"), &json!({}));
+        }
+        let page = host.accept(&task, "Implement", true);
+        assert_eq!(desk.merges(), 0);
+        let path = format!("/api/tasks/{task}/leave-out");
+        let mut leave = json!({"rest":page["rest"],"effects":[]});
+        let effects = &page["afterEnding"]["accept"];
+        if held {
+            assert_eq!(effects, &json!([]));
+        } else {
+            assert_eq!(
+                effects[0]["fact"]["kind"], "merge",
+                "{}",
+                page["afterEnding"]
+            );
+            assert!(
+                text(&effects[0]["says"]).contains("counts as the review"),
+                "{effects}"
+            );
+            assert_eq!(host.refused(&path, &leave).0, 409);
+            let mut unrelated = effects[0]["fact"].clone();
+            assert_eq!(unrelated["then"][0]["action"], "merge");
+            unrelated["then"] = json!([]);
+            leave["effects"] = json!([unrelated]);
+            assert_eq!(host.refused(&path, &leave).0, 409);
+            assert_eq!(desk.merges(), 0);
+            leave["effects"] = json!([effects[0]["fact"]]);
+            if requested == 0 {
+                // Keep even the result and pull request the same. The design now names the change.
+                let line = desk
+                    .place
+                    .rows("UPDATE lines SET name='alarms',title='Alarms' RETURNING id")
+                    .remove(0);
+                assert_eq!(host.refused(&path, &leave).0, 409);
+                assert_eq!(desk.merges(), 0);
+                let now = host.task(&task);
+                let fact = &now["afterEnding"]["accept"][0]["fact"];
+                let result = text(&now["afterEnding"]["endsWith"]);
+                let previous = text(&effects[0]["fact"]["target"]);
+                assert_eq!(fact["target"], format!("{line}@{result}:{previous}"));
+                leave["effects"] = json!([fact]);
+            }
+        }
+        host.tap(&path, &leave);
+        host.tap(&format!("{at}/look"), &json!({}));
+        if !held {
+            until("the announced merge", || desk.merges() == 1);
+        }
+        host.stop();
+        assert_eq!(desk.merges(), usize::from(!held));
+    }
+}

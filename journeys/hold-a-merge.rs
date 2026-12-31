@@ -512,7 +512,7 @@ fn goes(allowed: Allowed) -> String {
 #[tokio::test]
 async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Result<()> {
     let mut change = Change::open().await?;
-    change.sent("one").await?;
+    let result = change.sent("one").await?;
     change.desk.another_change(&change.task).await?;
     let of = format!("UPDATE sendings SET artifact='{}'", change.id);
     change.sql(&of).await?;
@@ -520,6 +520,15 @@ async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Resul
     assert!(planned.is_some(), "it could be merged");
     let out = |is: &str| format!("UPDATE lines SET out_by={is} WHERE number=1");
     change.sql(&out("1")).await?;
+    let store = &change.desk.store;
+    let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+    assert_ne!(
+        store
+            .merge_after_acceptance("home", &there, &change.kind, &result)
+            .await?,
+        Merging::Free,
+        "an old approval cannot free a change the design left out"
+    );
     let over = Allowed::No(NotNow::TaskIsOver);
     assert_eq!(change.by_rule().await?, over);
     assert_eq!(change.plan().await?.map(|_| ()), None);
@@ -3080,6 +3089,99 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
             } else {
                 done(tap);
             }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() -> Result<()> {
+    for findings in [false, true] {
+        let change = Change::open().await?;
+        let store = &change.desk.store;
+        let result = change.sent("one").await?;
+        change
+            .reads(&but(good("one"), "approvals", Some(Value::Number(0.))))
+            .await?;
+        change
+            .sql(
+                "UPDATE phases SET review=0;
+            UPDATE result_decisions SET role='checks', permission='setting', setting=1
+                WHERE result NOT IN (SELECT result FROM sendings);
+            UPDATE results SET decision=NULL, decided_at=NULL, decided_by=NULL
+                WHERE id IN (SELECT result FROM sendings)",
+            )
+            .await?;
+        if findings {
+            sqlx::query("UPDATE results SET review='findings' WHERE id=?")
+                .bind(&result)
+                .execute(&change.desk.raw)
+                .await?;
+        }
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        let preview = async |id: &str| {
+            store
+                .merge_after_acceptance("home", &there, &change.kind, id)
+                .await
+        };
+        // Unaccepted takes precedence over a review on this exact sending.
+        let reason = Merging::Unaccepted;
+        assert_eq!(preview("another result").await?, reason);
+        assert_eq!(preview(&result).await?, Merging::Free);
+        change.rests_as(reason, "before the tap").await?;
+        if findings {
+            change.sql("UPDATE phases SET review=1").await?;
+            assert_eq!(
+                preview(&result).await?,
+                Merging::Unreviewed,
+                "a required review must be clear"
+            );
+            change.sql("UPDATE phases SET review=0").await?;
+        }
+        sqlx::query(
+            "UPDATE results SET decision='accepted',decided_at='today',decided_by='Kim' WHERE id=?",
+        )
+        .bind(&result)
+        .execute(&change.desk.raw)
+        .await?;
+        goes(change.by_rule().await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn previewing_acceptance_after_withdrawal_frees_only_the_same_work() -> Result<()> {
+    for files in ["base", "different"] {
+        let change = Change::open().await?;
+        let (desk, task) = (&change.desk, &change.task);
+        change.sent("one").await?;
+        desk.take_back(task).await?;
+        let last = desk.phases(task).await?.len() - 1;
+        let hand = done(desk.start(task, last).await?);
+        desk.store.lease(&hand.worker, order().policy).await?;
+        let next = desk.propose_files(&hand, files).await?;
+        let there = desk
+            .store
+            .artifact("home", &change.id)
+            .await?
+            .unwrap()
+            .artifact;
+        let preview = desk
+            .store
+            .merge_after_acceptance("home", &there, &change.kind, &next)
+            .await?;
+        change
+            .rests_as(Merging::TakenBack, "a preview grants no right")
+            .await?;
+        done(desk.decide(&desk.store, tap(), &next).await?);
+        if files == "base" {
+            assert_eq!(preview, Merging::Free);
+            goes(change.by_rule().await?);
+        } else {
+            assert_eq!(preview, Merging::TakenBack);
+            change
+                .rests_as(preview, "these files were never sent")
+                .await?;
         }
     }
     Ok(())

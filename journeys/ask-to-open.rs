@@ -2576,7 +2576,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     let (task, path, mut body) = last_of(&orchard, &project);
     body.as_object_mut().unwrap().remove("sends");
     if linked {
-        let there = linked_request(&desk, &orchard, &task, false);
+        let there = linked_request(&desk, &orchard, &task, false, 1, 0);
         let mut rule = rule_by_itself(&orchard, "merge");
         rule["artifactId"] = there["id"].clone();
         hold.on();
@@ -2719,16 +2719,23 @@ fn pull_kind(desk: &Desk) {
     let kind = desk.place.data().join("kinds/pull/kind.json");
     let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
     says_kind["icon"] = "pull_request".into();
-    says_kind["fields"].as_array_mut().unwrap().extend([
-        json!({"name":"in_queue","title":"In the merge queue","type":"yes_no"}),
-        json!({"name":"approvals","title":"Reviews","type":"number"}),
-    ]);
+    says_kind["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"in_queue","title":"In the merge queue","type":"yes_no"}));
     fs::write(&kind, says_kind.to_string()).unwrap();
 }
 
-fn linked_request(desk: &Desk, orchard: &Orchard, task: &str, queued: bool) -> Value {
+fn linked_request(
+    desk: &Desk,
+    orchard: &Orchard,
+    task: &str,
+    queued: bool,
+    approvals: u32,
+    awaited: u32,
+) -> Value {
     let repo = json!({ "full_name": "tide/timer" });
-    let other = json!([{ "number": 42, "extra": {"in_queue":queued,"approvals":0}, "title": "By hand", "body": "", "draft": false,
+    let other = json!([{ "number": 42, "extra": {"in_queue":queued,"approvals":approvals,"reviews_awaited":awaited}, "title": "By hand", "body": "", "draft": false,
             "state": "open", "merged_at": null, "user": { "login": "kim" },
             "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
     fs::write(desk.github.join("all"), other.to_string()).unwrap();
@@ -2748,7 +2755,15 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         agree(&orchard);
         let project = project(&orchard, &desk, PASSES);
         let (task, path, _) = last_of(&orchard, &project);
-        let there = linked_request(&desk, &orchard, &task, state == "queued");
+        let waiting = matches!(state, "waiting" | "paused");
+        let there = linked_request(
+            &desk,
+            &orchard,
+            &task,
+            state == "queued",
+            u32::from(!waiting),
+            u32::from(waiting),
+        );
         if state != "queued" {
             let mut rule = rule_by_itself(&orchard, "merge");
             rule["artifactId"] = there["id"].clone();
@@ -2893,7 +2908,7 @@ fn a_linked_merge_starting_does_not_change_the_tap() {
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     let (task, path, _) = last_of(&orchard, &project);
-    let there = linked_request(&desk, &orchard, &task, false);
+    let there = linked_request(&desk, &orchard, &task, false, 1, 1);
     let mut rule = rule_by_itself(&orchard, "merge");
     rule["artifactId"] = there["id"].clone();
     rule["conditions"] = json!([{"field":"approvals","atLeast":2}]);
@@ -2903,6 +2918,7 @@ fn a_linked_merge_starting_does_not_change_the_tap() {
     let file = desk.github.join("all");
     let mut all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     all[0]["extra"]["approvals"] = 2.into();
+    all[0]["extra"]["reviews_awaited"] = 0.into();
     hold.on();
     fs::write(file, all.to_string()).unwrap();
     orchard.tap(
