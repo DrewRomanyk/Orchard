@@ -1116,9 +1116,16 @@ fn selected(on: bool) -> [Chosen; 3] {
 }
 
 async fn accept_review(desk: &Desk, handed: &Handed, found: bool) -> Result<String> {
+    assert_eq!(handed.files, "built");
+    let result = propose_review(desk, handed, found).await?;
+    done(desk.decide(&desk.store, tap(), &result).await?);
+    Ok(result)
+}
+
+async fn propose_review(desk: &Desk, handed: &Handed, found: bool) -> Result<String> {
     let saving = Saving {
         after: handed.after,
-        files: "built",
+        files: &handed.files,
         note: "",
         handled: &[],
     };
@@ -1152,7 +1159,6 @@ async fn accept_review(desk: &Desk, handed: &Handed, found: bool) -> Result<Stri
         panic!("{finished:?}")
     };
     desk.store.confirm_stopped(&handed.worker).await?;
-    done(desk.decide(&desk.store, tap(), &result).await?);
     Ok(result)
 }
 
@@ -1541,5 +1547,368 @@ async fn accept_repair(desk: &Desk, task: &str, publication: i64) -> Result<()> 
             )
             .await?,
     );
+    Ok(())
+}
+
+const REVIEWERS: [&str; 2] = ["codex", "reader"];
+
+fn reviewer(i: usize) -> Order<'static> {
+    Order {
+        account: REVIEWERS[i],
+        ..order()
+    }
+}
+
+async fn two_reviewers() -> Result<(Desk, String, [Handed; 2])> {
+    use orchard_core::{AccountKind, Budget};
+    use orchard_store::StepAgent;
+    let desk = Desk::open().await?;
+    let (task, ids) = review_task(&desk).await?;
+    let store = &desk.store;
+    store
+        .save_account("home", "reader", "Reader", AccountKind::Codex)
+        .await?;
+    done(
+        store
+            .set_budget(tap(), "reader", Budget::NoLimit, Budget::NotSet)
+            .await?,
+    );
+    let agent = StepAgent {
+        phase: ids[2].clone(),
+        account: REVIEWERS[1].into(),
+        signed_in: Some("drew".into()),
+        policy: order_policy(),
+        asks: orchard_store::Asks::NOTHING,
+        same_model: false,
+    };
+    let mut chosen = selected(true);
+    chosen[2].on = false;
+    let starts: Vec<_> = ids[..3]
+        .iter()
+        .chain(&ids[4..])
+        .map(|id| (id.clone(), 0))
+        .collect();
+    done(
+        approves_with_tries(
+            &desk,
+            tap(),
+            &task,
+            &chosen,
+            Some(&starts),
+            &[],
+            (1, &[agent]),
+        )
+        .await?,
+    );
+    let build = store
+        .start_approved("home", &ids[0], "main", order(), Some("drew"))
+        .await?
+        .unwrap();
+    store.lease(&build.worker, order_policy()).await?;
+    ends(&desk, &build, "base", true).await?;
+    let mut pair = vec![];
+    for (i, phase) in ids[1..3].iter().enumerate() {
+        let run = store
+            .start_approved("home", phase, "base", reviewer(i), Some("drew"))
+            .await?
+            .unwrap();
+        store.lease(&run.worker, order_policy()).await?;
+        store.runs_for(&run.worker, "drew").await?;
+        pair.push(run);
+    }
+    Ok((desk, task, pair.try_into().unwrap()))
+}
+
+async fn send_on(desk: &Desk, task: &str, run: &Handed, i: usize, question: bool) -> Result<()> {
+    use orchard_store::{Choice, GoesOn, Receiver};
+    let from = desk.starts_from().await?;
+    let on = GoesOn {
+        account: REVIEWERS[i],
+        asks: &orchard_store::Asks::NOTHING,
+        plan: desk.plan(task).await?.version,
+        newest: 1,
+        pause: desk.sees(task).await?,
+        without: None,
+        starts_from: &from,
+    };
+    if question {
+        let id = desk.asks(&run.worker).await?;
+        let ask = desk.store.request("home", &id).await?.unwrap();
+        let choice = Choice {
+            request: &id,
+            version: ask.version,
+            publication: ask.publication,
+            wording: ask.worded.number,
+            response: Some(&ask.worded.responses[0]),
+            note: "",
+        };
+        let last = Receiver {
+            generation: run.worker.generation,
+            working: false,
+            outdates: None,
+        };
+        done(
+            desk.store
+                .answer_and_go_on(tap(), &[choice], last, on)
+                .await?,
+        );
+    } else {
+        let result = propose_review(desk, run, false).await?;
+        let back = Decide {
+            publication: 1,
+            commit: &run.files,
+            result: &result,
+            checks: &[],
+            touched: None,
+            verdict: Verdict::SendBack,
+            note: "Read the other file too",
+        };
+        done(desk.store.send_back_and_go_on(tap(), back, on).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_reviewers_answer_survives_the_other_start_and_a_restart() -> Result<()> {
+    for question in [false, true] {
+        for first in [0, 1] {
+            let (mut desk, task, pair) = two_reviewers().await?;
+            for (i, run) in pair.iter().enumerate() {
+                send_on(&desk, &task, run, i, question).await?;
+            }
+            let due = desk.store.to_start("home").await?;
+            assert_eq!(due.len(), 2, "{due:?}");
+            for i in [first, 1 - first] {
+                let phase = &pair[i].worker.phase;
+                let expected = due.iter().find(|s| &s.phase == phase).unwrap();
+                assert!(expected.answers && !expected.again);
+                assert_eq!(expected.account, REVIEWERS[i]);
+                assert!(
+                    desk.store.to_start("home").await?.contains(expected),
+                    "{expected:?}"
+                );
+                let next = continue_review(&desk, &pair[i], i).await?;
+                assert!(desk.store.launch_terms(&next.worker).await?.answer);
+                assert!(
+                    desk.store
+                        .start_approved("home", phase, "base", reviewer(i), Some("drew"))
+                        .await?
+                        .is_err()
+                );
+                if i == first {
+                    desk.restart().await?;
+                }
+            }
+            assert!(desk.store.to_start("home").await?.is_empty());
+            assert_eq!(desk.plan(&task).await?.starts.unwrap().used, 0);
+        }
+    }
+    Ok(())
+}
+
+async fn continue_review(desk: &Desk, run: &Handed, i: usize) -> Result<Handed> {
+    let next = desk
+        .store
+        .start_approved("home", &run.worker.phase, "base", reviewer(i), Some("drew"))
+        .await?
+        .unwrap();
+    desk.store.runs_for(&next.worker, "drew").await?;
+    assert_eq!(next.worker.generation, 2);
+    assert_eq!(next.files, "base");
+    Ok(next)
+}
+
+#[tokio::test]
+async fn a_manual_start_can_end_only_its_own_answer_on_a_different_account() -> Result<()> {
+    for first in [0, 1] {
+        for switch in [false, true] {
+            let (mut desk, task, pair) = two_reviewers().await?;
+            let other = 1 - first;
+            for (i, run) in pair.iter().enumerate() {
+                send_on(&desk, &task, run, i, false).await?;
+            }
+            let phase = &pair[first].worker.phase;
+            let due = desk.store.to_start("home").await?;
+            let number = due.iter().find(|s| &s.phase == phase).unwrap().approval;
+            let account = REVIEWERS[if switch { other } else { first }];
+            let tapped = done(
+                desk.start_on(&task, first + 1, account, &orchard_store::Asks::NOTHING)
+                    .await?,
+            );
+            assert_eq!(tapped.worker.phase, *phase);
+            desk.store.runs_for(&tapped.worker, "drew").await?;
+            desk.restart().await?;
+            let ended: Option<String> =
+                sqlx::query_scalar("SELECT ended FROM beforehand WHERE number=?")
+                    .bind(number)
+                    .fetch_one(&desk.raw)
+                    .await?;
+            assert_eq!(ended.as_deref(), switch.then_some("account"));
+            let left = desk.store.to_start("home").await?;
+            assert_eq!(left.len(), 1, "{left:?}");
+            assert_eq!(left[0].phase, pair[other].worker.phase);
+            continue_review(&desk, &pair[other], other).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_try_and_an_answer_spend_only_their_own_permission() -> Result<()> {
+    use orchard_store::{Ending, Reason};
+    for first in [0, 1] {
+        let (mut desk, task, pair) = two_reviewers().await?;
+        let worker = &pair[0].worker;
+        assert!(
+            desk.store
+                .end_run_for(
+                    worker,
+                    Ending::Failed,
+                    Some(Reason::NoResult),
+                    "No result",
+                    None
+                )
+                .await?
+        );
+        assert!(desk.store.confirm_stopped(worker).await?);
+        send_on(&desk, &task, &pair[1], 1, true).await?;
+        let mut used = 0;
+        for i in [first, 1 - first] {
+            let due = desk.store.to_start("home").await?;
+            let next = due
+                .iter()
+                .find(|s| s.phase == pair[i].worker.phase)
+                .unwrap_or_else(|| panic!("{due:?}"));
+            assert_eq!((next.again, next.answers), (i == 0, i == 1));
+            continue_review(&desk, &pair[i], i).await?;
+            desk.restart().await?;
+            used += i64::from(i == 0);
+            assert_eq!(desk.plan(&task).await?.starts.unwrap().used, used);
+        }
+        assert!(desk.store.to_start("home").await?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_limit_and_an_answer_can_resume_in_either_order() -> Result<()> {
+    use orchard_store::{Ending, KnownAs, NewLimitChoice};
+    for first in [0, 1] {
+        let (mut desk, task, pair) = two_reviewers().await?;
+        done(desk.store.set_balanced(tap(), "codex", true, false).await?);
+        let known = KnownAs {
+            own: Some("drew"),
+            onto: Some("drew"),
+        };
+        let reset = NewLimitChoice {
+            step: orchard_core::limit::Step::Reset,
+            onto: "codex",
+            asks: &orchard_store::Asks::NOTHING,
+            person: known.own,
+            onto_person: known.onto,
+            known,
+        };
+        done(
+            desk.store
+                .choose_at_limit(tap(), "codex", StartsShown::default(), Some(reset))
+                .await?,
+        );
+        let worker = &pair[0].worker;
+        let named = orchard_store::Named {
+            model: "large".into(),
+            answered: false,
+        };
+        assert!(desk.store.name_model(worker, &named).await?);
+        let until = sqlx::query_scalar("SELECT unixepoch()+1800")
+            .fetch_one(&desk.raw)
+            .await?;
+        assert!(
+            desk.store
+                .end_run(worker, Ending::Failed, "Usage limit reached.", Some(until))
+                .await?
+        );
+        assert!(desk.store.confirm_stopped(worker).await?);
+        send_on(&desk, &task, &pair[1], 1, false).await?;
+        for i in [first, 1 - first] {
+            if i == 0 {
+                assert!(desk.store.to_go_on("home").await?.is_empty());
+                sqlx::query(
+                    "UPDATE runs SET limited_until=limited_until-7200,
+                    started_at=strftime('%Y-%m-%dT%H:%M:%fZ',started_at,'-2 hours'),
+                    ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE phase=?",
+                )
+                .bind(&worker.phase)
+                .execute(&desk.raw)
+                .await?;
+                let due = desk.store.to_go_on("home").await?;
+                assert_eq!(due.len(), 1, "{due:?}");
+                assert_eq!(due[0].phase, worker.phase);
+                let go = desk
+                    .store
+                    .go_on_after_limit(
+                        "home",
+                        &due[0],
+                        Order {
+                            asks: &due[0].asks,
+                            ..order()
+                        },
+                        known,
+                    )
+                    .await?
+                    .unwrap();
+                desk.store.runs_for(&go.worker, "drew").await?;
+                assert_eq!(go.worker.generation, 2);
+            } else {
+                continue_review(&desk, &pair[1], 1).await?;
+            }
+            desk.restart().await?;
+        }
+        assert!(desk.store.to_go_on("home").await?.is_empty());
+        assert!(desk.store.to_start("home").await?.is_empty());
+        assert_eq!(desk.plan(&task).await?.starts.unwrap().used, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_peer_start_cannot_clear_a_sign_out_or_spend_the_waiting_answer() -> Result<()> {
+    use orchard_store::SignIn;
+    for first in [0, 1] {
+        let (mut desk, task, pair) = two_reviewers().await?;
+        for (i, run) in pair.iter().enumerate() {
+            send_on(&desk, &task, run, i, true).await?;
+        }
+        let other = 1 - first;
+        let account = REVIEWERS[other];
+        desk.store
+            .observed_person("home", account, SignIn::Out)
+            .await?;
+        continue_review(&desk, &pair[first], first).await?;
+        desk.restart().await?;
+        assert!(
+            desk.store
+                .waiting_for_sign_in("home")
+                .await?
+                .contains(account)
+        );
+        assert!(desk.store.to_start("home").await?.is_empty());
+        assert!(
+            desk.store
+                .start_approved(
+                    "home",
+                    &pair[other].worker.phase,
+                    "base",
+                    reviewer(other),
+                    Some("drew")
+                )
+                .await?
+                .is_err()
+        );
+        desk.store
+            .observed_person("home", account, SignIn::In(Some("drew".into())))
+            .await?;
+        continue_review(&desk, &pair[other], other).await?;
+        assert!(desk.store.to_start("home").await?.is_empty());
+    }
     Ok(())
 }

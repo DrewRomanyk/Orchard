@@ -1583,7 +1583,8 @@ async fn lost_choice(
     Ok(())
 }
 
-/// A worker starts on `account`. What was approved for another one does not hold any more, unless this
+/// An answer covers only its own step. A peer can start on a different account while that step waits.
+/// A start on another account ends the approval for the plan as a whole, unless this
 /// is the backup that the owner chose for the limit of that one. The next phase starts as approved then.
 /// An agent that goes on after an interrupt is where it was before, so that changes nothing here either.
 pub(crate) async fn started_on(
@@ -1594,6 +1595,8 @@ pub(crate) async fn started_on(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE beforehand SET ended='account', lost_phase=?2 WHERE space=?1 AND ended IS NULL
+        AND (answers IS NULL OR EXISTS (SELECT 1 FROM beforehand_phases s
+            WHERE s.number=beforehand.number AND s.phase=?2))
         AND coalesce((SELECT agent FROM beforehand_phases s WHERE s.number=beforehand.number AND s.phase=?2),account)<>?3
         AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
         AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
