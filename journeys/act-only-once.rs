@@ -3206,6 +3206,44 @@ async fn news_in_an_archived_project_is_named() -> Result<()> {
     Ok(())
 }
 
+/// Ending the setting must name even a later start. Ending a pause names only what can go on then.
+#[tokio::test]
+async fn news_at_a_limit_is_named_for_the_setting_but_waits_on_resume() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let other = desk.ready("Other").await?;
+    let worker = done(desk.start(&other, 0).await?).worker;
+    let rests = NewsRests::begin(&post, true).await?;
+    let soon = sqlx::query_scalar("SELECT unixepoch()+1800")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        store
+            .end_run(&worker, Ending::Failed, "Usage limit reached.", Some(soon))
+            .await?
+    );
+    store.confirm_stopped(&worker).await?;
+    done(
+        store
+            .pause(tap(), &desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+
+    let shown = rests.setting_ends(desk, true).await?;
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].limited && shown[0].paused);
+    let resume = async || store.continues_when_it_goes_on("home", &desk.project).await;
+    assert_eq!(resume().await?, []);
+    sqlx::query("UPDATE runs SET limited_until=unixepoch()-1 WHERE phase=?")
+        .bind(&worker.phase)
+        .execute(&desk.raw)
+        .await?;
+    let ready = resume().await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].phase, rests.phase);
+    Ok(())
+}
+
 /// Nothing can happen in the archive, so no page says that it goes on from there, although the owner let it.
 #[tokio::test]
 async fn news_in_an_archived_project_goes_on_only_once_that_is_back() -> Result<()> {

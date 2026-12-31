@@ -624,9 +624,7 @@ impl Store {
     /// The phases that may go on now without a tap. The Host continues each with
     /// [`Store::continue_awaited`], which looks at everything again.
     pub async fn to_continue(&self, space: &str) -> Result<Vec<ToContinue>> {
-        let mut all = awaited(&mut *self.0.begin().await?, space, None).await?;
-        all.retain(|one| !one.limited);
-        Ok(all)
+        awaited(&mut *self.0.begin().await?, space, None).await
     }
 
     /// The same phases of this project that wait only for the end of its pause, on accounts where the
@@ -834,7 +832,9 @@ async fn awaited(
     paused: Option<&str>,
 ) -> Result<Vec<ToContinue>> {
     let mut all = news_came(tx, space).await?;
-    all.retain(|came| came.open && came.pause_of.as_deref() == paused && !came.one.away);
+    all.retain(|came| {
+        came.open && came.pause_of.as_deref() == paused && !came.one.away && !came.one.limited
+    });
     Ok(all.into_iter().map(|came| came.one).collect())
 }
 

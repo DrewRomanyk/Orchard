@@ -971,8 +971,8 @@ pub(crate) async fn hand_over(
     }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
     let handed = follow(tx, old, facts, order, automatic).await?;
-    // Interrupts also go through Answer. An approval can start work even with news ready.
-    if matches!(asker, Asker::Answer | Asker::News) {
+    // These continue the same work. An approval can start new work even with news ready.
+    if matches!(asker, Asker::Answer | Asker::Interrupt | Asker::News) {
         crate::limits::continued(tx, old).await?;
     }
     Ok(Next::Handed(handed))
