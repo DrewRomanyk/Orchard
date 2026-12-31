@@ -1,4 +1,6 @@
 // Guards room, data: the one way into a room lets nothing else through and ends with it
+// Runs with: room
+// In Orchard: no, To start a sandbox, and `ps`. On macOS it is empty.
 //! The way into a room for a server that the owner opens in a browser, with real rooms. Each promise
 //! about it in decision 015 is a test here or beside the code.
 #![cfg(target_os = "linux")]

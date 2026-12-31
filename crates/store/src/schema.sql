@@ -813,6 +813,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What it said the last time, and the numbers that this rests on.
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
+    -- Start of silence for each number, including the time of a report of no traffic.
+    missing_since TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(missing_since)),
     measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
     -- When the owner said yes to the next step, on the one clock.
     next_turn INTEGER,
@@ -1372,29 +1374,67 @@ BEGIN
     WHERE p.space = new.space AND p.id = new.phase GROUP BY p.task;
 END;
 
--- What the agent that designs says became of a finding of such a review, with the version that it wrote
--- then. It is only its word. `finding` counts from 1, the heaviest first. What it says with a later
--- version counts instead, and what has no row is open.
+-- What the agent whose work was reviewed says became of a finding: with the version of the design that it
+-- wrote then, or with the result of its change. It is only its word, and no review. `finding` counts from
+-- 1, the heaviest first. What it says later counts instead, and what has no row is open.
 CREATE TABLE IF NOT EXISTS finding_answers (
     space TEXT NOT NULL,
     review TEXT NOT NULL,
     finding INTEGER NOT NULL CHECK (finding > 0),
     task TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    repaired INTEGER NOT NULL CHECK (repaired IN (0, 1)),
+    revision INTEGER,
+    result TEXT,
+    -- NULL if it only answered what the owner asked about it.
+    repaired INTEGER CHECK (repaired IN (0, 1)),
     why TEXT NOT NULL CHECK (why <> ''),
-    PRIMARY KEY (space, review, finding, revision),
+    UNIQUE (space, review, finding, revision),
+    UNIQUE (space, review, finding, result),
     FOREIGN KEY (space, review) REFERENCES results (space, id),
-    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
+    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK ((revision IS NULL) <> (result IS NULL)),
+    CHECK (repaired IS NOT NULL OR result IS NOT NULL)
+) STRICT;
+
+-- What the owner chose for a finding of the review of a change, each time they sent some of them. The
+-- newest counts. `after` is the result of the change that they sent back or opened again with it, so an
+-- answer that came with that one or an earlier one is none to this. `words` are theirs. What Orchard
+-- sends back by itself has a row too, because an agent answers only what was sent to it, and is never
+-- shown as what the owner chose.
+CREATE TABLE IF NOT EXISTS finding_choices (
+    space TEXT NOT NULL,
+    review TEXT NOT NULL,
+    finding INTEGER NOT NULL CHECK (finding > 0),
+    after TEXT NOT NULL,
+    by TEXT NOT NULL CHECK (by IN ('owner', 'orchard')),
+    choice TEXT NOT NULL CHECK (choice IN ('follow', 'set_aside', 'ask')),
+    words TEXT NOT NULL,
+    PRIMARY KEY (space, review, finding, after),
+    FOREIGN KEY (space, review) REFERENCES results (space, id),
+    FOREIGN KEY (space, after) REFERENCES results (space, id),
+    CHECK (choice <> 'ask' OR words <> ''),
+    CHECK (by = 'owner' OR words = '')
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS an_answer_is_about_a_finding BEFORE INSERT ON finding_answers
-WHEN NOT EXISTS (SELECT 1 FROM design_reviews v JOIN results r
+WHEN new.revision IS NOT NULL AND NOT EXISTS (SELECT 1 FROM design_reviews v JOIN results r
     ON r.space = v.space AND r.phase = v.phase AND r.generation = v.generation
     WHERE v.space = new.space AND v.task = new.task AND r.id = new.review
     AND new.finding <= json_array_length(r.findings))
 BEGIN
     SELECT RAISE(ABORT, 'no review of a design of this task has this finding');
+END;
+
+CREATE TRIGGER IF NOT EXISTS an_answer_is_about_a_change BEFORE INSERT ON finding_answers
+WHEN new.result IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM results r JOIN phases p ON p.space = r.space AND p.id = r.phase
+    JOIN results a ON a.space = r.space AND a.id = new.result
+    JOIN phases b ON b.space = a.space AND b.id = a.phase
+    WHERE r.space = new.space AND r.id = new.review AND p.task = new.task
+    AND p.review = 1 AND p.designs = 0 AND new.finding <= json_array_length(r.findings)
+    AND b.task = new.task AND b.read_only = 0)
+BEGIN
+    SELECT RAISE(ABORT, 'no such finding or result of this change');
 END;
 
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
@@ -1474,7 +1514,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 -- The files that evidence shows, as they were when the worker attached them. `hash` names the bytes, which
 -- the Host keeps. `before` is how the same thing looked before the change.
 CREATE TABLE IF NOT EXISTS evidence_files (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
     evidence INTEGER NOT NULL REFERENCES evidence (id),
     before INTEGER NOT NULL CHECK (before IN (0, 1)),

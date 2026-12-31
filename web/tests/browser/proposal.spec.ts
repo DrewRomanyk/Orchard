@@ -141,10 +141,11 @@ test("a budget that goes away is read first, and the list can still be accepted"
   for (const name of ["Write a month as CSV", "Name the kept edits in the export"]) await takes(line(page, name), /Ask me first/);
   await expect(acceptAll(page)).toHaveAccessibleDescription("");
   // What an account costs that nothing uses here is no news.
-  mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
-  const read = page.waitForResponse("**/api/accounts");
+  const account = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  account.pays = "Your own card.";
+  account.name = "Other plan";
   mock.changed();
-  await (await read).finished();
+  await expect(page.getByText("The Lead, with Other plan")).toBeVisible();
   await expect(changed(page)).toHaveCount(0);
   await acceptAll(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
@@ -407,16 +408,20 @@ test("only one of the two taps is possible at a time, and the focus stays when a
   const list = mock.proposes();
   await orchard.open(AT);
   const decline = decide(page).getByRole("button", { name: "Decline", exact: true });
-  mock.slow = 1000;
+  const pendingChange = mock.holdChange();
   await accept(page).click();
+  await pendingChange.asked;
   await expect(decline).toHaveAccessibleDescription("Off while the list is being accepted.");
+  pendingChange.release();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
 
   mock.proposes({ tasks: list.tasks.map(({ taskId: _, ...one }) => one) });
+  const declining = mock.holdChange();
   await decline.click();
+  await declining.asked;
   await expect(accept(page)).toHaveAccessibleDescription("Off while the list is being declined.");
+  declining.release();
   await expect(page.getByText("Declined", { exact: true })).toBeVisible();
-  mock.slow = 0;
 
   for (const what of ["button", "choice"]) {
     const next = mock.proposes();

@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a flag stops and holds when it has to
+// Runs with: any
+// In Orchard: yes
 //! A flag opens by the schedule that the owner approved, one step after the other, whatever happens to
 //! Orchard, its clock or the flag in between. The flag, the place and the numbers are stand-ins, and
 //! the test says what time it is.
@@ -478,7 +480,9 @@ impl Menu {
         (measures, logs): (bool, LogsHere<'_>),
     ) -> Result<FlagMove> {
         let one = self.view().await?;
-        let numbers = [self.measured(one.at.read_to)];
+        let numbers = [self
+            .measured(one.at.read_to)
+            .map(orchard_core::artifact::Measurement::Values)];
         let share = by_share();
         let with = Values::from([("variant".into(), Value::Text("new".into()))]);
         let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);

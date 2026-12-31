@@ -682,7 +682,7 @@ impl Store {
         if waited.as_deref() != Some(order.account) {
             return Ok(Err(Refusal::Outdated));
         }
-        if let Some(why) = why_not(&mut tx, space, phase, order.account).await? {
+        if let Some(why) = why_not(&mut tx, space, phase, &order).await? {
             return Ok(Err(Refusal::Handoff(why)));
         }
         let facts = match startable(&mut tx, space, phase, &order).await? {
@@ -883,6 +883,7 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
         {
             continue;
         }
+        let asks = Asks::from(row)?;
         let one = ToContinue {
             paused: paused.is_some(),
             away: status != Some(Status::Continue),
@@ -890,9 +891,9 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
             task: row.try_get("task")?,
             phase,
             generation: row.try_get("generation")?,
-            limited: limited.contains_key(&account),
+            limited: limited.holds(&account, None, asks.model.as_deref()),
             account,
-            asks: Asks::from(row)?,
+            asks,
         };
         if has_news(tx, space, &one.phase, one.away).await? {
             all.push(Came {
@@ -910,12 +911,12 @@ async fn why_not(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
-    account: &str,
+    order: &Order<'_>,
 ) -> Result<Option<Blocked>> {
     match pace(tx, space, For::Phase(phase), None).await? {
         Pace::Paused => Ok(Some(Blocked::Paused)),
         Pace::NeedsPerson => Ok(Some(Blocked::NeedsPerson)),
-        Pace::Runs => holds_back(tx, space, phase, account).await,
+        Pace::Runs => holds_back(tx, space, phase, order).await,
     }
 }
 
@@ -944,10 +945,13 @@ async fn holds_back(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
-    account: &str,
+    order: &Order<'_>,
 ) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
-    if limits(&mut *tx, space, 0).await?.contains_key(account) {
+    if limits(&mut *tx, space, 0)
+        .await?
+        .holds(order.account, None, order.asks.model.as_deref())
+    {
         return Ok(Some(Blocked::Denied));
     }
     let goes_on = has_news(tx, space, phase, false).await?;

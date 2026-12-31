@@ -1,4 +1,6 @@
 // Guards rights, tap, data: what is done outside is done once
+// Runs with: outside
+// In Orchard: yes
 //! What is done outside is done once for what somebody saw, and rules stop where the owner has to look
 //! again. The kind, its program and the workers are stand-ins.
 
