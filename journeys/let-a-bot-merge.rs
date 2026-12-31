@@ -124,6 +124,13 @@ impl Doors {
     }
 
     fn at_source(&self, number: u32, labels: &[&str], queued: bool) {
+        self.change_at(number, |one| {
+            one["labels"] = json!(labels);
+            one["queued"] = json!(queued);
+        });
+    }
+
+    fn change_at(&self, number: u32, change: impl FnOnce(&mut Value)) {
         let taken = self.file("bot.json.taken");
         until("the file for itself", || {
             fs::create_dir(&taken).map_err(|error| json!(error.to_string()))
@@ -136,8 +143,7 @@ impl Doors {
                 json!({"41": none, "42": none, "43": none, "44": none})
             }
         };
-        all[number.to_string()]["labels"] = json!(labels);
-        all[number.to_string()]["queued"] = json!(queued);
+        change(&mut all[number.to_string()]);
         fs::write(file, all.to_string()).unwrap();
         fs::remove_dir(taken).unwrap();
     }
@@ -432,6 +438,102 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
     assert!(doors.host.stop().success());
 }
 
+fn accepted_task(host: &Orchard, project: &str) -> String {
+    let tasks = host.get(&format!("{project}/tasks"));
+    let task = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["title"] == "Sell day passes to guests")
+        .unwrap();
+    text(&task["id"]).to_owned()
+}
+
+fn asks_for_merge(host: &Orchard, task: &str, number: u32) -> bool {
+    let inbox = host.get("/api/inbox");
+    inbox["items"].as_array().unwrap().iter().any(|item| {
+        item["taskId"] == task
+            && item["kind"] == "to_merge"
+            && item["section"] == "needs_you"
+            && item["detail"] == format!("Pull request #{number} is ready for you to merge.")
+    })
+}
+
+#[test]
+fn a_rule_without_checks_or_a_reviewer_still_needs_the_owner() {
+    for missing in ["unchecked", "unreviewed"] {
+        let mut doors = Doors::demo();
+        let host = &doors.host;
+        let project = format!(
+            "/api/projects/{}",
+            text(&host.get("/api/projects")[0]["id"])
+        );
+        doors.task = accepted_task(host, &project);
+        doors.change_at(42, |one| {
+            one["labels"] = json!(["Do-Not-Merge"]);
+            one[missing] = json!(true);
+        });
+        let at = doors.add(42);
+        let look = || host.tap(&format!("{at}/look"), &json!({}));
+        let now = look();
+        assert_eq!(now["hold"]["there"], HELD);
+        if missing == "unreviewed" {
+            host.tap(&format!("{project}/rules"), &json!({
+                "kindId":"orchard/pull-request","action":"merge","artifactId":now["id"],
+                "who":"by_itself","conditions":[],"input":[],"shown":doors.yes(&at)["shown"],"number":rule(&now,"merge")["number"]
+            }));
+        }
+        let asks = || asks_for_merge(host, &doors.task, 42);
+        assert!(!asks(), "{missing} held");
+        assert!(host.task(&doors.task)["merging"].is_null());
+        doors.labels(42, &[]);
+        if missing == "unchecked" {
+            doors.change_at(42, |one| {
+                one["unchecked"] = json!(false);
+                one["checking"] = json!(true)
+            });
+            let now = look();
+            assert!(
+                now["fields"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["name"] == "checks" && f["value"] == "waiting")
+            );
+            assert!(!asks(), "a check is running");
+            assert_eq!(
+                host.task(&doors.task)["merging"],
+                "Orchard is waiting for the checks before it can merge."
+            );
+            doors.change_at(42, |one| {
+                one["unchecked"] = json!(true);
+                one["checking"] = json!(false)
+            });
+        }
+        let now = look();
+        let (name, value) = if missing == "unchecked" {
+            ("checks", json!("none"))
+        } else {
+            ("approvals", json!(0))
+        };
+        assert!(
+            now["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == name && f["value"] == value),
+            "{}",
+            now["fields"]
+        );
+        assert!(host.task(&doors.task)["merging"].is_null());
+        assert!(asks(), "{missing} without a hold");
+        assert!(doors.orders(42).is_empty());
+        host.tap(&format!("{at}/act"), &doors.yes(&at));
+        assert_eq!(doors.orders(42), ["/merge"]);
+        assert!(doors.host.stop().success());
+    }
+}
+
 #[test]
 fn a_linked_pull_request_waits_for_the_rule_then_the_owner() {
     let place = program::Place::new();
@@ -443,23 +545,8 @@ fn a_linked_pull_request_waits_for_the_rule_then_the_owner() {
         "/api/projects/{}",
         text(&host.get("/api/projects")[0]["id"])
     );
-    let tasks = host.get(&format!("{project}/tasks"));
-    let task = tasks
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|one| one["title"] == "Sell day passes to guests")
-        .unwrap();
-    doors.task = text(&task["id"]).to_owned();
-    let asks = |number: u32| {
-        let inbox = host.get("/api/inbox");
-        inbox["items"].as_array().unwrap().iter().any(|item| {
-            item["taskId"] == doors.task
-                && item["kind"] == "to_merge"
-                && item["section"] == "needs_you"
-                && item["detail"] == format!("Pull request #{number} is ready for you to merge.")
-        })
-    };
+    doors.task = accepted_task(host, &project);
+    let asks = |number| asks_for_merge(host, &doors.task, number);
     // GitHub would let the owner merge, but their own rule still waits for a reviewer.
     let at = doors.add(44);
     until("only one reviewer left", || {
