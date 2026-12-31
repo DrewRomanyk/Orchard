@@ -2546,7 +2546,10 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(setup(none, empty, "echo gemini-3-pro"), None);
     let slow = setup(none, empty, "echo timed out >&2; exit 1");
     assert_eq!(slow, passing("Antigravity could not list its models"));
-    assert_eq!(setup(none, empty, "echo Could not list Gemini models"), slow);
+    assert_eq!(
+        setup(none, empty, "echo Could not list Gemini models"),
+        slow
+    );
     assert_eq!(setup(none, empty, "echo Gemini sign in failed"), slow);
     let unclear = setup(
         none,
