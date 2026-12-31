@@ -1400,6 +1400,16 @@ export class Mock {
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "reviews") return repeat ? this.#full(this.task(repeat)) : this.#newReview(id, body);
     if (kind === "projects" && part === "initiatives") return this.#initiative(repeat ? this.initiative(repeat) : this.#newInitiative(id, body));
+    if (kind === "projects" && part === "name") {
+      const project = this.project(id);
+      if (!repeat) {
+        if (project.name !== body.was) throw outdated("The name changed.");
+        this.#checkNew(body.name, []);
+        project.name = body.name.trim();
+        this.changed([], [id]);
+      }
+      return project;
+    }
     if (kind === "projects" && part === "settings") {
       const project = this.project(id);
       if (!repeat) this.#changeProject(project, body);

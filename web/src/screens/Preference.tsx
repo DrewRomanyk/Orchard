@@ -1,0 +1,112 @@
+import { useEffect } from "react";
+import { same } from "../api/host.ts";
+import * as paths from "../api/paths.ts";
+import type { Project, RenameProject, SetAgent, SetIdentity } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Inert } from "../text/Text.tsx";
+import { useDraft, useHost, useStatus } from "../ui/use.ts";
+
+type Request = Omit<RenameProject, "requestId"> | Omit<SetIdentity, "requestId"> | Omit<SetAgent, "requestId">;
+interface Field<T> {
+  read: (project: Project) => T;
+  path: "name" | "identity" | "agent";
+  body: (value: T, was: T) => Request;
+  describe: (value: T) => string;
+  invalid?: (value: T) => string | undefined;
+  clean?: (value: T) => T;
+}
+interface Edit<T> {
+  value: T;
+  was: T;
+  sent?: { value: T };
+  error?: string;
+}
+
+// A timer belongs to an edit, not the screen. After reload a draft has no timer:
+// read the project first and leave an unconfirmed write for an explicit retry.
+const pending = new WeakSet<object>();
+export const preference = (project: string, field: string) => `preference ${project} ${field}`;
+
+export function usePreference<T>(project: Project, field: string, spec: Field<T>) {
+  const host = useHost();
+  const { online } = useStatus();
+  const key = preference(project.id, field);
+  const [draft, set] = useDraft<Edit<T>>(key);
+  const saved = spec.read(project);
+  const clean = spec.clean ?? ((value: T) => value);
+  const value = draft ? draft.value : saved;
+  const invalid = spec.invalid?.(value);
+  const busy = draft && pending.has(draft);
+  const received = draft && !busy && !invalid && same(clean(value), saved);
+  const conflict = draft && !busy && !received && !same(saved, draft.was);
+  useEffect(() => {
+    if (received) {
+      host.dropDraft(key, draft);
+      host.forget(key);
+    }
+  }, [host, key, draft, received]);
+
+  function schedule(edit: Edit<T>, delay: number) {
+    if (spec.invalid?.(edit.value) || !host.status().online) return set(edit);
+    pending.add(edit);
+    set(edit);
+    setTimeout(async () => {
+      if (host.draft(key) !== edit) return;
+      const sent = { value: clean(edit.value) };
+      const latestRead = host.peek(paths.read.projects).value?.find((one) => one.id === project.id);
+      if (latestRead && !same(spec.read(latestRead), edit.was)) {
+        set({ ...edit });
+        return;
+      }
+      const sending = { ...edit, sent };
+      pending.add(sending);
+      set(sending);
+      const outcome = await host.change<Project, RenameProject | SetIdentity | SetAgent>(
+        paths.project(project.id) + "/" + spec.path, spec.body(sent.value, edit.was), undefined, key,
+      );
+      // Never install an old whole-project response over newer reads or another field.
+      if (outcome.kind === "done" || outcome.kind === "refused") await host.again(paths.read.projects);
+      const latest = host.draft<Edit<T>>(key);
+      if (!latest || latest.sent !== sent) return;
+      const current = host.peek(paths.read.projects).value?.find((one) => one.id === project.id);
+      const actual = current && spec.read(current);
+      const confirmed = outcome.kind === "done" || same(actual, sent.value);
+      const was = outcome.kind === "done" ? spec.read(outcome.value) : confirmed ? sent.value : edit.was;
+      if (confirmed && (latest === sending || same(clean(latest.value), was))) {
+        host.forget(key);
+        set(undefined);
+      } else if (latest !== sending && (confirmed || outcome.kind === "refused")) {
+        schedule({ was, value: latest.value }, delay);
+      } else {
+        set({ was, value: latest.value, error: outcome.kind === "refused" ? outcome.refusal.message : "Could not confirm the change." });
+      }
+    }, delay);
+  }
+
+  function edit(next: T, delay = 0) {
+    const current = host.draft<Edit<T>>(key);
+    if (current?.sent && pending.has(current)) {
+      const queued = { ...current, value: next };
+      pending.add(queued);
+      set(queued);
+    } else if (same(next, saved)) {
+      host.forget(key);
+      set(undefined);
+    } else {
+      schedule({ was: current ? current.was : saved, value: next }, delay);
+    }
+  }
+
+  const status = <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+    {!draft || received ? "Saved" : invalid ? invalid : !online ? "Offline. Not saved." : busy ? "Saving…" : conflict ? <>
+      <span>Saved elsewhere: <Inert text={spec.describe(saved)} /></span>
+      <span>Yours: <Inert text={spec.describe(value)} /></span>
+      <Button size="sm" variant="outline" onClick={() => schedule({ was: saved, value }, 0)}>Keep mine</Button>
+      <Button size="sm" variant="outline" onClick={() => edit(saved)}>Use saved</Button>
+    </> : <>
+      <Inert text={draft.error ?? "Not saved."} />
+      <Button size="sm" variant="outline" onClick={() => schedule({ was: draft.was, value }, 0)}>Retry</Button>
+    </>}
+  </div>;
+  return { value, edit, status, written: !!draft && !received };
+}

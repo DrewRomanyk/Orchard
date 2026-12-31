@@ -342,7 +342,7 @@ export class Host {
     return one.mark === undefined && other.mark === undefined ? undefined : one.mark === other.mark;
   }
 
-  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
+  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : (key.startsWith(ANSWER) || key.startsWith("preference ")) ? this.#answers : undefined);
 
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();

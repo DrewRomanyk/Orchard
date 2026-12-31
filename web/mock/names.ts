@@ -48,13 +48,18 @@ export class Names {
   }
 
   set(project: Named, { identity, was }: T.SetIdentity, all: Named[]): void {
-    const { icon, emoji, color } = identity;
-    const key = identity.key.trim().toUpperCase();
+    const now = project.identity;
+    const mark = identity.icon !== was.icon || identity.emoji !== was.emoji;
+    const { icon, emoji } = mark ? identity : now;
+    const color = identity.color !== was.color ? identity.color : now.color;
+    const key = (identity.key === was.key ? now.key : identity.key).trim().toUpperCase();
     if (!isKey(key)) throw this.#refuse("invalid", "A key has 2 to 4 characters: a letter from A to Z, and then more letters or digits.");
     if (!isColor(color)) throw this.#refuse("invalid", "A color is a # and six digits from 0 to f, such as #4338ca.");
     if (emoji !== undefined && !isEmoji(emoji)) throw this.#refuse("invalid", "Choose exactly one emoji, and no other text.");
     const facts = (one: T.ProjectIdentity) => [one.icon, one.emoji, one.color, one.key].join(" ");
-    if (facts(project.identity) !== facts(was)) throw this.#refuse("outdated", "This has changed since the page showed it.");
+    if ((mark && (now.icon !== was.icon || now.emoji !== was.emoji)) ||
+      (identity.color !== was.color && now.color !== was.color) || (identity.key !== was.key && now.key !== was.key) ||
+      (facts(identity) === facts(was) && facts(now) !== facts(was))) throw this.#refuse("outdated", "This has changed since the page showed it.");
     const others = all.filter((one) => one.id !== project.id);
     const has = others.find((one) => one.identity.key === key);
     const had = others.find((one) => one.earlierKeys.includes(key));

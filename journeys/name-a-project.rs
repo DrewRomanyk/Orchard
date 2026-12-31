@@ -243,3 +243,50 @@ async fn a_look_changes_only_from_the_one_on_screen() -> Result<()> {
     assert_eq!(identity(store, &desk.project).await?, new);
     Ok(())
 }
+
+#[tokio::test]
+async fn independent_preferences_never_restore_a_key_or_change_work() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (store, id) = (&desk.store, &desk.project);
+    let was = identity(store, id).await?;
+    let pink = Identity {
+        color: "#be185d".into(),
+        ..was.clone()
+    };
+    let mark = Identity {
+        emoji: Some("🌱".into()),
+        ..was.clone()
+    };
+    let before = store.projects("home").await?.remove(0);
+    done(rename(store, id, "BEL").await?);
+    done(store.set_identity(tap(), id, &pink, &was).await?);
+    done(store.set_identity(tap(), id, &mark, &was).await?);
+    let other = Identity {
+        color: "#123456".into(),
+        ..was.clone()
+    };
+    assert_eq!(
+        store.set_identity(tap(), id, &other, &was).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    let once = named("rename-once");
+    done(store.rename_project(once, id, "Bells", "Orchard").await?);
+    assert!(matches!(
+        store.rename_project(once, id, "Bells", "Orchard").await?,
+        Tapped::Repeat(_)
+    ));
+    assert_eq!(
+        store.rename_project(tap(), id, "Late", "Orchard").await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    let after = store.projects("home").await?.remove(0);
+    assert_eq!(after.name, "Bells");
+    assert_eq!(after.identity.key, "BEL");
+    assert_eq!(after.earlier_keys, ["ORC"]);
+    assert_eq!(after.identity.emoji, mark.emoji);
+    assert_eq!(after.identity.color, pink.color);
+    assert_eq!(after.base, before.base);
+    assert_eq!(after.checks, before.checks);
+    assert_eq!(after.agent, before.agent);
+    Ok(())
+}

@@ -68,15 +68,13 @@ test("the settings name the agent for new work, and the owner chooses another or
   const area = page.getByRole("region", { name: "Agent for new tasks" });
   await expect(area).toContainText("Codex chooses the model · low");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
-  await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(area.getByRole("button", { name: "Save this agent" })).toHaveCount(0);
   await audit(page);
   await takes(area, /^Ask me each time/);
-  // It stays in sight until it is saved.
-  await expect(area.getByRole("button", { name: "Close the agent for new tasks" })).toHaveCount(0);
-  await area.getByRole("button", { name: "Save this agent" }).click();
+  await expect(area).toContainText("Saved");
   await expect(area).toContainText("You choose at each start");
   expect(project(orchard).agent).toBeUndefined();
-  await expect(area.getByRole("heading")).toBeFocused();
+  await expect(area.getByRole("button", { name: /^Agent for new tasks/ })).toBeFocused();
 });
 
 test("the owner changes the settings of a project", async ({ page, orchard }) => {
@@ -115,13 +113,17 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await expect(page.getByLabel("Command of check 2")).toHaveValue("dotnet test 'My App'");
   await toGroup(page, "General");
   await page.getByLabel("Name", { exact: true }).fill("Orchard two");
-  await saving(page).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   await expect(saving(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]).toMatchObject({
+  expect(project(orchard).checks).toEqual(was);
+  await toGroup(page, "Work");
+  await saving(page).click();
+  await expect(saving(page)).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(2);
+  expect(orchard.sent()[1]).toMatchObject({
     path: "/api/projects/prj-orchard/settings",
-    body: { name: "Orchard two", base: "main", checks: [was[1], { name: "Ports", command: ["dotnet", "test", "My App"], loopback: true }], was: { name: "Orchard", base: "next", checks: was } },
+    body: { name: "Orchard two", base: "main", checks: [was[1], { name: "Ports", command: ["dotnet", "test", "My App"], loopback: true }], was: { name: "Orchard two", base: "next", checks: was } },
   });
 });
 
@@ -154,15 +156,15 @@ test("the settings show one group at a time, each at its own address, and Back l
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("There is nothing at this address");
 });
 
-test("what is not saved is marked at its group, and the save says what else it takes along", async ({ page, orchard }) => {
+test("what is not saved is marked at its group, and no save takes along another group", async ({ page, orchard }) => {
   await settings(orchard, page, "General");
   const begun = groups(page).getByRole("link", { name: /not saved yet/ });
   await expect(begun).toHaveCount(0);
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await page.getByLabel("Name", { exact: true }).fill("");
   await expect(begun).toHaveText([/^General/]);
   await expect(page.getByText("This also saves what you changed under")).toHaveCount(0);
   await toGroup(page, "Work");
-  await expect(page.getByText("This also saves what you changed under General.")).toBeVisible();
+  await expect(page.getByText("This also saves what you changed under General.")).toHaveCount(0);
   await page.getByLabel("A line beside the link").fill("Mine");
   await toGroup(page, "Connections");
   await page.getByLabel("Repository on GitHub").fill("tide/timer");
@@ -175,9 +177,11 @@ test("what is not saved is marked at its group, and the save says what else it t
   await toGroup(page, "General");
   await groups(page).getByRole("link", { name: /^Lead/ }).click();
   await expect(page.getByRole("button", { name: "Save without a Lead" })).toBeVisible();
-  await page.getByRole("group", { name: "Save", exact: true }).getByRole("link", { name: "General" }).click();
+  await expect(saving(page)).toHaveCount(0);
+  await groups(page).getByRole("link", { name: /^General/ }).click();
   await expect(groups(page).getByRole("link", { name: /^General/ })).toBeFocused();
-  await saving(page).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   await expect(begun).toHaveText([/^Lead/, /^Work/, /^Connections/]);
   // Another one's change is nothing that the owner began.
@@ -431,23 +435,23 @@ test("the owner's own save is never news, also if they went on writing or the an
   const newer = page.getByRole("group", { name: "Changed since you began" });
   await name.fill("One");
   mock.slow = 600;
-  await saving(page).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
   await name.fill("One two");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One");
   await expect(newer).toHaveCount(0);
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
   await expect(name).toHaveValue("One two");
   mock.slow = 0;
-  await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One two");
-  expect(orchard.sent().at(-1)!.body.was).toMatchObject({ name: "One" });
+  expect(orchard.sent().at(-1)!.body.was).toBe("One");
 
   await name.fill("Three");
   mock.loseAnswers = true;
-  await saving(page).click();
   await expect.poll(() => project(orchard).name).toBe("Three");
   mock.loseAnswers = false;
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Three", { timeout: 15_000 });
   await expect(newer).toHaveCount(0);
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
   await expect(saving(page)).toHaveCount(0);
 });
 
@@ -460,9 +464,10 @@ test("settings that were not saved survive a lost sign-in, and still know what t
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByLabel("Command of check 1")).toHaveValue("just check");
-  await page.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await expect(page.getByRole("button", { name: "Go on with what I wrote" })).toHaveCount(0);
   await toGroup(page, "General");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs");
+  await toGroup(page, "Work");
   await saving(page).click();
   await expect(saving(page)).toHaveCount(0);
   expect(project(orchard)).toMatchObject({ name: "Theirs", checks: [{ command: ["just", "check"] }, {}] });
@@ -488,23 +493,23 @@ test("settings that changed elsewhere are not written over unseen", async ({ pag
   await page.getByLabel("Name", { exact: true }).fill("Mine");
   Object.assign(project(orchard), { name: "Theirs", checks: [{ name: "One", command: ["just", "one thing"] }] });
   orchard.mock.changed([], ["prj-orchard"]);
-  const newer = page.getByRole("group", { name: "Changed since you began" });
-  await expect(newer).toContainText("Name: Theirs");
-  await expect(newer).toContainText("One: just 'one thing'");
+  const newer = page.getByRole("status").filter({ hasText: "Saved elsewhere" });
+  await expect(newer).toContainText("Saved elsewhere: Theirs");
+  await expect(newer).toContainText("Yours: Mine");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Mine");
-  await expect(saving(page)).toHaveAccessibleDescription("First decide what counts, above.");
+  await expect(saving(page)).toHaveCount(0);
   await audit(page);
-  await newer.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await newer.getByRole("button", { name: "Keep mine" }).click();
   await expect(newer).toHaveCount(0);
-  await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Mine");
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]!.body.was).toMatchObject({ name: "Theirs" });
+  expect(orchard.sent()[0]!.body.was).toBe("Theirs");
+  expect(project(orchard).checks).toEqual([{ name: "One", command: ["just", "one thing"] }]);
 
   await page.getByLabel("Name", { exact: true }).fill("Mine again");
   project(orchard).name = "Theirs again";
   orchard.mock.changed([], ["prj-orchard"]);
-  await newer.getByRole("button", { name: "Take the saved ones" }).click();
+  await newer.getByRole("button", { name: "Use saved" }).click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs again");
   expect(orchard.sent()).toHaveLength(1);
 });
@@ -1287,4 +1292,20 @@ test("each task of a project says what it needs, also when no phase is concerned
   await orchard.open("projects/prj-orchard");
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
   await expect(row).toContainText("Ready to approve");
+});
+
+test("a pending name belongs to its project and cannot save hidden work", async ({ page, orchard }) => {
+  await settings(orchard, page);
+  await page.getByLabel("Command of check 1").fill("false");
+  await toGroup(page, "General");
+  await page.getByLabel("Name", { exact: true }).fill("Chimes");
+  await expect(saving(page)).toHaveCount(0);
+  await page.goto(orchard.url + "#/projects/prj-pack/settings");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Engineering pack");
+  await expect.poll(() => project(orchard).name).toBe("Chimes");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/name"]);
+  expect(project(orchard).checks[0]!.command).not.toEqual(["false"]);
+  await page.goBack();
+  await toGroup(page, "Work");
+  await expect(page.getByLabel("Command of check 1")).toHaveValue("false");
 });

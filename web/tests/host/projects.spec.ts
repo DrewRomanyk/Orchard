@@ -73,7 +73,7 @@ test("a project gets an emoji and another key, and the old name of its task stil
   await area.getByRole("button", { name: "Change the icon, color and key" }).click();
   await area.getByLabel("Or any emoji").fill("👩‍🚀");
   await area.getByRole("textbox", { name: "Key" }).fill("rgw");
-  await area.getByRole("button", { name: "Save", exact: true }).click();
+  await area.getByRole("button", { name: "Change key", exact: true }).click();
   await expect(area).toContainText("Tasks are called RGW-1, RGW-2 and so on");
   await expect(area.locator("[data-mark='👩‍🚀']").first()).toBeVisible();
   for (const name of ["BEL-1", "rgw-1"]) {
@@ -105,4 +105,31 @@ test("the settings offer the branches of the folder, and a project without a Lea
   await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await expect(page.getByText("Orchard has no such Lead.")).toHaveCount(0);
   expect(wrong).toEqual([]);
+});
+
+test("a name saves alone while a check stays a draft, including after reload", async ({ page, orchard, wrong }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  const settings = page.url() + "/settings";
+  await page.goto(settings + "/work");
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await page.getByLabel("Name of check 1").fill("Hidden");
+  await page.getByLabel("Command of check 1").fill("false");
+  await page.goto(settings);
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("Chimes");
+  await expect(page.getByRole("button", { name: "Save the settings" })).toHaveCount(0);
+  await expect(page.locator("h1")).toHaveText("Settings of Chimes");
+  await name.fill("");
+  await expect(page.getByText("Give the project a name.")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("Settings of Chimes");
+  await expect(name).toHaveValue("");
+  await page.goto(settings + "/work");
+  await expect(page.getByText(/None here, so nothing tests/)).toBeVisible();
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?/.test(what)));
 });

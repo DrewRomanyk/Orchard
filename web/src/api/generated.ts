@@ -4253,6 +4253,13 @@ export type RemoveOverride = {
   files: string,
 };
 
+/** Changes just the name, independently of executable settings. */
+export type RenameProject = {
+  requestId: string,
+  name: string,
+  was: string,
+};
+
 /** Lets the project's present checks count for a task that keeps older ones. */
 export type RenewChecks = {
   requestId: string,

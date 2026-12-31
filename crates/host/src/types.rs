@@ -3399,6 +3399,13 @@ received! {
         how_to_try: Option<HowToTry>,
     }
 
+    /// Changes just the name, independently of executable settings.
+    struct RenameProject {
+        request_id: RequestId,
+        name: String,
+        was: String,
+    }
+
     struct ChangeProject {
         request_id: RequestId,
         name: String,

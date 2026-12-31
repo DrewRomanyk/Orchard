@@ -3524,6 +3524,14 @@ finish
         &json!({ "was": try_it }),
     );
     let shown = orchard.get("/api/projects");
+    let name = &shown.as_array().unwrap().last().unwrap()["name"];
+    let path = format!("{project}/name");
+    taps.tap(
+        "POST /api/projects/:id/name",
+        &path,
+        &json!({"name":"Chimes","was":name}),
+    );
+    orchard.tap(&path, &json!({"name":name,"was":"Chimes"}));
     let shown = shown.as_array().unwrap().last().unwrap()["identity"].clone();
     let mut identity = shown.clone();
     identity["key"] = "BLL".into();
