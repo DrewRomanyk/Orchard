@@ -13,12 +13,13 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
   await expect(plan.getByRole("heading", { name: "Rollout of who-pays" })).toBeVisible();
   await expect(plan).toContainText("Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.");
   await expect(plan.getByRole("list", { name: "Steps of who-pays" }).getByRole("listitem")).toHaveText(["10%1 day", "50%2 days", "100%1 day"]);
-  await expect(asks.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" })).toBeChecked();
+  const move = asks.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule", exact: true });
+  await expect(move).toBeChecked();
   // It is a part of what the button does, so it stands beside it.
   await expect(dock(page).getByText("Brief r1, and Orchard moves who-pays", { exact: true })).toBeVisible();
-  await asks.getByRole("checkbox").click();
+  await move.click();
   await expect(dock(page).getByText("Brief r1", { exact: true })).toBeVisible();
-  await asks.getByRole("checkbox").click();
+  await move.click();
   await audit(page);
   await (await startLater(page)).click();
   await expect(flag(page)).toContainText("It waits until this change is merged.");
