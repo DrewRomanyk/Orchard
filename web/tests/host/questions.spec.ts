@@ -1,7 +1,7 @@
 // Guards tap, data: one tap answers what was on screen, and each question once
 import type { Page } from "@playwright/test";
 import { audit, dock, needsYou } from "../browser/orchard.ts";
-import { expect, test, toApprove, type Orchard } from "./orchard.ts";
+import { acceptsEach, expect, test, toApprove, type Orchard } from "./orchard.ts";
 
 // Two workers one after the other, which takes a full computer more than a minute.
 test.describe.configure({ timeout: 240_000 });
@@ -25,6 +25,7 @@ const answers = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.e
 /** One worker asked these at once, and the page of its task is open. */
 async function asked(page: Page, orchard: Orchard, ...questions: object[]) {
   await toApprove(page, orchard, [asks(...questions), HEARS]);
+  await acceptsEach(page);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await expect(page.getByRole("heading", { name: `The worker asks ${questions.length} questions` })).toBeVisible(PLAYED);
 }

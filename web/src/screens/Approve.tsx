@@ -19,6 +19,7 @@ import { Effects, endingFacts } from "./Wish.tsx";
 import { Plan } from "./Begin.tsx";
 import { NamedInDesign } from "./ChangeLines.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
+import { ChecksReminder, RequestChecks } from "./ChecksAccept.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, DESIGNS, isHeld, LEFT_OUT, leftOut, olderOf, undecided, yesFor } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
@@ -123,9 +124,9 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     return last && "result" in last && last.result && last.result.id === one.afterEnding?.endsWith && one.afterEnding ? [{ after: one.afterEnding, change: one.change }] : [];
   });
   const phases = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id));
-  const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
-  const known = commandsOf({ task, project, projectUnread });
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
+  const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, on });
+  const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   // The Host says it of the newest text, which can be a brief.
   const untouched = revision === latest.number ? task.design.untouched : undefined;
@@ -160,7 +161,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     revision: (was) => `the ${designing ? "design" : "revision"}, which was ${nameOf(task, was)} when you switched something here`, newest: (_, now) => (now === designing?.brief.number ? "the brief, which has a newer revision" : "the newest revision"), text: "the text",
     publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, accepted: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
-    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
+    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(publication && { checkCommands: () => undefined }), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
     effects: "what approving does", drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
@@ -245,7 +246,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
       <Decide showNext={endings.length > 0} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={endings.length > 0 ? endings.map(({ after, change }) => <Effects key={after.endsWith} after={after} tap="accept" title={change ? "After you approve · " + change.title : "After you approve"} />) : !again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
-         above={(running.length > 0 || ticked.length > 0) && <><Stops running={running} /><StaysHere ticked={ticked} /></>}>
+         above={(running.length > 0 || ticked.length > 0 || (begins && (chosen.checksAccept || chosen.requestChecks))) && <>
+           {begins && chosen.checksAccept && <ChecksReminder choice={itself.accepts.choice} />}
+           {begins && chosen.requestChecks && <RequestChecks />}
+           <Stops running={running} /><StaysHere ticked={ticked} /></>}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

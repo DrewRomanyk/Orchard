@@ -118,6 +118,7 @@ fn pulls(files: &str) -> OfKind {
             field_of("reviewed", Type::YesNo, true),
         ],
         events: vec![],
+        checks: None,
         sets: BTreeMap::new(),
         acts: [
             (MERGE.into(), comes(MERGE, merge, true)),
@@ -299,6 +300,7 @@ impl World {
             contains: None,
             measured: None,
             logs: None,
+            why_failed: None,
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),
                 runs,
@@ -397,14 +399,14 @@ impl World {
         Ok(())
     }
 
-    async fn links_a_second_task(&self) -> Result<()> {
+    async fn links_a_second_task(&self) -> Result<String> {
         let task = self.desk.ready("Another menu").await?;
         let mut new = outside::letter("one", &task);
         new.kind = "pulls";
         new.link = Some("https://github.com/acme/site/pull/12");
         let ids = outside::link(&self.desk.store, "home", new).await?;
         assert_eq!(ids.artifact, self.ids.artifact);
-        Ok(())
+        Ok(task)
     }
 
     /// The rule for a merge as each linked task has it now.
@@ -1548,6 +1550,269 @@ async fn a_next_try_never_waits_without_a_word() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    Drop,
+    TakeUp,
+    NeverBack,
+    Archive,
+    Complete,
+    EndRule,
+}
+
+#[tokio::test]
+async fn a_retry_that_rests_keeps_its_time_and_tells_the_other_task_once() -> Result<()> {
+    use Change::*;
+    for change in [Drop, TakeUp, NeverBack, Archive, Complete, EndRule] {
+        for shared in [false, true] {
+            for heard in [false, true] {
+                retry_after(change, shared, heard).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn retry_after(change: Change, shared: bool, heard: bool) -> Result<()> {
+    use Change::*;
+    let case = format!("{change:?}, shared={shared}, heard={heard}");
+    let mut world = World::open().await?;
+    let other = if shared {
+        let own = world.desk.project.clone();
+        if change == Archive {
+            world.desk.project = new_project(&world.desk.store).await?;
+        }
+        let other = world.links_a_second_task().await?;
+        world.desk.project = own;
+        Some(other)
+    } else {
+        None
+    };
+    let (desk, task) = (&world.desk, &world.task);
+    let store = &desk.store;
+    let choice = Choice {
+        who: Who::ByItself,
+        conditions: vec![is(field("checks"), text("passed"))],
+        input: BTreeMap::new(),
+        every_hours: None,
+        ready: None,
+        again: None,
+    };
+    let rule = NewRule {
+        kind: "pulls",
+        action: MERGE,
+        place: RulePlace::Task(task),
+        choice: Some(&choice),
+        says: "As soon as it can",
+        digest: &world.kind.acts[MERGE].digest,
+        was: 0,
+    };
+    done(
+        store
+            .set_rule(tap(), &desk.project, rule, world.now.get())
+            .await?,
+    );
+    let id = world.asks(MERGE).await?.expect("it asked");
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    let at = world.request(&id).await?.next_at.unwrap();
+    world.wait(66);
+    let before = world.found_for_each_task().await?.remove(0);
+    let waits = async || {
+        store
+            .next_try_waits(
+                "home",
+                &before,
+                &world.ids.artifact,
+                Unmet::Passes,
+                world.now.get(),
+            )
+            .await
+    };
+    if heard {
+        assert!(waits().await?, "{case}");
+    }
+    let mut complete = None;
+    match change {
+        Complete => {
+            desk.accept_all(task).await?;
+            desk.merged(task, true).await?;
+            complete = Some(desk.completes(task).await?);
+            assert_eq!(world.holds(MERGE).await?, NotNow::TaskIsOver, "{case}");
+        }
+        Archive => desk.goes_to_the_archive().await?,
+        EndRule => done(
+            store
+                .end_rules(
+                    tap(),
+                    &desk.project,
+                    &|_, _| unreachable!(),
+                    world.now.get(),
+                )
+                .await?,
+        ),
+        _ => {
+            desk.drop(task).await?;
+        }
+    }
+    let notices = if change == EndRule {
+        if heard {
+            assert_eq!(
+                world.told().await?,
+                [told(FAILED, Some("flaky")), told(FAILED, Some("waits"))],
+                "{case}"
+            );
+        }
+        1 + usize::from(heard)
+    } else {
+        usize::from(heard || shared)
+    };
+    assert_eq!(world.told().await?.len(), notices, "{case}");
+    assert!(!waits().await?, "old reading, {case}");
+    if let Some(other) = &other {
+        let news = store.news_of_task("home", other).await?;
+        let heard = news[0]
+            .waiting
+            .iter()
+            .filter(|one| one.event == FAILED)
+            .count();
+        assert_eq!(heard, notices, "{case}");
+    }
+    if !heard && change != EndRule {
+        assert!(store.news_for_owner("home").await?.is_empty(), "{case}");
+    }
+    if change == NeverBack {
+        if let Some(other) = &other {
+            // The other task still needs the source. Looking again cannot resume this retry.
+            let again = world.now.get() + 2 * MINUTE;
+            world
+                .look_in_vain(Seen::Unknown("Busy", Some(again)))
+                .await?;
+            let looks = store.to_look("home", world.now.get()).await?;
+            assert_eq!(looks.len(), 1, "{case}");
+            assert_eq!(looks[0].id, world.ids.artifact, "{case}");
+            assert!(!looks[0].due(MINUTE, again - 1, None), "{case}");
+            assert!(looks[0].due(MINUTE, again, None), "{case}");
+            world.wait(2);
+            assert_eq!(world.asks(MERGE).await?, None, "{case}");
+            assert!(world.request(&id).await?.retry_waits, "{case}");
+            assert_eq!(store.next_of_requests("home").await?, [], "{case}");
+            desk.accept_all(other).await?;
+            desk.merged(other, true).await?;
+        }
+        world.wait(60 * 24 * 10);
+        assert!(store.to_look("home", i64::MAX).await?.is_empty(), "{case}");
+    }
+    for _ in 0..2 {
+        world.look().await?;
+        let shown = world.request(&id).await?;
+        assert_eq!(shown.next_at, None, "{case}");
+        assert_eq!(shown.retry_waits, change != EndRule, "{case}");
+        assert_eq!(
+            shown.stopped,
+            (change == EndRule).then_some(Stopped::Rule),
+            "{case}"
+        );
+        assert_eq!(store.next_of_requests("home").await?, [], "{case}");
+        assert_eq!(world.told().await?.len(), notices, "{case}");
+        let saved: Option<i64> =
+            sqlx::query_scalar("SELECT next_at FROM action_requests WHERE action=?")
+                .bind(&id)
+                .fetch_one(&desk.raw)
+                .await?;
+        assert_eq!(saved, (change != EndRule).then_some(at), "{case}");
+    }
+    match change {
+        TakeUp => desk.take_up(task).await?,
+        Complete => {
+            let (it, version) = complete.unwrap();
+            done(store.open_initiative(tap(), &it, version).await?);
+        }
+        Archive => desk.comes_back().await?,
+        _ => return Ok(()),
+    }
+    assert_eq!(world.request(&id).await?.next_at, Some(at), "{case}");
+    assert_eq!(world.asks(MERGE).await?, None, "{case}");
+    assert_eq!(world.asks(MERGE).await?, None, "{case}");
+    assert_eq!(world.told().await?, [told(FAILED, Some("waits"))], "{case}");
+    if change == TakeUp {
+        world.checks.set("failed");
+        for _ in 0..2 {
+            assert_eq!(world.asks(MERGE).await?, None, "{case}");
+        }
+        assert_eq!(
+            world.told().await?,
+            [told(FAILED, Some("real")), told(FAILED, Some("waits"))],
+            "{case}"
+        );
+        let end = world.news().await?[0].id;
+        for link in std::iter::once(task).chain(other.as_ref()) {
+            let news = store.news_of_task("home", link).await?;
+            assert_eq!(
+                news[0].waiting.iter().filter(|one| one.id == end).count(),
+                1,
+                "{case}, task {link}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_waiting_notice_never_hides_how_the_request_ends() -> Result<()> {
+    for restart in [false, true] {
+        for works in [false, true] {
+            let mut world = World::by_itself().await?;
+            let id = world.asks(MERGE).await?.unwrap();
+            world.job("1", PartState::Failed, Some("timed_out")).await?;
+            world.wait(66);
+            let here = world.found_for_each_task().await?.remove(0);
+            for first in [true, false] {
+                if !first && restart {
+                    world.desk.restart().await?;
+                }
+                let sent = world
+                    .desk
+                    .store
+                    .next_try_waits(
+                        "home",
+                        &here,
+                        &world.ids.artifact,
+                        Unmet::Passes,
+                        world.now.get(),
+                    )
+                    .await?;
+                assert_eq!(sent, first);
+                assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
+            }
+            let end = if works {
+                world.state.set("merged");
+                world.look().await?;
+                assert_eq!(world.is(&id).await?, State::Happened);
+                told(HAPPENED, None)
+            } else {
+                world.checks.set("failed");
+                assert_eq!(world.asks(MERGE).await?, None);
+                assert_eq!(world.request(&id).await?.stopped, Some(Stopped::Condition));
+                told(FAILED, Some("real"))
+            };
+            world.look().await?;
+            assert_eq!(world.told().await?, [end, told(FAILED, Some("waits"))]);
+            let news = world.desk.store.news_of_task("home", &world.task).await?;
+            for notice in world.news().await?.iter().filter(|one| one.event == FAILED) {
+                assert_eq!(
+                    news[0]
+                        .waiting
+                        .iter()
+                        .filter(|one| one.id == notice.id)
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Two tasks share the artifact and the rule, and each finds the same failed test at the same moment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_real_failure_is_told_once_however_many_tasks_find_it() -> Result<()> {
@@ -2283,7 +2548,7 @@ async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
                 if case != "back" {
                     let result = desk.accept_all(&world.task).await?;
                     if case != "same by owner" {
-                        sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
+                        sqlx::query("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1 WHERE result=?")
                             .bind(&result).execute(&desk.raw).await?;
                     }
                     if case == "different" {
@@ -2607,7 +2872,7 @@ async fn check_replacement(
     }
     done(desk.decide(store, tap(), &second).await?);
     if !owner {
-        sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
+        sqlx::query("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1 WHERE result=?")
                                 .bind(&second).execute(&desk.raw).await?;
     }
     let view = store

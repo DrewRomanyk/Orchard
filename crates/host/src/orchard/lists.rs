@@ -276,6 +276,16 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         accept: None,
     });
     ProposalWorkflow {
+        lead_by_hand: view.lead_may_accept.get(id).cloned(),
+        checks_together: kept
+            .filter(|_| !view.lead_may_accept.contains_key(id))
+            .map(|one| {
+                show::together(
+                    one.phases
+                        .iter()
+                        .map(|step| (&step.name, step.review, step.designs)),
+                )
+            }),
         id: id.into(),
         name: kept.map_or(id, |one| &one.name).into(),
         // The ID begins with it.

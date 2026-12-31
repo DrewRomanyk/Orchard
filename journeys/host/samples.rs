@@ -224,6 +224,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             note: Some(s("Again, please.")),
             lead_said: (kind == ResultVerdict::Accepted)
                 .then(|| s("It does what Scope says. I read all six files.")),
+            by_checks: None,
             checks: Some(vec![CheckThen {
                 name: s("test"),
                 state: CheckState::Pass,
@@ -250,6 +251,18 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             }),
             Some(ResultVerdict::Accepted) => None,
         },
+        checks_first: None,
+        check_uncertain: (decision == Some(ResultVerdict::SentBack)).then_some(true),
+        files_incomplete: (decision == Some(ResultVerdict::SentBack)).then_some(true),
+        checks_touched: (decision == Some(ResultVerdict::SentBack)).then(|| vec![s("check.sh")]),
+        tests_touched: (decision == Some(ResultVerdict::SentBack))
+            .then(|| vec![s("tests/ring.rs")]),
+        checks_left: (decision == Some(ResultVerdict::SentBack))
+            .then(|| s("The result names a gap.")),
+        request_checks: (decision != Some(ResultVerdict::Accepted)).then(|| RequestChecks {
+            says: s("The checks of the pull request passed."),
+            passed: decision.is_none().then_some(true),
+        }),
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
             take: s("git …"),
@@ -811,6 +824,10 @@ pub fn news() -> NewsLine {
 
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
+        checks_choice: None,
+        checks_under: None,
+        checks_together: None,
+        lead_by_hand: None,
         summary: summary(),
         outcome: s("People sleep."),
         design,
@@ -2178,7 +2195,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "RenewChecks",
-            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": []}),
+            json!({"requestId": "1", "checks": [{"name": "test", "command": ["true"]}], "was": [], "acceptUnder": 3}),
         ),
         (
             "TryCheck",
@@ -2223,7 +2240,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "text": "# d", "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 0}}),
+            "asks": asks(), "startsFrom": "main", "tries": 0, "checksAccept": false, "requestChecks": false}}),
         ),
         (
             "Approval",
@@ -2232,7 +2249,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
                 "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3},
+            "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
             "drafts": {"says": "s", "shown": "mark"},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
@@ -2378,7 +2395,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ByItself",
             json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0}),
+            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]}),
         ),
         (
             "AwaitedFlag",
@@ -2389,7 +2406,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -2541,7 +2558,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3, "checksAccept": [{"key": "format", "step": "Build"}], "requestChecks": true,
             "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}],
             "drafts": {"says": "s", "shown": "mark"}}),
         ),
@@ -2549,6 +2566,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "UsualAgent",
             json!({"agent": {"accountId": "a", "asks": asks()}}),
         ),
+        ("CheckedStep", json!({"key":"format","step":"Build"})),
         (
             "LineStart",
             json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
@@ -2579,6 +2597,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
+            checks_together: full.then(|| vec![s("Verify")]),
+            lead_by_hand: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),
             name: s("Build a change"),
             pack: s("engineering"),
@@ -3014,6 +3034,10 @@ pub fn named_change() -> NamedChange {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
+        checks_together: Some(vec![s("Verify")]),
+        lead_by_hand: Some(vec![s("Build")]),
+        checks_choice: Some(false),
+        checks_under: Some(vec![s("Build")]),
         artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
             number: 3,
@@ -3730,6 +3754,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
         since: Some(s(AT)),
         until: Some(s(AT)),
         next_at: Some(s(AT)),
+        retry_waits: None,
         stopped: Some(AskedStop::LastTry),
         happened_to: Some(s("9c1e")),
     }

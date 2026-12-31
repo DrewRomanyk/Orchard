@@ -296,15 +296,20 @@ impl Orchard {
             for mut one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
                     let later = one.standing.paused;
-                    let mut on_acceptance = false;
-                    if let Some(result) = accepting
-                        && matches!(
-                            one.standing.merging,
-                            Merging::Unreviewed
-                                | Merging::Opposed
-                                | Merging::Unaccepted
-                                | Merging::TakenBack
-                        )
+                    let reason = match one.standing.merging {
+                        Merging::Unreviewed | Merging::Opposed | Merging::Unaccepted => {
+                            Some("Your acceptance counts as the review.")
+                        }
+                        Merging::TakenBack => Some("You are accepting the same files again."),
+                        Merging::Free
+                        | Merging::Held
+                        | Merging::HoldUnknown
+                        | Merging::Unchecked
+                        | Merging::Replaced
+                        | Merging::Sending => None,
+                    };
+                    let mut on_acceptance = None;
+                    if let (Some(result), Some(reason)) = (accepting, reason)
                         && self
                             .store
                             .merge_after_acceptance(SPACE, there, &kind, result)
@@ -312,7 +317,7 @@ impl Orchard {
                             == Merging::Free
                     {
                         one.standing.merging = Merging::Free;
-                        on_acceptance = true;
+                        on_acceptance = Some(reason);
                     }
                     automatic = merge_by_rule(&one, &kind, &known.fields_at(there));
                     if let Some(effect) = &mut automatic {
@@ -321,10 +326,9 @@ impl Orchard {
                             effect.says =
                                 format!("When the project goes on, Orchard can {}.", rule.title);
                         }
-                        if on_acceptance {
+                        if let Some(reason) = on_acceptance {
                             effect.on_acceptance = true;
-                            effect.says =
-                                format!("Your acceptance counts as the review. {}", effect.says);
+                            effect.says = format!("{reason} {}", effect.says);
                         }
                         break;
                     }

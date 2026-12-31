@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Id, InboxItem, LeftOut, Phase, SentPullRequest, Task, TaskChange } from "../../src/api/types.ts";
-import { changeIn, changeNow, changesNeeding, mergedSay, ofChange, ofPull, ofStep, openedFor, stepIn, wholeOf } from "../../src/ui/changes.ts";
+import { changeIn, changeNow, changesNeeding, mergedSay, ofChange, ofPull, ofStep, openedFor, stepIn, whoAccepts, wholeOf } from "../../src/ui/changes.ts";
 import { phasesOf, pullsOf } from "../../src/ui/phases.ts";
 
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id.split("-")[0]!, status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
@@ -86,4 +86,18 @@ test("only what waits for the owner makes a change need them", () => {
   const item = (section: string, changeId?: Id) => ({ section, changeId }) as InboxItem;
   assert.deepEqual([...changesNeeding([item("needs_you", "page"), item("working", "data"), item("needs_you")])], ["page"]);
   assert.equal(mergedSay({ merged: 1, of: 3 }), "1 of 3 merged");
+});
+
+test("a step leads to the next of that change, even when a step of the other has the same name", () => {
+  const here = task({ checksTogether: ["Build", "Review"] });
+  const pending = ["Build-page", "Review-page", "Build-watch", "Review-watch"].map((id) => phase(id, "ready"));
+  const checks = [{ name: "Tests", command: ["test"] }];
+  const all = names(pending);
+  const shown = whoAccepts(here, pending, all, checks);
+  assert.deepEqual(shown.filter((s) => s.byChecks).map((s) => s.name), ["Build of “The page”", "Build of “The watch”"]);
+  const fewer = whoAccepts(here, pending, all.slice(1), checks);
+  assert.deepEqual(fewer.filter((s) => s.byChecks).map((s) => s.name), ["Build of “The watch”"]);
+  here.leadByHand = ["Build-watch"];
+  const lead = whoAccepts(here, pending, ["Review-page", "Review-watch"], checks);
+  assert.deepEqual(lead.filter((s) => s.byLead).map((s) => s.name), ["Build of “The watch”"]);
 });

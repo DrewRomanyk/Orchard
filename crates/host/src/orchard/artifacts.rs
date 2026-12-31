@@ -119,6 +119,8 @@ struct Parts {
     contains: Vec<String>,
     /// The time that somebody wants to know something of.
     over: Over,
+    /// What the checks that failed said goes back to an agent, and nobody read it yet.
+    why_failed: bool,
 }
 
 impl Parts {
@@ -146,6 +148,7 @@ impl Parts {
             contains: self.contains.clone(),
             measure: self.over.number,
             logs: self.over.logs,
+            why_failed: self.why_failed,
         }
     }
 }
@@ -496,6 +499,8 @@ impl Orchard {
             present: vec![],
             contains: vec![],
             over: Over::default(),
+            why_failed: known.kind.checks.is_some()
+                && self.store.asks_why(SPACE, &there.id).await?,
         };
         if known.kind.contains {
             if flag.is_none() {
@@ -1185,7 +1190,17 @@ impl Orchard {
                 let all = all.iter();
                 all.map(|one| news(known, artifact, one)).collect()
             };
-            if !over && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await? {
+            if !over
+                && (task.changes.is_some()
+                    || task.change.merging.is_none()
+                    || task
+                        .change
+                        .pull_request
+                        .as_ref()
+                        .and_then(|sent| sent.artifact_id.as_ref())
+                        == Some(&artifact.id))
+                && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await?
+            {
                 if let Some(all) = &mut task.changes {
                     let linked = self.store.linked_changes(SPACE, &[&artifact.id]).await?;
                     for one in all.iter_mut().filter(|one| {
@@ -1195,14 +1210,7 @@ impl Orchard {
                     }) {
                         one.facts.merging = Some(says.clone());
                     }
-                } else if task.change.merging.is_none()
-                    || task
-                        .change
-                        .pull_request
-                        .as_ref()
-                        .and_then(|sent| sent.artifact_id.as_ref())
-                        == Some(&artifact.id)
-                {
+                } else {
                     task.change.merging = Some(says);
                 }
             }
@@ -1593,6 +1601,7 @@ mod tests {
             contains: None,
             measured: None,
             logs: None,
+            why_failed: None,
         }))
     }
 

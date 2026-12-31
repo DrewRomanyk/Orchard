@@ -292,6 +292,7 @@ impl Store {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        crate::requests_outside::reconsider(&mut tx, space, &found.project, at).await?;
         let project = Some(&*found.project);
         tap.record(&mut tx, &what, id, project).await?;
         tx.commit().await?;
@@ -549,7 +550,14 @@ async fn open(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     // Its finished tasks live again, and the rules of the project could act for them in this moment.
-    rest_all(tx, space, id, now).await
+    rest_all(tx, space, id, now).await?;
+    let project: String =
+        sqlx::query_scalar("SELECT project FROM initiatives WHERE space=? AND id=?")
+            .bind(space)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    crate::requests_outside::reconsider(tx, space, &project, now).await
 }
 
 /// Before work on a task goes on that was finished. If its initiative is complete, the same tap

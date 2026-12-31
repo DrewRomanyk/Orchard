@@ -535,6 +535,31 @@ test("a summary that the row cuts is read whole before the yes", async ({ page, 
   expect(orchard.sent()).toHaveLength(1);
 });
 
+test("a finding on a Review result on Home opens the file in the Build that made the change", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const [build] = orchard.mock.phase("t-late-build");
+  const [review] = orchard.mock.phase("t-late-review");
+  const path = "crates/store/src/saves.rs";
+  const { commit } = build.result!;
+  build.status = "done";
+  review.status = "result";
+  review.baseCommit = commit;
+  review.result = {
+    ...build.result!, id: "review-late", review: { word: "findings", generation: 1 },
+    findings: [{ weight: "blocks", text: "A save gets lost.", evidence: "Stopped it twice.", place: { file: path, line: 42 } }],
+  };
+  await orchard.open();
+  const result = row(page, LATE);
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  const file = result.getByRole("link", { name: path, exact: true });
+  const panel = `changes.t-late.t-late-build.${commit}~` + JSON.stringify({ from: build.baseCommit, to: commit, file: path });
+  await expect(file).toHaveAttribute("href", (new URL(page.url()).hash || "#/") + "?" + new URLSearchParams({ panel }));
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  await expect(page.locator("details:visible").filter({ has: page.getByRole("link", { name: path, exact: true }) })).toContainText("phase.worker_may_write(save.worker)?;");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("what a reviewer found is read before the yes, with its weight and its place", async ({ page, orchard }) => {
   plain(orchard.mock);
   Object.assign(orchard.mock.phase("t-late-build")[0].result!, { review: { word: "findings", generation: 1 }, findings: [
@@ -758,6 +783,82 @@ function ticket(mock: Mock, taskId: string, key: string, confirmed = true): void
   all.set(`art-${key}`, { ...structuredClone(like), id: `art-${key}`, icon: "ticket", title: `${key}: Members call`, fields: [{ name: "key", title: "Key", type: "text", value: key }], links: [{ ...link, id: `link-${key}`, taskId, confirmed }], news: [], actions: [] });
   for (const id of ["art-pull", "art-flag"]) all.delete(id);
 }
+
+for (const [kind, name, key] of [
+  ["short", "Refuse late saves"],
+  ["long", "Refuse late saves after a worker stops and another one takes over"],
+  ["with a ticket", "Refuse late saves from a stopped worker after a restart", "WEB-142"],
+  ["working with a long ticket", "Show who pays before every start and when it changes", "WEB-ACCESSIBILITY-123456"],
+] as const) {
+  test(`the Home menu stays beside the first line of a task title, ${kind}`, async ({ page, orchard }) => {
+    const working = kind === "working with a long ticket";
+    const task = orchard.mock.task(working ? "t-pays" : "t-late");
+    task.title = name;
+    if (key) ticket(orchard.mock, task.id, key);
+    await orchard.open();
+    const result = working ? page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: name }) : row(page, name);
+    const title = result.getByRole("link", { name: working ? name : "Result: " + name, exact: true });
+    await expect(title).toBeVisible();
+    if (key) await expect(result.getByRole("link", { name: "Ticket " + key })).toBeVisible();
+    const menu = result.getByRole("button", { name: "More about " + task.title, exact: true });
+    if (!phone()) return expect(menu).toBeHidden();
+
+    if (working) {
+      const work = page.getByRole("table", { name: "Working" });
+      const other = work.getByRole("link", { name: "Name branches the same way everywhere" });
+      const chip = result.getByRole("link", { name: "Ticket " + key }).locator(".inert");
+      for (const width of [320, 390, 360]) {
+        await page.setViewportSize({ width, height: 740 });
+        const plain = (await other.boundingBox())!;
+        expect.soft(plain.width).toBeGreaterThanOrEqual(143);
+        expect.soft(await other.locator(".inert").evaluate((el) => el.getClientRects().length)).toBeLessThanOrEqual(2);
+        expect.soft(await chip.evaluate((el) => el.parentElement!.scrollHeight - el.parentElement!.clientHeight)).toBe(0);
+      }
+    }
+
+    await expect(menu).toBeVisible();
+    const button = (await menu.boundingBox())!;
+    const box = (await title.boundingBox())!;
+    expect(Math.min(button.height, button.width, box.height, box.width)).toBeGreaterThanOrEqual(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(button.x);
+    const cell = (await result.getByRole("cell").filter({ hasText: name }).boundingBox())!;
+    expect(button.x + button.width).toBeCloseTo(cell.x + cell.width);
+    if (key) {
+      expect(box.width).toBeGreaterThanOrEqual(cell.width - button.width - 5);
+      expect(box.x).toBeCloseTo(cell.x);
+      const number = (await result.locator("[data-task-name]").boundingBox())!;
+      const ticketMenu = (await result.getByRole("button", { name: "More about Ticket " + key }).boundingBox())!;
+      expect(Math.abs(number.y + number.height / 2 - ticketMenu.y - ticketMenu.height / 2)).toBeLessThan(3);
+      expect(ticketMenu.x + ticketMenu.width).toBeLessThanOrEqual(cell.x + cell.width);
+      expect(ticketMenu.y + ticketMenu.height / 2 + 22).toBeLessThanOrEqual(box.y);
+    }
+    const lines = await title.locator(".inert").evaluate((el) => [...el.getClientRects()].map(({ top, height }) => top + height / 2));
+    expect(Math.abs(lines[0]! - button.y - button.height / 2)).toBeLessThan(3);
+    if (kind !== "short") expect(lines.length).toBeGreaterThan(1);
+    for (const [i, y] of lines.entries()) if (i) expect(y - lines[i - 1]!).toBeLessThan(25);
+    await menu.tap();
+    await expect(page.getByRole("menu")).toBeVisible();
+  });
+}
+
+test("a second click on Home can open a menu but cannot follow the row or answer it", async ({ page, orchard }) => {
+  await orchard.open();
+  const result = row(page, LATE);
+  const title = result.getByRole("link", { name: /^Result: Refuse late saves/ });
+  const accept = result.getByRole("button", { name: "Accept…", exact: true });
+  await expect(accept).toBeVisible();
+  const here = page.url();
+  await accept.dispatchEvent("click", { detail: 2 });
+  await title.dispatchEvent("click", { detail: 2 });
+  await expect(page).toHaveURL(here);
+  await expect(accept).toBeVisible();
+  if (phone()) {
+    const more = result.getByRole("button", { name: /^More about Refuse late saves/ });
+    await more.dispatchEvent("click", { detail: 2 });
+    await expect(page.getByRole("menuitem", { name: "Open", exact: true })).toHaveAttribute("href", "#/tasks/t-late");
+  }
+  expect(orchard.sent()).toEqual([]);
+});
 
 test("the ticket that a task follows stands before its title, once the owner knows of it", async ({ page, orchard }) => {
   ticket(orchard.mock, "t-late", "WEB-142");

@@ -196,6 +196,7 @@ impl Desk {
     ) -> Result<()> {
         let checks = [("test".to_string(), state, attempt)];
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication: 1,

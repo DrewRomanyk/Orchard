@@ -65,6 +65,10 @@ name = "after-a-limit"
 path = "../../journeys/after-a-limit.rs"
 
 [[test]]
+name = "nobody-taps-between"
+path = "../../journeys/nobody-taps-between.rs"
+
+[[test]]
 name = "tries-again"
 path = "../../journeys/tries-again.rs"
 

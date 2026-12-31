@@ -82,6 +82,15 @@ async fn without_lines(
     if version < 97 {
         gone += "DROP TRIGGER sending_result_changed; DROP TABLE sending_results;";
     }
+    if version < 99 {
+        gone += "DROP TABLE request_checks; DROP TABLE request_waits;
+            ALTER TABLE beforehand DROP COLUMN request_checks;
+            ALTER TABLE beforehand DROP COLUMN request_stop;
+            ALTER TABLE result_decisions DROP COLUMN not_run;";
+    }
+    if version < 98 {
+        gone += "DROP TABLE check_looks; ALTER TABLE beforehand DROP COLUMN checks_accept;";
+    }
     if no_changes {
         gone += "DROP TABLE lines;";
     }
@@ -99,7 +108,7 @@ async fn without_lines(
         );
     }
     sqlx::raw_sql(&format!(
-        "{} ALTER TABLE phases DROP COLUMN place; {gone} PRAGMA user_version = {};",
+        "{} ALTER TABLE phases DROP COLUMN place; ALTER TABLE beforehand_phases DROP COLUMN request_stop; {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
         version
     ))
@@ -135,7 +144,7 @@ const TABLES: [&str; 3] = ["phases", "sendings", "create_wishes"];
 
 #[tokio::test]
 async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()> {
-    for version in [95, 96, 97, orchard_store::VERSION - 1] {
+    for version in [95, 96, 97, 98, 99] {
         goes_on_without(&TABLES, true, version).await?;
     }
     Ok(())
@@ -714,6 +723,7 @@ async fn accepts(desk: &Desk, task: &str, handed: &Handed) -> Result<String> {
     let result = desk.propose(handed).await?;
     let view = desk.store.task("home", task).await?.unwrap();
     let decide = orchard_store::Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: view.summary.publication.unwrap().number,
@@ -1420,6 +1430,8 @@ async fn starts_with_one_retry() -> Result<(Desk, String)> {
     let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
     let from = desk.starts_from().await?;
     let starts = ByItself {
+        checks_accept: None,
+        request_checks: false,
         account: "codex",
         phases: &phases,
         policy: order().policy,

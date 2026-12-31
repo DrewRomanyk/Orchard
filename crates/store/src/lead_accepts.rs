@@ -6,12 +6,13 @@ use std::collections::BTreeSet;
 
 use orchard_core::{
     RoutePolicy,
-    accept::{Checks, Doubt, Seen, Who, doubts},
+    accept::{Checks, Doubt, Seen, Who, about_texts, doubts},
     delivery::RESULT,
     document::Mentions,
     lead::MINUTES,
     needs_person::Action,
     phase::Status,
+    request_checks::Stands,
     review::{Scope, Word},
     touched::Touched,
 };
@@ -25,6 +26,7 @@ use crate::{
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
     needs_person::{About, held},
+    request_checks,
     results::{Decided, Proposal},
     reviews::is_of_pull_request,
     tries::goes_back,
@@ -50,7 +52,7 @@ pub struct ToOffer {
 pub type Ran = (ProjectCheck, i64);
 
 /// Nobody can judge what nobody can show.
-const UNREADABLE: &str = "Orchard could not read the change.";
+pub(crate) const UNREADABLE: &str = "Orchard could not read the change.";
 
 /// How the owner sees that a result is or was with the Lead.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,18 +201,41 @@ pub(crate) async fn not_offered(
     Ok(())
 }
 
-fn kept(touched: &Touched) -> String {
+pub(crate) fn kept(touched: &Touched) -> String {
     json(&(
         &touched.steering,
         &touched.checks,
         &touched.others,
         &touched.unread,
+        touched.incomplete,
+        touched.uncertain,
+        &touched.programs,
+        &touched.links,
+        &touched.submodules,
     ))
 }
 
-fn read(touched: &str) -> Result<Touched> {
-    let (steering, checks, others, unread) = from_json(touched)?;
+pub(crate) fn read(touched: &str) -> Result<Touched> {
+    #[derive(serde::Deserialize)]
+    struct Files(
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+        #[serde(default)] bool,
+        #[serde(default)] bool,
+        #[serde(default)] Vec<String>,
+        #[serde(default)] Vec<String>,
+        #[serde(default)] Vec<String>,
+    );
+    let Files(steering, checks, others, unread, incomplete, uncertain, programs, links, submodules) =
+        from_json(touched)?;
     Ok(Touched {
+        programs,
+        links,
+        submodules,
+        uncertain,
+        incomplete,
         steering,
         checks,
         others,
@@ -225,7 +250,7 @@ impl Store {
     pub async fn results_to_offer(&self, space: &str, project: &str) -> Result<Vec<ToOffer>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT r.id, r.phase, r.files, f.project, f.started_from
+            "SELECT r.id, r.phase, r.files, f.task, f.project, f.started_from
             FROM results r JOIN phase_facts f USING(space,phase)
             JOIN tasks t ON t.space=f.space AND t.id=f.task
             JOIN counting_settings c ON c.space=t.space AND c.task=t.id
@@ -250,7 +275,10 @@ impl Store {
                 continue;
             };
             // It goes to its agent first, and the next result is another one.
-            if goes_back(&mut tx, space, phase).await? {
+            let task: &str = row.try_get("task")?;
+            if goes_back(&mut tx, space, phase).await?
+                || request_checks::holds(&mut tx, space, task, phase).await?
+            {
                 continue;
             }
             all.push(ToOffer {
@@ -285,7 +313,9 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(false);
         };
-        if goes_back(&mut tx, space, &found.phase).await? {
+        if goes_back(&mut tx, space, &found.phase).await?
+            || request_checks::holds(&mut tx, space, found.task(), &found.phase).await?
+        {
             return Ok(false);
         }
         let setting = for_lead(&mut tx, space, &found.phase).await?;
@@ -300,7 +330,7 @@ impl Store {
         .bind(space)
         .bind(result)
         .bind(setting.number)
-        .bind(kept(touched.unwrap_or(&Touched::default())))
+        .bind(kept(touched.unwrap_or(&Touched::unknown())))
         .bind(json(&new.checks))
         .bind(MINUTES)
         .execute(&mut *tx)
@@ -438,6 +468,7 @@ impl Store {
             role: "lead",
             permission: "setting",
             setting: Some(seen.setting.number),
+            beforehand: None,
             generation: Some(lead.generation),
             reason,
         };
@@ -550,7 +581,7 @@ struct Offered {
 }
 
 /// The checks that count for this phase, as they ran on its current commit.
-async fn ran(
+pub(crate) async fn ran(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
@@ -569,7 +600,44 @@ async fn ran(
         .collect()
 }
 
-/// The setting of this phase, if it lets the Lead accept.
+/// The workflow decides independently of which future starts the owner selects.
+/// A running predecessor can release any of them, even when it was started by hand.
+pub(crate) async fn at_approval(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    summary: &crate::TaskSummary,
+) -> Result<Option<Vec<String>>> {
+    if held(tx, space, Action::Accept, About::Task(task))
+        .await?
+        .is_some()
+    {
+        return Ok(Some(vec![]));
+    }
+    let set: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks_with_setting WHERE space=? AND task=?)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !set {
+        return Ok(None);
+    }
+    let mut names = vec![];
+    for phase in &summary.phases {
+        if !matches!(phase.status, Status::Done | Status::LeftOut)
+            && for_lead(tx, space, &phase.id).await?.is_some()
+            && held(tx, space, Action::Accept, About::Phase(&phase.id))
+                .await?
+                .is_none()
+        {
+            names.push(summary.acceptance_key(phase).clone());
+        }
+    }
+    Ok(Some(names))
+}
+
 async fn for_lead(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<InForce>> {
     let setting = in_force(tx, space, phase).await?;
     Ok(setting.filter(|one| one.accepts.who == Who::LeadWhenSure))
@@ -669,79 +737,183 @@ async fn why_owner(
         return Ok(Some(held.says()));
     }
     let same_checks = ran(tx, space, &found.phase, &found.files).await? == offered.checks;
-    let checks = required_checks(tx, space, &found.phase, &found.files).await?;
-    let checks = match &checks[..] {
-        [] => Checks::None,
-        all if all.iter().all(|(_, state, _)| *state == CheckState::Pass) => Checks::Passed,
-        _ => Checks::NotPassed,
+    let facts = Facts::read(tx, space, found, result).await?;
+    let seen = Seen {
+        same_account: offered.setting.lead.as_deref() == Some(account),
+        same_checks,
+        ..facts.seen(offered.touched.as_ref())
     };
-    // A review that said no about this commit counts also after somebody asked for another one. The
-    // review of a design counts its yes in another table, so its number can be the same by chance.
-    let reviews: Vec<(String, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back', r.outside
+    let mut all = doubts(&offered.setting.accepts.needs, &seen);
+    let of_request = request_checks::of_result(tx, space, found.task(), &found.phase).await?;
+    if matches!(of_request, Stands::NotRun(_))
+        && seen.checks == Checks::None
+        && !all.contains(&Doubt::NoChecks)
+    {
+        all.push(Doubt::NoChecks);
+    }
+    let words = all.iter().map(|doubt| doubt.words());
+    // Orchard gives the Lead no result that still waits, so one began again since. It comes only once.
+    let of_request = match of_request {
+        Stands::Waits => of_request.words(),
+        _ => of_request.doubt(),
+    };
+    let words: Vec<_> = words.chain(of_request).collect();
+    Ok((!words.is_empty()).then(|| words.join(" ")))
+}
+
+/// What a result says and what is known about its commit, for whoever may accept it in the owner's place.
+pub(crate) struct Facts {
+    of_pull_request: bool,
+    checks: Checks,
+    review: Option<Word>,
+    found_something: bool,
+    outside_design: bool,
+    scope_unknown: bool,
+    review_steered: bool,
+    names_gaps: bool,
+    lead_answered: bool,
+    brief: Mentions,
+    design: Option<Mentions>,
+}
+
+impl Facts {
+    /// `same_account` and `same_checks` are only for whoever compared them.
+    pub fn seen<'a>(&'a self, touched: Option<&'a Touched>) -> Seen<'a> {
+        Seen {
+            of_pull_request: self.of_pull_request,
+            checks: self.checks,
+            review: self.review,
+            found_something: self.found_something,
+            outside_design: self.outside_design,
+            scope_unknown: self.scope_unknown,
+            review_steered: self.review_steered,
+            names_gaps: self.names_gaps,
+            lead_answered: self.lead_answered,
+            brief: &self.brief,
+            design: self.design.as_ref(),
+            same_account: false,
+            same_checks: false,
+            touched,
+        }
+    }
+
+    pub async fn read(
+        tx: &mut SqliteConnection,
+        space: &str,
+        found: &Proposal,
+        result: &str,
+    ) -> Result<Self> {
+        let checks = required_checks(tx, space, &found.phase, &found.files).await?;
+        let checks = match &checks[..] {
+            [] => Checks::None,
+            all if all.iter().all(|(_, state, _)| *state == CheckState::Pass) => Checks::Passed,
+            _ => Checks::NotPassed,
+        };
+        // A review that said no about this commit counts also after somebody asked for another one. The
+        // review of a design counts its yes in another table, so its number can be the same by chance.
+        let reviews: Vec<(String, String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back', r.outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         WHERE r.space=?1 AND p.task=?2 AND p.designs=0 AND r.files=?3 AND r.publication=?4
         AND p.line=(SELECT o.line FROM phases o WHERE o.space=?1 AND o.id=?5)
         AND r.review IS NOT NULL ORDER BY r.rowid",
-    )
-    .bind(space)
-    .bind(found.task())
-    .bind(&found.files)
-    .bind(found.publication)
-    .bind(&found.phase)
-    .fetch_all(&mut *tx)
-    .await?;
-    let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
-    let review = newest.and_then(|(_, word, ..)| Word::named(word));
-    let mut unanswered = BTreeSet::new();
-    let mut outside_design = false;
-    for (phase, _, _, outside) in &reviews {
-        let outside: Option<Vec<String>> = outside.as_deref().map(from_json).transpose()?;
-        match Scope::of(outside.as_deref()) {
-            Scope::Unknown => {
-                unanswered.insert(phase);
+        )
+        .bind(space)
+        .bind(found.task())
+        .bind(&found.files)
+        .bind(found.publication)
+        .bind(&found.phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
+        let review = newest.and_then(|(_, word, ..)| Word::named(word));
+        let mut unanswered = BTreeSet::new();
+        let mut outside_design = false;
+        for (phase, _, _, outside) in &reviews {
+            let outside: Option<Vec<String>> = outside.as_deref().map(from_json).transpose()?;
+            match Scope::of(outside.as_deref()) {
+                Scope::Unknown => {
+                    unanswered.insert(phase);
+                }
+                Scope::Inside => {
+                    unanswered.remove(phase);
+                }
+                Scope::Outside => outside_design = true,
             }
-            Scope::Inside => {
-                unanswered.remove(phase);
-            }
-            Scope::Outside => outside_design = true,
+        }
+        let of_pull_request = is_of_pull_request(tx, space, found.task()).await?;
+        let review_steered = match newest {
+            Some((phase, ..)) => lead_answered(tx, space, phase).await?,
+            None => false,
+        };
+        let (gaps, brief, design) = texts(tx, space, result).await?;
+        Ok(Self {
+            of_pull_request,
+            checks,
+            review,
+            found_something: (reviews.iter()).any(|(_, word, ..)| word == Word::Findings.name()),
+            outside_design,
+            // Nobody approved the design of somebody else's change, so its reviewer is not asked.
+            scope_unknown: !of_pull_request && !unanswered.is_empty(),
+            review_steered,
+            names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
+            lead_answered: lead_answered(tx, space, &found.phase).await?,
+            brief,
+            design,
+        })
+    }
+}
+
+async fn texts(
+    tx: &mut SqliteConnection,
+    space: &str,
+    result: &str,
+) -> Result<(String, Mentions, Option<Mentions>)> {
+    let (gaps, approved, from, brief): (String, String, Option<i64>, Option<String>) =
+        sqlx::query_as(
+            "SELECT r.gaps, v.text, d.accepted, b.text
+        FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN publications u ON u.space=p.space AND u.task=p.task AND u.number=r.publication
+        JOIN revisions v ON v.space=u.space AND v.task=u.task AND v.number=u.revision
+        LEFT JOIN design_versions d ON d.space=v.space AND d.task=v.task AND d.revision=v.number
+        LEFT JOIN brief_yes y ON y.space=d.space AND y.task=d.task AND y.number=d.accepted
+        LEFT JOIN revisions b ON b.space=y.space AND b.task=y.task AND b.number=y.revision
+        WHERE r.space=? AND r.id=?",
+        )
+        .bind(space)
+        .bind(result)
+        .fetch_one(tx)
+        .await?;
+    let approved = Mentions::of(&approved);
+    match from {
+        None => Ok((gaps, approved, None)),
+        Some(0) => Ok((gaps, Mentions::default(), Some(approved))),
+        Some(_) => {
+            let brief = brief.ok_or(sqlx::Error::RowNotFound)?;
+            Ok((gaps, Mentions::of(&brief), Some(approved)))
         }
     }
-    let of_pull_request = is_of_pull_request(tx, space, found.task()).await?;
-    let review_steered = match newest {
-        Some((phase, ..)) => lead_answered(tx, space, phase).await?,
-        None => false,
-    };
-    let (gaps, design): (String, String) = sqlx::query_as(
-        "SELECT r.gaps, (SELECT v.text FROM phases p
-            JOIN publications u ON u.space=p.space AND u.task=p.task AND u.number=r.publication
-            JOIN revisions v ON v.space=u.space AND v.task=u.task AND v.number=u.revision
-            WHERE p.space=r.space AND p.id=r.phase)
-        FROM results r WHERE r.space=? AND r.id=?",
-    )
-    .bind(space)
-    .bind(result)
-    .fetch_one(&mut *tx)
-    .await?;
-    let seen = Seen {
-        of_pull_request,
-        checks,
-        review,
-        found_something: (reviews.iter()).any(|(_, word, ..)| word == Word::Findings.name()),
-        outside_design,
-        // Nobody approved the design of somebody else's change, so its reviewer is not asked.
-        scope_unknown: !of_pull_request && !unanswered.is_empty(),
-        review_steered,
-        names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
-        lead_answered: lead_answered(tx, space, &found.phase).await?,
-        design: &Mentions::of(&design),
-        same_account: offered.setting.lead.as_deref() == Some(account),
-        same_checks,
-        touched: offered.touched.as_ref(),
-    };
-    let all = doubts(&offered.setting.accepts.needs, &seen);
-    let words: Vec<_> = all.iter().map(|doubt| doubt.words()).collect();
-    Ok((!words.is_empty()).then(|| words.join(" ")))
+}
+
+/// A Lead could already have read a result under the old rule. Close just the offers the brief rules out.
+pub(crate) async fn before_both_texts(tx: &mut SqliteConnection) -> Result<()> {
+    let waiting: Vec<(String, String)> =
+        sqlx::query_as("SELECT space, result FROM lead_queue WHERE result IS NOT NULL")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (space, result) in waiting {
+        let (_, brief, design) = texts(tx, &space, &result).await?;
+        let doubts = about_texts(&brief, design.as_ref());
+        if !doubts.is_empty() {
+            let why = doubts
+                .iter()
+                .map(|one| one.words())
+                .collect::<Vec<_>>()
+                .join(" ");
+            to_owner(tx, &space, Which::One(&result), &why).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the Lead answered a question of this phase, and the owner did not answer it since. If its agent
@@ -760,4 +932,20 @@ async fn lead_answered(tx: &mut SqliteConnection, space: &str, phase: &str) -> R
     .bind(phase)
     .fetch_one(tx)
     .await
+}
+
+#[test]
+fn a_saved_comparison_keeps_the_names_and_only_the_known_modes() {
+    let old = Touched {
+        others: vec!["src/a.rs".into()],
+        ..Touched::default()
+    };
+    for saved in [
+        r#"[[],[],["src/a.rs"],[]]"#,
+        r#"[[],[],["src/a.rs"],[],false,false]"#,
+    ] {
+        assert_eq!(read(saved).unwrap(), old);
+    }
+    let changed = old.with_modes(vec!["a".into()], vec!["b".into()], vec!["c".into()]);
+    assert_eq!(read(&kept(&changed)).unwrap(), changed);
 }

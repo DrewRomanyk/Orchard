@@ -132,6 +132,20 @@ impl Desk {
         })
     }
 
+    /// Copy a prepared database after its last write has been checkpointed.
+    pub async fn copy(&self) -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("orchard.db");
+        std::fs::copy(&self.file, &file)?;
+        Ok(Self {
+            store: Store::open(&file).await?,
+            raw: sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?,
+            project: self.project.clone(),
+            file,
+            _dir: dir,
+        })
+    }
+
     /// The Host ends and another one starts.
     pub async fn restart(&mut self) -> Result<()> {
         let next = Store::open(&self.file).await?;
@@ -277,6 +291,8 @@ impl Desk {
                 keep: false,
                 starts_from: &from,
                 tries: 0,
+                checks_accept: None,
+                request_checks: false,
             },
             publication: 1,
             newest: 1,
@@ -542,6 +558,7 @@ impl Desk {
         publication: i64,
     ) -> Result<Tapped<()>> {
         let decide = Decide {
+            touched: None,
             result,
             commit,
             publication,

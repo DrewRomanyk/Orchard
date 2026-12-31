@@ -278,6 +278,7 @@ impl Orchard {
                     .await;
                 orchard.ask_upstream(&project, Wants::InTurn).await;
                 orchard.look_for_merges(&project).await;
+                fault::point("project look finished");
             })
         });
         for one in looks.collect::<Vec<_>>() {

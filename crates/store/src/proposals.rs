@@ -16,7 +16,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, Had, StartsShown, add, with_tries},
+    beforehand::{ByItself, Had, StartsShown, add, with_request_checks, with_tries},
     board::{Board, Look, New, settle},
     briefs,
     checks::ProjectCheck,
@@ -272,6 +272,10 @@ pub struct Accept<'a> {
     pub base: &'a str,
     /// As [`ByItself::tries`], for each line that starts by itself.
     pub tries: i64,
+    /// The line and step names at the tick, in the order shown. Empty without a tick.
+    pub checks_accept: &'a [(&'a str, &'a str)],
+    /// As [`ByItself::request_checks`], for each of them.
+    pub request_checks: bool,
     /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
@@ -312,6 +316,7 @@ pub struct OpenList {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
+    pub lead_may_accept: BTreeMap<String, Vec<String>>,
     pub number: i64,
     pub project: String,
     /// The message of the owner that it is for, by its number and in their words. Only a newer list
@@ -521,6 +526,8 @@ impl Store {
             usual,
             pause,
             tries,
+            checks_accept,
+            request_checks,
             drafts,
             optional,
         } = accept;
@@ -541,7 +548,13 @@ impl Store {
             true => what,
             false => json(&(what, "leaves", leaves)),
         };
-        let what = with_tries(what, tries) + &draft_rights::told(drafts);
+        let what = with_tries(what, tries);
+        let what = if !checks_accept.is_empty() {
+            json(&(what, "checks accept", checks_accept))
+        } else {
+            what
+        };
+        let what = with_request_checks(what, request_checks) + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
             .collect();
@@ -617,6 +630,38 @@ impl Store {
         let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
         if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
+        }
+
+        if !checks_accept.is_empty() {
+            let mut expected = vec![];
+            for line in &list.tasks {
+                if !starts.contains_key(&*line.key)
+                    || shown.lead_may_accept.contains_key(&line.workflow)
+                {
+                    continue;
+                }
+                let starts = &may_start[&line.key];
+                let active = shown.workflows[&line.workflow]
+                    .phases
+                    .iter()
+                    .filter(|p| is_on(chosen(line), &p.name, p.part_of.as_deref()))
+                    .collect::<Vec<_>>();
+                for pair in active.windows(2) {
+                    let step = pair[0];
+                    if starts.contains(&step.name)
+                        && orchard_core::accept::checks_may_accept(orchard_core::accept::Step {
+                            is_review: step.review,
+                            designs: step.designs,
+                            next_follows: starts.contains(&pair[1].name),
+                        })
+                    {
+                        expected.push((&*line.key, &*step.name));
+                    }
+                }
+            }
+            if shown.checks.is_empty() || expected != checks_accept {
+                return Ok(Ok(Refusal::Outdated.into()));
+            }
         }
 
         // Its links come after its task, and the owner reads there what Orchard will do.
@@ -709,6 +754,11 @@ impl Store {
                 keep: false,
                 starts_from: from,
                 tries,
+                checks_accept: checks_accept
+                    .iter()
+                    .any(|(key, _)| *key == line.key)
+                    .then_some(&shown.checks),
+                request_checks,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
@@ -966,8 +1016,18 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
             threads.insert(thread.clone(), begins);
         }
     }
+    let workflows: BTreeMap<String, Workflow> = from_json(&workflows)?;
+    let mut lead_may_accept = BTreeMap::new();
+    for (id, flow) in &workflows {
+        if let Some(names) =
+            crate::who_accepts::at_proposal(tx, space, &project, &flow.snapshot).await?
+        {
+            lead_may_accept.insert(id.clone(), names);
+        }
+    }
     let space = space.to_owned();
     Ok(Some(ProposalView {
+        lead_may_accept,
         number,
         project,
         message: message.zip(says),
@@ -979,7 +1039,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         },
         at,
         list,
-        workflows: from_json(&workflows)?,
+        workflows,
         checks: from_json(&checks)?,
         base,
         flags,

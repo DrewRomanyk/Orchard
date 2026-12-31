@@ -16,8 +16,9 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase, written_program::write_program};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
-    Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, begin_repository, park, read_file, remove, sweep_locks, take_back_repository,
+    Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Special, Stood,
+    Toolbox, Upstream, author, begin_repository, park, read_file, remove, sweep_locks,
+    take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -4644,5 +4645,98 @@ fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
         }
         fs::rename(away, object).unwrap();
         assert!(can_go().unwrap());
+    }
+}
+
+#[test]
+fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there() {
+    for (path, link) in [("scripts", true), ("vendor/tools", false)] {
+        let mode = if link {
+            Special::Link
+        } else {
+            Special::Submodule
+        };
+        let desk = Desk::new();
+        if link {
+            symlink("elsewhere", desk.owner.join(path)).unwrap();
+            git(&desk.owner, &["add", path]);
+        } else {
+            let entry = format!("160000,{},{}", "1".repeat(40), path);
+            git(
+                &desk.owner,
+                &["update-index", "--add", "--cacheinfo", &entry],
+            );
+        }
+        git(&desk.owner, &["commit", "-qm", "add"]);
+        let at = desk.project.fetch_base(&desk.owner, "main").unwrap();
+        for (from, to) in [(&desk.base, &at), (&at, &desk.base)] {
+            assert_eq!(
+                desk.project.changes(from, to).unwrap().special,
+                [(path.to_owned(), mode.clone())]
+            );
+        }
+        let name = path.rsplit('/').next().unwrap();
+        let text = desk
+            .project
+            .check_text(&at, |file, _| file.ends_with(name))
+            .unwrap();
+        assert!(text.is_none());
+        let (before, after) = if link {
+            fs::remove_file(desk.owner.join(path)).unwrap();
+            symlink("another", desk.owner.join(path)).unwrap();
+            git(&desk.owner, &["add", path]);
+            ("link", "target")
+        } else {
+            let entry = format!("160000,{},{}", "2".repeat(40), path);
+            git(
+                &desk.owner,
+                &["update-index", "--add", "--cacheinfo", &entry],
+            );
+            ("submodule", "commit")
+        };
+        git(&desk.owner, &["commit", "-qm", "change"]);
+        let now = desk.project.fetch_base(&desk.owner, "main").unwrap();
+        assert_eq!(
+            desk.project.changes(&at, &now).unwrap().special,
+            [(path.to_owned(), mode)],
+            "{before} {after}"
+        );
+    }
+}
+
+#[test]
+fn an_executable_on_either_side_and_text_at_the_result_commit() {
+    let desk = Desk::new();
+    let path = "example.py";
+    fs::write(desk.owner.join(path), "first").unwrap();
+    git(&desk.owner, &["add", "--chmod=+x", path]);
+    git(&desk.owner, &["commit", "-qm", "first"]);
+    let first = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    fs::write(desk.owner.join(path), "second").unwrap();
+    git(&desk.owner, &["add", "--chmod=+x", path]);
+    git(&desk.owner, &["commit", "-qm", "second"]);
+    let second = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    git(&desk.owner, &["update-index", "--chmod=-x", path]);
+    git(&desk.owner, &["commit", "-qm", "ordinary"]);
+    let ordinary = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    for (from, to) in [
+        (&desk.base, &first),
+        (&first, &second),
+        (&second, &ordinary),
+        (&ordinary, &second),
+        (&second, &desk.base),
+    ] {
+        assert_eq!(
+            desk.project.changes(from, to).unwrap().special,
+            [(path.to_owned(), Special::Program)]
+        );
+    }
+    for (at, word) in [(&first, "first"), (&second, "second")] {
+        let text = desk
+            .project
+            .check_text(at, |file, exists| exists(path) && file == path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(text.trim(), word);
     }
 }

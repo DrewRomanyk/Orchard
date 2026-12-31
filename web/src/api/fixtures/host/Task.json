@@ -616,6 +616,13 @@
       "merged": 1,
       "of": 3
     },
+    "checksChoice": false,
+    "checksTogether": [
+      "Verify"
+    ],
+    "checksUnder": [
+      "Build"
+    ],
     "design": {
       "edit": {
         "closes": [
@@ -824,6 +831,9 @@
         "level": "initiative",
         "says": "Merging a pull request always needs a person in “Shop”."
       }
+    ],
+    "leadByHand": [
+      "Build"
     ],
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
@@ -1091,6 +1101,10 @@
             "with": "lead"
           },
           "publication": 3,
+          "requestChecks": {
+            "passed": true,
+            "says": "The checks of the pull request passed."
+          },
           "revision": 1,
           "steered": {
             "plugins": [

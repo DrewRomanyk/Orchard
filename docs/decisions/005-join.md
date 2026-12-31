@@ -66,7 +66,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/lead/messages/interrupt` | `message` `was` `generation` | |
-| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` `drafts` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` `drafts` `checksAccept` | `requestChecks` `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
 | `POST /api/tasks/:id/accept-brief` | `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
@@ -75,10 +75,10 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/rollouts/:id/end` | `shown`, after the Host looked again | `does`, and `why` to keep the flag |
 | `POST /api/tasks/:id/log-readers` | `artifactId` | `accountId` `yes` |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` `checksShown` | `accountId` `asks` `tries` `checksAccept` `requestChecks` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/end-drafts` | `number` | |
-| `POST /api/tasks/:id/checks` | `checks` `was` | |
+| `POST /api/tasks/:id/checks` | `checks` `was` `acceptUnder` | |
 | `POST /api/phases/:id/start` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
@@ -356,7 +356,7 @@ To set it up, prepare a trusted clone at `~/.local/share/orchard-nightly` with t
 
 **A builder can play single tests on a computer of GitHub, and nothing that decides a merge knows of it.** The lead asked for this on 2026-12-28, when about 25 jobs of builders waited for six places while GitHub had free ones between two checks. [`try.mjs`](../../scripts/try.mjs) starts it and [`try.yml`](../../.github/workflows/try.yml) runs it.
 
-- **No word of it sounds like a pass.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`.
+- **The mark belongs to main.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`. The run summary and the local command say how the tests went under “Try (no check)”. The command exits with 1 if a test failed.
 - **Only the scripts of `main` read what somebody asks for.** All else comes from the branch, as in a check: the tests, the build, and the `mise.toml` that chooses the tools. The order may name files of tests, plain names, how often and which project. The script looks at it before it sends it, and once more where it runs, because whoever may write here can send something else. It stands in no line for a shell, but `pnpm` hands the names of a page's tests to one, in quotes. So the list of letters that a name may have stays short.
 - **It has the least rights:** it may read what is public, and GitHub lets only somebody start it who may write. No test gets its token. The step that gets the tools has it, and reads the branch's `mise.toml`, but it opens nothing that is not public. The job may use no store of GitHub (`cache-mode: none`), because it runs for `main` and could else write there what a later run of `main` reads.
 - **A check goes first.** With the queue empty, four singles and two whole tries of three Linux jobs each used only ten computers. Now [the workflow](../../.github/workflows/try.yml) has 16 places for singles. Each of the two whole tries can play four parts beside the build and six more after it. These limits let a whole try start its page tests early and leave room for one group and five Macs beside both whole tries. Singles and whole tries count each other before starting. A group reserves its space even before it lists its jobs.

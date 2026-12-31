@@ -1083,6 +1083,7 @@ impl<'a> Look<'a> {
         } = next.or(one.may_try())?;
         let (position, used) = (*position, one.tries_for().map_or(*used, |phase| phase.used));
         let says = match one.ended {
+            Some(_) if one.request_stop.is_some() => one.request_stop.clone().unwrap(),
             Some(why) => {
                 let what = match next {
                     Some(_) => "It does not start by itself any more",
@@ -1117,7 +1118,11 @@ impl<'a> Look<'a> {
                     }
                     wait::starts(step, &one.name, before, &holding, &later, title)
                 });
-                let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
+                let parts: Vec<_> = (starts.into_iter())
+                    .chain(one.says_checks())
+                    .chain(one.says_tries())
+                    .chain(one.says_request_checks())
+                    .collect();
                 let mut says = parts.join(" ");
                 let its: BTreeSet<_> = one.phases.iter().map(|at| &at.line).collect();
                 if its.len() > 1 {
