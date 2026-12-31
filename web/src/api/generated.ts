@@ -251,6 +251,7 @@ export type ActionRule = {
    * yes that it needs.
    */
   rests?: string,
+  saveAgain?: boolean,
   kept?: KeptForPerson,
 };
 
@@ -272,6 +273,10 @@ export type ActsThen = {
   title: string,
   /** Stands for exactly what it does there, so a yes is one to that. */
   shown: string,
+  /** A personal setting still requires a tap for this action. */
+  asks?: boolean,
+  /** The rule may act, but a merge still needs the owner. */
+  asksToMerge?: boolean,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
 };
@@ -294,6 +299,8 @@ export type AfterDraft = {
    * the Lead and the worker may do then.
    */
   byItself: Array<ActsThen>,
+  /** The last yes was given before Orchard kept the terms. */
+  beforeUpdate?: boolean,
 };
 
 /** The newest run of a phase ended at a limit for which the owner had chosen what follows. */
@@ -746,6 +753,9 @@ export type ArtifactLink = {
   confirmed: boolean,
   /** Goes up with each change. `ChangeLink` and `Unlink` send it back. */
   number: number,
+  /** Whether confirming or taking off this link changes a draft approval. */
+  confirmEndsYes?: boolean,
+  unlinkEndsYes?: boolean,
   /** The news goes only to this phase. */
   phaseId?: string,
   /**
@@ -753,6 +763,8 @@ export type ArtifactLink = {
    * is any. `ChangeLink` sends it back.
    */
   byItself?: Array<ActsThen>,
+  lead?: Array<ActsThen>,
+  worker?: Array<ActsThen>,
   /** An action through Orchard made the artifact, and so it was linked. */
   madeBy?: MadeBy,
 };
@@ -1163,6 +1175,9 @@ export type ChangeLink = {
   phaseId?: string,
   /** `ArtifactLink.byItself` as on screen, for one that is not confirmed yet. */
   byItself?: Array<ActsThen>,
+  lead?: Array<ActsThen>,
+  worker?: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 /** The same for a note to a phase. The new words count under the approval on screen. */
@@ -3050,6 +3065,7 @@ export type LinkArtifact = {
   lead?: Array<ActsThen>,
   /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
   worker?: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 export type ListFor = {
@@ -6070,6 +6086,7 @@ export type UnfinishedRequest = {
 export type Unlink = {
   requestId: string,
   number: number,
+  endsYes?: boolean,
 };
 
 /**
@@ -6460,6 +6477,7 @@ export type WouldAct = {
   lead: Array<ActsThen>,
   /** What the owner's rules let a worker trigger without asking. */
   worker: Array<ActsThen>,
+  endsYes?: boolean,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -6610,7 +6628,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
@@ -6631,7 +6649,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeAnswer: { became: "FindingBecame" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
-  ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
+  ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangeReview: { word: "ReviewWord", scope: "ReviewScope", findings: "ChangeFinding" },
   ChangeThere: { is: "ContainsIt" },

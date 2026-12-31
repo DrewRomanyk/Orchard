@@ -184,6 +184,12 @@ test("link meaning faithfully reflects the Host's WouldAct answer and never miss
   const readOnlyKind = { ...DEPLOY, actions: [] };
   const overriddenEmptyKind = { ...DEPLOY, actions: [], override: { number: 1, text: "{}", changes: [], rests: [], unusedPlaces: [], by: "owner", at: "2026-12-20T00:00:00Z" } };
 
+  const changed = linkMeaning({ kind: writableKind, would: { endsYes: true, byItself: [act("merge", "Merge")], lead: [], worker: [] } });
+  assert.match(changed.summary, /need your approval again/);
+  assert.deepEqual(changed.agentNotes, []);
+  const conditional = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [{ ...act("comment", "Comment"), asksToMerge: true }], worker: [{ ...act("merge", "Merge"), asks: true }] } });
+  assert.deepEqual(conditional.agentNotes, ["By your rule, the Lead may then do “Comment” without asking you.", "Orchard asks you before a merge.", "Orchard asks you before “Merge”."]);
+
   const defaultWritable = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [], worker: [] } });
   assert.equal(defaultWritable.summary, "Orchard may read it and show updates here. Nothing more is allowed by linking — any change outside waits for your tap.");
   assert.doesNotMatch(defaultWritable.summary, /by itself/);
@@ -210,6 +216,13 @@ test("link meaning faithfully reflects the Host's WouldAct answer and never miss
   assert.equal(withWorker.summary, "Orchard may read it and show updates here.");
   assert.doesNotMatch(withWorker.summary, /Nothing more|adds no new rights/);
   assert.deepEqual(withWorker.agentNotes, ["By your rules, the worker may then do “Run CI” and “Write a comment” without asking you."]);
+
+  const renewal = linkMeaning({
+    kind: writableKind,
+    would: { endsYes: true, byItself: [], lead: [], worker: [act("comment", "Write a comment")] },
+  });
+  assert.equal(renewal.summary, "Linking changes the rules you approved. They need your approval again.");
+  assert.deepEqual(renewal.agentNotes, ["By your rule, the worker may then do “Write a comment” without asking you."]);
 
   // When both Lead and worker rules count, name each separately.
   const withBoth = linkMeaning({
