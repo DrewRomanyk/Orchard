@@ -102,23 +102,6 @@ pub(super) fn of_core(who: WhoMay) -> Who {
     }
 }
 
-/// A rule and the inbox must agree about whose turn it is. In particular Already can mean
-/// that a request is still running, or that it failed with no further try.
-fn by_itself(one: &store::RuleHere, kind: &store::OfKind) -> Result<Values, No> {
-    let later = kind
-        .acts
-        .get(&one.rule.action)
-        .and_then(|act| act.later.as_ref());
-    let part = later.and_then(|one| one.later.part.as_deref());
-    one.rule.choice.allows(
-        Asker::Orchard,
-        &Values::new(),
-        &one.fields,
-        one.standing,
-        part,
-    )
-}
-
 const OTHER: &str = "your rule’s other conditions are met";
 
 fn condition_words(condition: &OfCore, fields: &[Titled]) -> String {
@@ -213,18 +196,15 @@ impl Merge {
     }
 }
 
-fn merge_by_rule(
-    one: &store::RuleHere,
-    may: Result<Values, No>,
-    fields: &[Titled],
-) -> Option<Merge> {
-    if one.needs.is_some() || one.came_back.is_some() || one.asked_owner && !one.asks_anew {
-        return None;
-    }
-    let says = match may {
-        Ok(_) => "Orchard will merge it automatically.".to_owned(),
-        Err(No::Pause) => "Orchard will try the merge again.".into(),
-        Err(No::Condition(_)) => {
+fn merge_by_rule(one: &store::RuleHere, kind: &store::OfKind, fields: &[Titled]) -> Option<Merge> {
+    use store::MergeWhen;
+    let says = match one.merge_when(kind)? {
+        MergeWhen::Now => "Orchard will merge it automatically.".to_owned(),
+        MergeWhen::Retry => "Orchard will try the merge again.".into(),
+        MergeWhen::Push => "Orchard is still checking what reached GitHub.".into(),
+        MergeWhen::Checks => "Orchard is waiting for the checks before it can merge.".into(),
+        MergeWhen::Review => "Orchard is waiting for a review before it can merge.".into(),
+        MergeWhen::Conditions => {
             let mut why = vec![];
             for condition in one
                 .rule
@@ -233,11 +213,6 @@ fn merge_by_rule(
                 .iter()
                 .filter(|c| c.holds(&one.fields) != Some(true))
             {
-                if matches!(&*condition.of.key(), "checks" | "checks_ended_well")
-                    && matches!(one.fields.get("checks"),Some(Value::Text(value)) if value == "none")
-                {
-                    return None;
-                }
                 let words = condition_words(condition, fields);
                 if !why.contains(&words) {
                     why.push(words);
@@ -245,7 +220,6 @@ fn merge_by_rule(
             }
             format!("It merges by itself once {}.", why.join(" and "))
         }
-        _ => return None,
     };
     Some(Merge {
         rule: Some(follows_rule(&one.rule, "Merge", fields)),
@@ -302,12 +276,10 @@ impl Orchard {
                 .store
                 .rules_here(SPACE, &there.id, &kind, now())
                 .await?;
-            for mut one in here.into_iter().filter(|one| one.rule.action == "merge") {
+            for one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
                     let later = one.standing.paused;
-                    one.standing.paused = false;
-                    automatic =
-                        merge_by_rule(&one, by_itself(&one, &kind), &known.fields_at(there));
+                    automatic = merge_by_rule(&one, &kind, &known.fields_at(there));
                     if let Some(effect) = &mut automatic {
                         if later && let Some(rule) = &effect.rule {
                             effect.later = true;
@@ -1466,7 +1438,10 @@ mod tests {
                 by: "owner".into(),
                 at: 1,
             },
-            fields: Values::from([("approvals".into(), Value::Number(0.))]),
+            fields: Values::from([
+                ("approvals".into(), Value::Number(0.)),
+                ("reviews_awaited".into(), Value::Number(1.)),
+            ]),
             standing: Standing {
                 confirmed: true,
                 ..Standing::default()
@@ -1499,11 +1474,10 @@ mod tests {
             });
             for draft in [false, true] {
                 one.standing.drafted = if draft { Drafted::Still } else { Drafted::No };
-                let automatic = merge_by_rule(&one, by_itself(&one, &kind), &[]);
-                let state = merge_progress(
-                    automatic,
-                    (!draft && rule == "merging").then_some(store::ActionProgress::Running),
-                );
+                let automatic = merge_by_rule(&one, &kind, &[]);
+                let progress =
+                    (!draft && rule == "merging").then_some(store::ActionProgress::Running);
+                let state = merge_progress(automatic, progress);
                 let expected = (!draft).then(|| row["merging"].as_str()).flatten();
                 assert_eq!(
                     state.as_ref().map(|one| one.says.as_str()),
@@ -1514,7 +1488,10 @@ mod tests {
                     ("merge".into(), Value::Text("ready".into())),
                     ("draft".into(), Value::YesNo(draft)),
                 ]);
-                let manual = super::super::sending::needs_merge(&fields) && state.is_none();
+                let owner =
+                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, progress);
+                assert_eq!(owner, state.is_none(), "{rule} draft={draft}");
+                let manual = super::super::sending::needs_merge(&fields) && owner;
                 for by_hand in [false, true] {
                     let sent = SendingState::Opened {
                         number: 7,
@@ -1555,12 +1532,20 @@ mod tests {
             ..Standing::default()
         };
         one.fields
+            .insert("reviews_awaited".into(), Value::Number(0.));
+        assert!(store::RuleHere::owner_next(
+            std::slice::from_ref(&one),
+            &kind,
+            None
+        ));
+        one.fields
             .insert("checks".into(), Value::Text("none".into()));
         one.rule.choice.conditions = vec![OfCore {
             of: Of::Field("checks_ended_well".into()),
             test: Test::Is(Value::YesNo(true)),
         }];
-        assert_eq!(merge_by_rule(&one, by_itself(&one, &kind), &[]), None);
+        assert_eq!(merge_by_rule(&one, &kind, &[]), None);
+        assert!(store::RuleHere::owner_next(&[one], &kind, None));
     }
 
     #[test]

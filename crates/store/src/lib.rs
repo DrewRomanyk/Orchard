@@ -68,8 +68,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
-    RuleQuestions, RuleView, RulesFor, ToActFor,
+    Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
+    RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
