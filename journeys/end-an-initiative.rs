@@ -1074,6 +1074,7 @@ const STILL: &[(&str, &str)] = &[
     ("create_project", "about a project"),
     ("create_empty_project", "creates a project without a task"),
     ("change_project", "about a project"),
+    ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),

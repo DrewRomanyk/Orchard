@@ -2095,6 +2095,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
+            "RenameProject",
+            json!({"requestId": "1", "name": "n", "was": "m"}),
+        ),
+        (
             "ChangeProject",
             json!({"requestId": "1", "name": "n", "base": "next",
             "checks": [{"name": "test", "command": ["true"], "loopback": true}],

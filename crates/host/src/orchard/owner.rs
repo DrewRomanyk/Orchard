@@ -1628,6 +1628,23 @@ impl OwnerDesk for Orchard {
         self.full_project(&id).await
     }
 
+    async fn rename_project(
+        &self,
+        owner: &str,
+        project: &str,
+        change: RenameProject,
+    ) -> Reply<Project> {
+        check_new(&change.name, &[])?;
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &change.request_id);
+        did(self
+            .store
+            .rename_project(tap, project, change.name.trim(), &change.was)
+            .await?)?;
+        self.changed();
+        self.full_project(project).await
+    }
+
     async fn change_project(
         &self,
         owner: &str,
