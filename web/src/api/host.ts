@@ -2,7 +2,7 @@ import { eventReader } from "./events.ts";
 import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
-import type { Command, LogLine, Refusal, Session } from "./types.ts";
+import type { Command, LogLine, LookAtRule, Refusal, RuleLook, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
 export type Read<T> = string & { readonly answer?: T };
@@ -613,6 +613,20 @@ export class Host {
     if (this.#whose?.demo === demo && !this.#stays) for (const [key, one] of this.#drafts) if (goes(one)) this.#drafts.delete(key);
     for (const kept of [this.#words, this.#answers]) kept.forget({ demo }, goes);
     this.#tell();
+  }
+
+  /** A read with the proposed words in the body. It never enters the queue of changes. */
+  async previewRule(path: string, body: Omit<LookAtRule, "requestId">, signal: AbortSignal): Promise<RuleLook> {
+    const life = this.#life;
+    const answer = await this.#ask("POST", path, { ...body, requestId: this.#newId() }, AbortSignal.any([life.signal, signal, AbortSignal.timeout(15000)]));
+    if (!answer.ok) {
+      const refusal = await refusalOf(answer);
+      if (refusal.error === "signed_out" && this.#life === life) this.#lost();
+      throw new Error(refusal.message);
+    }
+    const result = this.#understood(path, await answer.json());
+    if (!result.value || life !== this.#life) throw new Error("Read the rule again.");
+    return result.value as RuleLook;
   }
 
   /**

@@ -2205,7 +2205,7 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
     assert_eq!(store.resting_rules("home", RestsAt::Task(task)).await?, []);
     assert_eq!(
         post.by_rule(None, 2).await?,
-        Allowed::No(NotNow::Rule(No::NotTheirs))
+        Allowed::No(NotNow::NeedsAccess)
     );
     post.allow_changes().await?;
     began(post.by_rule(None, 2).await?);

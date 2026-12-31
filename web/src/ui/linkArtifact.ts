@@ -1,6 +1,6 @@
 import type { ArtifactSummary, FoundArtifact, Kind, Project, Task, Upstream, WouldAct } from "../api/types.ts";
 import { thingWord } from "./kinds.ts";
-import { actsThen, list } from "./words.ts";
+import { actsThen } from "./words.ts";
 
 // Pure rules for linking an artifact: recognizing a kind locally from an address alone, choosing among what
 // Orchard already read for this project, and turning the Host's `WouldAct` answer into plain words.
@@ -262,15 +262,6 @@ export const asFound = (one: ArtifactSummary): FoundArtifact => ({
   artifactId: one.id,
 });
 
-function agentLine(who: "the Lead" | "the worker", actions: WouldAct["lead"]): string | undefined {
-  const titles = [...new Set(actions.filter((one) => !one.permission).map((one) => one.title))];
-  const waits = actions.filter((one) => one.permission);
-  const needs = actsThen(waits.map((one) => ({ ...one, who: who === "the Lead" ? "lead" : "worker" })));
-  if (titles.length === 0) return needs || undefined;
-  const allowed = `By your ${titles.length === 1 ? "rule" : "rules"}, ${who} may then do ${list(titles.map((title) => `“${title}”`))} without asking you.`;
-  return [allowed, needs].filter(Boolean).join(" ");
-}
-
 /**
  * Plain statement of what linking allows, derived solely from the Host's `WouldAct` answer.
  * Never claims nothing more is allowed when any automatic, Lead, or worker rule counts once linked.
@@ -287,7 +278,7 @@ export function linkMeaning({ kind, would }: {
       agentNotes: [],
     };
   }
-  const agentNotes = [agentLine("the Lead", would.lead), agentLine("the worker", would.worker)].filter((one): one is string => one !== undefined);
+  const agentNotes = [actsThen(would.lead), actsThen(would.worker)].filter(Boolean);
   return {
     summary: "Orchard may read it and show updates here.",
     agentNotes,

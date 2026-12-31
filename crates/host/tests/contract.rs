@@ -887,6 +887,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
+        ("RuleLook", vec![json(&rule_look())]),
         ("WouldAct", vec![json(&would_act())]),
         (
             "FoundArtifact",
@@ -1264,6 +1265,7 @@ fn the_host_reads_what_the_client_sends() {
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
+            "LookAtRule" => reads::<LookAtRule>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
             "SetOverride" => reads::<SetOverride>(name, &body, required),
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),

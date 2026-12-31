@@ -759,7 +759,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   Object.assign(task.pullRequest!.becomes!, { byItself: mock.artifacts.would(task.id, "orchard/pull-request", "tide/timer#7").byItself });
   mock.changed([task.id], [task.projectId]);
   await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
   await part.getByRole("button", { name: "I read what changed" }).click();
   // One less is no news to whoever said yes to it.
   task.pullRequest!.becomes!.byItself.shift();
@@ -777,7 +777,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   task.pullRequest!.resultId = "res-older";
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Add latest commit" }).click();
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
 });
 
@@ -791,7 +791,7 @@ test("a rule that begins after the page showed what can happen holds the send ba
   const send = part.getByRole("button", { name: "Open pull request" });
   await send.click();
   await expect(part).toContainText("What would be sent has changed.");
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
   await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
   await expect(send).toBeDisabled();
   expect(task.pullRequest).toBeUndefined();
@@ -812,7 +812,7 @@ test("a tap during which the button begins to send something else does not count
   await part.getByRole("button", { name: "Open pull request" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
-  await expect(part).toContainText("Close without a merge and Merge can then happen");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen");
   const finish = part.getByRole("button", { name: "Finish" });
   await expect(finish).toBeEnabled();
   await rested(finish);

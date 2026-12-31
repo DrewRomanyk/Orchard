@@ -1735,3 +1735,175 @@ fn two_tasks_in_one_project_show_their_own_choices_until_the_ticket_is_stopped()
     assert!(desk.look(&ticket)["rules"].as_array().unwrap().is_empty());
     desk.host.stop();
 }
+
+#[test]
+fn the_words_for_each_task_match_what_reaches_the_ticket() {
+    // The same project can have two tasks with the same title. Either can be linked first.
+    for (action, words, tick, count, projects, chosen, expected) in [
+        ("comment", "Thanks", "comment", 1, 1, 0, "sent"),
+        ("comment", "Thanks @Kim", "comment", 2, 1, 1, "Change"),
+        ("comment", "Thanks @Kim", "change", 2, 2, 1, "sent"),
+        ("comment", "Thanks", "change", 2, 2, 0, "Comment"),
+        ("comment", "/merge", "change", 1, 1, 0, "ask"),
+        ("finish", "", "change", 2, 1, 0, "sent"),
+    ] {
+        let desk = Desk::open(|place| {
+            if action == "comment" {
+                let path = place.data().join("kinds/ticket/kind.json");
+                let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                kind["actions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|a| a["name"] == "comment");
+                fs::write(path, kind.to_string()).unwrap();
+            }
+            Orchard::start(place)
+        });
+        let other = Place::new();
+        let host = &desk.host;
+        let mut tasks = vec![(desk.project.clone(), desk.task.clone())];
+        if count == 2 {
+            let project = if projects == 2 {
+                host.add_project(&other)
+            } else {
+                desk.project.clone()
+            };
+            tasks.push((project.clone(), host.add_task(&project, "New menu")));
+        }
+        desk.write("shared", json!({"agreed":false,"ready":true}));
+        let ticket = desk.link("shared");
+        if count == 2 {
+            host.tap(
+                "/api/artifacts",
+                &desk.to_link_to(&tasks[1].1, "shared", true),
+            );
+        }
+        let entry = can(&ticket, action).unwrap();
+        let input = if action == "comment" {
+            json!([{"name":"text","is":words}])
+        } else {
+            json!([])
+        };
+        let draft = desk.rule(
+            entry,
+            "by_itself",
+            json!({"input":input,"conditions":[{"field":"agreed","is":true}]}),
+        );
+        let preview = |task: &str| {
+            let mut body = draft.clone();
+            body["taskId"] = task.into();
+            body["scope"] = "project".into();
+            let fields = body.as_object_mut().unwrap();
+            fields.remove("number");
+            fields.remove("kindId");
+            host.tap(&at(&ticket, "/rule"), &body)
+        };
+        let before = preview(&desk.task);
+        for (project, _) in tasks.iter().take(projects) {
+            host.tap(&format!("/api/projects/{project}/rules"), &draft);
+        }
+        let saved = host.get(&at(&ticket, ""));
+        assert_eq!(before["decision"], saved["rules"][0]["decision"], "{saved}");
+        let link = &saved["links"][chosen];
+        assert_eq!(link["taskId"], tasks[chosen].1);
+        assert_eq!(link["access"][tick], false, "{link}");
+        host.tap(&format!("/api/links/{}/access",text(&link["id"])),
+            &json!({"number":link["number"],"shown":link["access"]["shown"],"action":tick,"allow":true}));
+        let now = host.get(&at(&ticket, ""));
+        let names = host.get("/api/projects");
+        for (i, (project, task)) in tasks.iter().enumerate() {
+            let shown = preview(task);
+            let rule = now["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["taskId"] == *task)
+                .unwrap();
+            assert_eq!(shown["decision"], rule["decision"]);
+            assert_eq!(shown["rule"], rule["says"]);
+            let line = text(&shown["decision"]);
+            let name = names
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == *project)
+                .unwrap();
+            assert!(
+                line.contains(text(&name["name"]))
+                    && line.contains(text(&host.task(task)["shortName"]))
+                    && line.contains("New menu"),
+                "{line}"
+            );
+            let says = if i != chosen {
+                if action == "finish" || words.contains('@') {
+                    "Change"
+                } else {
+                    "Comment"
+                }
+            } else {
+                expected
+            };
+            match says {
+                "sent" => assert!(line.contains("by itself"), "{line}"),
+                "ask" => assert!(
+                    line.contains("might merge") && !line.contains("draft"),
+                    "{line}"
+                ),
+                tick => assert!(line.contains(&format!("needs {tick}")), "{line}"),
+            }
+        }
+        desk.change(
+            "shared",
+            json!({"board":"acme/kitchen","version":2,"agreed":true}),
+        );
+        let moved = desk.look(&ticket);
+        let acts = moved["byItself"].as_array().unwrap();
+        assert_eq!(acts.len(), count, "{moved}");
+        for rule in now["rules"].as_array().unwrap() {
+            let read = acts.iter().find(|a| a["taskId"] == rule["taskId"]).unwrap();
+            assert_eq!(read["decision"], rule["decision"]);
+        }
+        let mut yes = json!({"place":"acme/kitchen","byItself":acts});
+        if count == 2 {
+            let mut wrong = yes.clone();
+            wrong["byItself"][1]["taskId"] = acts[0]["taskId"].clone();
+            assert_eq!(host.refused(&at(&ticket, "/place"), &wrong).0, 409);
+        }
+        assert!(desk.comments("shared").is_empty());
+        yes["requestId"] = new_id().into();
+        host.tap(&at(&ticket, "/place"), &yes);
+        let after = desk.waits(&ticket);
+        let sent = expected == "sent";
+        assert_eq!(
+            desk.comments("shared"),
+            if sent && action == "comment" {
+                vec![words]
+            } else {
+                vec![]
+            },
+            "{after}"
+        );
+        assert_eq!(
+            desk.says("shared")["column"],
+            if sent && action == "finish" {
+                "Done"
+            } else {
+                "Open"
+            },
+            "{after}"
+        );
+        if expected == "ask" {
+            assert!(
+                after["actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["state"] == "asks"),
+                "{after}"
+            );
+        }
+        if sent {
+            assert_eq!(after["actions"][0]["taskId"], tasks[chosen].1, "{after}");
+        }
+    }
+}

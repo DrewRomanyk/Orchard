@@ -105,6 +105,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/take-out` | `shown` `uses` | |
 | `POST /api/kinds/:kind/agree` | `shown` `override` | |
 | `POST /api/kinds/:kind/take-back` | `at` | |
+| `POST /api/artifacts/:id/rule` | | `taskId` `action` `shown` `scope` `who` `conditions` `input` `everyHours` `when` `again` |
 | `POST /api/kinds/:kind/override/look` | | `text` |
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |

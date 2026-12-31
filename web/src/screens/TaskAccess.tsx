@@ -69,18 +69,25 @@ export function PublishedBefore({ links }: { links: EarlierPublication[] }) {
 
 /** A previous choice is a suggestion until the owner approves this exact work. */
 export function useApprovalLinks(task: Task) {
-  const [ticked, setTicked] = useState<Record<string, Partial<Record<keyof typeof words, boolean>>>>({});
+  const [ticked, setTicked] = useState<Record<string, Partial<Record<keyof typeof words, string | false>>>>({});
   const proposals = task.artifacts.flatMap(({ artifact, linkId, proposal }) =>
-    proposal ? [{ title: artifact.title, linkId, ...proposal }] : []);
-  const access = proposals.map(({ title: _, ...one }) => ({ ...one, ...ticked[one.shown] }));
-  const lines = proposals.map(({ title, shown, linkId }, i) => (
+    proposal ? [{ title: artifact.title, address: artifact.theirs, linkId, ...proposal }] : []);
+  const access = proposals.map(({ linkId, shown, comment, change }) => {
+    const picks = ticked[linkId];
+    return {
+      linkId, shown,
+      ...(comment !== undefined && { comment: picks?.comment === false ? false : picks?.comment === shown || comment }),
+      ...(change !== undefined && { change: picks?.change === false ? false : picks?.change === shown || change }),
+    };
+  });
+  const lines = proposals.map(({ title, address, linkId, shown }, i) => (
     <fieldset key={linkId} className="flex flex-wrap items-center gap-x-4">
-      <legend className="font-semibold"><Inert text={title} /></legend>
+      <legend className="font-semibold"><Inert text={title} /> <span className="font-normal"><Inert text={address} /></span></legend>
       <span className="basis-full text-sm sm:basis-auto">May do here by itself</span>
       {(["comment", "change"] as const).map((action) => {
         const on = access[i]![action];
         return on === undefined ? null : (
-          <Tick key={action} checked={on} onTick={(yes) => setTicked((was) => ({ ...was, [shown]: { ...was[shown], [action]: yes } }))}>
+          <Tick key={action} checked={on} onTick={(yes) => setTicked((was) => ({ ...was, [linkId]: { ...was[linkId], [action]: yes && shown } }))}>
             {words[action]}
           </Tick>
         );

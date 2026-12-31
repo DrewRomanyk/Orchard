@@ -987,6 +987,15 @@ impl OwnerDesk for Orchard {
         self.show_artifact(&self.all_kinds().await?, artifact).await
     }
 
+    async fn look_at_rule(
+        &self,
+        _owner: &str,
+        artifact: &str,
+        look: LookAtRule,
+    ) -> Reply<RuleLook> {
+        self.preview_rule(artifact, look).await
+    }
+
     async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
         let all = self.all_kinds().await?;
         self.look_now(&all, artifact).await?;

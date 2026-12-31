@@ -278,7 +278,9 @@ export type ActsThen = {
   shown: string,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
-  /** The rule can act only after the owner allows this on the task. */
+  /** What this rule can do here with the current permissions. */
+  decision?: string,
+  taskId?: string,
   permission?: string,
 };
 
@@ -3138,6 +3140,20 @@ export type LookAtOverride = {
   text?: string,
 };
 
+export type LookAtRule = {
+  requestId: string,
+  taskId: string,
+  action: string,
+  shown: string,
+  scope: string,
+  who: WhoMay,
+  conditions: Array<Condition>,
+  input: Array<InputLimit>,
+  everyHours?: number,
+  when?: string,
+  again?: Again,
+};
+
 /** The owner looked for the agent of this run, and it does not work any more. */
 export type Looked = {
   requestId: string,
@@ -4691,6 +4707,7 @@ export type RuleHere = {
   conditions: Array<ConditionHere>,
   /** Those that do not hold now, or of which nobody knows. */
   waitsFor: Array<NeededHere>,
+  decision?: string,
   /** Permission this rule still needs from the task. */
   missing?: string,
   /** Absent for a rule of the project. */
@@ -4699,6 +4716,11 @@ export type RuleHere = {
   rests?: string,
   /** It asks the owner instead of doing it. */
   kept?: KeptForPerson,
+};
+
+export type RuleLook = {
+  decision: string,
+  rule: string,
 };
 
 export type RuleWould = {
@@ -6752,6 +6774,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LogLine: { kind: "LogKind", step: "AgentStep" },
   LogReading: { says: "LogsWere" },
   LogsWere: ["reads", "clear", "found", "cannot_tell"],
+  LookAtRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay", kept: "KeptForPerson" },

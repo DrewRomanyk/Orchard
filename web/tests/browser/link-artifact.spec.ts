@@ -301,7 +301,7 @@ test("what linking allows comes from the Host, notices live Lead and worker rule
   } as never, projectId);
   notify();
   await expect(box.getByText("Changed while you were here: what the Lead may do.")).toBeVisible();
-  await expect(meaning).toContainText("By your rules, the Lead may then do “Answer a comment on a line” and “Merge” without asking you.");
+  await expect(meaning).toContainText("By your rule, the Lead may then do “Answer a comment on a line” without asking you. By your rule, the Lead may then do “Merge” without asking you.");
   await expect(add).toBeDisabled();
   await box.getByRole("button", { name: "I read what changed" }).click();
   await expect(add).toBeEnabled();

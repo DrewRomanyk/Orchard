@@ -2,11 +2,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { more, newTask, useRepository } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { more, newTask, startLater, useRepository } from "../browser/orchard.ts";
+import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
 const EXAMPLE = fileURLToPath(new URL("../../../contracts/artifact/example", import.meta.url));
-const NAMES = "Change how many people get it can then happen by itself, by your rule, also right away.";
+const NAMES = "Orchard can do “Change how many people get it” by itself, even right away.";
 
 /** The example of the contract, whose switch can be a draft too. That and what the rule changes are no part of its version, as at GitHub. */
 function attach(dir: string): (change?: object) => { percent: number; draft: boolean } {
@@ -53,7 +53,9 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
   const project = page.url().split("/projects/")[1]!;
-  await newTask(page, project, { title: "New menu", outcome: "Half of them see it.", workflow: "Small change" });
+  await newTask(page, project, { title: "New menu", outcome: "Half of them see it.", workflow: "Small change", design: QUIET_PLAN });
+  await (await startLater(page)).click();
+  await expect(page.getByRole("main").getByText(/approved by you/).first()).toBeVisible();
   await more(page, "Add an artifact…");
   await page.getByLabel("Paste a link or a path").fill(join(orchard.dir, "menu.switch.json"));
   await page.getByRole("button", { name: "Look what it is" }).click();
@@ -64,6 +66,13 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await expect(rests("It is a draft, and nothing happens at a draft by itself.")).toBeVisible();
   await expect(card).toHaveCount(0);
   const change = page.getByRole("region", { name: "Access for this task" }).getByRole("checkbox", { name: "Change" });
+  const needs = /Bells · [^ ]+ New menu — Orchard needs Change to do “Change how many people get it”\./;
+  await expect(page.getByText(needs).first()).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const editor = page.getByRole("dialog");
+  await expect(editor.getByLabel("The whole rule")).toContainText(needs);
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
   await expect(change).not.toBeChecked();
   await change.click();
   await expect(change).toBeChecked();

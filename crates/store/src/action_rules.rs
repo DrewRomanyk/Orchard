@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Store, Worker,
+    RuleAccess, Store, Worker,
+    artifact_access::decide,
     artifact_actions::{ActionBy, ActionWords, done_since},
     artifacts::{OfKind, to_json, value_of, values, values_json},
     came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
@@ -100,9 +101,7 @@ pub struct RuleHere {
     pub asks_anew: bool,
     /// The owner keeps this for a person, so the rule rests.
     pub needs: Option<NeedsPerson>,
-    /// Which switch on this link keeps the rule from acting.
-    pub missing: Option<&'static str>,
-    pub possible_merge: bool,
+    pub access: RuleAccess,
 }
 
 /// Something that nobody taps now.
@@ -660,14 +659,13 @@ impl Store {
                 let of = (&**task, &*rule.says);
                 let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
                 all.push(RuleHere {
-                    possible_merge: possible_merge(
+                    access: decide(
                         (&there.kind, kind),
                         action,
-                        &rule.choice.says_already(),
+                        &rule.choice,
+                        access.as_ref(),
+                        None,
                     ),
-                    missing: access.as_ref().and_then(|access| {
-                        access.missing(&there.kind, kind, action, &rule.choice.says_already())
-                    }),
                     asked_owner: !asked.is_empty(),
                     asks_anew: !asked.is_empty() && !is_settled(&asked),
                     came_back,
@@ -697,11 +695,11 @@ impl Store {
         at: RulesFor<'_>,
         (name, of_kind): (&str, &OfKind),
         whose: &[Who],
-    ) -> Result<Vec<(RuleView, Option<&'static str>)>> {
+    ) -> Result<Vec<(RuleView, RuleAccess)>> {
         let mut tx = self.0.begin().await?;
         let rules = without_asking(&mut tx, space, at, (name, of_kind), whose).await?;
         let access = match at {
-            RulesFor::Link(..) => Some(crate::artifact_access::closed()),
+            RulesFor::Link(..) => Some(crate::LinkAccess::ungranted()),
             RulesFor::Task(task, Some(id)) => {
                 crate::artifact_access::read(&mut tx, space, id, task, of_kind).await?
             }
@@ -710,9 +708,13 @@ impl Store {
         Ok(rules
             .into_iter()
             .map(|rule| {
-                let permission = access.as_ref().and_then(|one| {
-                    one.missing(name, of_kind, &rule.action, &rule.choice.says_already())
-                });
+                let permission = decide(
+                    (name, of_kind),
+                    &rule.action,
+                    &rule.choice,
+                    access.as_ref(),
+                    None,
+                );
                 (rule, permission)
             })
             .collect())
@@ -1469,8 +1471,16 @@ async fn allowed(
             why: NotNow::AskedOwner,
         }));
     }
-    // A possible merge needs its own decision even on something this task created.
-    if possible_merge(of_kind, place.action, &input) {
+    let access =
+        crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?;
+    let decision = decide(
+        of_kind,
+        place.action,
+        &rule.choice,
+        access.as_ref(),
+        Some(&input),
+    );
+    if decision == RuleAccess::PossibleMerge {
         if wanted.what.draft.is_some() {
             return Ok(not_theirs);
         }
@@ -1485,16 +1495,10 @@ async fn allowed(
             why: NotNow::AskedOwner,
         }));
     }
-    if let Some(access) =
-        crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?
-        && !access.allows(
-            &there.kind,
-            wanted.kind,
-            place.action,
-            &rule.choice.says_already(),
-            &input,
-        )
-    {
+    if decision == RuleAccess::Owner && wanted.what.draft.is_some() {
+        return Ok(not_theirs);
+    }
+    if decision != RuleAccess::Allowed {
         return Ok(Err(NotNow::NeedsAccess.into()));
     }
     Ok(Ok((rule, there, input)))
@@ -1544,15 +1548,6 @@ pub(crate) fn what_it_is(
         all.push(Action::Merge);
     }
     all
-}
-
-fn possible_merge(of_kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
-    !of_kind
-        .1
-        .acts
-        .get(action)
-        .is_some_and(|one| one.effect == Effect::Merge)
-        && what_it_is(of_kind, action, says).contains(&Action::Merge)
 }
 
 async fn needs(
@@ -2082,9 +2077,6 @@ pub(crate) async fn without_asking(
         else {
             continue;
         };
-        if possible_merge((name, of_kind), action, &rule.choice.says_already()) {
-            continue;
-        }
         // Opening accepted work again ends each yes to it, and nothing else that comes back does.
         if rule.choice.who == Who::ByItself || !is_accepted(tx, space, task).await? {
             all.push(rule);

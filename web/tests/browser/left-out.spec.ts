@@ -222,6 +222,11 @@ for (const approve of [true, false]) test(`permissions are proposed until the ow
   const link = pull.links[0]!;
   link.taskId = task.id;
   link.access = { shown: "offered", comment: true, change: false };
+  const other = orchard.mock.artifacts.get("art-flag");
+  other.title = pull.title;
+  const another = other.links[0]!;
+  another.taskId = task.id;
+  another.access = { shown: "second", change: false };
   if (approve) {
     const { latest } = task.design;
     const next = { ...latest, number: latest.number + 1, text: `${latest.text}\n\n## More\n\nAlso the old ones.\n` };
@@ -229,16 +234,26 @@ for (const approve of [true, false]) test(`permissions are proposed until the ow
   }
   await orchard.open(approve ? "tasks/t-index?show=design" : "tasks/t-index");
   const card = approve ? page.getByRole("region", { name: /^Approve r/ }) : await more(page, `${BACK}…`);
-  const choices = card.getByRole("group", { name: pull.title });
+  const approveLater = approve ? await startLater(page) : undefined;
+  const choices = card.getByRole("group", { name: `${pull.title} ${pull.theirs}`, exact: true });
   const comment = choices.getByRole("checkbox", { name: "Comment" });
+  const second = card.getByRole("group", { name: `${other.title} ${other.theirs}`, exact: true });
+  await expect(second.getByRole("checkbox", { name: "Change" })).not.toBeChecked();
   await expect(comment).toBeChecked();
   await comment.uncheck();
+  link.access.shown = "read-again";
+  orchard.mock.changed([task.id]);
+  const changed = page.getByRole("button", { name: "I read what changed" });
+  await expect(changed.first()).toBeVisible();
+  await changed.first().click();
+  await expect(comment).not.toBeChecked();
+  await expect(choices).toContainText(pull.theirs);
   await choices.getByRole("checkbox", { name: "Change" }).check();
   expect(orchard.sent()).toHaveLength(0);
-  if (approve) await (await startLater(page)).click();
+  if (approveLater) await approveLater.click();
   else await card.getByRole("button", { name: "Bring it back" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({
     path: `/api/tasks/t-index/${approve ? "approve" : "bring-back"}`,
-    body: { leftOut: "left-1", access: [{ linkId: link.id, shown: "offered", comment: false, change: true }] },
+    body: { leftOut: "left-1", access: expect.arrayContaining([{ linkId: link.id, shown: "read-again", comment: false, change: true }, { linkId: another.id, shown: "second", change: false }]) },
   });
 });

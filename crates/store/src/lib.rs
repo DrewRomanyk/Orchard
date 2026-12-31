@@ -74,7 +74,7 @@ pub use archives::{
     UnfinishedRequest,
 };
 pub use artifact_access::{
-    AccessAnswer, AccessChange, ApprovalLinks, LinkAccess, LinkChoice, WaitingForAccess,
+    AccessAnswer, AccessChange, ApprovalLinks, LinkAccess, LinkChoice, RuleAccess, WaitingForAccess,
 };
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,

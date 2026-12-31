@@ -383,6 +383,16 @@ fn a_new_rule_and_each_look_of_an_agent_count_at_once() {
     desk.until_acted(&artifact, 2);
 }
 
+fn waits_for_change(host: &Orchard, task: &str, actor: &str) -> Value {
+    let project = host.get("/api/projects");
+    let summary = host.task(task);
+    let name = text(&project[0]["name"]);
+    let key = text(&summary["shortName"]);
+    let title = text(&summary["title"]);
+    json!([{"action":"set_percent","title":"Change how many people get it","shown":shown(host)["shown"],
+        "permission":"change","taskId":task,"decision":format!("{name} · {key} {title} — {actor} needs Change to do “Change how many people get it”.")}])
+}
+
 /// The page says what the owner's rules let happen by itself there, and the tap is a yes to that only.
 #[test]
 fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
@@ -393,8 +403,7 @@ fn a_link_is_a_yes_to_the_rules_that_its_page_named_and_to_no_other() {
     let file = desk.outside.file("new-menu");
     let other_task = host.add_task(&desk.project, "Old menu");
     let would = |task: &str| would_act(host, &desk.outside, "new-menu", task);
-    let does = json!([{"action": "set_percent", "permission": "change", "title": "Change how many people get it",
-        "shown": shown(host)["shown"]}]);
+    let does = waits_for_change(host, task, "Orchard");
 
     // A rule for an agent lets nothing happen by itself, and an exception is only for its task.
     let nothing = json!([]);
@@ -1441,8 +1450,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
         );
         host.get(&format!("/api/artifacts/would?{of}"))
     };
-    let does = json!([{"action": "set_percent", "permission": "change", "title": "Change how many people get it",
-        "shown": shown(host)["shown"]}]);
+    let does = waits_for_change(host, task, "The worker");
     let none = json!([]);
 
     // A worker rule counts for the task, is blocked by an "Only me" task exception, and still counts while paused.
@@ -1479,6 +1487,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
     // Switching from worker to Lead is a different right: sending only `worker` is refused, sending `lead` succeeds.
     host.add_lead(&desk.project);
     desk.let_act("lead", json!({}));
+    let does = waits_for_change(host, task, "The Lead");
     assert_eq!(
         would(task),
         json!({"byItself": none, "lead": does, "worker": none})
@@ -1498,6 +1507,7 @@ fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
     // alone counts when linking it to a second task of the project.
     let second_task = host.add_task(&desk.project, "Second menu");
     let artifact_id = linked["id"].clone();
+    let does = waits_for_change(host, &second_task, "The worker");
     desk.let_act("worker", json!({"artifactId": artifact_id}));
     assert_eq!(
         would(&second_task),
@@ -1595,5 +1605,32 @@ fn bringing_work_back_and_approving_again_only_grant_the_ticks_on_that_tap() {
     yes["access"] = json!([now]);
     host.tap(&approval_path, &yes);
     assert_eq!(current(), false);
+    host.stop();
+}
+
+#[test]
+fn a_link_can_only_be_granted_in_or_after_the_first_approval() {
+    let outside = Outside::new();
+    let host = Orchard::start(&outside.place);
+    let project = host.add_project(&outside.place);
+    let task = host.draft_task(&project, "First approval", SMALL_CHANGE, DESIGN);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let one = &artifact["links"][0];
+    assert!(one.get("access").is_none(), "{one}");
+    let read = host.task(&task);
+    let mut yes = approval(&read);
+    let offer = &mut yes["access"][0];
+    assert_eq!(offer["change"], false);
+    let route = format!("/api/links/{}/access", text(&one["id"]));
+    let first =
+        json!({"number":one["number"],"shown":offer["shown"],"action":"change","allow":true});
+    assert_eq!(host.refused(&route, &first).0, 409);
+    offer["change"] = true.into();
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    assert_eq!(
+        host.get(&at(&artifact, ""))["links"][0]["access"]["change"],
+        true
+    );
     host.stop();
 }

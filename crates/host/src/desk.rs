@@ -72,6 +72,7 @@ desk! {
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
         /// What this text would change. It keeps nothing.
+        look_at_rule(owner: &str, artifact: &str, look: LookAtRule) -> RuleLook;
         look_at_override(owner: &str, kind: &str, look: LookAtOverride) -> OverrideLook;
         set_override(owner: &str, kind: &str, new: SetOverride) -> Kinds;
         remove_override(owner: &str, kind: &str, remove: RemoveOverride) -> Kinds;

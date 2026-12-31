@@ -1,7 +1,7 @@
 //! The owner's permission on one link limits a rule. It never replaces a rule or the owner's own tap.
 
 use orchard_core::{
-    artifact::{Values, Who},
+    artifact::{Choice, Values, Who},
     effective::{Effect, addresses_a_bot},
     needs_person::Action,
 };
@@ -57,6 +57,7 @@ pub struct LinkAccess {
     pub comment: Option<bool>,
     pub change: Option<bool>,
     pub published: Option<i64>,
+    before_approval: bool,
     declined: bool,
     scopes: [Option<String>; 2],
 }
@@ -86,32 +87,66 @@ fn class(name: &str, kind: &OfKind, action: &str, says: &Values) -> Option<usize
     Some(usize::from(!words))
 }
 
-impl LinkAccess {
-    pub(crate) fn allows(
-        &self,
-        name: &str,
-        kind: &OfKind,
-        action: &str,
-        says: &Values,
-        input: &Values,
-    ) -> bool {
-        let Some(index) = class(name, kind, action, says) else {
-            return true;
-        };
-        // A grant for this class covers only input that stays in it.
-        [self.comment, self.change][index] == Some(true)
-            && class(name, kind, action, input) == Some(index)
-    }
+/// The same decision for a proposed rule, its saved form and its last check before acting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleAccess {
+    Allowed,
+    Needs(&'static str),
+    Owner,
+    ApproveFirst,
+    PossibleMerge,
+    EndsDraft,
+}
 
-    pub(crate) fn missing(
-        &self,
-        name: &str,
-        kind: &OfKind,
-        action: &str,
-        says: &Values,
-    ) -> Option<&'static str> {
-        let index = class(name, kind, action, says)?;
-        ([self.comment, self.change][index] != Some(true)).then_some(ACTIONS[index])
+impl RuleAccess {
+    pub fn missing(self) -> Option<&'static str> {
+        match self {
+            Self::Needs(which) => Some(which),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn decide(
+    (name, kind): (&str, &OfKind),
+    action: &str,
+    choice: &Choice,
+    access: Option<&LinkAccess>,
+    actual: Option<&Values>,
+) -> RuleAccess {
+    use RuleAccess::*;
+    let Some(act) = kind.acts.get(action) else {
+        return Owner;
+    };
+    if choice.who == Who::Owner || act.may_differ {
+        return Owner;
+    }
+    if kind.ends_draft(&act.runs) {
+        return EndsDraft;
+    }
+    if access.is_some_and(|one| one.before_approval) {
+        return ApproveFirst;
+    }
+    let fixed = choice.says_already();
+    let input = actual.unwrap_or(&fixed);
+    if act.effect == Effect::Merge {
+        return Allowed;
+    }
+    if what_it_is((name, kind), action, input).contains(&Action::Merge) {
+        return PossibleMerge;
+    }
+    let Some(access) = access else { return Allowed };
+    let Some(index) = class(name, kind, action, &fixed) else {
+        return Owner;
+    };
+    // An agent cannot turn a rule for plain words into a new command.
+    if class(name, kind, action, input) != Some(index) {
+        return Owner;
+    }
+    match [access.comment, access.change][index] {
+        Some(true) => Allowed,
+        Some(false) => Needs(ACTIONS[index]),
+        None => Owner,
     }
 }
 
@@ -162,6 +197,12 @@ async fn permissions(
     let Some(row) = row else {
         return Ok(Some(closed()));
     };
+    if !proposal && row.try_get::<Option<i64>, _>("approval")?.is_none() {
+        return Ok(Some(LinkAccess {
+            before_approval: true,
+            ..closed()
+        }));
+    }
     if row.try_get::<bool, _>("made")? {
         return Ok(None);
     }
@@ -188,7 +229,13 @@ async fn permissions(
             .acts
             .iter()
             .filter(|(key, act)| {
-                !act.may_differ && class(name, kind, key, &Values::new()) == Some(index)
+                !act.may_differ
+                    && match class(name, kind, key, &act.fixed) {
+                        // A text action can also carry a command in a rule's fixed input.
+                        Some(0) => index == 0 || act.accepts_words,
+                        Some(1) => index == 1,
+                        _ => false,
+                    }
             })
             .map(|(key, act)| (key, &act.digest))
             .collect();
@@ -226,9 +273,20 @@ async fn permissions(
         comment,
         change,
         published: row.try_get("published")?,
+        before_approval: false,
         declined: row.try_get("declined")?,
         scopes,
     }))
+}
+
+impl LinkAccess {
+    pub(crate) fn ungranted() -> Self {
+        Self {
+            comment: Some(false),
+            change: Some(false),
+            ..closed()
+        }
+    }
 }
 
 pub(crate) fn closed() -> LinkAccess {
@@ -237,12 +295,27 @@ pub(crate) fn closed() -> LinkAccess {
         comment: None,
         change: None,
         published: None,
+        before_approval: false,
         declined: false,
         scopes: [None, None],
     }
 }
 
 impl Store {
+    pub async fn rule_access(
+        &self,
+        space: &str,
+        artifact: &str,
+        task: &str,
+        of_kind: (&str, &OfKind),
+        action: &str,
+        choice: &Choice,
+    ) -> Result<RuleAccess> {
+        let mut tx = self.0.begin().await?;
+        let access = read(&mut tx, space, artifact, task, of_kind.1).await?;
+        Ok(decide(of_kind, action, choice, access.as_ref(), None))
+    }
+
     pub async fn link_access(
         &self,
         space: &str,
@@ -397,8 +470,13 @@ async fn waiting(
     let mut wanted = [false; 2];
     let mut old = [false; 2];
     for rule in rules {
-        if let Some(i) = class(&name, kind, &rule.action, &rule.choice.says_already())
-            && [access.comment, access.change][i] == Some(false)
+        if let RuleAccess::Needs(which) = decide(
+            (&name, kind),
+            &rule.action,
+            &rule.choice,
+            Some(&access),
+            None,
+        ) && let Some(i) = ACTIONS.iter().position(|&action| action == which)
         {
             wanted[i] = true;
             if access

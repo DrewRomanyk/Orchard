@@ -2591,6 +2591,13 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
+    let preview = json!({"taskId":other["links"][0]["taskId"],"action":"set_percent","shown":files,
+        "scope":"one","who":"worker","conditions":[],"input":[]});
+    taps.tap(
+        "POST /api/artifacts/:id/rule",
+        &switch::at(&other, "/rule"),
+        &preview,
+    );
     outside.change("other", |switch| switch["place"] = "bakery".into());
     let moved = switch::look(&orchard, &other);
     assert_eq!(moved["placeBefore"], "cafe");

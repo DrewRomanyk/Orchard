@@ -332,6 +332,7 @@
             "says": "“Test” is “passed”"
           }
         ],
+        "decision": "Only you.",
         "from": "place",
         "kept": {
           "action": "merge",
@@ -685,6 +686,7 @@
             "says": "“Test” is “passed”"
           }
         ],
+        "decision": "Only you.",
         "from": "place",
         "kept": {
           "action": "merge",

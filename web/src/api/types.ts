@@ -173,6 +173,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
  * POST   /api/kinds/:kind/agree AgreeToKind → Kinds   Orchard may run its program from now on
  * POST   /api/kinds/:kind/take-back TakeBackKind → Kinds   It never runs again before the next yes. Its artifacts stay as they were read last
+ * POST   /api/artifacts/:id/rule LookAtRule → RuleLook   Reads one choice. Keeps nothing
  * POST   /api/kinds/:kind/override/look LookAtOverride → OverrideLook   What this text would change. Keeps nothing
  * POST   /api/kinds/:kind/override SetOverride → Kinds   This is different for the owner from now on
  * POST   /api/kinds/:kind/override/remove RemoveOverride → Kinds   The kind is as its maker made it again

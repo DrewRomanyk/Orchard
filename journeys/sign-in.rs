@@ -881,6 +881,7 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/kinds/:kind/override/look",
         "Drew look_at_override x 1",
     ),
+    ("POST /api/artifacts/:id/rule", "Drew look_at_rule x 1"),
     ("GET /api/artifacts", ""),
     ("GET /api/artifacts/find", "find_artifact c1"),
     ("GET /api/artifacts/would", "would_act c1 c1 c1 c1"),
@@ -1261,6 +1262,7 @@ fn sample_of(answer: &str) -> Value {
                 orchard_host::types::ActionState::Did
             ))
         }
+        "RuleLook" => json!(samples::rule_look()),
         "OverrideLook" => json!(samples::override_look()),
         "Reader" => json!(samples::reader()),
         "NeedsPerson" => json!(samples::needs_person(
@@ -1381,6 +1383,7 @@ fn every_tap_says_what_it_is_compared_with() {
             // changes nothing.
             "POST /api/kinds/:kind/people",
             // It keeps nothing, and what it shows is compared once the owner says yes to it.
+            "POST /api/artifacts/:id/rule",
             "POST /api/kinds/:kind/override/look",
             // The same as for a thread, and a look changes nothing outside.
             "POST /api/artifacts/:id/seen",

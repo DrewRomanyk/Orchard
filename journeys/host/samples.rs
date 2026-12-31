@@ -1958,6 +1958,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "shown": "f1", "override": 2}),
         ),
         (
+            "LookAtRule",
+            json!({"requestId":"1","taskId":"t","action":"comment","shown":"v","scope":"one","who":"worker",
+                "conditions":[],"input":[],"everyHours":1,"when":"ready","again":{"tries":2,"minutes":5}}),
+        ),
+        (
             "LookAtOverride",
             json!({"requestId": "1", "text": OVERRIDE}),
         ),
@@ -3193,6 +3198,13 @@ pub fn override_problem() -> OverrideProblem {
     }
 }
 
+pub fn rule_look() -> RuleLook {
+    RuleLook {
+        decision: "Only you.".into(),
+        rule: "Your choice.".into(),
+    }
+}
+
 pub fn override_look() -> OverrideLook {
     OverrideLook {
         problems: vec![override_problem()],
@@ -3369,6 +3381,8 @@ pub fn would_act() -> WouldAct {
 
 fn merges() -> ActsThen {
     ActsThen {
+        decision: None,
+        task_id: None,
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
@@ -3379,6 +3393,8 @@ fn merges() -> ActsThen {
 
 pub fn acts_then() -> ActsThen {
     ActsThen {
+        decision: None,
+        task_id: None,
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
@@ -3439,6 +3455,7 @@ pub fn artifact() -> Artifact {
         can: kind().actions,
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
+            decision: Some(s("Only you.")),
             missing: None,
             project_id: s("pr-1"),
             task_id: s("t-1"),

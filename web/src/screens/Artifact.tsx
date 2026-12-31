@@ -280,7 +280,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
           <div className="divide-y divide-border border-b border-border px-4">
             {activeRules.map(({ action, rule }) => (
               <div key={action.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
-                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}{rule.kept && <> <b className="font-semibold text-foreground">It asks you first.</b> <Why text={rule.kept.says} kept={[rule.kept]} /></>}</p>
+                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.decision, rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}{rule.kept && <> <b className="font-semibold text-foreground">It asks you first.</b> <Why text={rule.kept.says} kept={[rule.kept]} /></>}</p>
                 {!action.onlyYou && <button type="button" className="link shrink-0 text-xs touch:min-h-touch" onClick={() => choose(action)}>Change</button>}
               </div>
             ))}

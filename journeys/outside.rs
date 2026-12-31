@@ -105,6 +105,7 @@ impl Letter {
 
 pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
     CanAct {
+        accepts_words: false,
         effect: if action == "merge" {
             orchard_core::effective::Effect::Merge
         } else {

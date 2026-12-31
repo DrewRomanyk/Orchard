@@ -454,7 +454,11 @@ export class Artifacts {
       return !("rests" in rule) || rule.rests === undefined || rule.rests === "The project is paused.";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
-    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
+    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title)).map((act) => ({
+      ...act, taskId, decision: wanted === "by_itself"
+        ? `${act.title} can then happen by itself, by your rule, also right away.`
+        : `By your rule, the ${wanted === "worker" ? "worker" : "Lead"} may then do “${act.title}” without asking you.`,
+    }));
   }
 
   /** Refuses a tap whose page named less than what can happen by itself now. */
@@ -755,6 +759,15 @@ export class Artifacts {
       return action;
     }
     const one = this.get(id);
+    if (part === "rule") {
+      const { actions, fields } = this.#here(one);
+      const proposed = body as T.LookAtRule;
+      const action = actions.find(({ name }) => name === proposed.action)!;
+      const ready = action.choices.find(({ name }) => name === proposed.when);
+      const conditions = [...action.always, ...(ready?.conditions ?? []).filter((one) => !action.always.some((fixed) => JSON.stringify(fixed) === JSON.stringify(one))), ...proposed.conditions];
+      const rule = ruleSaid({ fields }, action, { ...proposed, scope: proposed.scope as Scope, conditions }, one.place);
+      return { decision: "", rule: [rule, proposed.who !== "owner" && action.unprotected].filter(Boolean).join(" ") };
+    }
     if (part === "act") {
       const { action, input, version, shown, proposal, byItself } = body as T.ActOnArtifact;
       const { kind: of, actions } = this.#here(one);

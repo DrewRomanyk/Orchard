@@ -71,7 +71,7 @@ pub struct InputValue {
 /// What a rule of the owner lets happen without asking them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ActsThen {
     pub action: Id,
     pub title: String,
@@ -81,7 +81,13 @@ pub struct ActsThen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub who: Option<WhoMay>,
-    /// The rule can act only after the owner allows this on the task.
+    /// What this rule can do here with the current permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub task_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub permission: Option<String>,
@@ -667,6 +673,11 @@ sent! {
         action: String,
     }
 
+    struct RuleLook {
+        decision: String,
+        rule: String,
+    }
+
     /// What rules of the owner allow at an artifact as soon as it is linked to a task.
     struct WouldAct {
         by_itself: Vec<ActsThen>,
@@ -801,6 +812,7 @@ sent! {
         /// Those that do not hold now, or of which nobody knows.
         waits_for: Vec<NeededHere>,
         ;
+        decision: String,
         /// Permission this rule still needs from the task.
         missing: String,
         /// Absent for a rule of the project.
@@ -1020,6 +1032,20 @@ received! {
     }
 
     struct Unlink { request_id: RequestId, number: i64, }
+
+    struct LookAtRule {
+        request_id: RequestId,
+        task_id: Id,
+        action: String,
+        shown: String,
+        scope: String,
+        who: WhoMay,
+        conditions: Vec<Condition>,
+        input: Vec<InputLimit>,
+        every_hours: Option<i64>,
+        when: Option<String>,
+        again: Option<Again>,
+    }
 
     struct LookAgain { request_id: RequestId, }
 

@@ -297,6 +297,10 @@ impl Known {
             let effect = effect_of(&one.runs);
             let replaces_merge = effect_of(&one.name) == Effect::Merge;
             let act = CanAct {
+                accepts_words: one
+                    .inputs
+                    .iter()
+                    .any(|i| matches!(i.of, Type::Text | Type::LongText)),
                 effect: if replaces_merge {
                     Effect::Merge
                 } else {

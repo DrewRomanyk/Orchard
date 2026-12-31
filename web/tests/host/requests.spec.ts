@@ -17,7 +17,7 @@ async function add(page: Page, link: string) {
   await field.fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
   // Only the merge rule can run on the new link without another tap.
-  await expect(page.getByText("Merge with the bot can then happen by itself, by your rule, also right away. Orchard needs Change for this task to do “Run CI”.")).toBeVisible();
+  await expect(page.getByText(/(.+ · .+) — Orchard can do “Merge with the bot” by itself, even right away\. \1 — Orchard needs Change to do “Run CI”\./)).toBeVisible();
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 

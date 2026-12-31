@@ -171,6 +171,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/kinds/{kind}/people", choose_person),
         tap!("/api/kinds/{kind}/override", set_override),
         tap!("/api/kinds/{kind}/override/remove", remove_override),
+        tap!("/api/artifacts/{id}/rule", look_at_rule),
         tap!("/api/kinds/{kind}/override/look", look_at_override),
         show!("/api/artifacts", artifacts),
         read(

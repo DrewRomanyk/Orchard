@@ -3584,7 +3584,11 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
             let all = all.await?.into_iter();
             Ok(all
                 .map(|(rule, permission)| {
-                    assert_eq!(permission, None, "the task has its create receipt");
+                    assert_eq!(
+                        permission,
+                        orchard_store::RuleAccess::Allowed,
+                        "the task has its create receipt"
+                    );
                     (rule.action, rule.choice.who)
                 })
                 .collect())
