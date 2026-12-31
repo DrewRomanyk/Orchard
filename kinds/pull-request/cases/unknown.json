@@ -114,7 +114,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_1" }, { "id": "github.com/PR_2" }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }, { "id": "github.com/PR_2", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",

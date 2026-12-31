@@ -296,7 +296,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1"
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -336,7 +336,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1"
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
