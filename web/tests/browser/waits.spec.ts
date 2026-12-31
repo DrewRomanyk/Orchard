@@ -439,8 +439,11 @@ test("only what is on screen about an accepted result holds the owner's word, an
 
   // A word about an older result is not on screen, but the Host wants its number.
   task.plan.words.push({ ...word, number: 7, resultId: "res-older", reached: true });
+  task.title = "Index the journeys";
+  const read = page.waitForResponse("**/api/tasks/t-index");
   mock.changed(["t-index"]);
-  await page.waitForResponse("**/api/tasks/t-index");
+  await read;
+  await expect(page.getByRole("heading", { name: task.title, exact: true })).toBeVisible();
   await expect(news).toHaveCount(0);
 
   const other = mock.task("t-logs");
