@@ -1,4 +1,6 @@
 // Guards rights, data: one run at a time has a conversation
+// Runs with: rights
+// In Orchard: yes
 //! Which agent has a conversation, decided over two connections to one file, as two Hosts would. What
 //! the owner sees of it is in `same-agent`.
 

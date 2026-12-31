@@ -1,4 +1,6 @@
 // Guards room, rights, data: a command that is only tried leaves nothing and runs once
+// Runs with: room
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! The owner corrects a project after adding it, and tries a command before it becomes a check.
 //! All through the real program, with the sandbox of real checks.
 

@@ -1,4 +1,6 @@
 // Guards rights, tap, data: which agent may start and go on, and nothing runs twice
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! A workflow has phases, and a phase has steps. One agent does the steps of a phase in one conversation,
 //! except for those that say otherwise and for a review.
 

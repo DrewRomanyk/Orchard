@@ -1,4 +1,6 @@
 // Guards room, leaves, rights, data: hostile repositories, what is sent and as whom, and copies that must stay
+// Runs with: outside
+// In Orchard: yes
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
 
 mod common;
