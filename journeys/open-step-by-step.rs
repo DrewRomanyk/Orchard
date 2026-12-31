@@ -3517,6 +3517,8 @@ async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()
                     .await?
                     .unwrap(),
             );
+            assert!(!store.may_still_move("home", &id, menu.now).await?);
+            menu.look_at_place().await?;
             assert!(store.may_still_move("home", &id, menu.now).await?);
         }
     }

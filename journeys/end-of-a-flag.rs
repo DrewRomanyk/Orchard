@@ -49,7 +49,7 @@ static MERGES: AtomicI64 = AtomicI64::new(1);
 
 fn block(flag: &str, clean_up: &str) -> String {
     format!(
-        "```rollout\nflag: {flag}\nneeds: this change\nruns in: production\nsteps: 100% for 1 hour\n\
+        "```rollout\nflag: {flag}\nwith: variant = new\nneeds: this change\nruns in: production\nsteps: 100% for 1 hour\n\
          watch: errors, good up to 0.1, off from 0.2, at least 500\n\
          if a number turns bad: turn it off\noff is enough: yes\nclean up: {clean_up}\n```\n"
     )
@@ -78,6 +78,19 @@ fn flags() -> OfKind {
     OfKind {
         digest: "files".into(),
         share: Some(by_share()),
+        rollout_inputs: Some(vec![orchard_core::artifact::Input {
+            name: "variant".into(),
+            title: "Which menu".into(),
+            of: Type::Text,
+            values: vec![],
+            value_titles: Default::default(),
+            at_least: None,
+            at_most: None,
+            optional: false,
+            starts_with: Some("variant".into()),
+            values_from: None,
+            entries: vec![],
+        }]),
         fields: vec![
             field("on", Type::YesNo),
             field("share", Type::Number),
@@ -812,9 +825,13 @@ fn look(
 }
 
 async fn in_task(desk: &Desk, theirs: &str, task: &str) -> Result<String> {
+    in_kind(desk, theirs, task, "file").await
+}
+
+async fn in_kind(desk: &Desk, theirs: &str, task: &str, kind: &str) -> Result<String> {
     let new = NewLink {
         place: None,
-        kind: "file",
+        kind,
         theirs,
         title: theirs,
         link: None,
@@ -1383,6 +1400,12 @@ async fn a_lost_answer_is_looked_up_and_nothing_is_deleted_twice() -> Result<()>
     assert_eq!(
         shop.view("menu").await?.next,
         Some(Next::Stands(Why::Shows))
+    );
+    shop.ticks().await?;
+    assert_eq!(
+        shop.over("menu").await?,
+        None,
+        "the first absence preceded the first deployment answer"
     );
     shop.ticks().await?;
     assert_eq!(shop.over("menu").await?, Some(FlagOver::Gone));
@@ -2924,6 +2947,7 @@ fn every_reader_of_a_flag_uses_the_same_evidence() {
         "artifact_links::why_over gone",
         "artifacts::keep_look gone",
         "flag_ends::places gone",
+        "flag_ends::deployment gone",
         "flag_ends::observation was_gone",
         "flag_ends::observation after_restart",
         "flag_ends::observation flag_read",
@@ -3081,7 +3105,11 @@ async fn one_flag_reading_for_the_poller_card_wait_report_and_handout() -> Resul
                     matches!(reading, "none" | "late"),
                     "waiting {case}"
                 );
-                assert_eq!(end.runs_everywhere, live, "deployed {case}");
+                assert_eq!(
+                    end.runs_everywhere,
+                    live && reading != "unknown",
+                    "deployed {case}"
+                );
                 assert_eq!(end.share, share, "end {case}");
                 assert_eq!(end.is_gone, reading == "gone", "end {case}");
             }
@@ -3226,6 +3254,189 @@ async fn a_finished_task_is_looked_at_after_restart_while_another_waits() -> Res
     shop.look_at_flag("menu").await?;
     assert!(shop.desk.start_approved().await?.is_empty());
     shop.look_at_place("production").await?;
+    assert_eq!(shop.desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn absence_and_deployment_must_belong_to_one_unbroken_stretch() -> Result<()> {
+    for gap in [
+        "resume",
+        "restart",
+        "unknown",
+        "failed",
+        "flag unreadable",
+        "rollback",
+    ] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        let commit = shop.is_ready("menu").await?;
+        let wait = shop.desk.ready("Next menu").await?;
+        done(
+            shop.desk
+                .set(&wait, None, &[until(&shop.task, Point::FlagEveryone)])
+                .await?
+                .unwrap(),
+        );
+        done(shop.desk.by_itself(&wait, &[0]).await?);
+        match gap {
+            "resume" => {
+                shop.desk.drop(&shop.task).await?;
+                shop.desk.take_up(&shop.task).await?;
+            }
+            "restart" => {
+                shop.desk.restart().await?;
+                shop.desk.merged(&shop.task, true).await?;
+            }
+            "unknown" => {
+                shop.runs("production", &commit, Contains::CannotTell)
+                    .await?
+            }
+            "failed" => {
+                shop.keep(
+                    &shop.places["production"].0,
+                    &OfKind::default(),
+                    Seen::Unknown("Offline", None),
+                )
+                .await?;
+            }
+            "flag unreadable" => {
+                shop.keep(
+                    &shop.flags["menu"].id,
+                    &flags(),
+                    Seen::Unknown("Offline", None),
+                )
+                .await?;
+            }
+            _ => shop.runs("production", &commit, Contains::No).await?,
+        }
+        shop.flags.get_mut("menu").unwrap().is_there = false;
+        shop.look_at_flag("menu").await?;
+        assert!(!shop.view("menu").await?.runs_everywhere, "{gap}");
+        assert!(shop.desk.start_approved().await?.is_empty(), "{gap}");
+        shop.runs("production", &commit, Contains::Yes).await?;
+        let watch = async || {
+            shop.with_looked(None, async |looked| {
+                shop.desk
+                    .store
+                    .watch_flag_end("home", &shop.flags["menu"].rollout, looked, shop.now)
+                    .await
+            })
+            .await
+        };
+        watch().await?;
+        assert!(!shop.is_done().await?, "{gap}");
+        assert!(
+            shop.desk.start_approved().await?.is_empty(),
+            "late yes, {gap}"
+        );
+        shop.look_at_flag("menu").await?;
+        watch().await?;
+        assert!(shop.is_done().await?, "after both, {gap}");
+        assert_eq!(
+            shop.desk.start_approved().await?.len(),
+            1,
+            "after both, {gap}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_schedule_keeps_its_variant_after_upgrade() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    done(shop.tapped("menu", "keep Keep it").await?);
+    let wait = shop.desk.ready("Next menu").await?;
+    done(
+        shop.desk
+            .set(&wait, None, &[until(&shop.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    sqlx::raw_sql(
+        "DROP TRIGGER flag_ends_update; DROP TRIGGER only_the_owner_deletes;
+        DROP TABLE flag_deletes; DROP TABLE flag_ends; DROP TABLE flag_sources;
+        ALTER TABLE rollouts DROP COLUMN as_agreed; ALTER TABLE rollouts DROP COLUMN seen_look;
+        ALTER TABLE rollouts DROP COLUMN expects; PRAGMA user_version=72;",
+    )
+    .execute(&shop.desk.raw)
+    .await?;
+    shop.desk.restart().await?;
+    shop.desk.merged(&shop.task, true).await?;
+    for variant in ["new", "other", "new"] {
+        shop.flags.get_mut("menu").unwrap().variant = variant;
+        shop.look_at_flag("menu").await?;
+        assert!(
+            shop.is_done().await?,
+            "a fresh reading cannot reopen a finished task"
+        );
+        let matched: bool = sqlx::query_scalar(
+            "SELECT expects IS NOT NULL AND seen_look IS NOT NULL FROM rollouts WHERE id=?",
+        )
+        .bind(&shop.flags["menu"].rollout)
+        .fetch_one(&shop.desk.raw)
+        .await?;
+        assert!(matched, "the first reading bound the approved variant");
+        assert_eq!(
+            shop.desk.plan(&wait).await?.waits[0].reads == orchard_core::point::Reading::Reached,
+            variant == "new"
+        );
+        assert!(shop.desk.store.open_flag_ends("home").await?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rollback_immediately_after_a_live_reading_is_still_a_rollback() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_taken_out("menu").await?;
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert!(shop.view("menu").await?.runs_everywhere);
+    shop.runs("production", &commit, Contains::No).await?;
+    assert_eq!(
+        shop.view("menu").await?.places[0].runs,
+        Runs::No { before: true }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_linked_deployment_counts_even_before_its_first_answer() -> Result<()> {
+    use orchard_core::point::Reading::{Reached, Unknown};
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let wait = shop.desk.ready("Next menu").await?;
+    done(
+        shop.desk
+            .set(&wait, None, &[until(&shop.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    done(shop.desk.by_itself(&wait, &[0]).await?);
+    shop.desk
+        .store
+        .deployment_kinds("home", &["deploy".into()])
+        .await?;
+    let stage = in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+    shop.places
+        .insert("staging", (stage.clone(), BTreeMap::new()));
+    shop.flags.get_mut("menu").unwrap().share = 0.0;
+    for failed in [false, true] {
+        if failed {
+            shop.keep(&stage, &OfKind::default(), Seen::Unknown("Offline", None))
+                .await?;
+        }
+        shop.look_at_place("production").await?;
+        shop.look_at_flag("menu").await?;
+        assert_eq!(
+            shop.view("menu").await?.next,
+            Some(Next::Stands(Why::CannotTellLive(1)))
+        );
+        assert_eq!(shop.desk.plan(&wait).await?.waits[0].reads, Unknown);
+        assert!(shop.desk.start_approved().await?.is_empty());
+    }
+    shop.runs("staging", &commit, Contains::Yes).await?;
+    shop.look_at_flag("menu").await?;
+    assert_eq!(shop.desk.plan(&wait).await?.waits[0].reads, Reached);
     assert_eq!(shop.desk.start_approved().await?.len(), 1);
     Ok(())
 }

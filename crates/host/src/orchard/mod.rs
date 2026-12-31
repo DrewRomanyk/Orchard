@@ -468,6 +468,7 @@ impl Orchard {
             work: watch::Sender::new(()),
             closing: watch::Sender::new(false),
         }));
+        orchard.all_kinds().await?;
         Ok(orchard)
     }
 

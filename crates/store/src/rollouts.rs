@@ -517,6 +517,103 @@ fn at_of(row: &SqliteRow) -> Result<At> {
     })
 }
 
+/// Finished schedules no longer have a watcher to remember the approved
+/// variant. Rebuild the comparison, never the old reading or permission.
+/// A missing field cannot count as a match.
+pub(crate) async fn restore_expectations(tx: &mut SqliteConnection) -> Result<()> {
+    let rows=sqlx::query("SELECT r.space,r.id,r.schedule,a.digest,a.fields FROM rollouts r
+        JOIN artifacts a ON a.space=r.space AND a.id=r.artifact WHERE r.expects IS NULL AND r.ended='done'")
+        .fetch_all(&mut *tx).await?;
+    for row in rows {
+        let Ok(schedule) = Schedule::read(row.try_get("schedule")?) else {
+            continue;
+        };
+        let fields = values(row.try_get("fields")?)?;
+        let mut with = Values::new();
+        let mut shows = BTreeMap::new();
+        for (name, text) in schedule.with {
+            let value = match fields.get(&name) {
+                Some(Value::YesNo(_)) if text == "yes" || text == "no" => {
+                    Value::YesNo(text == "yes")
+                }
+                Some(Value::Number(_)) => match text.parse::<f64>() {
+                    Ok(n) if n.is_finite() => Value::Number(n),
+                    _ => Value::Text(text),
+                },
+                _ => Value::Text(text),
+            };
+            with.insert(name.clone(), value);
+            shows.insert(name.clone(), name);
+        }
+        let expects = json(&(row.try_get::<&str, _>("digest")?, values_json(&with), shows));
+        sqlx::query("UPDATE rollouts SET expects=? WHERE space=? AND id=?")
+            .bind(expects)
+            .bind(row.try_get::<&str, _>("space")?)
+            .bind(row.try_get::<&str, _>("id")?)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The files of a kind can name a different field for an input. On the first
+/// fresh reading after upgrade the Host has those files again. Bind that
+/// comparison before reporting the flag, in the same write as the reading.
+pub(crate) async fn first_comparison(
+    tx: &mut SqliteConnection,
+    space: &str,
+    flag: &str,
+    look: i64,
+    kind: &OfKind,
+    inputs: &[orchard_core::artifact::Input],
+) -> Result<()> {
+    let Some(share) = kind.share.as_ref() else {
+        return Ok(());
+    };
+    let rows=sqlx::query("SELECT r.id,r.schedule,a.fields FROM rollouts r JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+        WHERE r.space=? AND r.artifact=? AND r.ended='done' AND r.seen_look IS NULL AND r.expects->>0=?")
+        .bind(space).bind(flag).bind(&kind.digest).fetch_all(&mut *tx).await?;
+    for row in rows {
+        let fields = values(row.try_get("fields")?)?;
+        let schedule = schedule_of(row.try_get("schedule")?)?;
+        let mut with = Values::new();
+        let mut shows = BTreeMap::new();
+        let valid = schedule.with.iter().all(|(name, value)| {
+            let Some(input) = inputs
+                .iter()
+                .find(|one| one.name == *name && one.name != share.input)
+            else {
+                return false;
+            };
+            let Some(value) = input.schedule_value(value) else {
+                return false;
+            };
+            with.insert(name.clone(), value);
+            if let Some(field) = &input.starts_with {
+                shows.insert(name.clone(), field.clone());
+            }
+            true
+        });
+        let way = Way {
+            share,
+            with: &with,
+            shows: &shows,
+        };
+        sqlx::query(
+            "UPDATE rollouts SET expects=?,seen_look=?,seen=?,as_agreed=? WHERE space=? AND id=?",
+        )
+        .bind(valid.then(|| way.expects(&kind.digest)))
+        .bind(look)
+        .bind(share.now(&fields))
+        .bind(valid && way.is_as_agreed(&fields))
+        .bind(space)
+        .bind(row.try_get::<&str, _>("id")?)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 fn schedule_of(text: &str) -> Result<Schedule> {
     let read = Schedule::read(text);
     read.map_err(|why| Error::Decode(format!("a schedule cannot be read: {why}").into()))
@@ -1139,12 +1236,21 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Optio
     let Some(place) = row.try_get::<Option<String>, _>("place")? else {
         return Ok(by_owner(merged));
     };
-    let there = sqlx::query("SELECT contains, gone, why FROM artifacts WHERE space=? AND id=?")
-        .bind(&space)
-        .bind(place)
-        .fetch_one(tx)
-        .await?;
-    let unread = there.try_get("gone")? || there.try_get::<Option<&str>, _>("why")?.is_some();
+    let there = sqlx::query(
+        "SELECT a.contains,a.gone,a.why,EXISTS(SELECT 1 FROM flag_sources s
+        WHERE s.space=a.space AND s.artifact=a.id AND s.after_look>=a.kept)
+        OR EXISTS(SELECT 1 FROM artifact_links l WHERE l.space=a.space AND l.artifact=a.id
+            AND l.task=? AND l.ended IS NULL AND l.deploy_after>=a.kept) AS old
+        FROM artifacts a WHERE a.space=? AND a.id=?",
+    )
+    .bind(&task)
+    .bind(&space)
+    .bind(place)
+    .fetch_one(tx)
+    .await?;
+    let unread = there.try_get("old")?
+        || there.try_get("gone")?
+        || there.try_get::<Option<&str>, _>("why")?.is_some();
     let answers = contained::of(&there)?.unwrap_or_default();
     let answer = answers.into_iter().find(|one| one.version == merged);
     let answer = answer.map(|one| match unread {
@@ -1566,10 +1672,26 @@ pub(crate) async fn current(
         let now = if !watched || !known {
             None
         } else if begun {
-            match flag_ends::deployment_now(tx, space, row.try_get("id")?, board).await? {
-                Some(true) => Some(100.0),
-                None if share != Some(100.0) => None,
-                _ => share.filter(|s| agreed || *s <= 0.0),
+            let deployed = flag_ends::deployment_now(tx, space, row.try_get("id")?, board).await?;
+            let gone = flag_ends::observation(row)? == flag_ends::Observation::Gone;
+            let flag = if gone {
+                flag_end::Flag::Gone
+            } else {
+                flag_end::Flag::There {
+                    share,
+                    as_agreed: agreed,
+                }
+            };
+            let stretch = flag_end::Stretch {
+                live: deployed == Some(true),
+                gone,
+            };
+            if stretch.everyone(flag) {
+                Some(100.0)
+            } else if deployed.is_none() {
+                None
+            } else {
+                share.filter(|s| agreed || *s <= 0.0)
             }
         } else {
             share.filter(|s| agreed || *s <= 0.0)
@@ -2022,6 +2144,7 @@ impl Store {
             let goes = to <= 0.0
                 || number > 0
                     && !row.try_get::<bool, _>("is_off")?
+                    && flag_ends::observation(&row)?==flag_ends::Observation::Present
                     && matches!(live(tx,&row).await?.0,Live::Yes)
                     && match held(tx, &row, &digest).await? {
                         None => true,

@@ -1842,6 +1842,8 @@ fn going_back_before_flag_ends_restores_the_rollout_schema() {
         "DROP TABLE flag_deletes",
         "DROP TABLE flag_ends",
         "DROP TABLE flag_sources",
+        "DROP TABLE deployment_kinds",
+        "ALTER TABLE artifact_links DROP COLUMN deploy_after",
         "ALTER TABLE rollouts DROP COLUMN seen_look",
         "ALTER TABLE rollouts DROP COLUMN expects",
         "ALTER TABLE rollouts DROP COLUMN as_agreed",
@@ -1851,16 +1853,16 @@ fn going_back_before_flag_ends_restores_the_rollout_schema() {
     let schema = || {
         place.rows(
             "SELECT sql FROM sqlite_schema WHERE name IN
-            ('rollouts','flag_ends','flag_sources','flag_deletes','flag_ends_update','only_the_owner_deletes')
+            ('artifact_links','rollouts','flag_ends','flag_sources','deployment_kinds','flag_deletes','flag_ends_update','only_the_owner_deletes')
             ORDER BY name",
         )
     };
     let old = schema();
-    assert_eq!(old.len(), 1);
+    assert_eq!(old.len(), 2);
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{previous}")].into());
     assert_eq!(number(&place), today);
-    assert_eq!(schema().len(), 6);
+    assert_eq!(schema().len(), 8);
     assert!(
         place
             .rows("SELECT as_agreed,seen_look,expects FROM rollouts")

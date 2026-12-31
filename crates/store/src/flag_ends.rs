@@ -251,44 +251,72 @@ pub(crate) async fn merge_changed(
     space: &str,
     task: &str,
 ) -> Result<()> {
-    sqlx::query(&format!(
-        "{REQUIRE_LOOK}begun IS NOT NULL AND rollout IN (SELECT r.id FROM rollouts r
-            JOIN artifacts a ON a.space=r.space AND a.id=r.artifact WHERE r.space=?1
-            AND r.task=?2 AND (a.gone OR a.looks>a.kept))",
-    ))
-    .bind(space)
-    .bind(task)
-    .execute(tx)
-    .await?;
-    Ok(())
+    interrupt(
+        tx,
+        space,
+        Some(task),
+        None,
+        rule::Evidence::MergeChanged,
+        None,
+    )
+    .await
 }
 
-/// A flag can be restored during an interruption.
 pub(crate) async fn changed(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
     project: Option<&str>,
 ) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
-        SELECT a.space,a.id,1,a.looks FROM artifacts a JOIN artifact_links l ON l.space=a.space AND l.artifact=a.id
-        JOIN tasks t ON t.space=l.space AND t.id=l.task
-        WHERE a.space=?1 AND l.ended IS NULL AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
-        AND (EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id AND f.is_flag)
-        OR EXISTS (SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id))
-        ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
-    ).bind(space).bind(task).bind(project).execute(&mut *tx).await?;
-    sqlx::query(&format!(
-        "{REQUIRE_LOOK}rollout IN (SELECT r.id FROM rollouts r
-            JOIN tasks t ON t.space=r.space AND t.id=r.task WHERE r.space=?1
-            AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3))",
-    ))
-    .bind(space)
-    .bind(task)
-    .bind(project)
-    .execute(tx)
-    .await?;
+    interrupt(tx, space, task, project, rule::Evidence::Resumed, None).await
+}
+
+/// Advance through looks already begun, including any answers still in flight.
+/// Keep the failing source's own explanation. Its answer is already unknown.
+async fn interrupt(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    project: Option<&str>,
+    event: rule::Evidence,
+    source: Option<&str>,
+) -> Result<()> {
+    // The caller skips continuing yes answers.
+    let again = event.again(false);
+    if again.places {
+        sqlx::query(
+            "UPDATE artifact_links AS l SET deploy_after=a.looks FROM artifacts a, tasks t
+            WHERE a.space=?1 AND l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
+            AND t.space=l.space AND t.id=l.task AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
+            AND a.id IS NOT ?4 AND l.deploy_after<a.looks AND (a.contains IS NOT NULL
+            OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=?1)
+            OR EXISTS (SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.task=t.id AND r.place=a.id))"
+        ).bind(space).bind(task).bind(project).bind(source).execute(&mut *tx).await?;
+    }
+    if matches!(
+        event,
+        rule::Evidence::Resumed | rule::Evidence::PlacesChanged
+    ) {
+        sqlx::query(
+            "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
+            SELECT a.space,a.id,1,a.looks FROM artifacts a JOIN artifact_links l ON l.space=a.space AND l.artifact=a.id
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            WHERE a.space=?1 AND l.ended IS NULL AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
+            AND (EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id AND f.is_flag)
+            OR EXISTS (SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id))
+            ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
+        ).bind(space).bind(task).bind(project).execute(&mut *tx).await?;
+    }
+    if again.absence {
+        sqlx::query(&format!(
+            "{REQUIRE_LOOK}rollout IN (SELECT r.id FROM rollouts r
+                JOIN tasks t ON t.space=r.space AND t.id=r.task JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+                WHERE r.space=?1 AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
+                AND a.id IS NOT ?4 AND (?5 OR a.gone OR a.looks>a.kept))",
+        )).bind(space).bind(task).bind(project).bind(source)
+            .bind(again.flag)
+            .execute(tx).await?;
+    }
     Ok(())
 }
 
@@ -310,8 +338,37 @@ pub(crate) async fn attempted(
     Ok(())
 }
 
-/// A repeated answer, even with another explanation, is the same deployment.
-/// A different answer matters even if nobody was watching the end of this flag.
+/// An unavailable source interrupts each task that needs it, including
+/// deployments for which no successful reading has ever been kept.
+pub(crate) async fn unread(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    gone: bool,
+) -> Result<()> {
+    let tasks=sqlx::query_scalar::<_,String>(
+        "SELECT DISTINCT l.task FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+         JOIN rollouts r ON r.space=l.space AND r.task=l.task
+         WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND
+         ((NOT ?3 AND r.artifact=?2) OR r.place=?2 OR a.contains IS NOT NULL
+         OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=?1))"
+    ).bind(space).bind(id).bind(gone).fetch_all(&mut *tx).await?;
+    for task in tasks {
+        interrupt(
+            tx,
+            space,
+            Some(&task),
+            None,
+            rule::Evidence::Unclear,
+            Some(id),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Only a continuous yes can keep an absence. The last *clear* answer
+/// survives a failed look for news, but cannot supply that continuity.
 pub(crate) async fn deployment(
     tx: &mut SqliteConnection,
     space: &str,
@@ -319,28 +376,99 @@ pub(crate) async fn deployment(
     before: &SqliteRow,
     now: &[orchard_core::artifact::Contained],
 ) -> Result<()> {
+    use rule::Evidence;
     let earlier = contained::of(before)?.unwrap_or_default();
-
-    let changed = now.iter().any(|answer| {
-        let last = earlier.iter().find(|one| one.version == answer.version);
-        match (answer.is, last) {
-            (Contains::CannotTell, _) => false,
-            (is, Some(one)) => one.last != Some(is == Contains::Yes),
-            (_, None) => true,
+    let old=before.try_get::<bool,_>("gone")? || before.try_get::<Option<&str>,_>("why")?.is_some()
+        || sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM flag_sources WHERE space=? AND artifact=? AND after_look>=?)")
+        .bind(space).bind(place).bind(before.try_get::<i64,_>("kept")?).fetch_one(&mut *tx).await?;
+    let ends=sqlx::query(
+        "SELECT DISTINCT r.task,e.rollout,e.merged,e.ran,l.deploy_after FROM rollouts r
+        JOIN artifact_links l ON l.space=r.space AND l.task=r.task
+        LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id AND e.begun IS NOT NULL
+        WHERE r.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND (r.ended IS NULL OR e.rollout IS NOT NULL)"
+    ).bind(space).bind(place).fetch_all(&mut *tx).await?;
+    for end in ends {
+        let task = end.try_get::<&str, _>("task")?;
+        let commit = end.try_get::<Option<&str>, _>("merged")?;
+        let old =
+            old || end.try_get::<i64, _>("deploy_after")? >= before.try_get::<i64, _>("kept")?;
+        let applies = |version: &str| commit.is_none_or(|m| m == version);
+        let mut event = None;
+        for answer in now.iter().filter(|a| applies(&a.version)) {
+            let last = earlier.iter().find(|one| one.version == answer.version);
+            let was = last.map(|one| one.is);
+            if answer.is == Contains::Yes && commit.is_some() {
+                let mut ran: Vec<String> = from_json(end.try_get("ran")?)?;
+                if !ran.iter().any(|id| id == place) {
+                    ran.push(place.to_owned());
+                    sqlx::query("UPDATE flag_ends SET ran=? WHERE space=? AND rollout=?")
+                        .bind(json(&ran))
+                        .bind(space)
+                        .bind(end.try_get::<&str, _>("rollout")?)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+            match answer.is {
+                // A commit that has never been asked about has no earlier answer to lose.
+                Contains::CannotTell
+                    if (answer.asked || last.is_some()) && was != Some(Contains::CannotTell) =>
+                {
+                    event = Some(Evidence::Unclear);
+                    break;
+                }
+                Contains::No if was != Some(Contains::No) => {
+                    event = Some(Evidence::RolledBack);
+                    break;
+                }
+                Contains::Yes if last.is_some_and(|last| last.last == Some(false)) => {
+                    event = Some(Evidence::Deployed)
+                }
+                Contains::Yes if old || was != Some(Contains::Yes) => event = Some(Evidence::Live),
+                _ => (),
+            }
         }
-    });
-    if !changed {
-        return Ok(());
+        if earlier.iter().any(|a| {
+            applies(&a.version)
+                && a.is == Contains::Yes
+                && !now.iter().any(|b| a.version == b.version)
+        }) {
+            event = Some(Evidence::Unclear);
+        }
+        if let Some(event) = event {
+            interrupt(tx, space, Some(task), None, event, Some(place)).await?;
+        }
     }
-    sqlx::query(&format!(
-        "{REQUIRE_LOOK}begun IS NOT NULL AND rollout IN (
-            SELECT r.id FROM rollouts r JOIN artifact_links l ON l.space=r.space AND l.task=r.task
-            WHERE r.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND r.artifact<>?2)",
-    ))
+    Ok(())
+}
+
+pub(crate) async fn link_changed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    id: &str,
+) -> Result<()> {
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM artifacts a WHERE a.space=?1 AND a.id=?2
+        AND (a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=?1)
+        OR EXISTS(SELECT 1 FROM rollouts WHERE space=?1 AND task=?3 AND place=?2)))",
+    )
     .bind(space)
-    .bind(place)
-    .execute(tx)
-    .await?;
+    .bind(id)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        interrupt(
+            tx,
+            space,
+            Some(task),
+            None,
+            rule::Evidence::PlacesChanged,
+            None,
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -680,12 +808,12 @@ async fn places(
     let all = sqlx::query(
         "SELECT a.id, a.title, a.contains, a.gone, a.why, a.kept,
             EXISTS(SELECT 1 FROM flag_sources s WHERE s.space=a.space AND s.artifact=a.id
-                AND s.after_look>=a.kept) AS old, l.linked, l.confirmed FROM artifacts a JOIN (
-            SELECT artifact, max(linked) AS linked, max(confirmed) AS confirmed, min(at) AS at FROM (
-                SELECT artifact, 1 AS linked, confirmed, at FROM artifact_links
+                AND s.after_look>=a.kept) OR l.deploy_after>=a.kept AS old, l.linked, l.confirmed FROM artifacts a JOIN (
+            SELECT artifact, max(linked) AS linked, max(confirmed) AS confirmed, min(at) AS at,max(deploy_after) AS deploy_after FROM (
+                SELECT artifact, 1 AS linked, confirmed, at,deploy_after FROM artifact_links
                     WHERE space=?1 AND task=?2 AND ended IS NULL AND artifact<>?3
-                UNION ALL SELECT ?4, 0, 0, -1 WHERE ?4 IS NOT NULL) GROUP BY artifact
-        ) l ON l.artifact=a.id WHERE a.space=?1 AND (a.id=?4 OR a.contains IS NOT NULL
+                UNION ALL SELECT ?4, 0, 0, -1, 0 WHERE ?4 IS NOT NULL) GROUP BY artifact
+        ) l ON l.artifact=a.id WHERE a.space=?1 AND (a.id=?4 OR a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)
             OR a.id IN (SELECT value FROM json_each(?5))) ORDER BY l.at, a.id",
     )
     .bind(space)
@@ -708,6 +836,7 @@ async fn places(
             .next();
         let linked: bool = one.try_get("linked")?;
         let unasked = linked
+            && one.try_get::<Option<&str>, _>("contains")?.is_some()
             && !unread
             && !one.try_get::<bool, _>("old")?
             && answer.as_ref().is_none_or(|a| !a.asked && a.last.is_none());
@@ -1087,7 +1216,7 @@ async fn state(
     let missing_place = code==Code::Merged && !runs_everywhere && places.iter().all(|p|!p.linked)
         && (!places.is_empty() || !ran.is_empty() || sqlx::query_scalar::<_,bool>(
             "SELECT EXISTS(SELECT 1 FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
-              WHERE l.space=? AND l.task=? AND l.ended IS NOT NULL AND a.contains IS NOT NULL)"
+              WHERE l.space=? AND l.task=? AND l.ended IS NOT NULL AND (a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)))"
         ).bind(space).bind(&task).fetch_one(&mut *tx).await?);
     let uses: Vec<_> = others.iter().map(|other| other.is).collect();
     // The place that the design names counts only while the task has it. Nothing else can stand in.
@@ -1260,6 +1389,48 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
 }
 
 impl Store {
+    /// The Host supplies the kinds once for both the watcher and handout. A missing
+    /// kind cannot prove that the old code stopped running there.
+    pub async fn deployment_kinds(&self, space: &str, kinds: &[String]) -> Result<()> {
+        if kinds.is_empty() {
+            return Ok(());
+        }
+        let kinds = json(&kinds);
+        let new = "SELECT value FROM json_each(?2) EXCEPT SELECT kind FROM deployment_kinds WHERE space=?1";
+        if !sqlx::query_scalar::<_, bool>(&format!("SELECT EXISTS({new})"))
+            .bind(space)
+            .bind(&kinds)
+            .fetch_one(&self.0)
+            .await?
+        {
+            return Ok(());
+        }
+        let mut tx = self.write().await?;
+        let tasks=sqlx::query_scalar::<_,String>(&format!(
+            "SELECT DISTINCT l.task FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+             WHERE l.space=?1 AND l.ended IS NULL AND a.kind IN ({new}) AND a.contains IS NULL"
+        )).bind(space).bind(&kinds).fetch_all(&mut *tx).await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO deployment_kinds(space,kind) SELECT ?1,value FROM json_each(?2)",
+        )
+        .bind(space)
+        .bind(kinds)
+        .execute(&mut *tx)
+        .await?;
+        for task in tasks {
+            interrupt(
+                &mut tx,
+                space,
+                Some(&task),
+                None,
+                rule::Evidence::PlacesChanged,
+                None,
+            )
+            .await?;
+        }
+        tx.commit().await
+    }
+
     /// How the end of this flag stands by the last looks. `None` if its design wants none.
     pub async fn flag_end(
         &self,

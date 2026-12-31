@@ -326,7 +326,7 @@ impl Store {
         sqlx::query(
             "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
             SELECT a.space,a.id,EXISTS(SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id),a.looks
-            FROM artifacts a WHERE a.contains IS NOT NULL OR EXISTS (
+            FROM artifacts a WHERE a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space) OR EXISTS (
                 SELECT 1 FROM rollouts r WHERE r.space=a.space AND (r.artifact=a.id OR r.place=a.id))
                 OR EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id)
             ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
@@ -831,6 +831,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "seen_look", "INTEGER"),
         ("rollouts", "expects", "TEXT"),
+        ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "gone_look", "INTEGER"),
         ("flag_ends", "after_look", "INTEGER NOT NULL DEFAULT 0"),
@@ -959,6 +960,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     if !knows_ends {
         flag_ends::from_before(&mut tx).await?;
+        rollouts::restore_expectations(&mut tx).await?;
     }
     // What was opened as a draft before Orchard kept that.
     tx.execute(

@@ -887,6 +887,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "begin_look",
             "read_again",
             "end_first_look",
+            "deployment_kinds",
             "forget_reads",
             "renew_reader",
             "looked",

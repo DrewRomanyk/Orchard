@@ -9,7 +9,7 @@ use std::{
 
 use futures_util::future;
 use orchard_core::{
-    artifact::{Input, Measured, Type, Value, Values},
+    artifact::{Input, Measured, Value, Values},
     effective::Effective,
     rollout::{
         self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Says,
@@ -115,7 +115,7 @@ pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> R
                 "The schedule says “with: {name}”, and the kind {title} asks for no such thing."
             )
         })?;
-        let read = value_of(input, value);
+        let read = input.schedule_value(value);
         let read =
             read.ok_or_else(|| format!("“{}” at this flag cannot be “{value}”.", input.title))?;
         with.insert(name.clone(), read);
@@ -139,19 +139,6 @@ pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> R
         set,
         digest,
     })
-}
-
-fn value_of(input: &Input, text: &str) -> Option<Value> {
-    let value = match input.of {
-        Type::Number => Value::Number(text.parse().ok().filter(|n: &f64| n.is_finite())?),
-        Type::YesNo => Value::YesNo(match text {
-            "yes" => true,
-            "no" => false,
-            _ => return None,
-        }),
-        _ => Value::Text(text.into()),
-    };
-    input.takes(&value).then_some(value)
 }
 
 /// One flag of a design with everything that the owner's yes to it is about.

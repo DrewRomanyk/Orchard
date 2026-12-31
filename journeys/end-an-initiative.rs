@@ -1265,6 +1265,7 @@ const STILL: &[(&str, &str)] = &[
     ("decline_action", "only says no"),
     ("wait_for", "needs a worker that is not cut off"),
     ("end_waits", "how a wait ended, and nobody starts for it"),
+    ("deployment_kinds", "about the Host"),
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),

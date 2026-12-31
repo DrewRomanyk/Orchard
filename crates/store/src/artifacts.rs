@@ -51,6 +51,8 @@ pub struct OfKind {
     pub settings: Values,
     /// How it gives something to a share of the people, if it does.
     pub share: Option<ByShare>,
+    /// How to interpret the approved variant when upgrading an ended schedule.
+    pub rollout_inputs: Option<Vec<orchard_core::artifact::Input>>,
     /// The number of the override that is in all of this, and 0 without one.
     pub over: i64,
 }
@@ -292,7 +294,8 @@ impl Store {
     /// archived project needs nothing.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "SELECT id, kind, theirs, version, asked_at, not_before, {} FROM artifacts a
+            "SELECT id, kind, theirs, version, asked_at, not_before, {}, EXISTS(SELECT 1 FROM artifact_links l
+                WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.deploy_after>0 AND l.deploy_after>=a.kept) AS place_due FROM artifacts a
             WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
@@ -307,7 +310,7 @@ impl Store {
                     JOIN rollouts r ON r.space=w.space AND r.task=w.other
                     WHERE w.space=l.space AND w.other=l.task AND w.until IN ('flag_some','flag_everyone','done')
                     AND waiting.done IS NULL AND r.ended='done'
-                    AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL))
+                    AND (a.id=r.artifact OR a.id=r.place OR a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space)))
                 OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
@@ -331,7 +334,8 @@ impl Store {
                 kind: row.try_get("kind")?,
                 theirs: row.try_get("theirs")?,
                 version: row.try_get("version")?,
-                needs_look: flag_ends::observation(row)? == flag_ends::Observation::AwaitingLook,
+                needs_look: row.try_get("place_due")?
+                    || flag_ends::observation(row)? == flag_ends::Observation::AwaitingLook,
                 asked_at: row.try_get("asked_at")?,
                 not_before: row.try_get("not_before")?,
             })
@@ -427,6 +431,7 @@ impl Store {
                 keep_reading(&mut tx, space, id, is, kind, now_read, now).await?
             }
             Seen::Unknown(why, not_before) => {
+                flag_ends::unread(&mut tx, space, id, false).await?;
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
                 // A flag can be restored. Keep the new reason even after an absence.
                 let flag = before.gone && (kind.share.is_some() || sqlx::query_scalar::<_, bool>(
@@ -461,6 +466,7 @@ impl Store {
                     false => vec![News::own(GONE)],
                 };
                 let reading = before.number + i64::from(!before.gone);
+                flag_ends::unread(&mut tx, space, id, true).await?;
                 flag_ends::was_gone(&mut tx, (space, id), look).await?;
                 sqlx::query(
                     "UPDATE artifacts SET why=?1, why_since=iif(gone=1,why_since,?2), gone=1,
@@ -484,6 +490,11 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if let Some(inputs) = &kind.rollout_inputs
+            && matches!(seen, Seen::Reading(_))
+        {
+            crate::rollouts::first_comparison(&mut tx, space, id, look, kind, inputs).await?;
+        }
         if let Some(share) = &kind.share {
             let percent = match seen {
                 Seen::Reading(read) => share.now(&read.reading.fields),
@@ -623,9 +634,11 @@ async fn keep_reading(
     let mut turned = vec![];
     if let Some(now) = &mut now_has {
         let known = contained::of(row)?.unwrap_or_default();
-        flag_ends::deployment(tx, space, id, row, now).await?;
         turned = Contained::turned(&known, now);
         now.extend(contained::left_out(tx, (space, id), &known, now).await?);
+        flag_ends::deployment(tx, space, id, row, now).await?;
+    } else if row.try_get::<Option<&str>, _>("contains")?.is_some() {
+        flag_ends::unread(tx, space, id, true).await?;
     }
     if !first && !anew {
         news.extend(turned);
