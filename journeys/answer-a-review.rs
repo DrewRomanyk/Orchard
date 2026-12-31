@@ -949,3 +949,35 @@ async fn what_became_of_findings_in_a_design_moves_as_a_whole_or_not_at_all() ->
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_change_answer_names_a_finding_and_result_of_this_task() -> Result<()> {
+    let (work, review) = Work::reviewed().await?;
+    let built = work.built().await?;
+    let other = work.desk.ready("Another task").await?;
+    let elsewhere = work.desk.accept(&other, 0).await?;
+    let mut one = SqliteConnectOptions::new()
+        .filename(&work.desk.file)
+        .connect()
+        .await?;
+    for (task, result, finding) in [
+        (&work.task, &built, 4),
+        (&other, &elsewhere, 1),
+        (&work.task, &elsewhere, 1),
+    ] {
+        let insert = sqlx::query(
+            "INSERT INTO finding_answers(space,review,finding,task,result,repaired,why)
+            VALUES ('home',?,?,?,?,1,'Done')",
+        )
+        .bind(&review)
+        .bind(finding)
+        .bind(task)
+        .bind(result);
+        let error = insert.execute(&mut one).await.unwrap_err();
+        assert_eq!(
+            error.as_database_error().unwrap().message(),
+            "no such finding or result of this change"
+        );
+    }
+    Ok(())
+}

@@ -206,11 +206,9 @@ pub(crate) async fn answer(
         With::Change(result) => (None, Some(result)),
     };
     for one in answered {
-        // What it handed in can be the same as before, and then it says this anew.
         sqlx::query(
             "INSERT INTO finding_answers(space,review,finding,task,revision,result,repaired,why)
-            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(space,review,finding,revision) DO UPDATE SET
-            repaired=excluded.repaired, why=excluded.why",
+            VALUES (?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&one.review)

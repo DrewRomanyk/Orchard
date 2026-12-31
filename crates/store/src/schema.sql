@@ -1414,12 +1414,24 @@ CREATE TABLE IF NOT EXISTS finding_choices (
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS an_answer_is_about_a_finding BEFORE INSERT ON finding_answers
-WHEN NOT EXISTS (SELECT 1 FROM design_reviews v JOIN results r
+WHEN new.revision IS NOT NULL AND NOT EXISTS (SELECT 1 FROM design_reviews v JOIN results r
     ON r.space = v.space AND r.phase = v.phase AND r.generation = v.generation
     WHERE v.space = new.space AND v.task = new.task AND r.id = new.review
     AND new.finding <= json_array_length(r.findings))
 BEGIN
     SELECT RAISE(ABORT, 'no review of a design of this task has this finding');
+END;
+
+CREATE TRIGGER IF NOT EXISTS an_answer_is_about_a_change BEFORE INSERT ON finding_answers
+WHEN new.result IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM results r JOIN phases p ON p.space = r.space AND p.id = r.phase
+    JOIN results a ON a.space = r.space AND a.id = new.result
+    JOIN phases b ON b.space = a.space AND b.id = a.phase
+    WHERE r.space = new.space AND r.id = new.review AND p.task = new.task
+    AND p.review = 1 AND p.designs = 0 AND new.finding <= json_array_length(r.findings)
+    AND b.task = new.task AND b.read_only = 0)
+BEGIN
+    SELECT RAISE(ABORT, 'no such finding or result of this change');
 END;
 
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
