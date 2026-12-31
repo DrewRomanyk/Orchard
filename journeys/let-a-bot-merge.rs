@@ -846,3 +846,89 @@ fn a_hold_before_or_after_the_last_permission_for_an_owner_tap() {
         assert!(doors.host.stop().success());
     }
 }
+
+#[test]
+fn a_quick_release_describes_the_rule_before_the_program_stops() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a merge asks to send");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    let host = &doors.host;
+    hold.on();
+    let at = doors.add(42);
+    hold.until_there();
+    let held = host.tap(&format!("{at}/hold"), &json!({}));
+    let card = &held["hold"];
+    let end = json!({"number":card["own"]["number"], "afterHold":card["afterHold"]});
+    std::thread::scope(|scope| {
+        let release = scope.spawn(|| host.tap(&format!("{at}/hold/end"), &end));
+        until("release before the program continues", || {
+            let now = host.get(&at);
+            now["hold"]["own"].is_null().then_some(()).ok_or(now)
+        });
+        hold.go_on();
+        release.join().unwrap();
+    });
+    assert_eq!(card["byItself"], true, "{card}");
+    assert!(
+        text(&card["afterHold"]).contains("merges by itself"),
+        "{card}"
+    );
+    let page = doors.look_until(&at, "one order", |r| r["state"] == "failed");
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert_eq!(
+        page["actions"][0]["request"]["tries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(doors.host.stop().success());
+}
+
+#[test]
+fn a_cancelled_tap_leaves_the_automatic_rule_free() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a merge asks to send");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    let host = &doors.host;
+    doors.labels(42, &["Do-Not-Merge"]);
+    let at = doors.add(42);
+    let project = format!(
+        "/api/projects/{}",
+        text(&host.task(&doors.task)["projectId"])
+    );
+    host.tap(&format!("{project}/pause"), &json!({"newest":0}));
+    doors.labels(42, &[]);
+    host.tap(&format!("{at}/look"), &json!({}));
+    let yes = doors.yes(&at);
+    hold.on();
+    std::thread::scope(|scope| {
+        let action = scope.spawn(|| host.tap(&format!("{at}/act"), &yes));
+        hold.until_there();
+        host.tap(&format!("{at}/hold"), &json!({}));
+        hold.go_on();
+        let receipt = action.join().unwrap();
+        assert_eq!(receipt["state"], "refused", "{receipt}");
+        assert!(receipt["request"].is_null(), "{receipt}");
+    });
+    let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
+    host.tap(&format!("{project}/go-on"), &on);
+    let now = host.tap(&format!("{at}/look"), &json!({}));
+    assert_eq!(now["hold"]["byItself"], true, "{}", now["hold"]);
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":now["hold"]["own"]["number"],"afterHold":now["hold"]["afterHold"]}),
+    );
+    let page = doors.look_until(&at, "one automatic order", |r| r["state"] == "failed");
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert_eq!(
+        page["actions"][0]["request"]["tries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(doors.host.stop().success());
+}

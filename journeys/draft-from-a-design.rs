@@ -1540,7 +1540,7 @@ fn a_restart_keeps_the_owners_choice_over_a_half_sent_draft() {
 /// An agent can hold back a merge, but cannot change what the owner approved.
 #[test]
 fn an_unconfirmed_link_can_ask_first_only_while_it_is_there() {
-    for decline in [false, true] {
+    for (pause, decline) in [(false, false), (false, true), (true, false), (true, true)] {
         let (desk, host, project) = begun(Orchard::start);
         let task = drafts(&host, &project, "Alarms");
         merges_by_itself(&host, &project);
@@ -1577,6 +1577,16 @@ fn an_unconfirmed_link_can_ask_first_only_while_it_is_there() {
         until("asks the owner", || {
             host.get(&at)["actions"][0]["state"] == "asks"
         });
+        if pause {
+            let held = host.tap(&format!("{at}/hold"), &json!({}));
+            until("the question is withdrawn", || {
+                host.get(&at)["actions"][0]["state"] == "outdated"
+            });
+            host.tap(&format!("{at}/hold/end"), &json!({"number":held["hold"]["own"]["number"], "afterHold":held["hold"]["afterHold"]}));
+            until("the link asks again", || {
+                host.get(&at)["actions"][0]["state"] == "asks"
+            });
+        }
         let page = host.get(&at);
         let link = page["links"]
             .as_array()
@@ -1613,4 +1623,47 @@ fn an_unconfirmed_link_can_ask_first_only_while_it_is_there() {
         );
         host.stop();
     }
+}
+
+#[test]
+fn restarting_before_permission_knows_the_merge_never_left() {
+    let (desk, host, project, hold) = held("a merge asks to send");
+    let task = drafts(&host, &project, "Alarms");
+    merges_by_itself(&host, &project);
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    host.accept(&task, "Implement", true);
+    host.accept_all(&task);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    at_github(&desk, |one| one["draft"] = false.into());
+    let page = host.tap(&format!("{at}/look"), &json!({}));
+    hold.on();
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+    );
+    hold.until_there();
+    host.tap(
+        &format!("/api/projects/{project}/pause"),
+        &json!({"newest":0}),
+    );
+    host.stop_with("-KILL");
+    let host = Orchard::start(&desk.place);
+    let page = host.tap(&format!("{at}/hold"), &json!({}));
+    assert_eq!(
+        page["actions"][0]["state"], "refused",
+        "{}",
+        page["actions"]
+    );
+    assert_ne!(page["hold"]["underWay"], true, "{}", page["hold"]);
+    assert_eq!(desk.merges(), 0);
+    let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
+    host.tap(&format!("/api/projects/{project}/go-on"), &on);
+    let page = host.get(&at);
+    assert_eq!(page["hold"]["byItself"], true, "{}", page["hold"]);
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({"number":page["hold"]["own"]["number"],"afterHold":page["hold"]["afterHold"]}),
+    );
+    until("one merge after release", || desk.merges() == 1);
+    host.stop();
 }
