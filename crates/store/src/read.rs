@@ -1283,18 +1283,32 @@ impl Store {
                     AND ending='failed' AND generation=(SELECT max(w.generation) FROM workers w
                         WHERE w.space=r.space AND w.phase=r.phase))
             SELECT t.id, t.title, p.id AS phase, p.name, r.account, r.asked_model, r.signed_in,
-                r.generation, r.limited_until, unixepoch(r.ended_at) AS ended
+                r.generation, r.limited_until, unixepoch(r.ended_at) AS ended,
+                (SELECT h.project FROM held_tasks h WHERE h.space=t.space AND h.task=t.id) AS paused
             FROM candidates c JOIN phases p ON p.space=?1 AND p.id=c.phase
             JOIN tasks t ON t.space=p.space AND t.id=p.task
             JOIN plans b ON b.space=t.space AND b.task=t.id AND b.done IS NULL
             LEFT JOIN runs r ON r.space=p.space AND r.phase=p.id AND r.ending='failed'
                 AND r.limited_until IS NOT NULL AND r.generation=(SELECT max(w.generation)
                     FROM workers w WHERE w.space=p.space AND w.phase=p.id)
-            WHERE NOT EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=t.space AND h.task=t.id)
-                AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id AND d.taken_up IS NULL)
+            WHERE NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects a WHERE a.space=t.space AND a.project=t.project)
             ORDER BY t.rowid, p.position"
         ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
+        // A pause keeps the time to ask, unless another start has already replaced that wait.
+        let mut paused = BTreeSet::new();
+        for row in &rows {
+            if let Some(project) = row.try_get::<Option<&str>, _>("paused")? {
+                paused.insert(project);
+            }
+        }
+        for project in paused {
+            for one in
+                crate::beforehand::ready(&mut tx, space, Some(project), Some(&active)).await?
+            {
+                starts.insert(one.phase, one.follows);
+            }
+        }
         let mut hits = vec![];
         for row in &rows {
             if row.try_get::<Option<&str>, _>("account")?.is_some()
@@ -1367,7 +1381,9 @@ impl Store {
             } else {
                 None
             };
-            if let Some((account, model, why)) = waiting {
+            if let Some((account, model, why)) = waiting
+                && row.try_get::<Option<&str>, _>("paused")?.is_none()
+            {
                 waits
                     .by_account
                     .entry(account)

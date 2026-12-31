@@ -1221,7 +1221,8 @@ impl Visitor {
         until: impl Fn(&Phase) -> bool,
     ) -> Reply<Task> {
         for _ in 0..TRIES {
-            let now = self.orchard.task(&task.summary.id).await?;
+            // Each wait in play_phases would otherwise reserve a full task read on the worker stack.
+            let now = Box::pin(self.orchard.task(&task.summary.id)).await?;
             if until(&now.phase_details[position]) {
                 return Ok(now);
             }
