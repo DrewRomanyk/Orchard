@@ -640,6 +640,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        requests_outside::reconsider(&mut tx, tap.space, project, now).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -700,6 +701,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        requests_outside::reconsider(&mut tx, tap.space, project, now).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -1594,37 +1596,54 @@ async fn save(
     Ok(Allowed::Now { id, version, input })
 }
 
-/// Every rule that lets this action happen here by itself, for any of the tasks.
-pub(crate) async fn rules_by_itself(
+pub(crate) struct LinkedRule {
+    pub project: String,
+    pub rule: Option<RuleView>,
+    pub confirmed: bool,
+    pub stopped: bool,
+    pub back: Option<i64>,
+}
+
+/// A stopped task still has its rule. Only a confirmed link can use one.
+pub(crate) async fn linked_rules(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
-    of_kind: &OfKind,
-) -> Result<Vec<RuleView>> {
-    let tasks: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT l.task, t.project, a.kind FROM artifact_links l
+    of_kind: Option<&OfKind>,
+) -> Result<Vec<LinkedRule>> {
+    let tasks = sqlx::query(
+        "SELECT l.task, t.project, a.kind, l.confirmed, r.at FROM artifact_links l
         JOIN tasks t ON t.space=l.space AND t.id=l.task
         JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
-        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL AND l.confirmed=1 ORDER BY l.at, l.id",
+        LEFT JOIN resting_rules r ON r.space=l.space AND r.task=l.task
+        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL ORDER BY l.at, l.id",
     )
     .bind(space)
     .bind(artifact)
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
-    for (task, project, kind) in tasks {
+    for row in tasks {
+        let task = row.try_get("task")?;
+        let kind = row.try_get("kind")?;
+        let project = row.try_get("project")?;
         let place = Place {
             space,
-            project: &project,
-            task: &task,
+            project,
+            task,
             artifact,
             action,
         };
-        let rule = counts(tx, place, &kind, of_kind).await?;
-        if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself)
-            && !is_over(tx, space, &task, Who::ByItself).await?
-        {
-            all.push(rule);
-        }
+        let rule = match of_kind {
+            Some(known) => counts(tx, place, kind, known).await?,
+            None => project_rule(tx, place, kind).await?,
+        };
+        all.push(LinkedRule {
+            rule,
+            project: project.into(),
+            confirmed: row.try_get("confirmed")?,
+            stopped: is_over(tx, space, task, Who::ByItself).await?,
+            back: row.try_get("at")?,
+        });
     }
     Ok(all)
 }
@@ -1634,8 +1653,12 @@ pub(crate) async fn rule_by_itself(
     here: (&str, &str, &str),
     kind: &OfKind,
 ) -> Result<Option<RuleView>> {
-    let all = rules_by_itself(tx, here, kind).await?;
-    Ok(all.into_iter().next())
+    let all = linked_rules(tx, here, Some(kind)).await?;
+    Ok(all
+        .into_iter()
+        .filter(|link| link.confirmed && !link.stopped)
+        .filter_map(|link| link.rule)
+        .find(|rule| rule.choice.who == Who::ByItself))
 }
 
 /// One action at one artifact, for one of its tasks.
@@ -2245,21 +2268,8 @@ async fn counts(
     let Some(act) = of_kind.acts.get(place.action) else {
         return Ok(None);
     };
-    let row = sqlx::query(
-        "SELECT * FROM action_rules WHERE space=?1 AND project=?2 AND kind=?3 AND action=?4
-        AND ended_at IS NULL AND binds IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
-        ORDER BY artifact IS NULL, task IS NULL LIMIT 1",
-    )
-    .bind(place.space)
-    .bind(place.project)
-    .bind(kind)
-    .bind(place.action)
-    .bind(place.task)
-    .bind(place.artifact)
-    .fetch_optional(tx)
-    .await?;
-    if let Some(row) = row {
-        return view(&row).map(Some);
+    if let Some(rule) = project_rule(tx, place, kind).await? {
+        return Ok(Some(rule));
     }
     Ok(act.who.as_ref().map(|chosen| RuleView {
         project: place.project.into(),
@@ -2274,6 +2284,27 @@ async fn counts(
         by: chosen.by.clone(),
         at: chosen.at,
     }))
+}
+
+async fn project_rule(
+    tx: &mut SqliteConnection,
+    place: Place<'_>,
+    kind: &str,
+) -> Result<Option<RuleView>> {
+    let row = sqlx::query(
+        "SELECT * FROM action_rules WHERE space=?1 AND project=?2 AND kind=?3 AND action=?4
+        AND ended_at IS NULL AND binds IS NULL AND (task IS NULL OR task=?5) AND (artifact IS NULL OR artifact=?6)
+        ORDER BY artifact IS NULL, task IS NULL LIMIT 1",
+    )
+    .bind(place.space)
+    .bind(place.project)
+    .bind(kind)
+    .bind(place.action)
+    .bind(place.task)
+    .bind(place.artifact)
+    .fetch_optional(tx)
+    .await?;
+    row.as_ref().map(view).transpose()
 }
 
 async fn standing(

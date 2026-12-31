@@ -980,6 +980,8 @@ export type AskedOutside = {
   until?: string,
   /** Orchard asks again by itself then, if everything else is right. */
   nextAt?: string,
+  /** Why the retry has to wait instead of coming at a known time. */
+  retryWaits?: string,
   stopped?: AskedStop,
   /** The version that was there when it happened, if that is another one. */
   happenedTo?: string,

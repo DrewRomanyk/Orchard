@@ -411,6 +411,85 @@ fn no_next_try_waits_for_what_is_not_possible_any_more() {
     desk.stop();
 }
 
+fn held_retry(desk: &Desk, shown: &Value) {
+    let request = &shown["actions"][0]["request"];
+    assert!(request["nextAt"].is_null(), "{request}");
+    assert_eq!(
+        request["retryWaits"], "The retry waits for the task to come back.",
+        "{request}"
+    );
+    let times = desk
+        .outside
+        .place
+        .rows("SELECT CAST(next_at AS TEXT) FROM action_requests WHERE next_at IS NOT NULL");
+    assert_eq!(times.len(), 1, "{request}");
+}
+
+#[test]
+fn a_failure_seen_while_dropped_keeps_its_next_try_only_until_the_rule_ends() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    host.tap(
+        &format!("/api/tasks/{task}/drop"),
+        &dropping(&host.task(task)),
+    );
+    desk.bot("failed");
+    let dropped = desk.look();
+    held_retry(&desk, &dropped);
+    assert_eq!(dropped["rules"], json!([]), "{dropped}");
+
+    host.tap(&format!("{}/end", desk.rules()), &json!({}));
+    let ended = desk.look();
+    let request = &ended["actions"][0]["request"];
+    assert_eq!(request["stopped"], "rule", "{request}");
+    assert!(request["nextAt"].is_null(), "{request}");
+    assert_eq!(events(&desk.look()), ["request.failed"]);
+    assert_eq!(desk.wishes(), 1);
+    desk.stop();
+}
+
+#[test]
+fn a_drop_at_the_last_look_holds_the_retry_and_gives_no_rule_to_a_new_tap() {
+    let mut hold = None;
+    let desk = Desk::open(with_a_bot(), |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "looked for a rule");
+        hold = Some(held);
+        host
+    });
+    let (host, task, hold) = (&desk.host, &desk.task, hold.unwrap());
+    host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    desk.bot("failed");
+    desk.look();
+    hold.on();
+    desk.pause_over();
+    hold.until_there();
+    let there = host.task(task);
+    let path = format!("/api/tasks/{task}");
+    host.tap(&format!("{path}/drop"), &dropping(&there));
+    hold.go_on();
+    let dropped = desk.look();
+    held_retry(&desk, &dropped);
+    assert_eq!(desk.wishes(), 1);
+
+    // Only the owner asks again. Taking the task up gives neither request a next try.
+    let asked = host.tap(&at(&desk.artifact, "/act"), &desk.tap());
+    assert_eq!(asked["state"], "asked", "{asked}");
+    let up = json!({"publication": approval(&there)["publication"]});
+    host.tap(&format!("{path}/take-up"), &up);
+    desk.bot("failed");
+    let now = desk.look();
+    assert_eq!(now["actions"][0]["request"]["stopped"], "no_rule", "{now}");
+    assert!(now["actions"][1]["request"]["nextAt"].is_null(), "{now}");
+    assert_eq!(events(&desk.look()), ["request.failed"]);
+    assert_eq!(desk.wishes(), 2);
+    desk.stop();
+}
+
 /// Its question can stand for days, and an agent that waits for the next try hears that it takes longer. A no holds it back
 /// for the other tasks of the project too.
 #[test]
@@ -427,12 +506,22 @@ fn waits_and_says_so(says_no: bool) {
     desk.passes();
     desk.until_asked(1, "asked");
     desk.bot("failed");
-    desk.look();
+    let failed = desk.look();
+    let request = &failed["actions"][0]["request"];
+    assert_eq!(request["state"], "failed", "{request}");
+    assert!(request["nextAt"].is_string(), "{request}");
     let there = host.task(task);
     let path = format!("/api/tasks/{task}");
     host.tap(&format!("{path}/drop"), &dropping(&there));
+    let dropped = desk.look();
+    held_retry(&desk, &dropped);
     let up = json!({"publication": approval(&there)["publication"]});
     host.tap(&format!("{path}/take-up"), &up);
+    let restored = desk.here();
+    assert_eq!(
+        restored["actions"][0]["request"]["nextAt"], request["nextAt"],
+        "{restored}"
+    );
     let due = |minutes: u32| {
         desk.outside.place.sql(&format!(
             "UPDATE action_requests SET next_at=unixepoch()*1000-{minutes}*60000 WHERE next_at IS NOT NULL"
