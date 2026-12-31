@@ -1172,9 +1172,16 @@ fn a_pause_keeps_its_warning_when_a_number_is_lost_across_a_restart() {
             one["numbers"][0]["is"] == "unknown" && text(&one["now"]).contains("unavailable")
         });
     };
+    let before = shop.now();
     withdraw(&host);
     host.stop();
-    shop.waits(14 * MINUTE);
+    // The first missed look can be the one prompted by the tap or the next regular one.
+    let since = shop
+        .place
+        .rows("SELECT CAST(value AS TEXT) FROM rollouts, json_each(missing_since)");
+    let since: i64 = since[0].parse().unwrap();
+    assert!((before - MINUTE..=shop.now()).contains(&since));
+    shop.waits(since + 14 * MINUTE - shop.now());
     let after = shop.now();
     let host = shop.host();
     until_seen(&host, &task, |one| {
@@ -1187,7 +1194,7 @@ fn a_pause_keeps_its_warning_when_a_number_is_lost_across_a_restart() {
                 ))
                 .is_empty()
     });
-    assert!(waits_for_owner(&host).is_empty());
+    assert_eq!(waits_for_owner(&host), [""; 0]);
     shop.waits(2 * MINUTE);
     let warned = until_seen(&host, &task, |one| {
         waits_for_owner(&host).len() == 1 && text(&one["now"]).contains("unavailable")
