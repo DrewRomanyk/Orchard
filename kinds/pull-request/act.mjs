@@ -59,8 +59,12 @@ async function notHeld(host, id, version, settings) {
   const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid ${LABELS} } } }`, { id });
   // A hold first: Orchard has to hear of it for the new commit too, because it can be gone before the next look.
   const { on, by } = heldBy(node ?? {}, hidden, settings);
-  if (on) throw new Held(`It is on hold: ${by}. Nothing was merged.`, node.headRefOid);
+  checkHold({ on, by }, node?.headRefOid);
   if (node?.headRefOid !== version) no("Somebody changed it since you looked. Nothing was merged.");
+}
+
+function checkHold({ on, by }, commit) {
+  if (on) throw new Held(`It is on hold: ${by}. Nothing was merged.`, commit);
   if (on === null) no("GitHub does not show all of its labels, so nobody can tell whether it is on hold. Nothing was merged.");
 }
 
@@ -99,7 +103,7 @@ const actions = {
     // GitHub would let an administrator merge past the rules without a word.
     if (WHY_NOT[pr.mergeStateStatus]) no(WHY_NOT[pr.mergeStateStatus]);
     if (pr.mergeStateStatus === "UNSTABLE") {
-      const { version: seen, fields } = await look(host, pr.id, 1_000_000, [], settings);
+      const { version: seen, fields } = await look(host, pr.id, 1_000_000, [], settings, checkHold);
       if (seen !== version) no("GitHub answered about the checks of another commit. Look at it again.");
       const unnamed = (fields.not_passed ?? "").split("; ").filter((name) => name && !despite.split("; ").includes(name));
       if (unnamed.length) no(`These checks did not pass, and the question did not name them: ${unnamed.join("; ")}`);

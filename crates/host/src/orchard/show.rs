@@ -3590,6 +3590,7 @@ mod tests {
         store::ArtifactView {
             id: "a".into(),
             kind: "acme/pull".into(),
+            held_at_source: false,
             theirs: "7".into(),
             title: "Pull request".into(),
             link: None,

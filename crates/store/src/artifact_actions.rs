@@ -12,7 +12,7 @@ use crate::{
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{DraftYes, is_overtaken, keep_yes, names_all},
-    holds::stops_tap,
+    holds::{MergeBy, merge_gate},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -379,14 +379,14 @@ impl Store {
         }
         let what_it_does = (new.action, new.input);
         let here = (tap.space, new.artifact);
-        if let Some(no) = stops_tap(&mut tx, here, (&kind, new.kind), what_it_does).await? {
-            return Ok(no.into());
-        }
         let is_yes = new.kind.ends_draft(new.runs);
-        if new.reading < after
-            && (is_yes || crate::holds::merges((&kind, new.kind), new.action, new.input))
-        {
-            return Ok(Refusal::Outdated.into());
+        let by = MergeBy::Tap {
+            reading: new.reading,
+            after,
+            ends_draft: is_yes,
+        };
+        if let Some(no) = merge_gate(&mut tx, here, (&kind, new.kind), what_it_does, by).await? {
+            return Ok(no.into());
         }
         if is_yes
             && (is_overtaken(&mut tx, tap.space, new.artifact).await?

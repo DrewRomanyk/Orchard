@@ -342,6 +342,40 @@ fn one_answer_that_does_not_fit_leaves_the_others_alone() {
     assert!(matches!(&seen["d"], Seen::Unknown(_, Some(at)) if at == "2026-12-25T09:00:00Z"));
 }
 
+#[test]
+fn even_a_discarded_batch_reports_every_reading_of_a_requested_entry() {
+    let folder = example();
+    for unexpected in [false, true] {
+        let mut program = String::new();
+        let ids = if unexpected {
+            vec!["a", "other", "a"]
+        } else {
+            vec!["a", "a"]
+        };
+        for (i, id) in ids.into_iter().enumerate() {
+            let reading = json!({"id":id,"reading":{"title":"A","version":i.to_string(),"fields":{"percent":5}}});
+            program += &format!("console.log(JSON.stringify({reading}));\n");
+        }
+        program += "console.log(JSON.stringify({done:true}));";
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut versions = vec![];
+        let seen = asked(|ask| {
+            kind.look_and_note(ask, &asking(["a"]), |id, look| {
+                assert_eq!(id, "a");
+                versions.push(look.reading.version.clone());
+            })
+        });
+        if unexpected {
+            assert!(seen.is_err());
+            assert_eq!(versions, ["0", "2"]);
+        } else {
+            assert!(matches!(seen.unwrap()["a"], Seen::Unknown(..)));
+            assert_eq!(versions, ["0", "1"]);
+        }
+    }
+}
+
 /// A program that dies may have done it before.
 #[test]
 fn only_a_program_that_never_started_did_surely_nothing() {

@@ -1605,7 +1605,7 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     change
         .desk
         .store
-        .held_there("home", &change.id, None)
+        .observe_merge("home", &change.id, orchard_store::Observation::Held(None))
         .await?;
     for _ in 0..2 {
         change.reads(&good("one")).await?;
@@ -1620,7 +1620,7 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     change
         .desk
         .store
-        .held_there("home", &change.id, None)
+        .observe_merge("home", &change.id, orchard_store::Observation::Held(None))
         .await?;
     for commit in ["two", "three"] {
         change.reads(&good(commit)).await?;
@@ -1634,7 +1634,11 @@ async fn a_hold_that_only_the_program_saw_counts_too() -> Result<()> {
     let mut change = Change::open().await?;
     let (_, card) = change.card(&change.task).await?;
     change.card_reads(&card, good("one")).await?;
-    change.desk.store.held_there("home", &card, None).await?;
+    change
+        .desk
+        .store
+        .observe_merge("home", &card, orchard_store::Observation::Held(None))
+        .await?;
     change.kind = silent();
     refused(change.taps(MERGE).await?, Refusal::Held);
     change.card_reads(&card, good("one")).await?;
@@ -2528,7 +2532,11 @@ async fn the_last_check_saw_a_different_commit_held() -> Result<()> {
     change
         .desk
         .store
-        .held_there("home", &change.id, Some("between"))
+        .observe_merge(
+            "home",
+            &change.id,
+            orchard_store::Observation::Held(Some("between")),
+        )
         .await?;
     refused(change.taps(MERGE).await?, Refusal::Held);
     for commit in ["two", "three", "between"] {
@@ -2537,4 +2545,194 @@ async fn the_last_check_saw_a_different_commit_held() -> Result<()> {
     assert_eq!(change.by_rule().await?, Allowed::No(NotNow::AskedOwner));
     done(change.taps(MERGE).await?);
     Ok(())
+}
+
+#[tokio::test]
+async fn learning_the_address_of_a_past_hold_ends_earlier_taps_and_yeses() -> Result<()> {
+    let change = Change::open().await?;
+    let store = &change.desk.store;
+    let card = change
+        .linked(("card", "card-7"), &change.task, MOVED)
+        .await?;
+    change.at(&card, MOVED, good("other")).await?;
+    let before = store.artifact("home", &change.id).await?.unwrap().artifact;
+    sqlx::query(
+        "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,at)
+        VALUES('home',?,'one',0,'Pat','Pat','[]',1)",
+    )
+    .bind(&change.id)
+    .execute(&change.desk.raw)
+    .await?;
+    let number = done(store.hold_merge(tap(), &card).await?);
+    done(store.end_hold(tap(), &card, number).await?);
+    change.at(&card, ADDRESS, good("other")).await?;
+    let ended: Option<String> =
+        sqlx::query_scalar("SELECT ended FROM draft_yeses WHERE artifact=?")
+            .bind(&change.id)
+            .fetch_one(&change.desk.raw)
+            .await?;
+    assert_eq!(ended.as_deref(), Some("held"));
+    refused(
+        change
+            .taps_from(MERGE, &outside::request(), before.reading)
+            .await?,
+        Refusal::Outdated,
+    );
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_discarded_reading_under_an_orchard_hold_counts() -> Result<()> {
+    for late in [false, true] {
+        let change = Change::open().await?;
+        let store = &change.desk.store;
+        let number = change.hold().await?;
+        let look = store.begin_look("home", &change.id, 1).await?.unwrap();
+        let two = good("two");
+        if !late {
+            // The answer which makes the Host look again for parts.
+            let saw = orchard_store::Observation::Reading(&two, change.kind.merge.as_ref());
+            store.observe_merge("home", &change.id, saw).await?;
+        }
+        change.reads(&good("three")).await?;
+        if late {
+            let kept = store
+                .keep_look(
+                    "home",
+                    &change.id,
+                    look,
+                    &change.kind,
+                    Seen::Reading(&two),
+                    1,
+                )
+                .await?;
+            assert!(matches!(kept, Kept::Late));
+        }
+        done(change.ends(number).await?);
+        for commit in ["three", "four", "two"] {
+            change.reads(&good(commit)).await?;
+        }
+        assert_eq!(change.by_rule().await?, Allowed::No(NotNow::AskedOwner));
+    }
+    Ok(())
+}
+
+/// Every way in decision 023. Count callers as well as writes, so even an extra look in
+/// the same function or a second start beside a checked one needs a decision.
+#[test]
+fn every_way_to_see_a_hold_or_start_a_merge_is_known() {
+    use std::{fs, path::Path};
+
+    fn files(dir: &Path, all: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, all);
+            } else if matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("rs" | "sql" | "mjs")
+            ) && !path.ends_with("check.mjs")
+            {
+                let code = fs::read_to_string(&path).unwrap();
+                let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+                let words = code
+                    .split_whitespace()
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                all.entry(name).or_default().push_str(&words);
+            }
+        }
+    }
+
+    let check = |dir: &str, wanted: &[(&str, &str)]| {
+        let mut all = BTreeMap::new();
+        files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut all);
+        for &(what, known) in wanted {
+            let needle = what
+                .split_whitespace()
+                .collect::<String>()
+                .to_ascii_lowercase();
+            let mut found = vec![];
+            for (file, code) in &all {
+                for _ in code.matches(&needle) {
+                    found.push(file.as_str());
+                }
+            }
+            assert_eq!(found.join(" "), known, "{what} in {dir}");
+        }
+    };
+    check(
+        "../host/src",
+        &[
+            (".look(", "merges sending"),
+            (".look_and_note(", "artifacts"),
+            (".observe_merge(", "acting artifacts"),
+            (".keep_look(", "artifacts"),
+            (".act_checked(", "acting"),
+            (".begin_action(", "acting"),
+            (".begin_by_rule(", "who_may"),
+            (".send_prepared(", "acting acting"),
+            (".send_tapped(", "acting"),
+            (".may_still_merge(", "acting"),
+        ],
+    );
+    check(
+        "../packs/src",
+        &[
+            (".looked(", "check kind"),
+            (".look_and_note(", "kind"),
+            ("note(&asked.id,", "kind"),
+        ],
+    );
+    check(
+        "src",
+        &[
+            ("observe(", "artifacts artifacts holds holds"),
+            ("holds::read_hold(", "artifacts"),
+            ("holds::meet(", "artifact_links"),
+            ("holds::mark_if_held(", "artifact_links artifacts"),
+            ("holds::mark_work(", "archives drops"),
+            ("holds::forget(", "archives"),
+            ("INTO held_versions(", "holds holds"),
+            ("INTO artifact_addresses(", "holds holds"),
+            ("INTO needs_person(", "holds needs_person"),
+            ("UPDATE needs_person SET ended_at=", "holds needs_person"),
+            ("UPDATE artifacts SET hold=", "holds holds"),
+            ("changed_hold(", "holds holds holds holds holds holds holds"),
+            (
+                "INTO artifact_actions(",
+                "action_rules action_rules action_rules artifact_actions artifact_actions artifact_moments rollouts without_plugins",
+            ),
+            (
+                "UPDATE artifact_actions SET state='running'",
+                "action_rules artifact_actions",
+            ),
+            (
+                "UPDATE artifact_actions SET decided_at=",
+                "action_rules rollouts",
+            ),
+            (
+                "merge_gate(",
+                "action_rules action_rules action_rules artifact_actions holds",
+            ),
+        ],
+    );
+    check(
+        "../../kinds/pull-request",
+        &[
+            ("look(", "act look main"),
+            ("heldBy(", "act labels look"),
+            ("checkHold", "act act act look look"),
+            (
+                "graphql(",
+                "act act act act github look look look look main",
+            ),
+            ("send(", "act act checks create github github"),
+            ("write(", "act act act act act act main"),
+            ("mutate(", "act act act"),
+            ("permission(", "act act act main"),
+            ("stillFree(", "act act act"),
+        ],
+    );
 }

@@ -137,6 +137,8 @@ pub struct ArtifactView {
     /// it yet.
     pub reading: i64,
     pub version: String,
+    /// A program can report a hold before another reading replaces the fields.
+    pub held_at_source: bool,
     /// What the last reading knew.
     pub fields: Values,
     /// There are older entries that nobody read.
@@ -386,6 +388,16 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
         if look <= before.try_get("kept")? {
+            if let Seen::Reading(reading) = seen {
+                holds::observe(
+                    &mut tx,
+                    space,
+                    id,
+                    holds::Observation::Reading(reading, kind.merge.as_ref()),
+                )
+                .await?;
+                tx.commit().await?;
+            }
             return Ok(Kept::Late);
         }
         let before = Before {
@@ -417,6 +429,15 @@ impl Store {
         let held = long && requests_outside::needs_answer(&mut tx, (space, id), now).await?;
         let refused =
             older && (!long || held || artifact_links::is_waited_for(&mut tx, space, id).await?);
+        if refused && let Seen::Reading(reading) = seen {
+            holds::observe(
+                &mut tx,
+                space,
+                id,
+                holds::Observation::Reading(reading, kind.merge.as_ref()),
+            )
+            .await?;
+        }
         let seen = match refused {
             true => Seen::Unknown(OLDER, None),
             false => seen,
@@ -659,11 +680,16 @@ async fn keep_reading(
     };
     keep_drafted(tx, (space, id), read).await?;
     let at = (space, id, before.look);
-    let advanced = holds::read_hold(tx, at, kind, &reading.fields).await?;
+    holds::read_hold(tx, at, kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    Ok((number + i64::from(advanced), news, own))
+    let kept = sqlx::query_scalar("SELECT reading FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+    Ok((kept, news, own))
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.
@@ -946,6 +972,7 @@ async fn views(
             acts_as: row.try_get("acts_as")?,
             reading: row.try_get("reading")?,
             version: row.try_get("version")?,
+            held_at_source: row.try_get::<Option<&str>, _>("hold")? == Some("yes"),
             fields: values(row.try_get("fields")?)?,
             more: row.try_get("more")?,
             data: row.try_get("data")?,

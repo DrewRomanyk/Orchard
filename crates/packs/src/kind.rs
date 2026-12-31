@@ -959,6 +959,17 @@ impl Kind {
 
     /// Exactly one answer for each of these. One that does not fit makes only that one unknown.
     pub fn look(&self, ask: Ask<'_>, all: &[ToLook]) -> Result<BTreeMap<String, Seen>, Problem> {
+        self.look_and_note(ask, all, |_, _| {})
+    }
+
+    /// Report every reading of a requested entry, even if a second answer makes it ambiguous
+    /// or some other line invalidates the batch. A hold on that version still counts.
+    pub fn look_and_note(
+        &self,
+        ask: Ask<'_>,
+        all: &[ToLook],
+        note: impl FnMut(&str, &Look),
+    ) -> Result<BTreeMap<String, Seen>, Problem> {
         let asked = all.iter().map(|one| {
             let mut asked = json!({"id": one.id});
             self.tell(&mut asked, &one.settings);
@@ -986,7 +997,7 @@ impl Kind {
         });
         let asked: Vec<_> = asked.collect();
         let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
-        said.read(|lines| self.looked(all, lines))
+        said.read(|lines| self.looked(all, lines, note))
     }
 
     /// Only a kind that has settings hears of them, so the others get the same lines as ever.
@@ -1000,22 +1011,34 @@ impl Kind {
         &self,
         all: &[ToLook],
         lines: Vec<Line>,
+        mut note: impl FnMut(&str, &Look),
     ) -> Result<BTreeMap<String, Seen>, String> {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        let mut unexpected = false;
         for mut line in lines {
-            let id = line
-                .remove("id")
-                .and_then(|id| Some(id.as_str()?.to_owned()));
-            let of = |id: &String| all.iter().find(|one| one.id == *id);
-            let asked = id.and_then(|id| Some((of(&id)?, id)));
-            let (asked, id) = asked.ok_or("it answered about something that nobody asked for")?;
-            let one = match seen.contains_key(&id) {
-                true => unknown("The program answered twice about it."),
-                false => self
-                    .seen(asked, line)
-                    .unwrap_or_else(|why| unknown(&refused(&why))),
+            let id = line.remove("id");
+            let asked = id
+                .as_ref()
+                .and_then(Json::as_str)
+                .and_then(|id| all.iter().find(|one| one.id == id));
+            let Some(asked) = asked else {
+                unexpected = true;
+                continue;
             };
-            seen.insert(id, one);
+            let one = self
+                .seen(asked, line)
+                .unwrap_or_else(|why| unknown(&refused(&why)));
+            if let Seen::Reading(look) = &one {
+                note(&asked.id, look);
+            }
+            let one = match seen.contains_key(&asked.id) {
+                true => unknown("The program answered twice about it."),
+                false => one,
+            };
+            seen.insert(asked.id.clone(), one);
+        }
+        if unexpected {
+            return Err("it answered about something that nobody asked for".into());
         }
         for one in all {
             let missing = || unknown("The program said nothing about it.");

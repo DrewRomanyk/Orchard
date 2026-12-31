@@ -1,14 +1,13 @@
 //! A hold on the merge of one change, and what a merge needs that nobody taps for. The owner sets the one
 //! of Orchard, and each reading says whether somebody holds it at its source. The rule is in
-//! [`orchard_core::merging`], and decision 023 says why. **Whatever can merge asks [`merging`], or
-//! [`stops_tap`] if the owner tapped,** in the transaction that writes it down and once more before its
-//! program starts.
+//! [`orchard_core::merging`], and decision 023 says why. Every start checks [`merge_gate`] in the write
+//! that lets it proceed. Rules must also pass [`merging`].
 
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    artifact::Values,
-    merging::{HeldThere, InOrchard, Merging, held_there},
+    artifact::{Look, Values},
+    merging::{HeldThere, InOrchard, MergeOf, Merging, held_there},
     needs_person::{Action, orders_any_merge},
 };
 use sqlx::{Result, SqliteConnection};
@@ -168,7 +167,7 @@ pub(crate) async fn mark_if_held(
     .fetch_one(&mut *tx)
     .await?;
     match held {
-        true => mark(tx, space, artifact).await,
+        true => changed_hold(tx, space, artifact).await,
         false => Ok(()),
     }
 }
@@ -242,6 +241,10 @@ pub(crate) async fn meet(tx: &mut SqliteConnection, space: &str, artifact: &str)
     if !is_back && !is_new {
         return Ok(());
     }
+    share(tx, space, artifact).await
+}
+
+async fn share(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
     // It can be between two others now, so each of these hears from each that is the same change.
     let mut news: Vec<String> = sqlx::query_scalar(&format!(
         "INSERT OR IGNORE INTO held_versions(space,artifact,version)
@@ -269,14 +272,19 @@ pub(crate) async fn meet(tx: &mut SqliteConnection, space: &str, artifact: &str)
     .fetch_all(&mut *tx)
     .await?;
     news.extend(unsure);
-    sqlx::query(
-        "UPDATE artifacts SET held_until=coalesce(held_until,looks)
-        WHERE space=? AND id IN (SELECT value FROM json_each(?))",
-    )
+    // Even two entries which already knew the same held commit can now learn of a
+    // different hold. The old taps on either side no longer speak for both.
+    let shared: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM {SAME} s JOIN held_versions v ON v.space=?1 AND v.artifact=s.id
+        WHERE s.id<>?2)"
+    ))
     .bind(space)
-    .bind(json(&news))
-    .execute(tx)
+    .bind(artifact)
+    .fetch_one(&mut *tx)
     .await?;
+    if !news.is_empty() || shared {
+        changed_hold(tx, space, artifact).await?;
+    }
     Ok(())
 }
 
@@ -428,7 +436,7 @@ async fn remember(
 
 /// A tap may still be waiting for a look, without an action row. Give the page a new reading
 /// even when the commit stayed the same. No tap or draft approval from before it can count.
-async fn revoke(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+async fn changed_hold(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
     for sql in [
         format!(
             "UPDATE artifacts SET merge_after=reading+1, reading=reading+1 WHERE space=?1 AND id IN {SAME}"
@@ -443,38 +451,81 @@ async fn revoke(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Resul
             .execute(&mut *tx)
             .await?;
     }
-    Ok(())
+    mark(tx, space, artifact).await
 }
 
-impl Store {
-    /// Its program found a hold at its source that no look has seen. That is its last word until the next look,
-    /// also for whatever else knows the same change.
-    pub async fn held_there(
-        &self,
-        space: &str,
-        artifact: &str,
-        version: Option<&str>,
-    ) -> Result<()> {
-        let mut tx = self.write().await?;
-        if let Some(version) = version {
-            let versions: Vec<(String, String)> =
-                sqlx::query_as(&format!("SELECT id, ?3 FROM {SAME}"))
-                    .bind(space)
-                    .bind(artifact)
-                    .bind(version)
-                    .fetch_all(&mut *tx)
-                    .await?;
-            remember(&mut tx, space, versions).await?;
+/// Every answer that can tell Orchard about a held commit, even if it cannot be kept as a reading.
+pub enum Observation<'a> {
+    Reading(&'a Look, Option<&'a MergeOf>),
+    Held(Option<&'a str>),
+}
+
+pub(crate) async fn observe(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    answer: Observation<'_>,
+) -> Result<()> {
+    let (label, version) = match answer {
+        Observation::Held(version) => (true, version),
+        Observation::Reading(look, merge) => {
+            if let Some(link) = &look.link {
+                let kind: String =
+                    sqlx::query_scalar("SELECT kind FROM artifacts WHERE space=? AND id=?")
+                        .bind(space)
+                        .bind(artifact)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                if name(tx, space, (artifact, &kind), link).await? {
+                    share(tx, space, artifact).await?;
+                }
+            }
+            (
+                held_there(merge, &look.reading.fields) == HeldThere::Yes,
+                Some(look.reading.version.as_str()),
+            )
         }
-        if !at_source(&mut tx, space, artifact).await? {
-            revoke(&mut tx, space, artifact).await?;
-        }
+    };
+    if label && !at_source(tx, space, artifact).await? {
         sqlx::query("UPDATE artifacts SET hold='yes' WHERE space=? AND id=?")
             .bind(space)
             .bind(artifact)
             .execute(&mut *tx)
             .await?;
-        mark(&mut tx, space, artifact).await?;
+        changed_hold(tx, space, artifact).await?;
+    }
+    let Some(version) = version else {
+        return Ok(());
+    };
+    // A hold just lifted still covers the first answer that could have crossed its end.
+    let covered: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM {SAME} t JOIN artifacts o ON o.space=?1 AND o.id=t.id
+            WHERE t.id=?2 AND (o.hold='yes' OR o.held_until IS NOT NULL)
+                OR o.hold='yes' AND o.gone=0 AND {STILL_READ})
+        OR EXISTS(SELECT 1 FROM needs_person WHERE space=?1 AND artifact IN {SAME} AND ended_at IS NULL)"
+    )).bind(space).bind(artifact).fetch_one(&mut *tx).await?;
+    if covered {
+        let versions = sqlx::query_as(&format!("SELECT id, ?3 FROM {SAME}"))
+            .bind(space)
+            .bind(artifact)
+            .bind(version)
+            .fetch_all(&mut *tx)
+            .await?;
+        remember(tx, space, versions).await?;
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Record a hold before any other question can replace this answer.
+    pub async fn observe_merge(
+        &self,
+        space: &str,
+        artifact: &str,
+        answer: Observation<'_>,
+    ) -> Result<()> {
+        let mut tx = self.write().await?;
+        observe(&mut tx, space, artifact, answer).await?;
         tx.commit().await
     }
 
@@ -513,11 +564,11 @@ impl Store {
             Some(hold) => hold.number,
             None => {
                 let now = tick(&mut tx).await?;
-                revoke(&mut tx, tap.space, artifact).await?;
+                changed_hold(&mut tx, tap.space, artifact).await?;
                 keep_hold(&mut tx, tap.space, artifact, (tap.owner, now)).await?
             }
         };
-        mark(&mut tx, tap.space, artifact).await?;
+
         tap.record(&mut tx, &what, &number.to_string(), None)
             .await?;
         tx.commit().await?;
@@ -550,8 +601,8 @@ impl Store {
         let Some(there) = there else {
             return Ok(Refusal::Outdated.into());
         };
-        revoke(&mut tx, tap.space, &there).await?;
-        mark(&mut tx, tap.space, &there).await?;
+        changed_hold(&mut tx, tap.space, &there).await?;
+
         tap.record(&mut tx, &what, &number.to_string(), None)
             .await?;
         tx.commit().await?;
@@ -579,13 +630,13 @@ async fn mark_what_holds(tx: &mut SqliteConnection, space: &str, artifact: &str)
 }
 
 /// What the look with this number says about a hold at its source. While nobody can tell, a hold from
-/// before still counts. Returns whether revoking taps advanced the reading.
+/// before still counts.
 pub(crate) async fn read_hold(
     tx: &mut SqliteConnection,
     (space, artifact, look): (&str, &str, i64),
     kind: &OfKind,
     now: &Values,
-) -> Result<bool> {
+) -> Result<()> {
     meet(tx, space, artifact).await?;
     name_older(tx, space, artifact, kind).await?;
     let says = match held_there(kind.merge.as_ref(), now) {
@@ -613,13 +664,12 @@ pub(crate) async fn read_hold(
     // Also if it was held a moment ago: this version can have come in between.
     let changed = was != (says == "yes");
     if changed {
-        revoke(tx, space, artifact).await?;
-    }
-    if was || says == "yes" {
+        changed_hold(tx, space, artifact).await?;
+    } else if was {
         mark(tx, space, artifact).await?;
     }
     if mark_what_holds(tx, space, artifact).await? || says == "yes" {
-        return Ok(changed);
+        return Ok(());
     }
     // The first look that began after the end is the last one that has something to mark. Another one of the same
     // change that did not look since hears of it, because it may never see this version itself.
@@ -638,7 +688,7 @@ pub(crate) async fn read_hold(
         .bind(until.is_none_or(|until| until < look))
         .execute(tx)
         .await?;
-    Ok(changed)
+    Ok(())
 }
 
 /// Whether exactly this version was held at any time, wherever Orchard saw that. Then only a tap merges it.
@@ -756,13 +806,36 @@ pub(crate) async fn says_now(
     }
 }
 
-/// What stops the owner's own tap: a hold, or that nobody can tell whether there is one.
-pub(crate) async fn stops_tap(
+/// A tap can wait for a look, a program can wait for its turn and a rule may have prepared different input.
+pub(crate) enum MergeBy<'a> {
+    Tap {
+        reading: i64,
+        after: i64,
+        ends_draft: bool,
+    },
+    Running {
+        held: bool,
+    },
+    Rule(&'a str),
+}
+
+/// The last check on the actual action and input, inside the write that permits them.
+pub(crate) async fn merge_gate(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
     kind: (&str, &OfKind),
     (action, says): (&str, &Values),
+    by: MergeBy<'_>,
 ) -> Result<Option<Refusal>> {
+    if let MergeBy::Tap {
+        reading,
+        after,
+        ends_draft: true,
+    } = by
+        && reading < after
+    {
+        return Ok(Some(Refusal::Outdated));
+    }
     if !merges(kind, action, says) {
         return Ok(None);
     }
@@ -774,7 +847,14 @@ pub(crate) async fn stops_tap(
     Ok(match (held_there(kind.1.merge.as_ref(), &now), other) {
         (HeldThere::Yes, _) | (_, Some(HeldElsewhere { held: true, .. })) => Some(Refusal::Held),
         (HeldThere::Unknown, _) | (_, Some(_)) => Some(Refusal::HoldUnknown),
-        (HeldThere::No | HeldThere::NoSuch, None) => None,
+        (HeldThere::No | HeldThere::NoSuch, None) => match by {
+            MergeBy::Running { held: true } => Some(Refusal::Held),
+            MergeBy::Tap { reading, after, .. } if reading < after => Some(Refusal::Outdated),
+            MergeBy::Rule(version) if was_held(tx, space, artifact, version).await? => {
+                Some(Refusal::Held)
+            }
+            _ => None,
+        },
     })
 }
 
