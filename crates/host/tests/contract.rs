@@ -1021,6 +1021,7 @@ const PARTS: &[&str] = &[
     "Model",
     "Original",
     "OneFolder",
+    "OutsideClaim",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",

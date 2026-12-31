@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::review::Word;
-use sqlx::{Result, Row, SqliteConnection};
+use orchard_core::review::{Scope, Word};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     requests::GoesOn,
@@ -72,6 +72,9 @@ pub struct ChangeReview {
     pub generation: i64,
     pub at: String,
     pub word: Option<Word>,
+    pub scope: Scope,
+    /// The parts of the change that it says are outside the approved design.
+    pub outside: Vec<String>,
     pub summary: String,
     /// What it could not check.
     pub gaps: Vec<String>,
@@ -232,8 +235,8 @@ pub(crate) async fn of_change(
     task: &str,
 ) -> Result<Vec<ChangeReview>> {
     let rows = sqlx::query(
-        "SELECT r.id, r.phase, r.files, n.account, r.generation, r.at, r.review, r.summary, r.gaps,
-            r.findings, (SELECT c.id FROM phases c WHERE c.space=p.space AND c.task=p.task
+        "SELECT r.id, r.phase, r.files, n.account, r.generation, r.at, r.review, r.outside, r.summary,
+            r.gaps, r.findings, (SELECT c.id FROM phases c WHERE c.space=p.space AND c.task=p.task
                 AND c.position<p.position AND c.read_only=0
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=c.space AND x.phase=c.id)
                 ORDER BY c.position DESC LIMIT 1) made
@@ -255,6 +258,7 @@ pub(crate) async fn of_change(
         let result: String = row.try_get("id")?;
         let mut chosen = chosen(tx, space, &result).await?;
         let mut said = said(tx, space, &result).await?;
+        let outside = outside(row)?;
         let findings = in_order(row.try_get("findings")?)?.into_iter().zip(1..);
         let findings = findings.map(|(found, at)| ReviewedFinding {
             found,
@@ -272,12 +276,20 @@ pub(crate) async fn of_change(
             word: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            scope: Scope::of(outside.as_deref()),
+            outside: outside.unwrap_or_default(),
             summary: row.try_get("summary")?,
             gaps: from_json(row.try_get("gaps")?)?,
             result,
         });
     }
     Ok(all)
+}
+
+/// The parts of a change that its review says are outside the approved design. `None` if it did not say.
+pub(crate) fn outside(row: &SqliteRow) -> Result<Option<Vec<String>>> {
+    let outside: Option<&str> = row.try_get("outside")?;
+    outside.map(from_json).transpose()
 }
 
 /// What the owner chose, by the number of the finding. What Orchard sent by itself is no choice of theirs.

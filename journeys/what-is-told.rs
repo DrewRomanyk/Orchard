@@ -426,6 +426,30 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// A reviewer that predates the question about the design still has to give its word.
+#[test]
+fn a_clear_review_without_a_scope_keeps_the_scope_unknown() {
+    let read = r#"call finish_phase {"summary": "Read it", "gaps": []}"#;
+    let (place, orchard, _, task) = a_task(&format!("write bells.txt Quiet.\n{read}\nfinish\n"));
+    place.script("verify", &format!("{read}\nfinish\n"));
+    let clear = r#"call finish_phase {"summary": "Read it", "gaps": [], "review": "clear"}"#;
+    place.script("review", &format!("{read}\n{clear}\nfinish\n"));
+    for name in [BUILD, "Verify"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.until_checked(&task, name);
+        orchard.accept(&task, name, true);
+    }
+    orchard.start_phase(&task, "Review");
+    let done = orchard.until_status(&task, "Review", "result");
+    let review = phase(&done, "Review");
+    let expected = json!({ "word": "clear", "generation": 1, "scope": "unknown" });
+    assert_eq!(review["result"]["review"], expected);
+    let log = orchard.log_text(review);
+    assert!(log.contains("`review` is missing"), "{log}");
+    orchard.stop();
+}
+
 /// It is what the reviewer says, so the page gets it with the run that said it.
 #[test]
 fn a_review_ends_with_a_word_that_fits_what_it_found() {
@@ -446,6 +470,9 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         assert_eq!(brief["review"], Value::Null);
         let why = finish(&now, Some("clear"), &[]).unwrap_err();
         assert!(why.contains("Leave `review` out"), "{why}");
+        let given = json!({ "summary": "Done", "gaps": [], "outside": ["A dark mode"] });
+        let why = call(&place, &now, "finish_phase", &given).unwrap_err();
+        assert!(why.contains("Leave `scope` and `outside` out"), "{why}");
         // Said before anything about the place, which is wrong too.
         let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
         let given = json!({ "summary": "Done", "gaps": [], "findings": list });
@@ -476,7 +503,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
     assert_eq!(phase(&now, "Review")["status"], "working");
     finish(&review, Some("findings"), &["It rings at night"]).unwrap();
     let done = orchard.until_status(&task, "Review", "result");
-    let expected = json!({ "word": "findings", "generation": 1 });
+    let expected = json!({ "word": "findings", "generation": 1, "scope": "unknown" });
     assert_eq!(phase(&done, "Review")["result"]["review"], expected);
     orchard.stop();
 }

@@ -260,6 +260,15 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+            scope: (kind == ResultVerdict::SentBack).then_some(ReviewScope::Outside),
+        }),
+        outside: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            vec![OutsideClaim {
+                result_id: s("r-1"),
+                phase_id: s("p-1"),
+                generation: 1,
+                parts: vec![s("A dark mode, which nobody asked for.")],
+            }]
         }),
         steered: match decision {
             None => Some(SteeredWord::Unknown),
@@ -925,6 +934,8 @@ pub fn change_review() -> ChangeReview {
         generation: 1,
         at: s(AT),
         word: ReviewWord::Findings,
+        scope: ReviewScope::Outside,
+        outside: vec![s("A dark mode, which nobody asked for.")],
         summary: s("It does what the design says, but for one moment."),
         gaps: vec![s("No phone was at hand.")],
         findings: vec![
