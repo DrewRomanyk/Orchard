@@ -384,6 +384,18 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
     }
 }
 
+fn sends<'a>(
+    findings: Option<&'a SendFindings>,
+    chosen: &'a [store::FindingChosen],
+    continues: Option<&'a Continues>,
+    asks: &'a store::Asks,
+) -> Option<store::Sends<'a>> {
+    (findings.is_some() || continues.is_some()).then(|| store::Sends {
+        findings: findings.map(|sent| (&*sent.review_id, chosen)),
+        goes_on: continues.map(|on| goes_on(on, asks)),
+    })
+}
+
 fn workers(shown: &[SeenWorker]) -> Vec<(String, i64)> {
     let shown = shown.iter();
     shown.map(|w| (w.phase_id.clone(), w.generation)).collect()
@@ -660,17 +672,11 @@ impl Orchard {
             verdict,
             note: decision.note.as_deref().unwrap_or_default(),
         };
-        let done = match &decision.continues {
+        let (findings, continues) = (decision.findings.as_ref(), decision.continues.as_ref());
+        let (chosen, asks) = self.sent(tap, findings, continues).await?;
+        let done = match sends(findings, &chosen, continues, &asks) {
             None => self.store.decide(tap, decide).await?,
-            Some(on) => {
-                if !self.store.was_made(tap).await? {
-                    self.can_go_on(on).await?;
-                }
-                let asks = asks::asked(on.asks.as_ref());
-                (self.store)
-                    .send_back_and_go_on(tap, decide, goes_on(on, &asks))
-                    .await?
-            }
+            Some(sends) => self.store.send_back_with(tap, decide, sends).await?,
         };
         did(done)?;
         drop(turn);
@@ -681,6 +687,23 @@ impl Orchard {
         }
         self.changed();
         Ok(())
+    }
+
+    /// What goes with a tap that sends a result back or opens its phase again.
+    async fn sent(
+        &self,
+        tap: Tap<'_>,
+        findings: Option<&SendFindings>,
+        continues: Option<&Continues>,
+    ) -> Reply<(Vec<store::FindingChosen>, store::Asks)> {
+        if let Some(on) = continues
+            && !self.store.was_made(tap).await?
+        {
+            self.can_go_on(on).await?;
+        }
+        let chosen = findings.iter().flat_map(|sent| &sent.chosen).cloned();
+        let asks = continues.and_then(|on| on.asks.as_ref());
+        Ok((chosen.map(show::chosen).collect(), asks::asked(asks)))
     }
 
     /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
@@ -1345,7 +1368,11 @@ impl OwnerDesk for Orchard {
             Some(since) => {
                 let all = task.summary.phases.iter().filter(|one| one.id == phase);
                 let mut tries = all.flat_map(|one| &one.tries.all);
-                let known = tries.any(|one| one.from == since && one.to.as_deref() == Some(of));
+                // From the commit of a review the page finds where the lines are now that it named. It can
+                // still show one that has been followed by another since.
+                let (store, id) = (&self.store, &task.summary.id);
+                let known = tries.any(|one| one.from == since && one.to.as_deref() == Some(of))
+                    || store.was_reviewed(SPACE, id, since).await?;
                 known
                     .then(|| since.to_owned())
                     .ok_or_else(|| nothing_here("try"))?
@@ -2979,7 +3006,10 @@ impl OwnerDesk for Orchard {
             left_out: reopen.left_out.as_deref(),
             design: (reopen.design.as_ref()).map(|one| (one.revision, one.review.as_deref())),
         };
-        let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
+        let (findings, continues) = (reopen.findings.as_ref(), reopen.continues.as_ref());
+        let (chosen, asks) = self.sent(tap, findings, continues).await?;
+        let sends = sends(findings, &chosen, continues, &asks).unwrap_or_default();
+        let done = (self.store).reopen_with(tap, &reopen.result_id, undoes, &reopen.note, sends);
         did(done.await?)?;
         self.changed();
         if let Some(opened) = &reopen.opens {

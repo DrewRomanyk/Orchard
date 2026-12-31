@@ -477,7 +477,7 @@ sent! {
         can: Vec<KindAction>,
         /// The newest 50, the newest one first.
         actions: Vec<ArtifactAction>,
-        /// What counts for it now, for each action where the owner did not keep the choice.
+        /// What counts on each linked task, for each action where the owner did not keep the choice.
         rules: Vec<RuleHere>,
         /// The fields of its kind with the owner's words for this place.
         kind_fields: Vec<KindField>,
@@ -788,6 +788,7 @@ sent! {
 
     struct RuleHere {
         project_id: Id,
+        task_id: Id,
         /// `ActionRule.number`, and 0 for one that stands in what is different for the owner.
         number: i64,
         action: String,

@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "name": "Build a change",
   "description": "Add or change one behavior. An agent asks you what is open and writes the design, a second one reviews it, and a third one builds what you approved. Use Small change when nothing is open, Fix a bug when something is broken and Decide a design when only the direction is wanted.",
   "phases": [
@@ -48,7 +48,7 @@
           "readOnly": true,
           "skills": ["review"],
           "review": true,
-          "proof": "A recommendation of Approve, Request changes or Blocked for one named commit. Each finding is a gap of its own and names the file and line, what a user would notice, and how to reproduce it. If there are none, say what you tried. The word is clear for Approve and findings for anything else."
+          "proof": "A recommendation of Approve, Request changes or Blocked for one named commit. Each finding stands in the list of findings with its file and line, and says what a user would notice and how to reproduce it. A gap is only what could not be checked. If there are none, say what you tried. The word is clear for Approve and findings for anything else."
         }
       ]
     }
