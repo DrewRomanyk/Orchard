@@ -1100,8 +1100,8 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
     let old = desk.approved("Volume").await?;
     let before = "DROP VIEW one_agent; DROP TRIGGER a_review_is_about_one_design;
         DROP TRIGGER an_answer_is_about_a_change;
-        DROP VIEW task_results; DROP VIEW phase_facts;
-        CREATE VIEW phase_facts AS SELECT 'old' AS space;
+        DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
+        DROP VIEW link_phases; DROP VIEW check_states; DROP VIEW task_results; DROP VIEW phase_facts;
         DROP VIEW unfinished_reviews; ALTER TABLE phases DROP COLUMN parallel;
         ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
