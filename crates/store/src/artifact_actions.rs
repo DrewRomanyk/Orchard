@@ -884,8 +884,8 @@ async fn actions(
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,
             EXISTS(SELECT 1 FROM merge_failures f WHERE f.space=x.space AND f.artifact=x.artifact
-                AND f.action=x.action AND f.version=a.version AND NOT a.gone
-                AND f.last=x.id AND f.next_at IS NULL) AS merge_stopped,
+                AND f.action=x.action AND f.last=x.id AND f.next_at IS NULL
+                AND EXISTS(SELECT 1 FROM actions_for_owner o WHERE o.space=x.space AND o.id=x.id)) AS merge_stopped,
             coalesce(x.task, (SELECT l.task
             FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
             AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')

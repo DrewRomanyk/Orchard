@@ -1234,10 +1234,31 @@ CREATE TABLE IF NOT EXISTS merge_failures (
 
 -- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
-SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
-AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
-        WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
-    AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
+WITH questions(space,id,artifact,interrupted) AS (
+    SELECT space,id,artifact,0 FROM open_actions WHERE state IN ('asks','unsure')
+    UNION ALL
+    SELECT space,last,artifact,1 FROM merge_failures WHERE next_at IS NULL
+    UNION ALL
+    SELECT r.space,r.action,r.artifact,0 FROM action_requests r
+    JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+    WHERE r.replaced=0 AND (r.state='no_answer'
+        OR (r.state='failed' AND r.stopped='last_try'
+            AND ((a.gone=0 AND a.version=r.version) OR a.older_held=1)))
+)
+SELECT q.space,q.id,q.artifact FROM questions q
+JOIN artifact_actions x ON x.space=q.space AND x.id=q.id
+JOIN artifacts a ON a.space=q.space AND a.id=q.artifact
+-- A missing answer still needs reconciliation, even when the source disappeared.
+WHERE x.state='unsure' OR EXISTS (SELECT 1 FROM action_requests r
+    WHERE r.space=x.space AND r.action=x.id AND (r.state='no_answer' OR a.older_held=1))
+OR NOT (q.interrupted OR EXISTS (SELECT 1 FROM json_each(x.does) WHERE value='merge'))
+OR (a.gone=0 AND a.version=x.version AND coalesce(a.fields->>'state','') NOT IN ('closed','merged')
+    AND NOT x.task_gone AND EXISTS (
+        SELECT 1 FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+        WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND (x.task IS NULL OR x.task=t.id)
+        AND NOT EXISTS (SELECT 1 FROM archived_projects p WHERE p.space=t.space AND p.project=t.project)
+        AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id AND d.taken_up IS NULL))
+    AND NOT (a.hold IS 'yes'
         OR EXISTS (SELECT 1 FROM needs_person n
             WHERE n.space = a.space AND n.ended_at IS NULL AND (n.artifact = a.id
                 OR n.artifact IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)))
@@ -1250,17 +1271,7 @@ AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_eac
             AND NOT EXISTS (SELECT 1 FROM archived_projects p
                 WHERE p.space = t.space AND p.project = t.project)
             AND NOT EXISTS (SELECT 1 FROM drops d
-                WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL)))))
-UNION ALL
-SELECT f.space, f.last, f.artifact FROM merge_failures f
-JOIN artifacts a ON a.space = f.space AND a.id = f.artifact AND a.version = f.version
-WHERE f.next_at IS NULL AND a.gone = 0
-UNION ALL
-SELECT r.space, r.action, r.artifact FROM action_requests r
-JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
-WHERE r.replaced = 0 AND (r.state = 'no_answer'
-    OR (r.state = 'failed' AND r.stopped = 'last_try'
-        AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)));
+                WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL))));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the

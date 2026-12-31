@@ -2051,6 +2051,17 @@ fn a_broken_program_rests_then_stops_before_the_merge() {
                 let wait = count("SELECT next_at-x.ended_at FROM merge_failures f JOIN artifact_actions x ON x.id=f.last").unwrap();
                 assert!((wait - minutes * 60_000).abs() < 5000, "{wait}");
                 assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(0));
+                let held = host.tap(&format!("{at}/hold"), &json!({}));
+                assert_eq!(held["hold"]["byItself"], true, "{held}");
+                let warning = text(&held["hold"]["afterHold"]);
+                assert!(warning.contains("merges by itself"), "{warning}");
+                host.tap(
+                    &format!("{at}/hold/end"),
+                    &json!({
+                        "number":held["hold"]["own"]["number"], "afterHold":warning
+                    }),
+                );
+                assert_eq!(desk.merges(), 0);
                 desk.place.rows("UPDATE merge_failures SET next_at=0");
                 look();
             } else {
@@ -2066,6 +2077,17 @@ fn a_broken_program_rests_then_stops_before_the_merge() {
                 assert_eq!(notices.len(), 1, "{inbox}");
                 assert!(text(&notices[0]["detail"]).contains("Merge not sent"));
                 assert_eq!(page["hold"]["afterHold"], Value::Null);
+                let held = host.tap(&format!("{at}/hold"), &json!({}));
+                assert!(held["hold"]["afterHold"].is_null(), "{held}");
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(0));
+                assert_ne!(held["actions"][0]["mergeStopped"], true);
+                host.tap(
+                    &format!("{at}/hold/end"),
+                    &json!({
+                        "number":held["hold"]["own"]["number"]
+                    }),
+                );
+                assert_eq!(count("SELECT count(*) FROM actions_for_owner"), Some(1));
                 for _ in 0..3 {
                     look();
                 }
@@ -2157,4 +2179,37 @@ fn accepting_more_work_names_the_draft_that_gets_it() {
         "{effects}"
     );
     orchard.stop();
+}
+
+#[test]
+fn the_release_warns_while_a_push_has_no_answer() {
+    let (desk, host, _, stop, at) = waiting_to_merge("a merge asks to send");
+    let held = host.tap(&format!("{at}/hold"), &json!({}));
+    stop.go_on();
+    desk.place.rows(
+        "UPDATE sendings SET state='half', number=NULL, onto=7, stood=NULL,
+        request_there='maybe', unsure_since=1, let_be=1",
+    );
+    let page = host.get(&at);
+    assert_eq!(page["hold"]["byItself"], true, "{page}");
+    let warning = text(&page["hold"]["afterHold"]);
+    assert!(warning.contains("merges by itself"), "{warning}");
+    host.tap(
+        &format!("{at}/hold/end"),
+        &json!({
+            "number":held["hold"]["own"]["number"], "afterHold":warning
+        }),
+    );
+    host.tap(&format!("{at}/look"), &json!({}));
+    assert_eq!(desk.merges(), 0);
+    desk.place.rows(
+        "UPDATE sendings SET state='opened', number=7, onto=NULL, stood='open',
+        request_there='yes', unsure_since=NULL, let_be=0",
+    );
+    until("the known push can merge without another tap", || {
+        host.tap(&format!("{at}/look"), &json!({}));
+        desk.merges() == 1
+    });
+    host.stop();
+    assert_eq!(desk.merges(), 1);
 }
