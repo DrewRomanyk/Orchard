@@ -84,6 +84,7 @@ struct Goal {
 struct ToDo {
     title: String,
     outcome: String,
+    approach: String,
     acceptance: Vec<String>,
     scope: String,
     initiative: Option<String>,
@@ -213,8 +214,9 @@ impl ToDo {
             lines => format!("\n## Rollout\n\n```rollout\n{}\n```\n", lines.join("\n")),
         };
         format!(
-            "## Outcome\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n{rollout}",
+            "## Outcome\n\n{}\n\n## Approach\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n{rollout}",
             self.outcome,
+            self.approach,
             cases.join("\n"),
             self.scope
         )

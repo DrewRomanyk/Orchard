@@ -21,14 +21,21 @@ for (const lost of [false, true]) test(`whoever goes on without a Lead stops it 
   await takes(page, /^Stand-in/);
   await page.getByRole("button", { name: SEND }).click();
   await expect(page.getByText("I am in the middle of it.")).toBeVisible();
-  const { leadAccountId, workflow } = await (async () => {
-    const [now] = await asked(page, "/api/projects");
-    const flow = (await asked(page, "/api/packs")).flatMap(({ workflows }: any) => workflows).find(({ name }: any) => name === "Build a change");
-    const names: string[] = flow.phases.map(({ name }: any) => name);
-    await asked(page, accepts, { workflow: flow.id, fingerprint: flow.fingerprint, leadAccountId: now.lead.accountId, phases: names.map((phase, i) => (i ? { phase, who: "owner", needs: [] } : { phase, who: "lead_when_sure", needs: ["checks_passed"] })) });
-    return { leadAccountId: now.lead.accountId, workflow: flow.id };
-  })();
-  expect(await asked(page, accepts)).toMatchObject({ leadActs: false, settings: [{ workflow, leadAccountId }] });
+  const [now] = await asked(page, "/api/projects");
+  const flow = (await asked(page, "/api/packs")).flatMap(({ workflows }: any) => workflows).find(({ name }: any) => name === "Build a change");
+  const names: string[] = flow.phases.map(({ name }: any) => name);
+  const letLeadAccept = (step: string) => ({
+    workflow: flow.id, fingerprint: flow.fingerprint, leadAccountId: now.lead.accountId,
+    phases: names.map((phase) => phase === step ? { phase, who: "lead_when_sure", needs: ["checks_passed"] } : { phase, who: "owner", needs: [] }),
+  });
+  if (!lost) {
+    await expect(asked(page, accepts, letLeadAccept("Draft the design"))).rejects.toThrow("In Draft the design an agent works out the design, and only you approve a design.");
+    expect(wrong.shift()).toBe(`400 ${new URL(accepts, orchard.url)}`);
+    expect(await asked(page, accepts)).toMatchObject({ settings: [] });
+  }
+  const setting = letLeadAccept("Implement");
+  await asked(page, accepts, setting);
+  expect(await asked(page, accepts)).toMatchObject({ leadActs: false, settings: [setting] });
 
   await field.fill("Never mind the rest");
   await takes(page, "Nobody");
@@ -48,8 +55,8 @@ for (const lost of [false, true]) test(`whoever goes on without a Lead stops it 
   await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Write to the Lead" })).toHaveValue("Never mind the rest");
   expect((await asked(page, "/api/projects"))[0]).not.toHaveProperty("lead");
-  const { settings: [setting] } = await asked(page, accepts);
-  expect(setting.endedAt).toBeTruthy();
+  const { settings: [ended] } = await asked(page, accepts);
+  expect(ended.endedAt).toBeTruthy();
   expect(new Set(orchard.sent().filter(({ path }) => path === lead).map(({ body }) => (body as { requestId: string }).requestId)).size, "one tap").toBe(1);
   // The page can ask for its log once more before it hears that this Lead is gone.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/lead\/log\?after=\d+$/.test(what)));

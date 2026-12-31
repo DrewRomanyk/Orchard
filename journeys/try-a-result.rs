@@ -528,7 +528,7 @@ finish
         let asks = format!("{FINISH}\n== run 2\n{ASK}");
         shown.place.script("implement", &asks);
         let id = text(&shown.task["id"]);
-        let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+        let edit = json!({ "text": DESIGN.replace("New cases live beside the code.", "Bells."), "after": 1 });
         orchard.tap(&shown.task_path("design"), &edit);
         let approve = approval(&orchard.task(id));
         orchard.tap(&shown.task_path("approve"), &approve);
