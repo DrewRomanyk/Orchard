@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard, SEND, sendAs } from "./orchard.ts";
+import { audit, expect, pickProject, projectChoice, reads, takes, tapRow, test, type Orchard, SEND, sendAs } from "./orchard.ts";
 
 // What a connected tool wrote goes to a Lead as something attached, once the owner sends it.
 
@@ -551,4 +551,47 @@ for (const use of [false, true]) test(`when only context is left of a tool draft
   await expect(page.locator("h1")).toHaveText("This draft is not here any more");
   await expect(kept).toHaveCount(0);
   expect(sentTo(orchard, "/api/beginnings")).toEqual([]);
+});
+
+test("a passage inside another word survives taking the draft out", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Do not restart the service");
+  await page.goto(`${orchard.url}#/projects/prj-pack/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("start the service");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Do not restart the service\n\nstart the service");
+  expect(sentTo(orchard, PACK)).toEqual([]);
+});
+
+test("queueing the same draft does not settle an interrupt with instructions", async ({ page, browser, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  const path = "/api/projects/prj-orchard/lead/messages";
+  const route = "projects/prj-orchard/new?draft=1";
+  await orchard.open(route);
+  await wish(page).fill("Stop and check the date.");
+  await page.route(`**${path}`, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await sendAs(page, "Interrupt");
+  const unknown = page.getByText("It is not known whether this arrived.");
+  await expect(unknown).toBeVisible();
+  orchard.mock.loseNews = true;
+  const other = await browser.newPage();
+  try {
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    await other.goto(`${orchard.url}#/${route}`);
+    await expect(send(other)).toHaveText("Queue");
+    await send(other).click();
+    await expect(other).toHaveURL(/panel=lead\.prj-orchard/);
+  } finally {
+    await other.close();
+  }
+  expect(sentTo(orchard, path)).toMatchObject([{ draft: 1 }]);
+  expect(sentTo(orchard, path)[0]).not.toHaveProperty("interrupt");
+  orchard.mock.loseNews = false;
+  await reads(page, path, () => orchard.mock.changed([], ["prj-orchard"]));
+  await expect(unknown).toBeVisible();
+  await expect(wish(page)).toHaveValue("Stop and check the date.");
 });

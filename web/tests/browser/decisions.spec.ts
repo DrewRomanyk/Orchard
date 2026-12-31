@@ -2355,3 +2355,27 @@ test("a repository confirmation does not cross a gap in the preview", async ({ p
   await other.check();
   await expect(add).toBeEnabled();
 });
+
+test("a third result keeps both earlier drafts for changes", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const note = page.getByLabel("What should change?");
+  for (const words of ["Fix the typo.", "Check the date.", "Keep the link."]) {
+    if (words !== "Fix the typo.") {
+      newResult(orchard);
+      orchard.mock.changed();
+      await dock(page).getByRole("button", { name: "I read what changed" }).click();
+    }
+    await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+    await expect(note).toHaveValue("");
+    await note.fill(words);
+  }
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  await page.reload();
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});
