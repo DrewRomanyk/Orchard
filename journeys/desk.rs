@@ -28,6 +28,12 @@ pub const FLAGS: Source<'static> = Source::Connector("flags");
 
 static TAPS: AtomicU64 = AtomicU64::new(0);
 
+pub async fn only_line(store: &Store, task: &str) -> Result<orchard_store::LineView> {
+    let mut lines = store.task("home", task).await?.unwrap().lines;
+    assert_eq!(lines.len(), 1, "a task with a single change");
+    Ok(lines.remove(0))
+}
+
 pub fn tap() -> Tap<'static> {
     named(TAPS.fetch_add(1, Ordering::Relaxed).to_string().leak())
 }

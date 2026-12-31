@@ -12,10 +12,10 @@ use std::collections::BTreeSet;
 use desk::*;
 use orchard_core::{phase::Status, point::Point, question::State, tries::Next, wait::Step};
 use orchard_store::{
-    Advice, Approve, ByItself, ChangesShown, CheckOn, CheckState, Chosen, Decide, DraftRight,
-    Finished, Fixed, Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order,
-    Part, PauseShown, Published, Refusal, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView,
-    Verdict, Waiting, WaitsFor,
+    Advice, Approve, ByItself, ChangesShown, CheckOn, CheckState, Chosen, Decide, Finished, Fixed,
+    Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
+    Published, Refusal, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict, Waiting,
+    WaitsFor,
 };
 use outside::Letter;
 use sqlx::Result;

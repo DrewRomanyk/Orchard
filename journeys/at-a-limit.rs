@@ -1494,9 +1494,9 @@ async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Resu
     desk.time_goes_by().await?;
     let ready = desk.store.to_go_on("home").await?;
     assert_eq!(ready.len(), 1);
-    let rest = desk.store.task("home", &task).await?.unwrap().rest.unwrap();
+    let rest = only_line(&desk.store, &task).await?.rest.unwrap();
     done(desk.store.leave_out(tap(), &task, &rest).await?);
-    let left = desk.store.task("home", &task).await?.unwrap().left_out;
+    let left = only_line(&desk.store, &task).await?.left_out;
     let left = left.unwrap().id;
     let back = desk.store.bring_back(tap(), &task, &left);
     done(back.await?);
@@ -1967,7 +1967,7 @@ async fn a_manual_start_before_news_or_an_answer_can_start_work_is_a_new_beginni
 
 #[tokio::test]
 async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
-    use orchard_store::{Approve, ByItself};
+    use orchard_store::{Approve, ByItself, ChangesShown};
     for account in ["codex", "google"] {
         let mut desk = desk().await?;
         done(desk.choose(Some(backup("google"))).await?);
@@ -2023,6 +2023,7 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(desk.store.approve(tap(), &task, shown).await?);
         let next = desk
