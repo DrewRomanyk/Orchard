@@ -1823,7 +1823,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             return vec![json!([{ "phaseId": "p99", "accountId": STAND_IN, "source": "task" }])];
         }
         "agents" => {
-            return vec![json!([{ "phaseId": "p99", "accountId": STAND_IN, "signedIn": STAND_IN }])];
+            return vec![
+                json!([{ "phaseId": "p99", "accountId": STAND_IN, "signedIn": STAND_IN }]),
+            ];
         }
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),

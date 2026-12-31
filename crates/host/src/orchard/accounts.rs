@@ -1042,7 +1042,7 @@ impl Tools {
                     program: program.clone(),
                     args: vec!["stand-in".into()],
                     script,
-                    model: says.as_ref().and_then(|says| played(&says.models, asked)),
+                    model: played(says.as_ref().map_or(&[], |s| &s.models), asked),
                 }))
             }
         }
