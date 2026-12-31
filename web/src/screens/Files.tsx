@@ -1,10 +1,12 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
+import { cn } from "cn";
 import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { useColors, type Parts } from "../text/colors.ts";
 import { ChangedLine, Inert, OneName } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
+import { linesOf } from "./pullRequestView.ts";
 
 const BECOMES: Record<FileKind, string> = {
   program: "can be run now",
@@ -22,22 +24,33 @@ export function Size({ of: { files, more } }: { of: Pick<Changes, "files" | "mor
   return <>{count(all.length, "file")} <span className="text-done"><span aria-hidden="true">+{sum("added")}</span><span className="sr-only">, {sum("added")} added</span></span> <span className="text-destructive"><span aria-hidden="true">−{sum("removed")}</span><span className="sr-only">, {sum("removed")} removed</span></span></>;
 }
 
-/** `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner. */
-export function Files({ changes: { files, more }, closed = false, reviewed = false }: { changes: Changes; closed?: boolean; reviewed?: boolean }) {
+/** What stands at the lines of a file, by the number that a line has now. */
+export interface Marks {
+  lines: Map<number, { pins: ReactNode; under?: ReactNode; chosen: boolean }>;
+  /** About the file as a whole. */
+  top?: ReactNode;
+}
+
+/**
+ * `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner.
+ * With `marks` each line has its number, and a file that has one is open.
+ */
+export function Files({ changes: { files, more }, closed = false, reviewed = false, marks }: { changes: Pick<Changes, "files" | "more">; closed?: boolean; reviewed?: boolean; marks?: Map<string, Marks> }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
       <p className="text-sm text-muted-foreground"><Size of={{ files, more }} /></p>
       {files.map((file) => (
-        <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
+        <details key={file.path} open={!closed && files.length <= 4 || marks?.has(file.path) === true} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">
             <OneName text={file.path} />
             <Much of={file} binary={isBinary(file)} />
           </Summary>
+          {marks?.get(file.path)?.top}
           {isBinary(file)
             ? <p className="px-3 pb-2.5">Git takes this file for binary, so its content is not shown here.{reviewed && " The reviewer’s git does show it."}</p>
             : file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here.</p>
-            : <Patch text={file.patch} path={file.path} />}
+            : marks ? <MarkedPatch text={file.patch} path={file.path} marks={marks.get(file.path)?.lines} /> : <Patch text={file.patch} path={file.path} />}
         </details>
       ))}
       {more.length > 0 && <More all={more} />}
@@ -106,3 +119,37 @@ const Block = memo(function Block({ lines, from, parts, far }: { lines: string[]
     </div>
   );
 }, (was, is) => was.lines === is.lines && was.colored === is.colored && was.far === is.far);
+
+/** The same with a number at each line and its `marks`. However long it is, all that is marked is there at once. */
+function MarkedPatch({ text, path, marks }: { text: string; path: string; marks: Marks["lines"] | undefined }) {
+  const [all, setAll] = useState(false);
+  const lines = useMemo(() => linesOf(text), [text]);
+  const signed = useMemo(() => lines.map((line) => "hunk" in line ? line.hunk : (line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ") + line.text), [lines]);
+  const { box, parts } = useColors(path, signed.join("\n"));
+  const last = lines.findLastIndex((line) => !("hunk" in line) && line.newNum !== undefined && marks?.has(line.newNum) === true);
+  const shown = all ? lines : lines.slice(0, Math.max(MOST, last + 10));
+  return (
+    <>
+      <div ref={box} className="border-t border-border py-1.5 font-mono text-xs leading-5">
+        {shown.map((line, i) => {
+          if ("hunk" in line) return <div key={i} className="px-3 text-muted-foreground"><Inert text={line.hunk} /></div>;
+          const mark = line.newNum === undefined ? undefined : marks?.get(line.newNum);
+          const Line = line.kind === "add" ? "ins" : line.kind === "del" ? "del" : "div";
+          return (
+            <div key={i}>
+              <Line className={cn("grid grid-cols-[2.25rem_auto_minmax(0,1fr)] items-center gap-x-1.5 pr-2 no-underline", line.kind === "add" && "bg-done-soft", line.kind === "del" && "bg-destructive-soft", mark?.chosen && "outline-2 -outline-offset-2 outline-primary")}>
+                <span aria-hidden="true" className="text-right text-muted-foreground select-none">{line.newNum ?? line.oldNum}</span>
+                <span className="flex min-w-7 flex-wrap gap-1 empty:min-w-7">{mark?.pins}</span>
+                <span><ChangedLine text={signed[i]!} parts={parts[i]} /></span>
+              </Line>
+              {mark?.under && <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-y border-border bg-muted p-2 font-sans text-base sm:p-3">{mark.under}</div>}
+            </div>
+          );
+        })}
+      </div>
+      {shown.length < lines.length && (
+        <Button variant="outline" className="mx-3 mb-3" onClick={() => setAll(true)}>Show {count(lines.length - shown.length, "more line")}</Button>
+      )}
+    </>
+  );
+}

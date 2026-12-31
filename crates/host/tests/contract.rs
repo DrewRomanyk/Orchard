@@ -166,6 +166,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("WouldGoOn", vec![json(&would_go_on())]);
     let parts = all(OptionalPart::ALL, |part| {
         json(&Optional {
+            review_group: (part == OptionalPart::Step).then(|| "Review".into()),
             part,
             advice: None,
             fixed: None,
@@ -191,6 +192,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("DesignFinding", review.findings.iter().map(json).collect());
     let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
     add("FindingAnswer", answers.map(json).collect());
+    let looked = change_review();
+    let nobody = ChangeReview {
+        made_by: None,
+        ..change_review()
+    };
+    add("ChangeReview", vec![json(&looked), json(&nobody)]);
+    add("ChangeFinding", looked.findings.iter().map(json).collect());
+    let answers = looked.findings.iter().filter_map(|one| one.answer.as_ref());
+    add("ChangeAnswer", answers.map(json).collect());
+    let chosen = looked.findings.iter().filter_map(|one| one.chosen.as_ref());
+    add("FindingChosen", chosen.map(json).collect());
     let alone = OffStep {
         shares_agent: None,
         part_of: None,
@@ -1238,6 +1250,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "SendFindings" => reads::<SendFindings>(name, &body, required),
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),

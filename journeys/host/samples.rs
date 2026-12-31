@@ -822,6 +822,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         suggested_models: None,
         rollouts: vec![],
         rollout_plans: None,
+        change_reviews: None,
     }
 }
 
@@ -889,6 +890,55 @@ pub fn design_review() -> DesignReview {
             found(Some(answer(FindingBecame::Repaired))),
             found(Some(answer(FindingBecame::NotFollowed))),
         ],
+    }
+}
+
+pub fn change_review() -> ChangeReview {
+    let chose = |finding, choice| FindingChosen {
+        finding,
+        choice,
+        words: s("Does the switch wait too?"),
+    };
+    let said = |became| ChangeAnswer {
+        became,
+        why: s("The switch waits now."),
+        commit: s("c2"),
+    };
+    let found = |chosen, answer| ChangeFinding {
+        found: Finding {
+            weight: Weight::Matters,
+            text: s("It rings while the switch still saves."),
+            evidence: s("Read it."),
+            place: Some(FoundAt {
+                file: s("src/quiet.rs"),
+                line: Some(4),
+            }),
+        },
+        chosen,
+        answer,
+    };
+    let follow = |finding| Some(chose(finding, FindingChoice::Follow));
+    ChangeReview {
+        phase_id: s("p-3"),
+        result_id: s("r-3"),
+        commit: s("c1"),
+        account_id: s("a-1"),
+        generation: 1,
+        at: s(AT),
+        word: ReviewWord::Findings,
+        summary: s("It does what the design says, but for one moment."),
+        gaps: vec![s("No phone was at hand.")],
+        findings: vec![
+            found(follow(1), Some(said(FindingBecame::Repaired))),
+            found(follow(2), Some(said(FindingBecame::NotFollowed))),
+            found(
+                Some(chose(3, FindingChoice::Ask)),
+                Some(said(FindingBecame::Answered)),
+            ),
+            found(Some(chose(4, FindingChoice::SetAside)), None),
+            found(None, None),
+        ],
+        made_by: Some(s("p-1")),
     }
 }
 
@@ -2347,12 +2397,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
             "opens": {"id": "i", "version": 2}, "leftOut": "l",
-            "design": {"revision": 3, "review": "r2"}, "note": "n"}),
+            "design": {"revision": 3, "review": "r2"}, "note": "n",
+            "findings": {"reviewId": "r3", "chosen": [{"finding": 1, "choice": "follow", "words": ""}]},
+            "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
+            "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"}}),
+        ),
+        (
+            "SendFindings",
+            json!({"reviewId": "r3", "chosen": [{"finding": 1, "choice": "ask", "words": "Why?"}]}),
         ),
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
             "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n",
+            "findings": {"reviewId": "r3", "chosen": [{"finding": 2, "choice": "set_aside", "words": ""}]},
             "continues": {"accountId": "a", "asks": {"model": "m"}, "signedIn": "m1", "plan": 1,
                 "newest": 2, "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"},
             "sends": {"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
@@ -2886,6 +2944,7 @@ pub fn full_task() -> Task {
         review: Some(review()),
         rollouts: vec![rollout(RolloutState::Asks)],
         rollout_plans: Some(rollout_plans()),
+        change_reviews: Some(vec![change_review()]),
         ..task
     }
 }

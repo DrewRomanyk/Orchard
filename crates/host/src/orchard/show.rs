@@ -33,7 +33,7 @@ use super::{
     newer, optional, quoted, rollouts, upstream::Asked,
 };
 use crate::{
-    desk::{HandedThread, TalkLine},
+    desk::{AnsweredFinding, HandedThread, TalkLine},
     panel::Panels,
     types::*,
 };
@@ -718,6 +718,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             .as_ref()
             .ok()
             .and_then(|s| super::lists::models(&s.workflow)),
+        change_reviews: (!view.change_reviews.is_empty())
+            .then(|| view.change_reviews.iter().map(change_review).collect()),
     }
 }
 
@@ -1370,9 +1372,73 @@ pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<Str
 }
 
 pub fn became(one: &store::FindingAnswer) -> FindingBecame {
-    match one.repaired {
-        true => FindingBecame::Repaired,
-        false => FindingBecame::NotFollowed,
+    match one.became {
+        store::FindingBecame::Repaired => FindingBecame::Repaired,
+        store::FindingBecame::NotFollowed => FindingBecame::NotFollowed,
+        store::FindingBecame::Answered => FindingBecame::Answered,
+    }
+}
+
+pub fn answered(one: AnsweredFinding) -> store::FindingAnswer {
+    store::FindingAnswer {
+        review: one.review,
+        finding: one.finding,
+        became: match one.became {
+            FindingBecame::Repaired => store::FindingBecame::Repaired,
+            FindingBecame::NotFollowed => store::FindingBecame::NotFollowed,
+            FindingBecame::Answered => store::FindingBecame::Answered,
+        },
+        why: one.why.trim().into(),
+    }
+}
+
+pub fn choice(one: store::FindingChoice) -> FindingChoice {
+    match one {
+        store::FindingChoice::Follow => FindingChoice::Follow,
+        store::FindingChoice::SetAside => FindingChoice::SetAside,
+        store::FindingChoice::Ask => FindingChoice::Ask,
+    }
+}
+
+pub fn chosen(one: FindingChosen) -> store::FindingChosen {
+    store::FindingChosen {
+        finding: one.finding,
+        choice: match one.choice {
+            FindingChoice::Follow => store::FindingChoice::Follow,
+            FindingChoice::SetAside => store::FindingChoice::SetAside,
+            FindingChoice::Ask => store::FindingChoice::Ask,
+        },
+        words: one.words,
+    }
+}
+
+fn change_review(one: &store::ChangeReview) -> ChangeReview {
+    let findings = one.findings.iter().map(|one| ChangeFinding {
+        found: finding(&one.found),
+        chosen: one.chosen.as_ref().map(|chosen| FindingChosen {
+            finding: chosen.finding,
+            choice: choice(chosen.choice),
+            words: chosen.words.clone(),
+        }),
+        answer: one.answer.as_ref().map(|(answer, commit)| ChangeAnswer {
+            became: became(answer),
+            why: answer.why.clone(),
+            commit: commit.clone(),
+        }),
+    });
+    ChangeReview {
+        phase_id: one.phase.clone(),
+        result_id: one.result.clone(),
+        commit: one.commit.clone(),
+        account_id: one.by.clone(),
+        generation: one.generation,
+        at: one.at.clone(),
+        // The store takes no review without one.
+        word: one.word.map_or(ReviewWord::Findings, review_word),
+        summary: one.summary.clone(),
+        gaps: one.gaps.clone(),
+        findings: findings.collect(),
+        made_by: one.of.clone(),
     }
 }
 

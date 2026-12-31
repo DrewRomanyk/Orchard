@@ -42,7 +42,7 @@ const ALL_THREE = [
 const DECIDES = [
   ["data", KIND_CASES, COMMANDS, /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild|without_plugins"), host("data|orchard/(before_upgrade|go_back|storage|unsaved)")],
   ["rights", KIND_CASES, COMMANDS, ANSWERS, PACK, core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
-    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|log_readers|needs_person|optional|overrides|own_words",
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|findings|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|log_readers|needs_person|optional|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
     host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|log_readers|may_create|merges|mod|moments|named_entries|needs_person|newer|optional",
