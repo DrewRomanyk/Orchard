@@ -4622,14 +4622,18 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
 
 #[tokio::test]
 async fn an_older_acceptance_has_no_pending_send_after_upgrade() -> Result<()> {
-    let mut office = Office::open(Who::ByItself).await?;
-    let task = office.accepted("Before the upgrade").await?;
-    let before = office.due(&task).await?.unwrap();
-    sqlx::raw_sql("ALTER TABLE result_decisions DROP COLUMN pending_send; PRAGMA user_version=83;")
+    for version in [83, 91] {
+        let mut office = Office::open(Who::ByItself).await?;
+        let task = office.accepted("Before the upgrade").await?;
+        let before = office.due(&task).await?.unwrap();
+        sqlx::raw_sql(&format!(
+            "ALTER TABLE result_decisions DROP COLUMN pending_send; PRAGMA user_version={version};"
+        ))
         .execute(&office.desk.raw)
         .await?;
-    office.desk.restart().await?;
-    assert_eq!(office.due(&task).await?, Some(before));
+        office.desk.restart().await?;
+        assert_eq!(office.due(&task).await?, Some(before));
+    }
     Ok(())
 }
 
@@ -4704,5 +4708,52 @@ async fn acceptance_reserves_publication_even_against_an_earlier_draft_right() -
         None
     );
     assert_eq!(office.due(&task).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_send_stops_a_design_at_the_branch_and_the_request_until_the_owner_finishes()
+-> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let desk = &office.desk;
+    let store = &desk.store;
+    let task = office.drafts("Half sent").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.unwrap();
+    let draft = a_draft(&first, "one", None);
+    let sent = store
+        .send_by_rule("home", &of, &draft, (None, HOW), 5)
+        .await?
+        .unwrap();
+    let shown = (&*sent.id, sent.tries);
+
+    done(desk.decide_files(tap(), &first, "one").await?);
+    let last = office
+        .accepts_the_rest(&task, &(1..PHASES.len()).collect::<Vec<_>>(), "one")
+        .await?;
+    assert_ne!(first, last);
+    sqlx::query("UPDATE result_decisions SET pending_send='{}' WHERE result=?")
+        .bind(&last)
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(store.may_push("home", shown).await?, Err(Stops::RuleEnded));
+    assert_eq!(store.may_ask("home", shown).await?, Err(Stops::RuleEnded));
+    let half = SendingState::Half {
+        why: "Stopped".into(),
+        seen: String::new(),
+    };
+    let there = There {
+        branch: Some(false),
+        request: Some(false),
+    };
+    store.sent("home", shown, &half, there).await?;
+    assert_eq!(store.send_on_by_rule("home", &task, shown).await?, None);
+    done(store.send_on(tap(), &task, shown).await?);
+    let pending: bool =
+        sqlx::query_scalar("SELECT pending_send IS NOT NULL FROM result_decisions WHERE result=?")
+            .bind(&last)
+            .fetch_one(&desk.raw)
+            .await?;
+    assert!(!pending);
     Ok(())
 }

@@ -792,6 +792,11 @@ async fn still_goes(
     Ok(Err(why))
 }
 
+// A tap to finish can send the work of a phase before the accepted one.
+const OWNER_SENT: &str = "UPDATE result_decisions SET pending_send=NULL
+    WHERE space=?1 AND pending_send IS NOT NULL
+    AND result IN (SELECT result FROM task_results WHERE space=?1 AND task=?2)";
+
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen,
     /// see [`may_follow`], and `wish` what an agent asked for, if that was on screen. Gives what has to
@@ -870,8 +875,11 @@ impl Store {
         } = follow(&mut tx, space, (task, id), new, earlier).await?;
         let of = (task, artifact.as_deref());
         insert(&mut tx, space, id, of, &new, (tap.owner, None)).await?;
-        sqlx::query("UPDATE result_decisions SET pending_send=NULL WHERE space=? AND result=? AND pending_send IS NOT NULL")
-            .bind(space).bind(&new.result).execute(&mut *tx).await?;
+        sqlx::query(OWNER_SENT)
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
         wishes::is_sent(&mut tx, space, task, tap.owner).await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
@@ -1104,6 +1112,11 @@ impl Store {
             return Ok(Refusal::AskedFor.into());
         }
         try_again(&mut tx, space, &old.id).await?;
+        sqlx::query(OWNER_SENT)
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
         // From now on it is the owner's own, and what they said no to before counts no more.
         wishes::take_back(&mut tx, space, task, tap.owner).await?;
         sqlx::query("UPDATE sendings SET rule_ended=1 WHERE space=? AND id=?")
