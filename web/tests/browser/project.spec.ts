@@ -75,8 +75,19 @@ test("the settings name the agent for new work, and the owner chooses another or
   await expect(area.getByRole("button", { name: "Close the agent for new tasks" })).toHaveCount(0);
   await area.getByRole("button", { name: "Save this agent" }).click();
   await expect(area).toContainText("You choose at each start");
+  await expect(area).not.toContainText("Nothing was sent");
   expect(project(orchard).agent).toBeUndefined();
   await expect(area.getByRole("heading")).toBeFocused();
+});
+
+test("the default agent warns when another window changed it", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings/work");
+  const area = page.getByRole("region", { name: "Agent for new tasks" });
+  await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  project(orchard).agent = { accountId: "acc-codex", asks: { effort: "high" } };
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(area).toContainText("Changed while you were here");
+  await expect(area.getByRole("button", { name: "Save this agent" })).toBeDisabled();
 });
 
 test("the owner changes the settings of a project", async ({ page, orchard }) => {

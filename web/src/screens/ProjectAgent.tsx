@@ -1,3 +1,4 @@
+import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Agent, Project, SetAgent } from "../api/types.ts";
 import { Fold } from "../components/setting.tsx";
@@ -17,6 +18,12 @@ export const agentDraft = (project: string) => `agent of ${project}`;
 
 /** Who does new work in a project, so that nobody chooses at every start. It permits nothing. */
 export function ProjectAgentPart({ project }: { project: Project }) {
+  const [saved, setSaved] = useState(0);
+  // Only a successful receipt ends this decision. A refresh from another window must still warn.
+  return <AgentSetting key={saved} project={project} saved={() => setSaved(saved + 1)} />;
+}
+
+function AgentSetting({ project, saved }: { project: Project; saved: () => void }) {
   const accounts = useAccounts().value;
   const host = useHost();
   const change = useChange();
@@ -33,7 +40,7 @@ export function ProjectAgentPart({ project }: { project: Project }) {
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <ModelPicker setting called="Agent for new tasks" accounts={accounts} chosen={next} onPick={pick} whyNot={() => undefined}
+            <ModelPicker disabled={change.busy} setting called="Agent for new tasks" accounts={accounts} chosen={next} onPick={pick} whyNot={() => undefined}
               others={[{ title: "Ask me each time", chosen: next === undefined, onPick: () => pick(null) }]} />
             {account && <PaidBy account={account} className="text-sm text-muted-foreground" />}
           </div>
@@ -42,7 +49,7 @@ export function ProjectAgentPart({ project }: { project: Project }) {
         <Act change={change} shown={shown} off={same(next, agent) ? "Nothing is changed." : false} onAct={(was) =>
           void change.send<Project, SetAgent>(paths.project(project.id) + "/agent", { ...(next && { agent: next }), ...(was.agent && { was: was.agent }) }, {
             say: next ? "Saved. Nothing has started." : "Saved. Each start asks you.", sent: draft, focus: "agent",
-            done: (answer) => { host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p))); },
+            done: (answer) => { host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p))); saved(); },
           })}>Save this agent</Act>
       </>
     )}</Fold>
