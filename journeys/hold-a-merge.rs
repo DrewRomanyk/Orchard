@@ -416,13 +416,14 @@ impl Change {
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
                 branch_there,request_there,artifact)
             SELECT space,'s-1',?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
-                files,'Kim','Alarms','','',1,'drew',?3,'opened',7,'open','yes','yes',?4
+                files,'Kim','Alarms','','',1,?5,?3,'opened',7,'open','yes','yes',?4
                 FROM results WHERE id=?1";
         let done = sqlx::query(sql)
             .bind(&result)
             .bind(&self.task)
             .bind(commit)
-            .bind(&self.id);
+            .bind(&self.id)
+            .bind(tap().owner);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
         Ok(result)
     }
@@ -475,7 +476,7 @@ async fn a_hold_of_the_owner_stops_their_rule_and_their_own_tap() -> Result<()> 
     assert_eq!(change.hold().await?, number, "one is enough");
     let hold = store.hold("home", &change.id).await?;
     let HoldView { number: at, by, .. } = hold.expect("it is there");
-    assert_eq!((at, &*by), (number, "drew"));
+    assert_eq!((at, &*by), (number, tap().owner));
     change.rests_as(Merging::Held, "a hold").await?;
     refused(change.taps(MERGE).await?, Refusal::Held);
     // A new commit is on hold as well.
