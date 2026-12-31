@@ -148,10 +148,11 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const can = checks.some((step) => step.byChecks);
   const fromProject = !agent.picked && !task.startsItself && !task.phaseDetails.some((p) => p.run) && view.project?.agent;
   const same = agent.goesOn && !agent.goesOn.asks?.model && !agent.goesOn.model && agent.goesOn.accountId === agent.accountId;
-  const steps = useStepAgents(task, phaseIds, agent.agent, fromProject ? task.projectId : undefined, same ? begins?.id : undefined);
+  const steps = useStepAgents(task, phaseIds, agent.agent, fromProject ? task.projectId : undefined, same ? begins?.id : undefined, agent.picked);
   const inherited = steps.all.find((one) => !one.exception)?.takes;
   const chosen: Chosen = { needsFullName: Boolean(inherited?.needsFullName), agents: steps.agents, all: steps.all, accountId: agent.accountId, phaseIds, tries, checksAccept: can && accepts };
-  const shown = inherited && !agent.keepsUnknown ? { ...agent, takes: inherited } : agent;
+  const unknown = steps.all.some(({ input }) => input.source === "same" && !input.model);
+  const shown = unknown ? { ...agent, keepsUnknown: true } : inherited && !agent.keepsUnknown ? { ...agent, takes: inherited } : agent;
   return { steps, phases, chosen, agent: shown, ...known, not, leaveOut, setTries, accepts: { on: accepts, set: setAccepts, steps: checks, commands } };
 }
 

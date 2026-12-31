@@ -595,7 +595,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         return (
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             {ways.map((some) => (
-              <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact listed={some[0]!.takes.listed === true} account={account} of={{ next: true, ...(some[0]!.takes.asks && { asks: some[0]!.takes.asks }) }} /></p>
+              <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact listed={some[0]!.takes.listed === true && some[0]!.takes.by !== some[0]!.takes.asks?.model} account={account} of={{ next: true, ...(some[0]!.takes.asks && { asks: some[0]!.takes.asks }) }} /></p>
             ))}
             {mine.filter(({ agents }) => agents.length).flatMap(({ line, resolved }) => {
               const groups = Map.groupBy(resolved, ({ takes }) => JSON.stringify([takes.accountId, takes.asks]));

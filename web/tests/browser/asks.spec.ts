@@ -847,3 +847,29 @@ test("Same model never sends the new default to a returning conversation", async
   expect(agents).toContainEqual(expect.objectContaining({ phaseId: "t-logs-build", asks: { model: "claude-opus-5-6" } }));
   expect(JSON.stringify(agents)).not.toContain("sonnet");
 });
+
+test("approving again never fills in an unknown conversation model from the task", async ({ page, orchard }) => {
+  goesOnWithClaude(orchard);
+  orchard.mock.offers.set("acc-claude", OFFERS);
+  const task = orchard.mock.task("t-logs");
+  task.startsBefore = { number: 3, holds: false };
+  task.startsItself = {
+    ...task.startsBefore, phaseIds: ["t-logs-build"], accountId: "acc-claude", asks: { model: "sonnet" },
+    agents: [{ phaseId: "t-logs-build", accountId: "acc-claude", same: true }],
+    by: "owner", at: new Date().toISOString(), tries: 1, triesUsed: 0, says: "Choose a model for Build.",
+  };
+  await orchard.open("tasks/t-logs");
+  const offer = await more(page, "Let phases start by themselves…");
+  const tap = offer.getByRole("button", { name: "Let it start by itself" });
+  await expect(tap).toHaveAccessibleDescription("Choose a model for Build.");
+  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Choose a model for Build");
+  expect(orchard.sent()).toHaveLength(0);
+  await asksFor(offer, "Opus 5.6");
+  await tap.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).toMatchObject({
+    before: { number: 3, holds: false },
+    choices: [{ phaseId: "t-logs-build", source: "same", model: "claude-opus-5-6" }],
+    agents: [{ phaseId: "t-logs-build", asks: { model: "claude-opus-5-6" } }],
+  });
+});

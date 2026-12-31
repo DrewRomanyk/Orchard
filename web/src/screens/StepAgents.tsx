@@ -20,6 +20,7 @@ export type Choices = Record<string, Agent | null>;
 interface Plan {
   projectId?: Id | undefined;
   sameModel?: Id | undefined;
+  picked?: boolean;
   steps: Step[];
   usual: Agent | undefined;
   suggestions: SuggestedModel[] | undefined;
@@ -55,7 +56,7 @@ export function changedSteps(was: PickedStep[], now: PickedStep[]) {
 }
 
 export function usePlans(plans: Plan[]) {
-  const rows = plans.map(({ steps, previous, suggestions, usual, draft, set, sameModel, projectId }) => conversations(steps).map((group) => {
+  const rows = plans.map(({ steps, previous, suggestions, usual, draft, set, sameModel, projectId, picked }) => conversations(steps).map((group) => {
     const old = previous?.find((one) => group.ids.includes(one.phaseId));
     const suggested = suggestions?.filter((one) => group.names.includes(one.step));
     const one = suggested?.find((a) => a.accountId !== undefined) ?? suggested?.[0];
@@ -68,7 +69,8 @@ export function usePlans(plans: Plan[]) {
       : keep ? "same" : projectId ? "project" : "task";
     const saved = old ? { accountId: old.accountId, ...(old.asks && { asks: old.asks }) }
       : one && { accountId: one.accountId ?? (projectId ? "" : usual?.accountId ?? ""), asks: { model: one.model } };
-    const raw = (proposed ? old?.same && !old.asks?.model && usual?.asks?.model ? usual : saved : draftChoice) ?? usual;
+    const named = picked && old?.same && !old.asks?.model && usual?.asks?.model;
+    const raw = (proposed ? named ? usual : saved : draftChoice) ?? usual;
     const pick = (agent: Agent | null) => set({ ...draft, [group.id]: same(agent, usual) ? null : agent });
     return { ...group, raw, source, usual, pick, projectId };
   }));
@@ -99,12 +101,12 @@ export function usePlans(plans: Plan[]) {
   });
 }
 
-export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, projectId?: Id, sameModel?: Id) {
+export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, projectId?: Id, sameModel?: Id, picked = false) {
   const [draft, set] = useDraft<Choices>(`steps ${task.id}`);
   const steps = everyStep(task).filter(({ id }) => ids.includes(id));
   const prior = task.startsItself;
   const suggestions = task.suggestedModels?.filter((one) => !steps.some((step) => step.name === one.step && prior?.phaseIds.includes(step.id)));
-  return usePlans([{ steps, projectId, sameModel, usual, suggestions, previous: prior?.agents, draft, set }])[0]!;
+  return usePlans([{ steps, projectId, sameModel, picked, usual, suggestions, previous: prior?.agents, draft, set }])[0]!;
 }
 
 export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
@@ -118,7 +120,13 @@ export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
   const { rows } = of;
   const left = rows.filter((row) => !row.choice && row.id !== editing);
   if (!accounts || (rows.length < 2 && !rows.some((row) => row.choice))) return null;
+  const inherited = ["task", "project"].map((source) => ({
+    source, names: left.filter(({ ids }) => of.all.some((s) => s.plan?.source === source && ids.includes(s.phaseId))).map(({ label }) => label),
+  }));
   return <div className={inline ? "contents" : "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]"}>
+    {of.agents.length > 0 && inherited.map(({ source, names }) => names.length > 0 && (
+      <span key={source} className="col-span-full text-sm text-muted-foreground"><Inert text={names.join(", ")} /> · from the {source}</span>
+    ))}
     {rows.map(({ id, ids, choice, label, pick }) => {
       if (!choice && id !== editing) return null;
       const account = accounts.find((one) => one.id === choice?.accountId);

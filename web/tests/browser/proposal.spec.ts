@@ -627,6 +627,7 @@ test("one signed-in account offers the workflow model and the tap keeps it only 
   await orchard.open(AT);
   await expect(page.getByRole("button", { name: /^Agent for Review:/ })).toContainText("Sonnet");
   await expect(decide(page)).toContainText(/Review ·\s+Claude Code, Sonnet/);
+  await expect(page.getByText("from the task", { exact: false }).first()).toBeVisible();
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard)[0]!.body["starts"]).toEqual([
