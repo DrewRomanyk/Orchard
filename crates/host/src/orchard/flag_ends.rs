@@ -462,6 +462,7 @@ fn shown(one: &RolloutView, says: &Says, end: EndView) -> FlagEnd {
         names: end.names.filter(|_| end.over.is_none()),
         can,
         shown: end.shown,
+        keep_shown: end.keep_shown,
     }
 }
 
@@ -931,6 +932,7 @@ mod tests {
             share: Some(100.0),
             tried: None,
             may_keep: true,
+            keep_shown: "k".into(),
             shown: "s".into(),
         }
     }

@@ -628,7 +628,12 @@ impl Shop {
     /// From a page that is up to date.
     async fn tapped(&self, name: &str, wants: &str) -> Result<Tapped<Option<DeleteNow>>> {
         self.ticks().await?;
-        let shown = self.view(name).await?.shown;
+        let view = self.view(name).await?;
+        let shown = if wants.starts_with("keep ") {
+            view.keep_shown
+        } else {
+            view.shown
+        };
         self.taps(tap(), (name, &shown), wants).await
     }
 
@@ -2962,9 +2967,9 @@ fn every_reader_of_a_flag_uses_the_same_evidence() {
         "artifacts::keep_look gone",
         "flag_ends::places gone",
         "flag_ends::deployment gone",
-        "flag_ends::observation was_gone",
+        "flag_ends::last_answer was_gone",
         "flag_ends::observation after_restart",
-        "flag_ends::observation flag_read",
+        "flag_ends::last_answer flag_read",
         "flag_ends::observation absence",
         "flag_ends::observation last_change",
         "rollouts::live gone",
@@ -3648,5 +3653,134 @@ async fn a_silent_place_only_calls_for_a_new_absence_when_it_answers() -> Result
     shop.keep(&id, &flags(), Seen::Unknown("Offline", None))
         .await?;
     assert_eq!(due(&shop).await.failed_since, Some(shop.now));
+    Ok(())
+}
+
+#[tokio::test]
+async fn changing_deployments_never_hurry_another_source() -> Result<()> {
+    use Contains::{CannotTell, No, Yes};
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_taken_out("menu").await?;
+    shop.desk
+        .store
+        .deployment_kinds("home", &["deploy".into()])
+        .await?;
+    let stage = in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+    shop.places.insert("staging", (stage, BTreeMap::new()));
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    for answers in [
+        [Yes, Yes],
+        [CannotTell, CannotTell],
+        [No, No],
+        [No, CannotTell],
+        [Yes, No],
+        [Yes, CannotTell],
+    ] {
+        for round in 0..4 {
+            shop.now += 60_000;
+            let is = answers[round % 2];
+            for place in ["production", "staging"] {
+                shop.runs(place, &commit, is).await?;
+            }
+            shop.look_at_flag("menu").await?;
+            // Simulate one more poll of production. Neither the other
+            // deployment nor the flag can be called back ahead of time.
+            let next = answers[(round + 1) % 2];
+            shop.runs("production", &commit, next).await?;
+            let due = shop.desk.store.to_look("home", shop.now).await?;
+            for id in [
+                &shop.places["production"].0,
+                &shop.places["staging"].0,
+                &shop.flags["menu"].id,
+            ] {
+                let one = due.iter().find(|one| one.id == *id).unwrap();
+                assert!(
+                    !one.due(60_000, shop.now + 59_999, None),
+                    "{answers:?}: {one:?}"
+                );
+                assert!(one.due(60_000, shop.now + 60_000, None));
+            }
+            if next != Yes {
+                let view = shop.view("menu").await?;
+                assert!(!view.runs_everywhere);
+                assert_ne!(view.next, Some(Next::Over));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeping_a_flag_rests_on_the_flag_and_its_uses_not_the_deployment_answers() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let before = shop.view("menu").await?;
+    let keep = &before.keep_shown;
+    refused(
+        &shop
+            .taps(tap(), ("menu", &before.shown), "keep It stays")
+            .await?,
+        "keep needs its own question",
+    );
+    let flag = &shop.flags["menu"].id;
+    for id in [flag, &shop.places["production"].0] {
+        shop.desk
+            .store
+            .begin_look("home", id, shop.now)
+            .await?
+            .unwrap();
+        assert_eq!(&shop.view("menu").await?.keep_shown, keep);
+    }
+    shop.ticks().await?;
+    refused(
+        &shop.taps(tap(), ("menu", keep), "delete").await?,
+        "a reason cannot delete",
+    );
+    for is in [
+        Contains::No,
+        Contains::CannotTell,
+        Contains::Yes,
+        Contains::No,
+    ] {
+        shop.runs("production", &commit, is).await?;
+        let view = shop.view("menu").await?;
+        assert_eq!(&view.keep_shown, keep, "{is:?}");
+        shop.look_at_flag("menu").await?;
+        assert_eq!(&shop.view("menu").await?.keep_shown, keep);
+    }
+    refused(
+        &shop.taps(tap(), ("menu", &before.shown), "delete").await?,
+        "a new answer stops a delete",
+    );
+    done(
+        shop.taps(tap(), ("menu", keep), "keep Support needs it")
+            .await?,
+    );
+    assert_eq!(
+        shop.view("menu").await?.why.as_deref(),
+        Some("Support needs it")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeping_a_changed_flag_needs_another_tap() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let why = "keep Support needs it";
+    for change in ["flag", "files", "place"] {
+        let before = shop.view("menu").await?.keep_shown;
+        match change {
+            "flag" => shop.flags.get_mut("menu").unwrap().share = 50.0,
+            "files" => shop.names.push("src/again.rs".into()),
+            _ => {
+                let id = in_task(&shop.desk, "staging", &shop.task).await?;
+                shop.places.insert("staging", (id, BTreeMap::new()));
+            }
+        }
+        refused(&shop.taps(tap(), ("menu", &before), why).await?, change);
+        assert_ne!(shop.view("menu").await?.keep_shown, before);
+    }
+    let now = shop.view("menu").await?.keep_shown;
+    done(shop.taps(tap(), ("menu", &now), why).await?);
     Ok(())
 }

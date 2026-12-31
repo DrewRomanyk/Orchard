@@ -97,7 +97,9 @@ pub struct EndView {
     pub share: Option<f64>,
     pub tried: Option<TriedToDelete>,
     pub may_keep: bool,
-    /// A tap has to bring back exactly this.
+    /// Only the flag and its uses, for a reason to keep it.
+    pub keep_shown: String,
+    /// All other taps have to bring back exactly this.
     pub shown: String,
 }
 
@@ -262,13 +264,27 @@ pub(crate) async fn merge_changed(
     .await
 }
 
+// Taking a task up or changing its places by hand asks for its flags
+// again, even before the first schedule. Keep any date the source set.
+const ASK_FOR_FLAGS: &str = "UPDATE artifacts SET asked_at=NULL WHERE space=?1 AND id IN (
+    SELECT l.artifact FROM artifact_links l JOIN flag_sources f ON f.space=l.space AND f.artifact=l.artifact
+    WHERE l.space=?1 AND l.task=?2 AND l.ended IS NULL AND f.is_flag AND f.after_look>=artifacts.kept)";
+
 pub(crate) async fn changed(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
     project: Option<&str>,
 ) -> Result<()> {
-    interrupt(tx, space, task, project, rule::Evidence::Resumed, None).await
+    interrupt(tx, space, task, project, rule::Evidence::Resumed, None).await?;
+    if let Some(task) = task {
+        sqlx::query(ASK_FOR_FLAGS)
+            .bind(space)
+            .bind(task)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Advance through looks already begun, including any answers still in flight.
@@ -459,6 +475,7 @@ pub(crate) async fn link_changed(
     space: &str,
     task: &str,
     id: &str,
+    by_owner: bool,
 ) -> Result<()> {
     if sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM artifacts a WHERE a.space=?1 AND a.id=?2
@@ -480,6 +497,13 @@ pub(crate) async fn link_changed(
             None,
         )
         .await?;
+        if by_owner {
+            sqlx::query(ASK_FOR_FLAGS)
+                .bind(space)
+                .bind(task)
+                .execute(tx)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -618,27 +642,32 @@ pub(crate) enum Observation<'a> {
     Unknown(Option<&'a str>),
 }
 
+// This is what the source said, even if it is too old for a decision
+// about the code or a rollout. Only a reason to keep the flag rests on it.
+fn last_answer(row: &SqliteRow) -> Result<Observation<'_>> {
+    let why: Option<&str> = row.try_get("unread")?;
+    Ok(if row.try_get("was_gone")? {
+        Observation::Gone
+    } else if why.is_some() || row.try_get::<Option<i64>, _>("flag_read")?.is_none() {
+        Observation::Unknown(why)
+    } else {
+        Observation::Present
+    })
+}
+
 pub(crate) fn observation(row: &SqliteRow) -> Result<Observation<'_>> {
-    use Observation::{Gone, Present, Unknown};
     let look: i64 = row.try_get("flag_look")?;
     let after: Option<i64> = row.try_get("last_change")?;
     let restart: Option<i64> = row.try_get("after_restart")?;
     let absent: Option<i64> = row.try_get("absence")?;
-    let gone: bool = row.try_get("was_gone")?;
-    let why: Option<&str> = row.try_get("unread")?;
-    Ok(
-        if restart.is_some_and(|start| look <= start)
-            || after.is_some_and(|change| look <= change || gone && absent != Some(look))
-        {
-            Observation::AwaitingLook
-        } else if gone {
-            Gone
-        } else if why.is_some() || row.try_get::<Option<i64>, _>("flag_read")?.is_none() {
-            Unknown(why)
-        } else {
-            Present
-        },
-    )
+    let answer = last_answer(row)?;
+    let gone = answer == Observation::Gone;
+    if restart.is_some_and(|start| look <= start)
+        || after.is_some_and(|change| look <= change || gone && absent != Some(look))
+    {
+        return Ok(Observation::AwaitingLook);
+    }
+    Ok(answer)
 }
 
 const COLUMNS: &str = concat!(
@@ -1281,6 +1310,31 @@ async fn state(
         Flag::There { share, .. } => share,
         Flag::Unknown | Flag::Gone => None,
     };
+    let answered = match (last_answer(row)?, looked.way) {
+        (Observation::Gone, _) => Flag::Gone,
+        (Observation::Present, Some(way)) => there(way, row.try_get("fields")?)?,
+        _ => Flag::Unknown,
+    };
+    let links: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM artifact_links WHERE space=? AND artifact=? AND ended IS NULL ORDER BY id",
+    )
+    .bind(space)
+    .bind(&flag_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let sites: Vec<_> = places.iter().filter(|p| p.linked).map(|p| &p.id).collect();
+    let keep_shown = json(&(
+        "keep",
+        rollout,
+        &flag_id,
+        row.try_get::<&str, _>("theirs")?,
+        &version,
+        format!("{answered:?}"),
+        away,
+        links,
+        sites,
+        &names,
+    ));
     // Everything that a tap rests on. A time that only goes by is none of it.
     let uses = others.iter();
     let uses = uses.map(|one| (&one.rollout, &one.title, format!("{:?}", one.is)));
@@ -1324,6 +1378,7 @@ async fn state(
             share,
             tried: tried.map(|(_, tried)| tried),
             may_keep: next.may_keep(code),
+            keep_shown,
             shown,
         },
         expects: looked.way.map(|way| way.expects(digest)),
@@ -1491,6 +1546,7 @@ impl Store {
                 .filter(|(of, _)| of == rollout)
                 .map(|(_, tried)| tried),
             may_keep: false,
+            keep_shown: String::new(),
             shown: String::new(),
         }))
     }
@@ -1636,7 +1692,11 @@ impl Store {
             EndTap::IsLive => state.next == Next::Asks(Ask::IsLive),
             EndTap::Delete(_) => state.next == Next::Asks(Ask::Delete),
         };
-        if !may || state.view.shown != shown {
+        let expected = match wants {
+            EndTap::Keep(_) => &state.view.keep_shown,
+            _ => &state.view.shown,
+        };
+        if !may || expected != shown {
             // What this look found stays, so the page shows it.
             tx.commit().await?;
             return Ok(Refusal::Outdated.into());

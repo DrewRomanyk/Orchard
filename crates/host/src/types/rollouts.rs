@@ -182,8 +182,10 @@ sent! {
         over: bool,
         /// What the owner can do with it now.
         can: Vec<EndDoes>,
-        /// Stands for everything here that a tap rests on. `EndFlag.shown` sends it back.
+        /// Stands for everything that taking out, confirming live or deleting rests on.
         shown: String,
+        /// The flag and its uses, for keeping it.
+        keep_shown: String,
         /// Where the change without the flag has to run, once it is merged.
         places: Vec<EndPlace>,
         ;
@@ -285,7 +287,7 @@ received! {
     struct EndFlag {
         request_id: RequestId,
         does: EndDoes,
-        /// `FlagEnd.shown`.
+        /// `FlagEnd.keepShown` for keeping it, otherwise `FlagEnd.shown`.
         shown: String,
         /// Why the flag stays, for `keep` only.
         why: Option<String>,

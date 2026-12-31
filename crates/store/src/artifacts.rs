@@ -248,6 +248,20 @@ pub struct ToLook {
     pub failed_since: Option<i64>,
 }
 
+impl ToLook {
+    /// Only this source's own deadline or an outstanding request can
+    /// change its pace. A stale answer stops a decision, not the clock.
+    pub fn due(&self, every: i64, now: i64, request: Option<i64>) -> bool {
+        if let Some(until) = self.not_before {
+            return now >= until;
+        }
+        let Some(at) = self.asked_at else { return true };
+        at > now
+            || at.saturating_add(every) <= now
+            || request.is_some_and(|asked| at < asked && asked <= now)
+    }
+}
+
 const LOOKS: &str = concat!(
     "WITH silent AS MATERIALIZED (
         SELECT DISTINCT l.task,a.id FROM artifacts a
@@ -263,8 +277,8 @@ const LOOKS: &str = concat!(
     WHERE space=?1"
 );
 
-// A failure ends the evidence, but cannot hurry another source. Once it
-// answers, both the poller and a step in progress see the outstanding look.
+// A step in progress may replace a stale answer within the same round,
+// but never while another source is silent.
 fn needs_look(row: &SqliteRow) -> Result<bool> {
     Ok(!row.try_get::<bool, _>("other_silent")?
         && (row.try_get("place_due")?
