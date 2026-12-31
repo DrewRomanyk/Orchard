@@ -3441,3 +3441,81 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result<()> {
+    for (loss, finished) in [
+        ("removed", false),
+        ("removed", true),
+        ("changed", false),
+        ("changed", true),
+    ] {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        store
+            .save_account("home", "paid-test", "Second", AccountKind::Codex)
+            .await?;
+        done(
+            store
+                .set_budget(tap(), "paid-test", Budget::NoLimit, Budget::NotSet)
+                .await?,
+        );
+        let task = desk.ready("Quiet hours").await?;
+        let all = desk.phases(&task).await?;
+        let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
+        let choice = orchard_store::StepAgent {
+            phase: phases[usize::from(!finished)].0.clone(),
+            account: "paid-test".into(),
+            policy: order().policy,
+            signed_in: Some("second".into()),
+            asks: Asks::NOTHING,
+        };
+        let starts = StartsByItself {
+            starts: ByItself {
+                agents: std::slice::from_ref(&choice),
+                account: "codex",
+                phases: &phases,
+                policy: order().policy,
+                signed_in: Some("first"),
+                before: StartsShown::default(),
+                asks: &Asks::NOTHING,
+                pause: PauseShown::default(),
+                keep: false,
+                starts_from: &desk.starts_from().await?,
+                tries: 1,
+            },
+            publication: 1,
+            newest: 1,
+            plan: 0,
+        };
+        done(store.start_by_itself(tap(), &task, starts).await?);
+        if finished {
+            let on = Order {
+                account: "paid-test",
+                ..order()
+            };
+            let work = store
+                .start_approved("home", &phases[0].0, "base", on, Some("second"))
+                .await?
+                .unwrap();
+            desk.finish(&work).await?;
+        }
+        if loss == "removed" {
+            store.forget_by_use("home", "paid-", &[]).await?;
+        } else {
+            store
+                .observed_person("home", "paid-test", Some("changed"))
+                .await?;
+            store
+                .observed_person("home", "paid-test", Some("second"))
+                .await?;
+        }
+        let start = desk.plan(&task).await?.starts.unwrap();
+        assert_eq!(start.ended.is_none(), finished, "{loss}: {}", start.says);
+        assert_eq!(store.to_start("home").await?.len(), usize::from(finished));
+        if !finished {
+            assert!(start.says.contains("Verify") && start.says.contains("Second"));
+        }
+    }
+    Ok(())
+}

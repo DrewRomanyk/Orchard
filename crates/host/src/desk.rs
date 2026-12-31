@@ -1583,7 +1583,8 @@ taken! {
 
     struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
-    struct ProposedStarts { account: Id, phases: Vec<String>, }
+    struct ProposedStarts { account: Id, phases: Vec<String>, #[serde(default)] agents: Vec<ProposedAgent>, }
+    struct ProposedAgent { step: String, account: Id, model: String, }
 
     /// Replaces the whole wording. The kind, the scope and the approval cannot be changed.
     struct Reworded {

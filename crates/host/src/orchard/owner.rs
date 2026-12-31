@@ -2286,7 +2286,11 @@ impl OwnerDesk for Orchard {
         let tap = tap(owner, &accept.request_id);
         // This can ask a tool, so it comes before the lock. What it says comes in its turn.
         let mut asks = BTreeMap::new();
+        let mut agents = BTreeMap::new();
         for one in &accept.starts {
+            if let Some(steps) = &one.agents {
+                agents.insert(one.key.as_str(), self.step_agents(tap, Some(steps)).await?);
+            }
             let what = asks::asked(one.asks.as_ref());
             let can = self.can_ask_later(tap, &one.account_id, &what).await;
             asks.insert(&*one.key, (what, can));
@@ -2389,6 +2393,7 @@ impl OwnerDesk for Orchard {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let screen = Accept {
+            agents: &agents,
             number: accept.proposal,
             leaves: &leaves,
             starts: &starts,

@@ -1013,6 +1013,7 @@ sent! {
         optional: Vec<Optional>,
         /// The steps that are off because of that. Absent if there are none.
         off_steps: Vec<OffStep>,
+        suggested_models: Vec<SuggestedModel>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
         /// The owner allowed it with the design, and it counts now.
@@ -1273,6 +1274,14 @@ sent! {
     }
 
     struct LeftBranch { host: String, repository: String, branch: String, }
+
+    /// The name of a workflow step and the suggested model. Only the Lead can suggest an account.
+    struct SuggestedModel {
+        step: String,
+        model: String,
+        ;
+        account_id: Id,
+    }
 
     struct PlannedAgent {
         phase_id: Id,
@@ -2460,6 +2469,7 @@ sent! {
         /// Host decides that, and a tap says nothing about it. One that the owner leaves off never starts.
         phases: Vec<String>,
         ;
+        suggested_models: Vec<SuggestedModel>,
         /// The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
         /// project. Once the list is accepted, the one that the owner took.
         account_id: Id,
@@ -4417,6 +4427,8 @@ received! {
     }
 
     struct LineStart {
+        /// Here phaseId is the step name.
+        agents: Option<Vec<StepAgent>>,
         key: String,
         account_id: Id,
         /// `Account.kind` and `Account.signedIn` on screen.

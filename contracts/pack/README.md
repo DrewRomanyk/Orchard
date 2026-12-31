@@ -55,6 +55,7 @@ What the names of a step's fields do not say:
 | Field | Meaning |
 |---|---|
 | `purpose` | What to do, clear enough for a worker who has only the brief |
+| `model` | Suggested model for this conversation. Shared steps can name only the same model. The owner sees the account and model before approving. A pack names no account. |
 | `ownAgent` | Another agent does this step, with nothing but its brief. After it, the agent of the phase goes on. Not for the first step of a phase. |
 | `readOnly` | True if the step reports findings and must not change files |
 | `skills` | Skills of this pack to read first |

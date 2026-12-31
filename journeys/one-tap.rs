@@ -1393,3 +1393,30 @@ fn the_tap_that_answers_the_last_of_several_questions_lets_the_phase_go_on_once(
     stays_with(&orchard, &project, &task, 2);
     orchard.stop();
 }
+
+#[test]
+fn the_lead_suggests_a_model_but_the_list_starts_only_the_owners_choice() {
+    let place = Place::new();
+    let (host, project, lead) = with_a_lead(&place);
+    let proposal = json!({"why":"Nights are loud.","tasks":[{
+        "key":"quiet", "title":"Quiet hours","outcome":"At night nothing rings.",
+        "workflow":SMALL_CHANGE,"waits":[], "design":{"text":DESIGN,"accept":true},
+        "starts":{"account":STAND_IN,"phases":["Implement","Review"],
+        "agents":[{"step":"Review","account":STAND_IN,"model":"suggested"}]}
+    }]});
+    call(&place, &lead, "propose_tasks", &proposal).unwrap();
+    let path = format!("/api/projects/{project}/proposals");
+    let list = &host.get(&path)[0];
+    assert_eq!(
+        list["tasks"][0]["starts"]["suggestedModels"][0]["model"],
+        "suggested"
+    );
+    let mut body = accept_and_start(&host, list, &["quiet"], &Value::Null);
+    body["starts"][0]["agents"] = json!([{"phaseId":"Review","accountId":STAND_IN,"signedIn":host.signed_in(STAND_IN),"asks":{"effort":"high"}}]);
+    let accepted = host.tap(&format!("{path}/accept"), &body);
+    let task = host.task(&made(&accepted)[0]);
+    let agent = &task["startsItself"]["agents"][0];
+    assert_eq!(agent["phaseId"], phase(&task, "Review")["id"]);
+    assert_eq!(agent["asks"], json!({"effort":"high"}));
+    host.stop();
+}

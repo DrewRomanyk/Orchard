@@ -508,7 +508,8 @@
         "id": "p-3",
         "name": "Watch",
         "partOf": "Rollout",
-        "readOnly": true
+        "readOnly": true,
+        "sharesAgent": true
       }
     ],
     "onlyReads": false,
@@ -1403,6 +1404,16 @@
     },
     "startsItself": {
       "accountId": "codex",
+      "agents": [
+        {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "phaseId": "p-1"
+        }
+      ],
       "asks": {
         "effort": "high",
         "model": "big"
@@ -1419,6 +1430,12 @@
       "tries": 3,
       "triesUsed": 1
     },
+    "suggestedModels": [
+      {
+        "model": "small",
+        "step": "Review"
+      }
+    ],
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
     "waitedForBy": [

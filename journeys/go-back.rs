@@ -1826,3 +1826,40 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();
 }
+
+#[test]
+fn a_single_agent_approval_upgrades_and_going_back_restores_no_right() {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Earlier approval");
+    let (path, body) = by_itself(&host, &host.task(&task), STAND_IN, &[PART, "Verify"]);
+    let approved = host.tap(&path, &body)["startsItself"].clone();
+    host.stop();
+    for column in ["agent", "person", "model", "effort"] {
+        place.rows(&format!(
+            "ALTER TABLE beforehand_phases DROP COLUMN {column}"
+        ));
+    }
+    place.rows("ALTER TABLE beforehand DROP COLUMN lost_phase");
+    let old = make_older(&place);
+    let host = Orchard::start(&place);
+    let upgraded = host.task(&task)["startsItself"].clone();
+    for key in ["holds", "accountId", "phaseIds", "asks", "number"] {
+        assert_eq!(upgraded[key], approved[key]);
+    }
+    assert!(upgraded.get("agents").is_none());
+    host.stop();
+    went_back(&place, &[], &format!("{old}\n"));
+    assert_eq!(number(&place), old);
+    assert!(
+        place
+            .rows("SELECT name FROM pragma_table_info('beforehand_phases') WHERE name='agent'")
+            .is_empty()
+    );
+    assert!(
+        place
+            .rows("SELECT task FROM beforehand WHERE ended IS NULL")
+            .is_empty()
+    );
+}

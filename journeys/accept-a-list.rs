@@ -108,6 +108,7 @@ fn example() -> List {
     let format = Line {
         accept: true,
         starts: Some(Suggested {
+            agents: BTreeMap::new(),
             account: "codex".into(),
             phases: PHASES.map(str::to_owned).into(),
         }),
@@ -190,6 +191,7 @@ impl Screen {
         let accounts = self.starts.values().map(|account| (*account, on));
         let bound = orchard_core::may_create::Bound::default();
         let accept = Accept {
+            agents: &BTreeMap::new(),
             tries: 2,
             number,
             leaves: &self.leaves,
@@ -745,6 +747,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     later.insert(CHANGE.into(), r#"{"version":2}"#.into());
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
+        agents: &BTreeMap::new(),
         tries: 0,
         leaves: &BTreeSet::new(),
         number: newer,
@@ -825,6 +828,7 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
     .await?;
     let started = |account: &str, phase: &str| {
         Some(Suggested {
+            agents: BTreeMap::new(),
             account: account.into(),
             phases: vec![phase.into()],
         })
@@ -1249,6 +1253,7 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
     };
     let starts_with = |phase: &str| {
         Some(Suggested {
+            agents: BTreeMap::new(),
             account: "codex".into(),
             phases: vec![phase.into()],
         })

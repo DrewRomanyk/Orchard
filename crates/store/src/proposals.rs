@@ -80,6 +80,9 @@ pub struct Line {
 /// Which phases start by themselves, and where the Lead suggests that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggested {
+    /// Step name to the account and model the Lead suggests.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, (String, String)>,
     pub account: String,
     /// By name.
     pub phases: Vec<String>,
@@ -265,6 +268,8 @@ pub struct Accept<'a> {
     /// What the workers of these lines ask their tool for, by the key of the line. Without one it
     /// takes its own default.
     pub asks: &'a BTreeMap<&'a str, Asks>,
+    /// Each step is named as in the workflow until the task exists.
+    pub agents: &'a BTreeMap<&'a str, Vec<crate::StepAgent>>,
     /// Each of these accounts once. So two lines cannot name different people for the same one.
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
@@ -513,6 +518,7 @@ impl Store {
             leaves,
             starts,
             asks,
+            agents,
             accounts,
             base,
             starts_from: from,
@@ -526,7 +532,18 @@ impl Store {
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
-        let what = json(&(what, asks, from));
+        let mut what = json(&(what, asks, from));
+        if !agents.is_empty() {
+            let named: Vec<_> = agents
+                .iter()
+                .flat_map(|(key, choices)| {
+                    choices
+                        .iter()
+                        .map(move |a| (*key, &a.phase, &a.account, &a.signed_in, &a.asks))
+                })
+                .collect();
+            what = json(&(what, named));
+        }
         // Without one a tap is stored as it always was, so that it can come again after an update.
         let what = match usual {
             Some(agent) => json(&(what, agent)),
@@ -679,11 +696,21 @@ impl Store {
                 return misfit(&line.key, Unfit::Start(Refusal::Missing));
             };
             let names = shown.workflows[&line.workflow].phases.iter();
+            let mut choices = agents.get(&*line.key).cloned().unwrap_or_default();
+            for choice in &mut choices {
+                let Some(at) = names
+                    .clone()
+                    .position(|p| p.name == choice.phase && what.contains(&p.name))
+                else {
+                    return misfit(&line.key, Unfit::Start(Refusal::Outdated));
+                };
+                choice.phase.clone_from(&phases[&line.key][at]);
+            }
             let of = names.zip(&phases[&line.key]);
             let of = of.filter(|(phase, _)| what.contains(&phase.name));
             let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
-                agents: &[],
+                agents: &choices,
                 account,
                 phases: &of,
                 policy: on.policy,

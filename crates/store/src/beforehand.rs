@@ -163,7 +163,6 @@ pub struct ToStart {
     pub away: bool,
 }
 
-/// The newest one of a task, or for a phase with an answer.
 #[derive(Clone)]
 pub(crate) struct ApprovedAgent {
     pub account: String,
@@ -174,6 +173,7 @@ pub(crate) struct ApprovedAgent {
     pub signed_in: Option<String>,
 }
 
+/// The newest one of a task, or for a phase with an answer.
 #[derive(Clone)]
 pub(crate) struct Beforehand {
     pub number: i64,
@@ -1206,19 +1206,44 @@ async fn select(
     Ok(all)
 }
 
-/// A completed step no longer needs the account. A pending try still does.
+impl Store {
+    /// A definite change of sign-in also ends a mixed approval while an earlier step is running.
+    pub async fn observed_person(
+        &self,
+        space: &str,
+        account: &str,
+        who: Option<&str>,
+    ) -> Result<()> {
+        let mut tx = self.write().await?;
+        lost_choice(&mut tx, space, account, Some(who)).await?;
+        tx.commit().await
+    }
+}
+
 pub(crate) async fn lost_account(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
 ) -> Result<()> {
+    lost_choice(tx, space, account, None).await
+}
+
+/// A completed step no longer needs the account. A pending try still does.
+async fn lost_choice(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    person: Option<Option<&str>>,
+) -> Result<()> {
     sqlx::query(
-        "UPDATE beforehand SET ended='account', lost_phase=lost.phase FROM (
+        "UPDATE beforehand SET ended=?3, lost_phase=lost.phase FROM (
             SELECT b.number,s.phase,min(p.position)
             FROM beforehand b JOIN beforehand_phases s USING(number)
             JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
             WHERE b.space=?1 AND b.ended IS NULL AND coalesce(s.agent,b.account)=?2
+            AND (?3='account' OR (EXISTS (SELECT 1 FROM beforehand_phases m WHERE m.number=b.number AND m.agent IS NOT NULL)
+                AND iif(s.agent IS NULL,b.signed_in,s.person) IS NOT ?4))
             AND NOT f.accepted AND NOT f.left_out AND (coalesce(f.generation,0)<=s.follows
                 OR b.tries>(SELECT count(*) FROM went_on g WHERE g.number=b.number))
             GROUP BY b.number
@@ -1226,6 +1251,8 @@ pub(crate) async fn lost_account(
     )
     .bind(space)
     .bind(account)
+    .bind(if person.is_some() { "signed_in" } else { "account" })
+    .bind(person.flatten())
     .execute(tx)
     .await?;
     Ok(())

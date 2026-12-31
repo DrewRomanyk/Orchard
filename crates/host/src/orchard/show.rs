@@ -714,6 +714,10 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         optional: optional::of_task(view, snapshot.as_ref().ok()),
         off_steps: optional::off(design),
+        suggested_models: snapshot
+            .as_ref()
+            .ok()
+            .and_then(|s| super::lists::models(&s.workflow)),
     }
 }
 

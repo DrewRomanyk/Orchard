@@ -157,6 +157,13 @@ pub struct Step {
         skip_serializing_if = "Option::is_none"
     )]
     pub own_agent: Option<bool>,
+    /// A suggestion only. Accounts are local to the owner.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model: Option<String>,
     pub purpose: String,
     pub read_only: bool,
     pub skills: Vec<String>,
@@ -626,6 +633,18 @@ fn check_workflow(
                 "{field} holds {}, which this pack does not list",
                 quote(missing, "")
             ));
+        }
+        if let Some(model) = &step.model {
+            check_line(&field("model"), model, 128)?;
+            ensure(
+                !step.shares_agent()
+                    || steps[..position].iter().all(|other| {
+                        !other.shares_agent()
+                            || other.phase != step.phase
+                            || other.model.as_ref().is_none_or(|m| m == model)
+                    }),
+                || format!("{} differs within one conversation", field("model")),
+            )?;
         }
         let earlier = field("earlierResults");
         let wanted = step.earlier_results.as_deref().unwrap_or_default();

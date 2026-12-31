@@ -550,7 +550,18 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("ProposalDraft", vec![json(&proposal_draft()), json(&short)]);
     let suggested = proposal_line(true).starts.unwrap();
+    add(
+        "SuggestedModel",
+        vec![
+            json(&suggested_model()),
+            json(&SuggestedModel {
+                account_id: Some("a".into()),
+                ..suggested_model()
+            }),
+        ],
+    );
     let usual = ProposalStarts {
+        suggested_models: None,
         phases: suggested.phases.clone(),
         account_id: None,
     };

@@ -12,7 +12,7 @@ import { accountName, isFinished, lastToChange, whatItDoes } from "../ui/words.t
 import { isSameAgent } from "../talk/models.ts";
 import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
-import { StepAgents, useStepAgents, type PickedStep } from "./StepAgents.tsx";
+import { changedSteps, StepAgents, useStepAgents, type PickedStep } from "./StepAgents.tsx";
 import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, type Terms } from "./facts.ts";
@@ -80,7 +80,7 @@ export const startingFacts = (task: Task, project: Project | undefined, accounts
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
-  agents: (was: PickedStep[], now: PickedStep[]) => now.map(({ phaseId, takes }) => takesChanged(was.find((one) => one.phaseId === phaseId)?.takes, takes)).find(Boolean),
+  agents: changedSteps,
   agent: agentChanged({ picked }), takes: takesChanged,
   phases: "which phases can start, or who worked on them", pause: pauseChanged, from: (was: unknown, now: unknown) => (was && now ? BRANCHES_CHANGED : undefined), before: "what you approved to start by itself",
   without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),

@@ -9,6 +9,7 @@ import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
+import { StepAgents } from "./StepAgents.tsx";
 import { AgentLine } from "./AgentLine.tsx";
 import { Stops } from "./Approve.tsx";
 import { Plan } from "./Begin.tsx";
@@ -52,7 +53,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const { latest, untouched } = task.design;
   const now = {
     revision: brief.number, text: brief.text, newest: latest.number, accepted: yesFor(task, DESIGNS), plan: task.plan.version,
-    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.agents),
     closes: task.requests.filter(({ state }) => state === "open").map(({ id, version, ask }) => ({ id, version, ask })),
     running: steps.filter(({ status }) => status === "working").map((one) => ({ id: one.id, name: one.name, accountId: one.run!.accountId, generation: one.run!.generation })),
     undoes: steps.filter(({ id }) => undoes.includes(id)).map(({ id, name }) => ({ id, name })),
@@ -76,7 +77,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), undoes: was.undoes.map(({ id }) => id), ...(startsItself && { startsItself }),
     }, {
       say: (now) => `${edit ? "Saved and sent" : "Sent"} brief r${number}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: [draft, ...(edit ? [edit.key] : [])], refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: [draft, `steps ${task.id}`, ...(edit ? [edit.key] : [])], refused: () => setRefused(startsItself !== undefined),
       // Whatever the owner typed meanwhile goes on from the revision that this saved.
       done: () => {
         const more = edit && host.draft<TextDraft>(edit.key);
@@ -116,6 +117,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
         {begins && <HowOften tries={chosen.tries} set={itself.setTries} runs={chosen.phaseIds.length + chosen.tries} change={[]} />}
       </WholeWay>
+      {begins && <StepAgents of={itself.steps} accounts={accounts} usual={itself.agent.agent} whyNot={whyNotItself} />}
       {begins && <AgentLine short alone does="Designs it" accounts={accounts} of={itself.agent} whyNot={(a) => whyNotItself(a)} />}
       {begins && <HeldBack task={task} held={isHeld(task, project)} chosen={chosen} />}
       <p className="text-muted-foreground">{edit && later ? "Saving alone starts nothing. An agent at work goes on with the brief that you sent. Whatever comes after that asks you first." : "It only designs. You approve the design before anything is built."}</p>

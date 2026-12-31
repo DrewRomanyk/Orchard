@@ -819,6 +819,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         designing: None,
         optional: None,
         off_steps: None,
+        suggested_models: None,
         rollouts: vec![],
         rollout_plans: None,
     }
@@ -2440,7 +2441,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LineStart",
-            json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
+            json!({"agents":[{"phaseId":"Review","accountId":"a"}],"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
         ),
         ("DeclineProposal", json!({"requestId": "1", "proposal": 4})),
         (
@@ -2482,6 +2483,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         flag: full.then(|| s("new-export")),
         priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
+            suggested_models: Some(vec![suggested_model()]),
             phases: vec![s("Implement")],
             account_id: Some(s("claude")),
         }),
@@ -2869,6 +2871,7 @@ pub fn full_task() -> Task {
         designing: Some(designing()),
         optional: Some(vec![optional()]),
         off_steps: Some(vec![off_step()]),
+        suggested_models: Some(vec![suggested_model()]),
         came_from: Some(CameFrom {
             thread_id: s("h-1"),
             begins: s("Why is the export slow?"),
@@ -3602,5 +3605,13 @@ pub fn phase_wait() -> PhaseWait {
         ends_at: Some(s(AT)),
         ended: Some(s("New menu is gone.")),
         needs_tap: Some(s("Codex starts nothing by itself.")),
+    }
+}
+
+pub fn suggested_model() -> SuggestedModel {
+    SuggestedModel {
+        step: s("Review"),
+        model: s("small"),
+        account_id: None,
     }
 }

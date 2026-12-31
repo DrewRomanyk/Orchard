@@ -144,6 +144,12 @@
           "accountId": "claude",
           "phases": [
             "Implement"
+          ],
+          "suggestedModels": [
+            {
+              "model": "small",
+              "step": "Review"
+            }
           ]
         },
         "taskId": "t-1",

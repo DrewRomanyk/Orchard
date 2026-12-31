@@ -2955,6 +2955,8 @@ export type LineOptional = {
 };
 
 export type LineStart = {
+  /** Here phaseId is the step name. */
+  agents?: Array<StepAgent>,
   key: string,
   accountId: string,
   /** `Account.kind` and `Account.signedIn` on screen. */
@@ -4008,6 +4010,7 @@ export type ProposalStarts = {
    * Host decides that, and a tap says nothing about it. One that the owner leaves off never starts.
    */
   phases: Array<string>,
+  suggestedModels?: Array<SuggestedModel>,
   /**
    * The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
    * project. Once the list is accepted, the one that the owner took.
@@ -5555,6 +5558,13 @@ export type SuggestedAccept = {
   needs: Array<AcceptNeed>,
 };
 
+/** The name of a workflow step and the suggested model. Only the Lead can suggest an account. */
+export type SuggestedModel = {
+  step: string,
+  model: string,
+  accountId?: string,
+};
+
 /** `lead_when_sure` is the Lead, and the owner if something hints at a doubt. */
 export type SuggestedWho = "lead_when_sure" | "lead";
 
@@ -5659,6 +5669,7 @@ export type Task = {
   optional?: Array<Optional>,
   /** The steps that are off because of that. Absent if there are none. */
   offSteps?: Array<OffStep>,
+  suggestedModels?: Array<SuggestedModel>,
   /** What the newest version of the design says about flags, as long as Orchard has no right for it. */
   rolloutPlans?: RolloutPlans,
   /** The owner allowed it with the design, and it counts now. */
@@ -6626,7 +6637,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
-  LineStart: { kind: "AccountKind", asks: "Asks" },
+  LineStart: { agents: "StepAgent", kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
@@ -6682,6 +6693,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ProjectIdentity: { icon: "ProjectIcon" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched", optional: "Optional" },
+  ProposalStarts: { suggestedModels: "SuggestedModel" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWait: { until: "Point" },
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
@@ -6763,7 +6775,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

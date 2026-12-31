@@ -3,6 +3,12 @@
     "accountId": "claude",
     "phases": [
       "Implement"
+    ],
+    "suggestedModels": [
+      {
+        "model": "small",
+        "step": "Review"
+      }
     ]
   },
   {

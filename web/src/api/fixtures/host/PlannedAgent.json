@@ -1,0 +1,14 @@
+[
+  {
+    "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
+    "phaseId": "p-1"
+  },
+  {
+    "accountId": "codex",
+    "phaseId": "p-1"
+  }
+]

@@ -394,6 +394,20 @@ fn a_phase_says_which_steps_its_agent_does() {
     let phase = |name: &str, steps: Vec<Value>| json!({"name": name, "steps": steps});
 
     for (phases, expected) in [
+        (
+            json!([phase(
+                "A",
+                vec![
+                    step("First", json!({"model":"small"})),
+                    step("Second", json!({"model":"large"}))
+                ]
+            )]),
+            "differs within one conversation",
+        ),
+        (
+            json!([phase("A", vec![step("First", json!({"account":"local"}))])]),
+            "unknown field",
+        ),
         (json!([phase("A", vec![write()]), plain("B")]), "mixes"),
         (json!([phase("A", vec![])]), "phase 1 has no steps"),
         (
