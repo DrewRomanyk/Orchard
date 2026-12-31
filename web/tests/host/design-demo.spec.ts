@@ -1,5 +1,5 @@
 // Guards tap: the demo waits for an answer and then for approval before it builds
-import { asksFor, step } from "../browser/orchard.ts";
+import { asksFor, chosen, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ demo: true });
@@ -12,8 +12,13 @@ test("a larger wish in a new project gets a question and a reviewed design befor
   const wish = "Design a calendar for group bookings";
   await page.getByLabel("Name", { exact: true }).fill("Group bookings");
   await page.getByLabel("What should be done?").fill(wish);
+  // The suggested path moves the picker. Let it arrive before tapping a row.
+  await expect(page.locator("#new-project-what")).toContainText("/group-bookings");
   await asksFor(page, "GPT-6.2 Sol");
-  await page.getByRole("button", { name: "Create and send" }).click();
+  await expect(chosen(page)).toHaveAccessibleName(/GPT-6\.2 Sol/);
+  const create = page.getByRole("button", { name: "Create and send" });
+  await expect(create).toBeEnabled();
+  await create.click();
   await expect(page.getByRole("log", { name: "What you and the Lead wrote" })).toContainText("I left you a list");
   await page.goto(`${url}#/needs-you`);
   const main = page.getByRole("main");
