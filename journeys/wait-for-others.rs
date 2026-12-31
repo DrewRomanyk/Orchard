@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a wait never lets a step start too early, and what was approved starts once
+// Runs with: slow data, start
+// In Orchard: yes
 //! What a step waits for is kept, said once, and never lets it start too early. Each case runs over
 //! real connections to one SQLite file. The repository, the flag service and workers are stand-ins.
 
@@ -2604,6 +2606,32 @@ async fn with_older_phases(
     .execute(&mut one)
     .await?;
     one.close().await
+}
+
+#[tokio::test]
+async fn rebuilding_phases_cannot_break_a_reference_that_was_valid_before() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.ready("Designed").await?;
+    let (version, _, mut made) = whole(&desk.file).await?;
+    let reference = "FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),";
+    made.insert("phases".into(), made["phases"].replace(reference, ""));
+    with_older_phases(&desk.file, &made, version - 1).await?;
+    let lost = sqlx::query("UPDATE phases SET task='gone' WHERE task IS NOT NULL")
+        .execute(&desk.raw)
+        .await?;
+    assert!(lost.rows_affected() > 0);
+    let broken: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(broken, 0);
+    let before = whole(&desk.file).await?;
+    let error = Store::open(&desk.file).await.err().unwrap().to_string();
+    assert!(
+        error.contains("in `phases` would lose what it refers to in `tasks`"),
+        "{error}"
+    );
+    assert_eq!(whole(&desk.file).await?, before);
+    Ok(())
 }
 
 /// Not a case of its own. The next one runs it as a program that dies in the middle.

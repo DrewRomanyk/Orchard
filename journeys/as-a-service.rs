@@ -1,4 +1,6 @@
 // Guards data, room: a crash leaves no program behind and loses no work
+// Runs with: data
+// In Orchard: no, A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty.
 //! Orchard as systemd runs it on Linux, with the lines of docs/orchard.service. It crashes, stops
 //! and starts again while a worker, what that worker left and a check run. Then nothing of them
 //! may stay, and a program that the owner started meanwhile may not hold up the next worker.

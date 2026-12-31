@@ -1,4 +1,6 @@
 // Guards rights, leaves: what a kind may say and do, and no secret gets out in its words
+// Runs with: kinds
+// In Orchard: yes
 //! The example of the contract, and what a kind must not say.
 #![cfg(unix)]
 
@@ -10,12 +12,12 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Contains, Measured, Value as Plain, Values},
+    artifact::{Contains, Measured, Measurement, Value as Plain, Values},
     effective::{Place, resolve},
 };
 use orchard_packs::{
     Act, Acted, Ask, AtMoment, Create, Find, Follow, Kind, Misfit, Moment, Seen, ToLook,
-    check_kind_of_artifact, load_kinds, read_override, value_of,
+    check_kind_of_artifact, is_kind_link, load_kinds, read_override, value_of,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -30,6 +32,10 @@ fn read(path: &Path) -> Value {
 
 /// A copy of the example that a test can change.
 fn example() -> TempDir {
+    copy_kind(&contract().join("example"))
+}
+
+fn copy_kind(source: &Path) -> TempDir {
     fn copy(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -44,7 +50,7 @@ fn example() -> TempDir {
         }
     }
     let folder = TempDir::new().unwrap();
-    copy(&contract().join("example"), folder.path());
+    copy(source, folder.path());
     folder
 }
 
@@ -72,6 +78,14 @@ fn why(folder: &TempDir) -> String {
 }
 
 #[test]
+fn outside_addresses_keep_their_spelling() {
+    let cases = include_str!("../../../contracts/artifact/addresses.json");
+    for (address, offered) in serde_json::from_str::<Vec<(String, bool)>>(cases).unwrap() {
+        assert_eq!(is_kind_link(&address), offered, "{address}");
+    }
+}
+
+#[test]
 fn the_example_fits() {
     assert_eq!(check(&example()).unwrap(), (6, 20));
 }
@@ -90,6 +104,16 @@ fn fits(kind: &str) {
 #[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
 fn the_kind_of_a_flag_in_a_file_fits() {
     fits("flag-file");
+}
+
+#[test]
+#[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
+fn a_look_at_another_operation_cannot_stand_for_a_lost_answer() {
+    let folder = copy_kind(&contract().join("../../kinds/flag-file"));
+    change(&folder, "cases/end.json", |case| {
+        case["steps"][4]["ask"]["operation"] = json!("another");
+    });
+    assert!(why(&folder).contains("`did_it` for `end` after it happened"));
 }
 
 #[test]
@@ -116,6 +140,40 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
         }
     }
     assert!(tried > 10);
+}
+
+/// What deletes it for good stands beside the actions, so nobody who names an action can reach it.
+#[test]
+fn the_way_to_delete_it_is_no_action_and_no_action_can_take_its_name() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["share"] = json!({"field": "percent", "set": {"action": "set_percent", "input": "percent"},
+            "off": {"when": [{"field": "percent", "atMost": 0}], "action": "set_percent",
+                "input": {"percent": 0}}});
+        kind["ends"] = json!({"title": "Delete it", "says": "Takes it away.",
+            "changes": "It is gone.", "protects": "Nothing."});
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    assert!(kind.ends.is_some());
+    assert!(kind.action("end").is_none(), "only the owner's tap has it");
+    assert!(kind.actions.iter().all(|one| one.name != "end"));
+
+    change(&folder, "kind.json", |kind| {
+        let mut other = kind["actions"][0].clone();
+        other["name"] = "end".into();
+        kind["actions"].as_array_mut().unwrap().push(other);
+    });
+    let refused = Kind::load(folder.path()).unwrap_err();
+    assert!(
+        refused
+            .why
+            .contains("cannot have an action with the name end")
+    );
+    // Without a way to delete it that name is one like any other.
+    change(&folder, "kind.json", |kind| {
+        kind.as_object_mut().unwrap().remove("ends");
+    });
+    assert!(Kind::load(folder.path()).unwrap().action("end").is_some());
 }
 
 #[test]
@@ -376,6 +434,26 @@ fn even_a_discarded_batch_reports_every_reading_of_a_requested_entry() {
     }
 }
 
+#[test]
+fn a_broken_batch_still_reports_complete_readings_before_the_failure() {
+    let folder = example();
+    for last in ["", "console.log('broken')", "process.exitCode = 1"] {
+        let reading =
+            json!({"id":"a","reading":{"title":"A","version":"now","fields":{"percent":5}}});
+        let program = format!("console.log(JSON.stringify({reading}));\n{last}");
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut complete = vec![];
+        let result = asked(|ask| {
+            kind.look_and_note(ask, &asking(["a", "b"]), |id, look| {
+                complete.push((id.to_owned(), look.reading.version.clone()));
+            })
+        });
+        assert!(result.is_err());
+        assert_eq!(complete, [("a".to_owned(), "now".to_owned())]);
+    }
+}
+
 /// A program that dies may have done it before.
 #[test]
 fn only_a_program_that_never_started_did_surely_nothing() {
@@ -547,6 +625,25 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
     assert_eq!(question, same);
     assert!(matches!(seen, Seen::Reading(look) if look.parts.is_none()));
 
+    for (link, expected) in [
+        ("https://a.test/run", Some("https://a.test/run")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut run = part("8");
+        run["link"] = link.into();
+        let entry = json!({"id":"c", "type":"remark", "text":"Checked", "link":link});
+        let (_, seen) = look(
+            vec![follow(true)],
+            json!({"parts":[run], "entries":[entry]}),
+        );
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(there.reading.entries[0].text, "Checked");
+        assert_eq!(there.signed[0].link.as_deref(), expected);
+        assert_eq!(there.parts.unwrap().runs[0].link.as_deref(), expected);
+    }
+
     let mut failed = part("7");
     failed["state"] = "failed".into();
     failed["outcome"] = "timed_out".into();
@@ -636,6 +733,21 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
         ]
     );
     assert_eq!(there[0].says, "So it is.");
+
+    for (link, expected) in [
+        ("https://a.test/change", Some("https://a.test/change")),
+        ("https://a.test/a b", None),
+    ] {
+        let mut row = one("c1", "yes");
+        row["link"] = link.into();
+        let (_, seen) = look(&["c1"], Some(json!([row])));
+        let Seen::Reading(there) = seen else {
+            panic!("{seen:?}")
+        };
+        let change = &there.contains.unwrap()[0];
+        assert_eq!(change.says, "So it is.");
+        assert_eq!(change.link.as_deref(), expected);
+    }
 
     for bad in [
         json!([one("c2", "yes")]),
@@ -751,7 +863,12 @@ fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
         from: FROM + 250,
         until: FROM + 3_600_000,
     };
-    assert_eq!(there.measured, Some(expected));
+    assert_eq!(there.measured, Some(Measurement::Values(expected)));
+    let empty = json!({"emptyUntil":"2026-12-25T09:00:00Z"});
+    let (_, quiet) = look(hour, Some(empty.clone()));
+    assert!(
+        matches!(quiet, Seen::Reading(look) if look.measured == Some(Measurement::EmptyUntil(FROM + 3_600_000)))
+    );
     let (question, seen) = look(None, None);
     assert_eq!(question["artifacts"], json!([{"id": "a"}]));
     assert!(matches!(seen, Seen::Reading(look) if look.measured.is_none()));
@@ -760,6 +877,12 @@ fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
         let (_, seen) = look(measure, Some(given.clone()));
         assert!(matches!(seen, Seen::Unknown(..)), "{given}: {seen:?}");
     };
+    refused(None, empty);
+    refused(hour, json!({"emptyUntil":"2026-12-25T08:00:00Z"}));
+    refused(hour, json!({"emptyUntil":"2026-12-25T09:00:01Z"}));
+    let mut both = good.clone();
+    both["emptyUntil"] = json!("2026-12-25T09:00:00Z");
+    refused(hour, both);
     refused(None, good.clone());
     for (name, value) in [
         ("from", json!("2026-12-25T07:59:59Z")),
@@ -1309,7 +1432,7 @@ fn a_kind_cannot_report_success_without_asking() {
         settings: &Values::new(),
         merges: false,
     };
-    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("never asked")));
     assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
 }
 
@@ -1334,7 +1457,7 @@ fn only_a_kind_with_a_merge_says_that_somebody_holds_it() {
     };
     let says = |folder: &tempfile::TempDir| {
         let kind = Kind::load(folder.path()).unwrap();
-        asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked"))).0
+        asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("it asked"))).0
     };
     let acted = says(&folder);
     assert!(matches!(acted, Acted::Refused(_)), "{acted:?}");
@@ -1374,9 +1497,43 @@ fn a_program_that_ends_before_it_asked_says_how_it_ended() {
         settings: &Values::new(),
         merges: false,
     };
-    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked")));
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut |_| panic!("it asked")));
     let Acted::Refused(why) = acted else {
         panic!("{acted:?}");
     };
     assert!(why.contains("exit status: 3"), "{why}");
+}
+
+#[test]
+fn the_same_words_only_count_as_a_refusal_when_the_program_refused() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        for action in kind["actions"].as_array_mut().unwrap() {
+            action["asksBefore"] = true.into();
+        }
+    });
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+        merges: true,
+    };
+    for (answer, by_program) in [
+        (r#"{"refused":"The last check failed."}"#, true),
+        (r#"{"mayI":true}"#, false),
+    ] {
+        let program = format!(r#"console.log('{answer}\n{{"done":true}}')"#);
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let (acted, _, refused) = asked(|ask| {
+            kind.act_observed(ask, &act, None, &mut |_| {
+                Err("The last check failed.".into())
+            })
+        });
+        assert_eq!(acted, Acted::Refused("The last check failed.".into()));
+        assert_eq!(refused, by_program);
+    }
 }

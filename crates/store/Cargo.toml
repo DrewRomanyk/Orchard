@@ -88,6 +88,10 @@ name = "approve-a-design"
 path = "../../journeys/approve-a-design.rs"
 
 [[test]]
+name = "answer-a-review"
+path = "../../journeys/answer-a-review.rs"
+
+[[test]]
 name = "optional-phases"
 path = "../../journeys/optional-phases.rs"
 
@@ -146,3 +150,7 @@ path = "../../journeys/at-a-limit.rs"
 [[test]]
 name = "open-step-by-step"
 path = "../../journeys/open-step-by-step.rs"
+
+[[test]]
+name = "end-of-a-flag"
+path = "../../journeys/end-of-a-flag.rs"

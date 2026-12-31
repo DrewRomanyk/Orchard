@@ -28,7 +28,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [answer_logs](answer_logs.schema.json) | whoever [reads the logs](../../docs/decisions/020-rollout.md#an-agent-reads-the-logs) of a flag | yes |
 
 - **A designer has only the tools that name it.** It works before the owner approved anything, see [022](../../docs/decisions/022-design-phase.md). Whoever reviews its design has the same ones without `write_design`. A new tool is refused there until somebody adds it, so never add one that reaches anybody outside of Orchard.
-- No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for one session: the first one that calls a tool has them until the room ends.
+- No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token.
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
 - `read_plan` never says who is signed in.
@@ -64,9 +64,11 @@ What changed there comes with `take_messages` in `artifacts`. Each has an ID for
 
 Rules of the [Host](../../crates/core/src/review.rs) that no schema can see, about a phase that is a [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review). Whatever does not fit proposes nothing, and the run goes on.
 
-- `finish_phase` needs `review` there, and is refused it in every other phase. `clear` goes only with empty `gaps`, and `findings` needs at least one gap.
-- The review of a pull request or of a design can also send `findings`. One that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
+- `finish_phase` needs `review` there, and is refused it in every other phase. `clear` goes only with empty `gaps`, and `findings` needs a finding or a gap.
+- `scope` says whether the change stayed inside the approved design, and only the review of a change can have it. `outside` goes only with a part in the list `outside`, and `inside` with none. Without `scope` [the owner decides](../../docs/decisions/012-who-decides.md#whether-the-change-stayed-inside-the-design), and nothing is refused.
+- Every review puts what it found into `findings`, and into `gaps` only what it could not check. A finding that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
 - `answered` of `write_design` names a finding by the `id` of its review and its `number` there, both from `designSoFar`. Anything else is refused, and nothing is saved.
+- `answered` of `finish_phase` does the same for a change, with the `id` and the `number` from `findings` in the brief. Only findings that the owner sent to this phase can be named. The agent's word closes a finding on the page and is no review of the new commit.
 
 ## The Lead and a result
 

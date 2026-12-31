@@ -205,6 +205,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/rollouts", let_move),
         tap!("/api/tasks/{id}/log-readers", let_logs_go),
         tap!("/api/rollouts/{id}", move_rollout),
+        tap!("/api/rollouts/{id}/end", end_flag),
         tap!("/api/links/{id}", change_link),
         tap!("/api/links/{id}/unlink", unlink),
         tap!("/api/links/{id}/news", handle_news),
@@ -424,6 +425,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
                 app.desk.clear_storage(&by.owner, clear).await.map(Json)
             },
         ),
+        tap!("/api/projects/{id}/name", rename_project),
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/identity", set_identity),
         tap!("/api/projects/{id}/upstream", set_upstream),

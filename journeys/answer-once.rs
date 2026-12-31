@@ -1,4 +1,6 @@
 // Guards rights, tap, leaves, data: the owner decides once, on what was on screen, and a token opens one role
+// Runs with: rights
+// In Orchard: yes
 //! The owner decides once, on exactly what was on screen, and nothing else follows from it.
 //! Each case runs over two real connections to one SQLite file. Workers, the Host, git and the
 //! check runner are stand-ins.
@@ -1482,7 +1484,18 @@ async fn evidence_stays_from(number: &'static str) -> Result<()> {
         note: String::new(),
     };
     let save = saving(1, "c1");
-    let finished = store.finish_review(&worker, save, "Built", &[], None, &[], Some(&how));
+    let how_to_try = Some(&how);
+    let finished = store.finish_review(
+        &worker,
+        save,
+        "Built",
+        &[],
+        None,
+        None,
+        &[],
+        how_to_try,
+        &[],
+    );
     assert!(matches!(finished.await?, Finished::Proposed(_)));
     let project = store.projects("home").await?.remove(0);
     assert_eq!(project.proposed_to_try.map(|one| one.how), Some(how));

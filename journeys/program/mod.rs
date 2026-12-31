@@ -59,10 +59,10 @@ pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance
     and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
     ## Scope\n\nNew cases live beside the code.\n";
 
-/// A review that found nothing.
+/// A review that found nothing, and nothing outside the design.
 pub const CLEAR: &str = r#"
 call take_messages {}
-call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "handled": "$ids"}
+call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "scope": "inside", "handled": "$ids"}
 finish
 "#;
 
@@ -1028,9 +1028,13 @@ impl Orchard {
     }
 
     /// As on the page, once it is known which commit it starts at.
-    pub fn start_phase(&self, task: &str, name: &str) -> Value {
+    fn start_when_known(&self, task: &str, name: &str) -> (String, Value) {
         let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
-        let (path, body) = start(&task, name);
+        start(&task, name)
+    }
+
+    pub fn start_phase(&self, task: &str, name: &str) -> Value {
+        let (path, body) = self.start_when_known(task, name);
         self.tap(&path, &body)
     }
 
@@ -1048,13 +1052,33 @@ impl Orchard {
         self.tap(&path, &body)
     }
 
+    // During setup only, retry the same decision if the Host is still reading the repository.
+    // A different base, an unknown outcome or any other refusal must still fail the journey.
+    fn start_for_setup(&self, task: &str, name: &str) {
+        let (path, body) = self.start_when_known(task, name);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let (status, answer) = self.try_tap(&path, &body).expect("Orchard answers");
+            let reading = status == 422
+                && answer["error"] == "blocked"
+                && answer["message"].as_str().is_some_and(|message| {
+                    message.starts_with("The repository of ")
+                        && message.ends_with("Nothing was started. Orchard goes on reading it. Try again in a moment.")
+                });
+            if !reading || Instant::now() >= deadline {
+                assert_eq!(status, 200, "POST {path} {body}: {answer}");
+                return;
+            }
+        }
+    }
+
     /// Runs and accepts each phase that is left. The scripts have to finish.
     pub fn accept_all(&self, task: &str) -> Value {
         let phases = self.task(task)["phases"].clone();
         for phase in phases.as_array().unwrap() {
             if phase["status"] != "done" {
                 let name = text(&phase["name"]);
-                self.start_phase(task, name);
+                self.start_for_setup(task, name);
                 self.until_status(task, name, "result");
                 self.accept(task, name, true);
             }
@@ -1389,6 +1413,17 @@ pub fn seen_checks(phase: &Value) -> Vec<Value> {
     checks.map(seen).collect()
 }
 
+pub fn effects(task: &Value, choice: &str) -> Value {
+    Value::Array(
+        task["afterAcceptance"][choice]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|one| one["fact"].clone())
+            .collect(),
+    )
+}
+
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
     let body = json!({
@@ -1396,6 +1431,7 @@ pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
         "checks": seen_checks(phase),
+        "effects": effects(task, if decision == "only_accept" { "onlyAccept" } else { decision }),
         "decision": decision,
     });
     (format!("/api/phases/{}/result", text(&phase["id"])), body)
@@ -1421,26 +1457,32 @@ pub fn call(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<V
 
 /// The same with the words that the agent reads.
 pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<String, String> {
+    told_as(place, phase, tool, given, &new_id())
+}
+
+pub fn told_as(
+    place: &Place,
+    phase: &Value,
+    tool: &str,
+    given: &Value,
+    call: &str,
+) -> Result<String, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
     let run = format!("private/runs/{id}-{generation}");
-    // A run in a closed room has the second one.
-    let paths = ["secret/token", "for-room/token"].map(|token| place.data().join(&run).join(token));
+    let path = place.data().join(run).join("secret/token");
     let began = Instant::now();
-    let path = loop {
-        if let Some(path) = paths.iter().find(|path| path.is_file()) {
-            break path;
-        }
+    while !path.is_file() {
         assert!(began.elapsed().as_secs() < 20, "no run");
         sleep(Duration::from_millis(30));
-    };
-    let run = orchard_host::RunFile::read(path).unwrap();
-    tool_reply(&run, "worker", tool, given)
+    }
+    let run = orchard_host::RunFile::read(&path).unwrap();
+    tool_reply(&run, "worker", tool, given, call)
 }
 
 pub fn reader_needs(reader: &Value) -> Value {
     let path = Path::new(text(&reader["command"][3]));
     let run = orchard_host::RunFile::read(path).unwrap();
-    let said = tool_reply(&run, "reader", "what_needs_me", &json!({})).unwrap();
+    let said = tool_reply(&run, "reader", "what_needs_me", &json!({}), &new_id()).unwrap();
     serde_json::from_str(said.rsplit_once("\n\n").unwrap().0).unwrap()
 }
 
@@ -1449,14 +1491,14 @@ fn tool_reply(
     who: &str,
     tool: &str,
     given: &Value,
+    call: &str,
 ) -> Result<String, String> {
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
         "POST /{who}/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
-         X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
+         X-Orchard-Call: {call}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
          Content-Type: application/json\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n{body}",
-        new_id(),
         body.len()
     );
     let mut stream = TcpStream::connect(host).unwrap();

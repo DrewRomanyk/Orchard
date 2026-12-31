@@ -5,16 +5,16 @@ use std::{collections::BTreeMap, path::Path};
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
-    AccountView, Designing, FolderRead, Known, MessageView, Named, PhaseSummary, PhaseView,
-    ResultView, Returned, RunView, TaskView, TryView, Worker,
+    AccountView, Designing, Finding, FindingAnswer, FolderRead, Known, MessageView, Named,
+    PhaseSummary, PhaseView, ResultView, Returned, RunView, TaskView, TryView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, optional, show};
 use crate::{
     desk::{
         AcceptedBrief, ApprovedDesign, Brief, BriefTask, Checked, Claim, DesignSoFar,
-        EarlierResult, FindingToAnswer, MadeBy, ReviewToAnswer, SkillToRead, ToDesign, ToldBefore,
-        ToldThere,
+        EarlierResult, FindingToAnswer, MadeBy, OwnerWants, ReviewToAnswer, SkillToRead, ToDesign,
+        ToldBefore, ToldThere,
     },
     secret::hash,
     types::{Problem, Refusal, Save},
@@ -73,6 +73,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         designing: None,
         last_save: None,
         base_commit: None,
+        findings: vec![],
         newer_base: None,
         earlier: vec![],
         taken_up: vec![],
@@ -444,6 +445,10 @@ fn earlier(
             commit: result.commit.clone(),
             summary: (!is_yours).then(|| result.summary.clone()),
             gaps: (!is_yours).then(|| result.gaps.clone()),
+            findings: match is_yours {
+                true => vec![],
+                false => result.findings.iter().map(show::finding).collect(),
+            },
             evidence,
             // They are about the last save, so not about another commit.
             checks: checks
@@ -477,11 +482,17 @@ fn own_pack(folder: &Path) -> Reply<Pack> {
 
 const REVIEW: &str = "This phase is the independent review. Its result ends with one word in \
     `review` of finish_phase: `clear` if nothing has to be repaired before going on, otherwise \
-    `findings`. Name each finding in `gaps`, and also what you should have looked at and could not. \
-    It is no gap that a command of the project cannot run inside a run, because checks are \
-    Orchard's part. Name that command in `summary`. `clear` goes only with empty `gaps`, so \
-    something small that can stay stands in `summary` then. The word is yours, and Orchard does \
-    not test it.";
+    `findings`. Put each thing that you found into the list `findings`, with its place in the reviewed \
+    commit, and into `gaps` only what you should have looked at and could not. That holds also if \
+    `purpose` still says that each finding is a gap. It is no gap that a \
+    command of the project cannot run inside a run, because checks are Orchard's part. Name that \
+    command in `summary`. `clear` goes only with empty `gaps` and findings that are all `small`. The \
+    word is yours, and Orchard does not test it. It approves nothing. Say also in `scope` whether the \
+    change stayed inside `design`, which the owner approved: `inside`, or `outside` with each part that \
+    it does not ask for in the list `outside`, in plain words for the owner. Compare the whole change \
+    with it, also a part that is good, small or explained by its worker. That is another question than \
+    `review`, so `clear` can stand beside `outside`. If you cannot tell, leave `scope` out and say why in \
+    `summary`. Then the owner looks. You cannot widen the design, and only the owner can.";
 
 const REVIEW_OF_A_DESIGN: &str = "This phase is the independent review of the one version of a design \
     that `designSoFar` holds, before the owner decides on it. Its result ends with one word in `review` \
@@ -682,6 +693,7 @@ impl Orchard {
                 designing: None,
                 last_save,
                 base_commit: None,
+                findings: vec![],
                 newer_base: None,
                 earlier: vec![],
                 taken_up: vec![],
@@ -771,6 +783,7 @@ impl Orchard {
             },
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
+            findings: to_repair(&view, &phase.id),
             newer_base: (phase.joined.as_ref())
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
@@ -805,30 +818,73 @@ fn to_answer(view: &TaskView, now: &Designing) -> Option<ReviewToAnswer> {
         (now.versions[at].publication == accepted).then_some((at + 1, one))
     });
     let (of_version, one) = one?;
-    let findings = one
-        .findings
-        .iter()
-        .zip(1..)
-        .map(|((finding, answer), number)| {
-            let shown = show::finding(finding);
-            let answer = answer.as_ref().map(|(answer, _)| answer);
-            FindingToAnswer {
-                number,
-                weight: shown.weight,
-                place: shown.place,
-                text: shown.text,
-                evidence: shown.evidence,
-                became: answer.map(show::became),
-                why: answer.map(|answer| answer.why.clone()),
-            }
-        });
+    let findings = one.findings.iter().zip(1..);
+    let findings = findings.map(|((finding, answer), number)| {
+        let answer = answer.as_ref().map(|(answer, _)| answer);
+        finding_to_answer((finding, number), None, answer)
+    });
     Some(ReviewToAnswer {
         id: one.result.clone(),
-        of_version,
+        of_version: Some(of_version),
+        of_commit: None,
         summary: one.summary.clone(),
         could_not_check: one.gaps.clone(),
         findings: findings.collect(),
     })
+}
+
+/// What the owner sent to the agent of this phase, as long as something of it waits for an answer. What
+/// they set aside is not for it.
+fn to_repair(view: &TaskView, phase: &str) -> Vec<ReviewToAnswer> {
+    let reviews = view.change_reviews.iter();
+    let reviews = reviews.filter(|one| one.of.as_deref() == Some(phase));
+    let reviews = reviews.filter_map(|one| {
+        let findings = one.findings.iter().zip(1..);
+        let sent = findings.filter_map(|(one, number)| {
+            let chosen = one.chosen.as_ref()?;
+            (chosen.choice != orchard_store::FindingChoice::SetAside)
+                .then_some((one, number, chosen))
+        });
+        let sent: Vec<_> = sent.collect();
+        if sent.iter().all(|(one, ..)| one.answer.is_some()) {
+            return None;
+        }
+        let findings = sent.into_iter().map(|(one, number, chosen)| {
+            let owner = OwnerWants {
+                choice: show::choice(chosen.choice),
+                words: chosen.words.clone(),
+            };
+            let answer = one.answer.as_ref().map(|(answer, _)| answer);
+            finding_to_answer((&one.found, number), Some(owner), answer)
+        });
+        Some(ReviewToAnswer {
+            id: one.result.clone(),
+            of_version: None,
+            of_commit: Some(one.commit.clone()),
+            summary: one.summary.clone(),
+            could_not_check: one.gaps.clone(),
+            findings: findings.collect(),
+        })
+    });
+    reviews.collect()
+}
+
+fn finding_to_answer(
+    (finding, number): (&Finding, usize),
+    owner: Option<OwnerWants>,
+    answer: Option<&FindingAnswer>,
+) -> FindingToAnswer {
+    let shown = show::finding(finding);
+    FindingToAnswer {
+        number,
+        weight: shown.weight,
+        place: shown.place,
+        text: shown.text,
+        evidence: shown.evidence,
+        owner,
+        became: answer.map(show::became),
+        why: answer.map(|answer| answer.why.clone()),
+    }
 }
 
 #[cfg(test)]

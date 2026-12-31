@@ -64,6 +64,8 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
 
+**Each missing number gets 15 minutes once.** While somebody can have the flag, a pause, a new step or a restart does not start that time again. Count from when the flag opened or the last line for that number, whichever came later. A report that nobody came counts as a line. It supplies no good value for the step. Seeing the flag off for everyone ends it for all of them.
+
 **Where a person opens every flag** ([021](021-needs-a-person.md)), it goes on looking and asks before each step. Off still happens by itself.
 
 **Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it. If it does not work, it is tried again and again, and from the second try on it stands in the Inbox.
@@ -115,9 +117,33 @@ It sees what no number says, such as an empty page that answers without an error
 - **A program whose kind [asks before it writes](../../contracts/artifact/README.md) hears a tap until then.** So a pause, "off" or a yes that ended in between still stops it.
 - **Only stand-ins turn the clock.** With them a file called `clock` in their folder adds milliseconds to the time of a rollout. No other build and no other start reads it.
 
+## The end of a flag
+
+After 100% [the design says](../../contracts/rollout/README.md#the-end-of-a-flag) how long the flag stays in the code. The rest is one line on the card of the flag, and never a second card: out of the code, live without it, deleted. One rule in [core](../../crates/core/src/flag_end.rs) says what is so now and whether the owner may be asked, and the [store](../../crates/store/src/flag_ends.rs) asks it in the transaction of each tap.
+
+- **In this order,** because code that still runs would get its default without the flag, and could take the feature away. If the flag is turned back before, its days begin again, and Orchard asks. That holds for every reading that was kept, also if the flag was back or gone for a moment between two looks at its end, or while its last step still went on. While the change is on its way that is said as well, because the change would give the new way to everyone.
+- **It is a change like any other.** The tap takes the accepted results back and tells the agent that builds what to do. Its question says that going back takes a new change from then on. What waited for this task still counts the change from before, so nobody waits a second time.
+- **Merged is not live, and unknown is never live.** Every place of the task counts, also one that it got since. One that only an agent linked can hold it and never says yes in place of the owner. Only the owner can take back their own “not merged”, even after a new yes from the repository. If the owner takes back that the change is merged, what was said about it is over too, also after it is merged again. A deployment that was taken back stops it, and the card says where. If the owner opens that work again, it stands still until the newer result is merged and runs everywhere as well: somebody missed something, and a delete cannot be undone. It also stands still if a new approval brings back the last steps that the owner went on without, because they can still find something. It goes on once they are left out again, or once their result is merged and live too.
+- **Only the owner deletes.** The kind has it beside its actions and never among them, so nothing that names an action can reach it. The data takes a try to delete only from an action that an owner decided and nobody else proposed.
+- **The tap is for what the card showed:** this flag in this version, each place with what it said, whether somebody reads it, the files that still have its name, and what its kind does. Before anything is sent the Host reads the flag and every place again. If one of them is another now, or cannot be read, nothing happens and the card shows how it is. The page alone decides nothing. Orchard compares all of it once more right before the program writes, by the last looks, because it can ask for a token in between. A task that was dropped meanwhile, or whose project was archived, needs a new tap, also if it is back.
+- **What nobody can say is called unknown.** A kind that never counts who reads a flag does not hold it, because then no flag there could ever go. The card says "Unknown" beside the button. A kind that counts and cannot say it now does hold it.
+- **The files with its name are a hint and no lock.** Orchard searches the newest base branch for the title of the flag. A name can also stand in a text or in a list of changes, and code can build it from parts.
+- **A look counts from when it began.** A restart, a return to the task or project, an unclear reading, a change of places, a rollback or a correction of the merge breaks the stretch of evidence. Whoever opens a flag further or releases a waiting task can combine readings only within one stretch. To end the task every place must first say the cleanup runs there. Only then can a new look say the flag is gone. An answer already on its way cannot do that. A deletion attempt also needs a new look after it ends.
+- **The kind names a deployment before the first answer.** Even a place that has never answered counts when the Host asks what runs everywhere and when it considers starting another task. A task can share a place with another task without sharing its merge.
+- **Nothing twice.** The try is written down before its program starts. Of a lost answer Orchard looks for the flag first, for five minutes, before the owner can tap again. Only a look says that it is gone, whatever the program answered. A flag that somebody else deleted ends the card and is no error. Its absence says nothing about who deleted it. Without a receipt an uncertain attempt stays uncertain in the history.
+- **The same flag at two sources is two cards.** Each has a tap of its own, so if one fails the other stays done, and the next tap is about what is left.
+- **Two tasks can have one flag,** one after the other. It is not deleted while the code of the other one can still ask for it: that task has to take it out too, and that has to run at its places. If nothing takes it out there, such as after the owner kept it, the card names that task and has no button. The same holds for a task that is only linked to the flag, also by an agent, because no approved design says that its code does not ask for it. The owner can take the flag from that task. A try to delete counts for both.
+- **A flag that is gone before the change is live** does not end the card, because the code that runs still asks for it. The card says both.
+- **Whoever gets another variant than the design says does not have the flag.** So nobody who waits for everyone goes on because of it.
+- **Once no code asks for the flag, who gets it says nothing any more.** Whoever turns it off at its source then takes nothing away, so nobody who waited is held up again, and the task still gets done.
+- **A flag that Orchard only watched** gets no button. That is also so if a source refused the step, or nobody knows whether it did it, and the flag was open after that. It says that the owner deletes it at its source, and sees when that happened.
+- **Keeping it is the owner's as well,** at any time but while the change is on its way or the flag is being deleted, and with a reason.
+- **The wait is no work.** Nobody is asked, and the Inbox has nothing, until the days are over.
+- **A task that was done before Orchard knew this stays done.** One that was still open gets for each flag what the newest approved design about that flag says, counted from when everyone got the flag.
+
 ## What the contract got
 
-Three small things that name no product, all in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, `measures`, with which one says how a number was between two moments, and `logs`, with which one hands over what a log has of a time, and whether that is all. No kind learns of a schedule. Orchard asks for a share and for a time.
+Four small things that name no product, all in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, `measures`, with which one says how a number was between two moments, `ends`, with which one deletes for good, and `logs`, with which one hands over what a log has of a time, and whether that is all. No kind learns of a schedule. Orchard asks for a share and for a time.
 
 ## Picks that the owner may change
 
@@ -126,7 +152,9 @@ Three small things that name no product, all in [the format](../../contracts/art
 3. A number that is not good makes the time of the step begin again. The other way would be to ask at once.
 4. By itself Orchard turns a flag off only in the way that the owner agreed to. The other way would be to run whatever a new version of the kind does for "off", which is quicker and lets another program act without a yes.
 5. After the approval of another design a flag that was turned off stays off, and "Begin again" is a tap of its own. The other way would be to take the approval for that tap.
-6. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
+6. The agent that takes the flag out waits for the owner's tap. That it begins by itself after the days, and that two flags leave the code side by side, comes with [several changes in one task](../proposals/many-changes.md#order).
+7. A flag that Orchard did not open is not deleted here, whatever its kind can do.
+8. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
 
 ## Not taken
 

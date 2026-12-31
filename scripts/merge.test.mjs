@@ -33,6 +33,12 @@ function gitHub(path) {
   const value = flag => args[args.indexOf(flag) + 1], asked = one => Object.fromEntries(value("--json").split(",").map(name => [name, one[name]])), answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const [, sha] = /(\w{40})/.exec(what) ?? [];
+  if (now.stopAtEnd && fields.context === "Mac" && fields.state !== "pending") {
+    now.stopAtEnd = false;
+    fs.writeFileSync(path, JSON.stringify(now));
+    process.kill(process.ppid, "SIGINT");
+    process.exit(1);
+  }
   if (what.includes("/issues?")) now.issues.forEach(answer);
   else if (what.endsWith("/issues")) {
     const number = 100 + now.issues.length;
@@ -50,6 +56,10 @@ function gitHub(path) {
   else if (what === "graphql" && fields.query.includes("mergeQueue(") && fields.query.includes("id position state baseCommit{oid} headCommit{oid} pullRequest{number headRefOid}")) answer({ data: { repository: { mergeQueue: now.queue && { entries: { nodes: now.stale?.shift() ?? now.queue, pageInfo: {} } } } } });
   else if (what.endsWith("/rules/branches/trunk")) answer(now.rules ?? []);
   else if (what.endsWith("/check-runs")) now.checks.push({ sha: fields.head_sha, output: { text: fields["output[text]"] } });
+  else if (what.includes("/comments?")) {
+    const [, number, page] = /\/pulls\/(\d+)\/comments\?per_page=100&page=(\d+)$/.exec(what);
+    answer((now.pulls.find(one => one.number === Number(number)).inline ?? []).slice((page - 1) * 100, page * 100));
+  }
   else if (what === "graphql") {
     const one = now.pulls.find(one => args.includes(`number=${one.number}`));
     if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
@@ -76,6 +86,7 @@ function gitHub(path) {
     if (!now.isBusy) one.state = "MERGED";
   } else process.exit(1);
   fs.writeFileSync(path, JSON.stringify(now));
+  if (now.stopAtPending && fields.context === "Mac" && fields.state === "pending") process.kill(process.ppid, "SIGTERM");
 }
 
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -83,7 +94,7 @@ const says = (sha, state, description, { context = "Linux", minutes = 0, ...more
 const GREEN = "Passed the quick check: 12 tests, 1 skipped, in 9 min. Without the Mac's part";
 const review = (commit, { by = "Opus", kind = "Review", found = "nothing open", strict = "Strict: no", more = {} } = {}) => change((now) => {
   const { comments } = now.pulls.find(one => one.number === 1);
-  comments.push({ authorAssociation: "OWNER", createdAt: ago(100 - comments.length), body: [`${kind} at ${commit} by ${by}: ${found}`, strict, "", "What I read."].join("\n"), ...more });
+  comments.push({ authorAssociation: "OWNER", createdAt: ago(100 - comments.length), body: [`${kind} at ${commit} by ${by}: ${found}`, strict, "", "What I read.", "", "Nothing open."].join("\n"), ...more });
 });
 const edit = how => change(now => how(now.pulls.find(one => one.number === 1)));
 function commit(files, { onto, branch }) {
@@ -202,7 +213,7 @@ test("a review has to be there, by somebody who may write, with nothing open and
   for (const authorAssociation of ["NONE", "CONTRIBUTOR"]) review(head, { more: { authorAssociation } });
   refuses(/^#1 has no review\./);
   review(head, { strict: "Nothing else" });
-  refuses(/^The review of #1 by Opus has no line "Strict: no"/);
+  refuses(/give the areas or "no" on the second line/);
   review(head, { found: "Nothing open." });
   works("merge", "1");
 });
@@ -251,10 +262,10 @@ test("a comment that is no readable review stops the merge, because it may say n
     say(body);
     refuses(/^A review of #1 by Codex does not say "nothing open": two things open/);
   }
-  say(`Answer to the review at ${head}: all is repaired\n\nThe review at ${head.slice(0, 9)} found eight.`);
+  say(`Answer to the review at ${head}: all is repaired\n\nThe review at ${head.slice(0, 9)} found eight.\n\nNothing open.`);
   works("merge", "1");
   edit(one => one.state = "OPEN");
-  for (const body of ["**Answered:** abc1234 repairs what the review said", "Answers to the second reading", "", "> only what somebody else said"]) {
+  for (const body of ["**Answered:** abc1234 repairs what the review said\n\nNothing open.", "Answers to the second reading\n\nNothing open.", "", "> only what somebody else said"]) {
     say(body);
     works("merge", "1");
     edit(one => one.state = "OPEN");
@@ -269,11 +280,11 @@ test("what somebody quotes is no review of theirs, neither a yes nor a no", () =
   say(`${quoted}`.replace(/\n\nStrict: no$/, ""));
   refuses(/^#1 has no review\./);
   review(head, { found: "two things open" });
-  say(`Answer\n\n${quoted}`);
+  say(`Answer\n\n${quoted}\n\nNothing open.`);
   review(head, { by: "Codex" });
   refuses(/^A review of #1 by Opus does not say "nothing open"/);
   review(head);
-  say(`> Review at ${head} by Opus: two things open\n\nAnswer: that is repaired.`);
+  say(`> Review at ${head} by Opus: two things open\n\nAnswer: that is repaired.\n\nNothing open.`);
   works("merge", "1");
 });
 
@@ -347,6 +358,27 @@ test("a review counts after trunk was merged in without a conflict, and after no
 });
 
 const DATA = { "crates/store/src/schema.sql": "CREATE TABLE a (b);\n" }, STRICT = "Passed the quick check, all of data, repeated 1 of 2: 12 tests, 1 skipped, in 39 min. Without the Mac's part";
+for (const side of [false, true]) test(`taking an old commit of ${side ? "a side branch" : "trunk"} cannot drop a reviewed edit and keep a Mac pass, also on a Mac`, () => {
+  const base = git("rev-parse", "origin/trunk"), guard = { "shared.txt": "first\nguard\n" };
+  const check = STRICT.replace("data", "start"), strict = { kind: "Strict review", strict: "Strict: start" };
+  const read = pull({ ...guard, "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check, isRead: false });
+  review(read, strict);
+  says(read, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+  const branch = side ? "side" : "trunk", old = commit(guard, { onto: base, branch });
+  const back = commit({ "shared.txt": "first\n" }, { onto: old, branch });
+  if (side) {
+    git("merge", "--quiet", "--no-ff", "-m", "Join side", back);
+    git("push", "--quiet", "origin", "HEAD:refs/heads/trunk");
+    git("fetch", "--quiet", "origin");
+  }
+  const head = merged(read, old, undefined, check);
+  const joined = at => git("show", `${git("merge-tree", "--write-tree", "origin/trunk", at)}:shared.txt`);
+  assert.deepEqual([joined(read), joined(head)], ["first\nguard", "first"]);
+  refuses(/Somebody has to read/);
+  review(head, strict);
+  refuses(/no Mac ran its part/);
+});
+
 test("a strict change needs a check with every guard of its area, and a strict review", () => {
   const head = pull(DATA);
   refuses(/^#1 is strict, and its check did not run all that guards data\. Put the line "Strict: data" into its text, /);
@@ -790,6 +822,28 @@ test("a run that only broke is no result, and may run again, also on a Mac", () 
   ]);
 });
 
+test("a full disk excuses only its own test in the same Rust step, also on a Mac", () => {
+  const head = pull(), step = "Rust: the Mac's part";
+  const disk = ["process writes", "No space left on device"], wrong = ["process guard", "assertion failed"];
+  const log = (...tests) => stepOf(step, tests.map(([name, error]) => `---- ${name} stdout ----\n${error}\n`).join("") + RUST(...tests.map(([name]) => name))) + tableOf(step);
+  const room = 'data:text/javascript,import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.statfsSync = () => ({ bavail: 0, bsize: 1 }); syncBuiltinESMExports();';
+  const play = text => {
+    macSays(text, "exit 1");
+    const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", room, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    return result.stderr;
+  };
+  const before = hub();
+  for (const tests of [[disk, wrong], [wrong, disk]]) {
+    write(join(root, "hub.json"), JSON.stringify(before));
+    play(log(disk, ["process creates", "ENOSPC"]));
+    assert.equal(ofMac(head)[0], "error No result: the disk was full");
+    play(log(...tests));
+    assert.equal(ofMac(head)[0], "failure Failed: process guard");
+    assert.match(play(log(disk)), /is red.*process guard/);
+  }
+});
+
 test("one step without room on the disk excuses no other, also on a Mac", () => {
   const full = "error: No space left on device (os error 28)", build = "Rust: build the Mac's part";
   endsAs(pull(), [
@@ -798,6 +852,68 @@ test("one step without room on the disk excuses no other, also on a Mac", () => 
     [stepOf("Rust: a", `${full}\n${RUST("a b")}`) + TRIES + tableOf("Rust: a"), "exit 1", "error No result: the disk was full"],
     [stepOf(build, full) + stepOf("Rust: a", RUST("a b")) + tableOf(build, "Rust: a"), "exit 1", "failure Failed: a b"],
   ], { free: 0 });
+});
+
+test("a stop as the Mac status goes pending leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  const watch = `import cp from "node:child_process"; import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const spawn = cp.spawn;
+    cp.spawn = (...args) => { fs.writeFileSync("started", args[0]); return spawn(...args); };
+    syncBuiltinESMExports();`;
+  change(now => now.stopAtPending = true);
+  const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(watch), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() });
+  assert.deepEqual(ofMac(head), ["error No result: somebody stopped it", "pending The Mac's part runs, or waits for its turn"]);
+  assert.equal(result.status, 1);
+  assert(!existsSync(join(repo, "started")));
+});
+
+test("a stop during the last Mac status loses neither a pass, a failure nor an earlier stop, also on a Mac", () => {
+  const head = pull();
+  for (const [stopAtPending, text, expected] of [
+    [false, MACS(), "success Passed the Mac's part: 5 tests, 1 skipped, in 22 min"],
+    [true, MACS(), "error No result: somebody stopped it"],
+    [false, MACS("FAIL"), "failure Failed: Rust: the Mac's part"],
+  ]) {
+    macSays(text);
+    change(now => Object.assign(now, { stopAtPending, stopAtEnd: true, statuses: [] }));
+    const result = run("mac", "1");
+    assert.deepEqual(ofMac(head), [expected, "pending The Mac's part runs, or waits for its turn"]);
+    assert.equal(result.code, expected.startsWith("success") ? 0 : 1);
+    assert.equal(hub().stopAtEnd, false);
+  }
+});
+
+test("a Mac group that refuses a signal must have no live member to count as gone, also on a Mac", () => {
+  const head = pull();
+  macSays(MACS());
+  for (const state of ["Z", "S", "unknown"]) {
+    const denied = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module";
+      const start = cp.spawn, ask = cp.execFileSync;
+      cp.spawn = (...args) => {
+        const child = start(...args);
+        process.kill = pid => {
+          if (pid !== -child.pid) throw Error("wrong group");
+          throw Object.assign(Error("EPERM"), { code: "EPERM" });
+        };
+        cp.execFileSync = (file, ...args) => file === "ps" ? "1 Ss\\n" + child.pid + " Z\\n" + child.pid + " ${state}" : ask(file, ...args);
+        syncBuiltinESMExports();
+        child.once("spawn", () => process.emit("SIGTERM", "SIGTERM"));
+        return child;
+      };
+      syncBuiltinESMExports();`;
+    const result = spawnSync(process.execPath, [...AS_A_MAC, "--import", "data:text/javascript," + encodeURIComponent(denied), "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(ofMac(head)[0], state === "Z" ? "error No result: somebody stopped it" : "error No result: the Mac's part could not be stopped");
+    assert.equal(result.stderr.includes("EPERM"), state !== "Z", result.stderr);
+  }
+});
+
+test("a Mac check that cannot start leaves no pending result, also on a Mac", () => {
+  const head = pull();
+  const missing = 'data:text/javascript,import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; const spawn = cp.spawn; cp.spawn = () => spawn("/no/such/lockf"); syncBuiltinESMExports();';
+  assert.equal(spawnSync(process.execPath, [...AS_A_MAC, "--import", missing, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() }).status, 1);
+  assert.equal(ofMac(head)[0], "error No result: the Mac's part could not start");
 });
 
 test("whoever stops the Mac's part after a test failed leaves it red, also on a Mac", async () => {
@@ -1462,7 +1578,7 @@ test("queue repairs require a writer's explanation for this exact reviewed head 
   publishMerge(group.head_sha);
   works("queue", "1", "--repairs", "Restore the missing page.");
   const [body] = hub().said;
-  assert.equal(body, `Answer: ${head} repairs trunk at ${red}. Restore the missing page.`);
+  assert.equal(body, `Answer: ${head} repairs trunk at ${red}. Restore the missing page.\n\nNothing open.`);
   const comment = { authorAssociation: "COLLABORATOR", author: { login: "somebody" }, body, createdAt: ago(1) };
   const check = () => [gate("admit", admission), gate("before", group), gate("after", group, passed(group.head_sha))];
   edit(one => one.comments.push(comment));
@@ -1472,4 +1588,39 @@ test("queue repairs require a writer's explanation for this exact reviewed head 
   }
   edit(one => one.comments[one.comments.length - 1] = comment);
   for (const result of check()) assert.equal(result.status, 0, result.said);
+});
+test("An inline objection, even on the second page, counts and can ask for more guards", () => {
+  const head = pull(), line = (body, author_association = "OWNER") => ({ author_association, created_at: ago(1), html_url: "https://example.test/line", body });
+  const say = body => edit(one => one.inline = [...Array(100).fill(line("Please wait", "NONE")), line(body)]);
+  say("Please wait");
+  refuses(/comment that is no review/);
+  say(`Review at ${head} by Other: still wrong`);
+  refuses(/by Other.*still wrong/);
+  say("Strict: data");
+  refuses(/did not run all that guards data/);
+  assert.match(works("status", "1"), /in https:\/\/example.test\/line counts as data/);
+  say("Answer\n\nNothing open.");
+  change(now => now.isSilent = ["/comments?"]);
+  assert.equal(run("merge", "1").code, 1);
+  assert(!isMerged());
+  change(now => now.isSilent = []);
+  works("merge", "1");
+});
+
+test("A yes has to be visible at the very top, and the answer about strictness too", () => {
+  const head = pull(undefined, { isRead: false }), yes = `Review at ${head} by Reader: nothing open`, both = yes + "\nStrict: no";
+  for (const body of [`<!--\n${both}\n-->`, ` \t${both}`, `-     ${both}`, `1.     ${both}`, `\n<!--\n-->\n${both}`, `> a quote\n${both}`, `${yes}\n<!--\nStrict: no\n-->`, `${yes}\n    Strict: no`]) {
+    edit(one => one.comments = [{ authorAssociation: "OWNER", createdAt: ago(1), body }]);
+    assert.equal(run("merge", "1").code, 1, body);
+    assert(!isMerged());
+  }
+});
+
+test("Free words after Answer or below a yes can object without any special wording", () => {
+  const head = pull(), yes = `Review at ${head} by Other: nothing open\nStrict: no`, comments = hub().pulls[0].comments;
+  for (const body of ["Answer: wait for a repair", "Answer\n\nIt loses the first draft.", yes + "\nIt loses the first draft.", yes + "\nNothing open.\nWait.", yes + "\n<!--\nNothing open.\n-->"]) {
+    edit(one => one.comments = [...comments, { authorAssociation: "MEMBER", createdAt: ago(1), body }]);
+    assert.equal(run("merge", "1").code, 1, body);
+    assert(!isMerged());
+  }
 });

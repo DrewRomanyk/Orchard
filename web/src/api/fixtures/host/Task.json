@@ -112,6 +112,7 @@
     "rollouts": [],
     "shortName": "RGW-14",
     "stage": "open",
+    "takesOut": [],
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
     "waitedForBy": [
@@ -127,6 +128,61 @@
     "workflow": "Build a change"
   },
   {
+    "afterAcceptance": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterEnding": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
     "agent": "codex",
     "artifacts": [
       {
@@ -160,6 +216,13 @@
               ],
               "confirmed": false,
               "id": "link-1",
+              "lead": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
+                }
+              ],
               "madeBy": {
                 "action": "Try it again",
                 "artifact": "Old menu",
@@ -173,6 +236,13 @@
                 {
                   "event": "test_failed",
                   "how": "wake"
+                }
+              ],
+              "worker": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
                 }
               ]
             }
@@ -283,6 +353,118 @@
       "begins": "Why is the export slow?",
       "threadId": "h-1"
     },
+    "changeReviews": [
+      {
+        "accountId": "a-1",
+        "at": "2026-12-21T22:20:00Z",
+        "commit": "c1",
+        "findings": [
+          {
+            "answer": {
+              "became": "repaired",
+              "commit": "c2",
+              "why": "The switch waits now."
+            },
+            "chosen": {
+              "choice": "follow",
+              "finding": 1,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "answer": {
+              "became": "not_followed",
+              "commit": "c2",
+              "why": "The switch waits now."
+            },
+            "chosen": {
+              "choice": "follow",
+              "finding": 2,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "answer": {
+              "became": "answered",
+              "commit": "c2",
+              "why": "The switch waits now."
+            },
+            "chosen": {
+              "choice": "ask",
+              "finding": 3,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "chosen": {
+              "choice": "set_aside",
+              "finding": 4,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          }
+        ],
+        "gaps": [
+          "No phone was at hand."
+        ],
+        "generation": 1,
+        "madeBy": "p-1",
+        "outside": [
+          "A dark mode, which nobody asked for."
+        ],
+        "phaseId": "p-3",
+        "resultId": "r-3",
+        "scope": "outside",
+        "summary": "It does what the design says, but for one moment.",
+        "word": "findings"
+      }
+    ],
     "design": {
       "edit": {
         "closes": [
@@ -501,6 +683,7 @@
       ],
       "sent": true
     },
+    "merging": "The merge is in progress.",
     "offSteps": [
       {
         "after": 2,
@@ -856,6 +1039,7 @@
             "id": "m-1",
             "kind": "note",
             "outdated": true,
+            "receipt": "left-note",
             "text": "Keep it."
           },
           {
@@ -1307,6 +1491,44 @@
           "leave"
         ],
         "cleanUp": "14 days after everyone has it",
+        "end": {
+          "asks": true,
+          "at": "2026-12-21T22:20:00Z",
+          "can": [
+            "take_out",
+            "keep",
+            "is_live",
+            "delete"
+          ],
+          "delete": {
+            "changes": "The flag is no longer in the file.",
+            "protects": "Other flags stay.",
+            "risk": "An edit of another program may be lost.",
+            "title": "Delete the flag"
+          },
+          "deleted": "next",
+          "keepShown": "keep-4",
+          "kept": false,
+          "names": [
+            "src/menu.rs"
+          ],
+          "now": "No code that runs asks for the flag any more. Delete it?",
+          "outOfCode": "next",
+          "over": false,
+          "places": [
+            {
+              "artifactId": "a-4",
+              "is": "taken_back",
+              "says": "It runs release 7.",
+              "title": "production"
+            }
+          ],
+          "reads": "No, says its source.",
+          "shown": "[4,2]",
+          "tells": "Take the flag “menu” out of the code.",
+          "until": "2026-12-21T22:20:00Z",
+          "wrong": false
+        },
         "flag": "menu",
         "id": "o-1",
         "kept": {
@@ -1419,6 +1641,9 @@
       "tries": 3,
       "triesUsed": 1
     },
+    "takesOut": [
+      "This takes the flag “menu” out of the code. From then on the flag turns nothing off any more, and going back takes a new change."
+    ],
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
     "waitedForBy": [

@@ -21,6 +21,7 @@
 // still counts if after its commit only main was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
+// After an explanation, finish a review or answer with a blank line and "Nothing open." on its own line.
 //
 // The Mac's part goes on counting like a review, unless somebody pushed over the branch. Then it has to be of the last commit. Once a test
 // failed there, that commit stays red, whatever a second run says, and the change merges only after a later one passed. A run that broke by itself is no result and may run again.
@@ -71,13 +72,21 @@ function again(what, more = 2) {
 const remoteRef = ref => again(() => remote("ls-remote", "origin", ref)).split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0] ?? "";
 const headOf = branch => remoteRef(`refs/heads/${branch}`);
 const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:${ORIGINS}`, ...shas));
-/** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
-function statusesOf(commit) {
+/** GitHub gives a hundred at once, and a no may stand behind them. */
+function pages(path) {
   for (let all = [], page = 1; ; page++) {
-    const some = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100&page=${page}`)));
+    const some = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/${path}?per_page=100&page=${page}`)));
+    if (!Array.isArray(some)) refuse(`GitHub did not give a list for ${path}.`);
     all.push(...some);
     if (some.length < 100) return all;
   }
+}
+
+const statusesOf = commit => pages(`commits/${commit}/statuses`);
+/** GitHub lists comments on the code separately from the reviews that carried them. */
+function onLines(pull) {
+  return pull.inline ??= pages(`pulls/${pull.number}/comments`).map(({ author_association, created_at, body, html_url }) =>
+    ({ authorAssociation: author_association, createdAt: created_at, body, url: html_url, onLine: true }));
 }
 
 /** The tree of both together, or the files that conflict. */
@@ -133,24 +142,30 @@ const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minut
 
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
-const saidAt = ({ comments, reviews }) => [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
+const saidAt = pull => [...pull.comments, ...pull.reviews, ...onLines(pull)].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
   .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").replace(/^(\s*\n)+/, "").trimEnd() })).toSorted((a, b) => a.at - b.at);
 const asReview = (line, body) => {
   const [, kind, commit, by, found] = FIRST.exec(line) ?? [];
   return commit && { isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body };
 };
-/**
- * The reviews among them. A yes has to be the first line, and a no counts wherever it stands. Whatever else somebody wrote may be a no
- * in other words, so it has no `commit`, unless it begins with "Answer", or as this script does. No list of words can tell which is one. What
- * somebody quotes was said elsewhere, and what they dismissed at GitHub is none.
- */
-const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body }) => {
+/** A yes must start in plain sight. Do not strip punctuation, list markers, quotes or indentation to find one.
+ * An objection still counts under any of those decorations, or below an answer. Free words need a verdict after them. */
+const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body, onLine }) => {
   const own = body.split("\n").filter(line => !/^\s*>/.test(line)), text = own.join("\n"), raw = own.filter(line => line.trim());
-  const [first = "", ...others] = raw.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean), begins = asReview(first, text);
-  const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
-  if (begins && !(begins.isGood && /^(\s*(```|~~~)| {4}|\t)/.test(raw[0]))) return [begins, ...no];
+  const lines = raw.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean);
+  const no = lines.map(line => asReview(line, text)).filter(one => one && !one.isGood);
   if (no.length > 0) return no;
-  return raw.length > 0 && !new RegExp(`^(answer(s|ed)?|${TRUNK} is red for)\\b`, "i").test(first) ? [{ line: first || raw[0] }] : [];
+  if (!raw.length) return [];
+  const [first, second] = body.split("\n"), begins = asReview(first, text);
+  const closed = /\n\nNothing open\.$/i.test(body) && !/<!--|^[ \t]*(```|~~~|<)/m.test(body);
+  if (!onLine && begins?.isGood && !/[<>`\\]/.test(first)) {
+    const plain = /^Strict: (?:no|(?:data|rights|start)(?:, (?:data|rights|start))*)\.?$/i.test(second);
+    if (plain && raw.length === 2 || closed && /^[*_]*Strict[*_]*:[*_ ]*\w/i.test(second)) return [begins];
+    return [{ ...begins, isGood: false, found: !plain ? 'give the areas or "no" on the second line' : 'end the explanation with "Nothing open."' }];
+  }
+  if (/^answer(s|ed)?\b/i.test(lines[0]) && (closed || /^answer$/i.test(text.trim()))) return [];
+  if (new RegExp(`^${TRUNK} is red for \\d+ minutes, since [0-9a-f]{7}`).test(first) && body.includes("This merges all the same, because it repairs that, says whoever merges: ")) return [];
+  return [{ line: lines[0] || raw[0] }];
 });
 /** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
@@ -158,10 +173,16 @@ const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !re
 
 /** This commit, then each one before it after which nothing came but `main`, merged as Git does it by itself. What somebody found at one of them goes on counting. */
 function* onlyMerged(head) {
+  let base, result;
   for (let at = head; ;) {
     yield at;
     const [tree, ...parents] = git("show", "--no-patch", "--format=%T %P", at).split(" ");
-    if (parents.length !== 2 || !isBefore(parents[1], ORIGINS) || joined(...parents).tree !== tree) return;
+    if (parents.length !== 2) return;
+    base ??= git("rev-parse", ORIGINS);
+    if (!isBefore(parents[1], base) || joined(...parents).tree !== tree) return;
+    // A clean join can lose a reviewed line when the trunk has since reverted that line.
+    result ??= joined(base, head).tree;
+    if (!result || joined(base, parents[0]).tree !== result) return;
     [at] = parents;
   }
 }
@@ -304,7 +325,7 @@ function reviewed(number, how, queued) {
     if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in ${TRUNK} first.${sayUnclear(said)}`);
   }
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
-  if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" if it says nothing against the merge.`);
+  if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" and ends it with a blank line and "Nothing open." if it says nothing against the merge.`);
   const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");
   if (no) refuse(`${no.author?.login} asked for changes of #${number} at GitHub. Only they take that back, or somebody dismisses it there.`);
   if (open) refuse(`A review of #${number} by ${open.by} does not say "nothing open": ${open.found}. The same reader has to say that of ${short(open.commit)} or a later commit.`);
@@ -312,7 +333,7 @@ function reviewed(number, how, queued) {
   if (its.length === 0) refuse(`#${number} has no ${wanted}${areas.length > 0 ? `, which a change of ${and(areas)} needs` : ""}. The top of merge.mjs says how one is written.${sayUnclear(said)}`);
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
-  if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
+
   // Not every change needs the Mac's part, but none merges with a red one.
   const mac = macsLast(number, head, statuses);
   if (mac.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${mac.at === head ? HELPS : `Only a pass at a later commit takes that back. ${howToPlay(number)}`}`);
@@ -323,7 +344,7 @@ function reviewed(number, how, queued) {
   const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
   if (queued && isRed && !how) {
     const prefix = repairOf(head, reds);
-    how = saidAt(pull).find(one => one.body.startsWith(prefix) && one.body.slice(prefix.length).trim() && mayWrite(one.author?.login))?.body;
+    how = saidAt(pull).find(one => one.body.startsWith(prefix) && one.body.slice(prefix.length).replace(/\n\nNothing open\.$/, "").trim() && mayWrite(one.author?.login))?.body;
   }
   if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: ${queued ? "queue" : "merge"} ${number} --repairs "<how>"`);
   const without = how && reds.find(red => !isBefore(red.at, head));
@@ -362,7 +383,7 @@ function queue(number, flag, how, ...more) {
   const folder = ".github/workflows";
   if (git("show", "-s", "--format=%P", sha).split(" ")[1] !== head || !git("ls-tree", sha, folder + "/queue.yml") || git("ls-tree", sha, folder) !== git("ls-tree", tree, folder))
     refuse(`GitHub's test merge for #${number} lacks the workflows of this change joined with current ${TRUNK}. Update the branch with ${TRUNK} and wait for GitHub to refresh the test merge before queuing.`);
-  if (how && reds.length) gh("pr", "comment", number, "--body", repairOf(head, reds) + how.trim());
+  if (how && reds.length) gh("pr", "comment", number, "--body", repairOf(head, reds) + how.trim() + "\n\nNothing open.");
   if (JSON.parse(gh("pr", "view", number, "--json", "labels")).labels?.some(one => one.name === "check")) gh("pr", "edit", number, "--remove-label", "check");
   gh("pr", "edit", number, "--add-label", "check");
   gh("pr", "merge", number, "--auto", "--match-head-commit", head);
@@ -574,6 +595,19 @@ function atGitHub(commit) {
   gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", "state=pending", "-f", "description=The Mac's part runs on GitHub's Macs, or waits for one", "-f", `target_url=${url}`);
   console.log(`GitHub's Macs play ${short(commit)}: ${url}\nThis tells you once it ended: node scripts/wait.mjs run ${id}`);
 }
+/** macOS can return EPERM until the parent collects an exited child. A live group or a failed look is no such case. */
+function groupEnded(pid) {
+  try {
+    const rows = ask("ps", ["-A", "-o", "pgid=,stat="]).split("\n");
+    return rows.every(line => {
+      const row = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
+      return row && (Number(row[1]) !== pid || row[2].startsWith("Z"));
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
 async function mac(given, where, ...more) {
   if (where !== undefined && where !== "--at-github" || more.length > 0) refuse(`After the number, ${TRUNK} or the commit only --at-github can stand.`);
@@ -589,31 +623,56 @@ async function mac(given, where, ...more) {
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
   const say = (state, description) => again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${description.slice(0, 139)}`));
   console.log(`${isCommit ? `${TRUNK} was` : `${given === TRUNK ? TRUNK : `#${given}`} is`} at ${short(commit)}. This waits for the lock for heavy jobs, then takes minutes. The log: ${log}`);
-  say("pending", "The Mac's part runs, or waits for its turn");
   writeFileSync(log, "");
-  const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
-    [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
-    cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
-  });
-  // The lock, the shell and the check are one group.
-  let stopped;
-  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => {
-    // What the signal itself breaks is no failure.
-    stopped ??= readFileSync(log, "utf8");
-    process.kill(-child.pid, name);
-  });
-  const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   const ends = ({ state, says, bad = [], more }) => {
     say(state, says);
     if (state === "success") return console.log(says);
     for (const one of bad) console.log(`== ${one.name}\n${whyFailed(one.said).text}\n`);
     refuse(state === "error" ? `${says}. It may run again at the same commit.${more ? `\n${more}` : ""}` : `${says}\n${HELPS}`);
   };
-  // What ran there can be of another commit.
-  if (code === MOVED) return ends({ state: "error", says: `No result: somebody took ${folder.replace(homedir(), "~")} to another commit` });
-  const cut = stopped !== undefined ? "somebody stopped it" : code === CHANGED ? `somebody changed files in ${folder.replace(homedir(), "~")}` : code > 128 ? `a signal ended it with ${code}` : undefined;
-  ends(macsVerdict(stopped ?? readFileSync(log, "utf8"), { code, cut, isFull: !hasRoom(folder) }));
+  let child, stopped, code, denied;
+  const stop = name => {
+    // What the signal itself breaks is no failure.
+    stopped ??= readFileSync(log, "utf8");
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      process.kill(-child.pid, name);
+    } catch (error) {
+      if (error.code === "ESRCH" || error.code === "EPERM" && groupEnded(child.pid)) return;
+      // Keep waiting for the part and publish a result even when we could not stop it.
+      denied = true;
+      console.error(`Could not stop the Mac's part: ${error.message}`);
+    }
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const name of signals) process.on(name, stop);
+  try {
+    say("pending", "The Mac's part runs, or waits for its turn");
+    // Cross a poll phase so a stop during the synchronous call can prevent even the launcher from starting.
+    await new Promise(done => setImmediate(() => setImmediate(done)));
+    if (stopped !== undefined) return ends({ state: "error", says: "No result: somebody stopped it" });
+    try {
+      child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
+        [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
+        cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
+        env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+      });
+      code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
+    } catch (error) {
+      say("error", "No result: the Mac's part could not start");
+      throw error;
+    } finally {
+      child = undefined;
+    }
+    // What ran there can be of another commit.
+    if (code === MOVED) return ends({ state: "error", says: `No result: somebody took ${folder.replace(homedir(), "~")} to another commit` });
+    const cut = denied ? "the Mac's part could not be stopped" : stopped !== undefined ? "somebody stopped it" : code === CHANGED ? `somebody changed files in ${folder.replace(homedir(), "~")}` : code > 128 ? `a signal ended it with ${code}` : undefined;
+    const said = stopped !== undefined && !denied ? stopped : readFileSync(log, "utf8");
+    ends(macsVerdict(said, { code, cut, isFull: !hasRoom(folder) }));
+  } finally {
+    // A terminal interrupt can also kill gh during the final write. Stay alive for its retries.
+    for (const name of signals) process.off(name, stop);
+  }
 }
 
 /** What failed by chance on a commit, as GitHub's check of `main` left it there. */

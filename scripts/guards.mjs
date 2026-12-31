@@ -4,7 +4,7 @@
 //   // Guards room, leaves: a program reaches its gateway and nothing else
 //   // Guards nothing
 //
-//   room     what an agent or a check in its closed room can reach
+//   room     what an agent or a check in its sandbox can reach
 //   leaves   what gets out of a panel, to a stranger or to another service
 //   rights   who may start, accept, send, merge, read and sign in
 //   tap      what a tap of the owner decides
@@ -15,7 +15,8 @@
 // strict.mjs, and no mark changes that. A mark above one test can only add to what its file guards.
 // A file that says nothing counts as all of it, and the repository check refuses it. Tests inside
 // of crates/*/src need no mark: strict.mjs says by their files what they decide.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const WORDS = ["room", "leaves", "rights", "tap", "data"];
@@ -69,9 +70,19 @@ export function whatGuards(file, text, name) {
   return some.length === 0 ? undefined : { words: WORDS.filter(word => some.some(one => one.words.includes(word))), why: [...new Set(some.map(one => one.why))].join("; ") };
 }
 
-/** Every mark that nobody would heed, and every file of tests without one or at a place that nobody looks at. */
+/** What looks like a file of the page's tests, and the only names under which the checks find one. Playwright reads a path as an expression, in which "a(2)" finds nothing, and takes one with a hyphen at the beginning for an option, while check.mjs splits lists of them at spaces and colons. */
+const OF_PAGE = /^web\/tests\/.*[.](spec|test)[.][cm]?[jt]sx?$/is, FOUND = /^web\/tests\/((browser|host|panel)\/[a-z0-9][a-z0-9-]*\.spec|unit\/[a-z0-9][a-z0-9-]*\.test)\.ts$/;
+/** Signs that end a line for some reader, and what Node makes of bytes that are no letters. */
+const NO_NAME = /[\p{Cc}\u2028\u2029\ufffd]/u;
+
+/** Every file here that Git has or would take. Without -z it writes a name like café.test.ts in quotes, and whoever looks for that finds no file. */
+export const filesOf = root => execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(file => file && (NO_NAME.test(file) || existsSync(join(root, file))));
+
+/** Every mark that nobody would heed, and every file of tests without one or at a place where nobody looks. */
 export function wrongGuards(root, files) {
   return files.flatMap((file) => {
+    if (NO_NAME.test(file)) return [`${JSON.stringify(file)} has a line break or another sign in its name that the scripts here cannot read`];
+    if (OF_PAGE.test(file) && !FOUND.test(file)) return [`${file} would be left out without a word. Tests of the page are web/tests/unit/<name>.test.ts, or <name>.spec.ts in web/tests/browser, host or panel, in no folder below, and <name> has only small letters, digits and hyphens, with no hyphen first`];
     const text = readFileSync(join(root, file), "utf8");
     if (!hasTests(file, text)) {
       if (FILES.test(file) || !CODE.test(file)) return [];

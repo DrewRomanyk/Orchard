@@ -15,6 +15,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 use crate::{
     Store,
     beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView, note_rests},
+    flag_ends,
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -299,6 +300,8 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
+    pub rollout: Option<f64>,
+    ends: Ends,
     /// How the newest pull request that Orchard sent stood at the last look, if it has exactly a
     /// result of this task, and that result.
     sent: Option<(String, Sent)>,
@@ -312,7 +315,27 @@ impl Known {
         results?.pop()
     }
 
-    /// `words` are its own, in the form that the rules take.
+    /// The result that the points of the task are about. The change that takes a flag out of the code
+    /// is none of what others wait for, so until that one is the work of the task, and while it is, the
+    /// one from before stands for it.
+    pub fn counted(&self) -> Option<&str> {
+        let now = self.result();
+        let stands = self.ends.was.as_ref().filter(|(_, by)| match by {
+            None => true,
+            Some(merged) => now == Some(merged),
+        });
+        stands.map_or(now, |(was, _)| Some(was))
+    }
+
+    /// The task as its points read it, see [`Known::counted`].
+    pub fn counts<'a>(&'a self, words: &'a [Word<'a>]) -> point::Task<'a> {
+        point::Task {
+            result: self.counted(),
+            ..self.task(words)
+        }
+    }
+
+    /// The task with the work that it has now. `words` are its own, in the form that the rules take.
     pub fn task<'a>(&'a self, words: &'a [Word<'a>]) -> point::Task<'a> {
         point::Task {
             approved: self.approved(),
@@ -321,6 +344,7 @@ impl Known {
             new_flag: false,
             dropped: self.dropped.is_some(),
             only_reads: self.only_reads,
+            clean_up: self.ends.clean_up,
             words,
         }
     }
@@ -346,18 +370,26 @@ impl Known {
 
     /// Everything that was said about it, in the form that the rules take.
     pub fn words(&self) -> Vec<Word<'_>> {
-        let words = self.heard.iter().map(|heard| Word {
-            old: Some(heard.view.read_at) < self.flag_at,
-            ..heard.word()
+        let was = self.ends.was.as_ref().map(|(was, _)| &**was);
+        let words = self.heard.iter().map(|heard| {
+            let word = heard.word();
+            // Nobody asks about these any more: that work gave way to the change that takes the flag
+            // out, and no code asks for the flag.
+            let rests = Some(word.result) == was && word.reached && word.point == Point::Merged;
+            Word {
+                old: Some(heard.view.read_at) < self.flag_at,
+                fresh: word.fresh || rests,
+                ..word
+            }
         });
         words.collect()
     }
 
-    /// The base branch of its project has the accepted commit, as far as the repository said.
+    /// The base branch of its project has the commit that others waited for, as far as the repository said.
     fn in_base(&self) -> bool {
         let words = self.heard.iter().map(|heard| &heard.view);
         let merged = words
-            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.result());
+            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.counted());
         merged
             .max_by_key(|word| word.at)
             .is_some_and(|word| word.reached)
@@ -388,6 +420,15 @@ impl Known {
             Step::Merging => "Merging",
         }
     }
+}
+
+/// How far the flags of a task are on their way out, see [`crate::flag_ends`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ends {
+    pub clean_up: point::CleanUp,
+    /// The result that was accepted before the newest change that takes one out, and the result of that
+    /// change once it is merged.
+    pub was: Option<(String, Option<String>)>,
 }
 
 /// The task, the number, the name, the accepted result, whether it was left out and whether a worker
@@ -479,6 +520,8 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
+                rollout: None,
+                ends: Ends::default(),
                 sent: None,
             })
         });
@@ -552,6 +595,9 @@ impl Board {
             tasks[place(&task)?].sent = Some((result, sent));
         }
 
+        for (task, ends) in flag_ends::of_tasks(tx, space).await? {
+            tasks[place(&task)?].ends = ends;
+        }
         for (task, one) in beforehand::read(tx, space, None).await? {
             tasks[place(&task)?].beforehand = Some(one);
         }
@@ -561,7 +607,7 @@ impl Board {
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
             .bind(space)
-            .fetch_all(tx)
+            .fetch_all(&mut *tx)
             .await?;
         for row in &words {
             let name: String = row.try_get("name")?;
@@ -596,11 +642,30 @@ impl Board {
                 }
             }
         }
-        Ok(Self {
+        let mut board = Self {
             tasks,
             places,
             waiting,
-        })
+        };
+        let current = crate::rollouts::current(tx, space, &board).await?;
+        for task in &mut board.tasks {
+            task.rollout = current.get(&task.id).copied().flatten();
+            for heard in &mut task.heard {
+                let word = &mut heard.view;
+                if matches!(&word.by, Speaker::Connector(name) if name == crate::rollouts::CONNECTOR)
+                {
+                    word.fresh &= task.rollout.is_some_and(|share| {
+                        let reached = match word.point {
+                            Point::FlagEveryone => orchard_core::rollout::is(share, 100.0),
+                            Point::FlagSome => share > 0.0,
+                            _ => return false,
+                        };
+                        reached == word.reached
+                    });
+                }
+            }
+        }
+        Ok(board)
     }
 
     /// `None` if no task, or not this one, waits for anything. Most do not.
@@ -625,6 +690,14 @@ impl Board {
 
     pub fn find(&self, task: &str) -> Option<&Known> {
         self.places.get(task).map(|at| &self.tasks[*at])
+    }
+
+    /// Each task of this project with the result that its points are about, see [`Known::counted`].
+    pub fn counted_of(&self, project: &str) -> Vec<(&str, &str)> {
+        let tasks = self.tasks.iter().filter(|known| known.project == project);
+        tasks
+            .filter_map(|known| Some((&*known.id, known.counted()?)))
+            .collect()
     }
 
     /// How many of its first phases design.
@@ -667,7 +740,7 @@ impl<'a> Look<'a> {
         let known = self.board.find(id)?;
         Some(point::Task {
             new_flag: self.new_flag == Some(id),
-            ..known.task(&self.words[&*known.id])
+            ..known.counts(&self.words[&*known.id])
         })
     }
 
@@ -717,8 +790,13 @@ impl<'a> Look<'a> {
     }
 
     pub fn stage(&self, known: &Known) -> Stage {
-        let task = known.task(&self.words[&*known.id]);
-        task.stage(known.said.done.is_some())
+        let task = known.counts(&self.words[&*known.id]);
+        // What others wait for is accepted, and its own work goes on: a flag is taken out of the code.
+        let works = !task.dropped && known.result().is_none() && known.counted().is_some();
+        match works {
+            true => Stage::Open,
+            false => task.stage(known.said.done.is_some()),
+        }
     }
 
     fn sent(&self, wait: &Wait<String>) -> Option<Sent> {

@@ -12,7 +12,7 @@ import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
-import { openableAddress } from "../ui/chips.ts";
+import { openableAddress, verifiedAddress } from "../ui/chips.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid, whatItIs } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Wait, When } from "../ui/parts.tsx";
@@ -23,7 +23,7 @@ import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "
 import { isFinished, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
-import { actsChanged, ActsThen } from "./ActsThen.tsx";
+import { actsChanged, ActsThen, leadChanged, workerChanged } from "./ActsThen.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { OneOf } from "./Choices.tsx";
@@ -32,7 +32,7 @@ import { Note, takesNotes } from "./Note.tsx";
 import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
 import { OnHold } from "./OnHold.tsx";
-import { OpenLink, OpenOutside } from "./OpenLink.tsx";
+import { Address, LinkOutside, OpenLink, OpenOutside } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
@@ -68,7 +68,7 @@ export function Trouble({ of: { state, why, whySince, readAt } }: { of: Pick<Art
   return (
     <p className="note" role="status">
       {state === "gone" ? <b>It is gone. </b> : state === "new" ? <b>Orchard has not read it yet. </b> : <><b>Orchard cannot read it{whySince && <> since <When at={whySince} /></>}. </b></>}
-      {why && <Inert text={why} />}{state === "unknown" && readAt && <> What stands here is from <When at={readAt} />.</>}
+      {why && <Inert text={why} />}{readAt && <> What stands here is from <When at={readAt} />.</>}
     </p>
   );
 }
@@ -78,31 +78,37 @@ export function ArtifactPanel({ of }: { of: string }) {
   const [taskId, id] = readOf(of);
   const task = useRead(paths.read.task(taskId));
   const loaded = useRead(paths.read.artifact(id));
-  const listed = useRead(paths.read.artifacts).value?.find((item) => item.id === id);
-  const one = loaded.value ?? task.value?.artifacts.find(({ artifact }) => artifact.id === id)?.artifact ?? listed;
+  const matches = task.value?.artifacts.filter(({ artifact }) => artifact.id === id);
+  const linked = matches?.length === 1 && task.value?.id === taskId;
+  const current = loaded.value;
+  const matchesTask = !current || current.id === id && current.links.some((link) => link.taskId === taskId);
+  const one = linked && matchesTask ? current ?? matches[0]?.artifact : undefined;
   const address = openableAddress(one?.link);
-  const [link, open] = useState<string>();
+  const verified = one && verifiedAddress(one);
   return (
     <>
-      <PanelTitle name={one?.title ?? "Artifact"} end={address !== undefined && <OpenOutside address={address} onOpen={open} />}>
+      <PanelTitle name={one?.title ?? "Artifact"} end={verified && <OpenOutside address={verified} />}>
         {one ? <Inert text={whatItIs(one) ?? one.kind} /> : "Artifact"}
       </PanelTitle>
       <div className="mx-auto w-full max-w-[calc(var(--col-reading)+2rem)] px-4 pt-4 pb-14">
-        <Wait of={task} what="the task">{(now) => <ArtifactView id={id} task={now} open={open} opening={link !== undefined} />}</Wait>
+        {address && !verified && <div className="flex flex-wrap items-center gap-2 pb-2"><Address url={address} /><OpenOutside address={address} /></div>}
+        {loaded.refusal && one && <div className="grid gap-1 pb-3 text-sm text-muted-foreground">
+          <p>Last seen{one.readAt && <> <When at={one.readAt} /></>}</p>
+          {firstFields(one.fields).map((field) => <p key={field.name}><Inert text={field.title} />: <FieldValue field={field} /></p>)}
+        </div>}
+        <Wait of={task} what="the task">{(now) => !one ? <p>This artifact is not here any more on this task.</p> : <ArtifactView id={id} task={now} />}</Wait>
       </div>
-      <OpenLink url={link} close={() => open(undefined)} />
     </>
   );
 }
 
-export function ArtifactView({ id, task, open: openOutside, opening = false }: { id: string; task: Task; open?: (url: string) => void; opening?: boolean }) {
+export function ArtifactView({ id, task }: { id: string; task: Task }) {
   const [local, setLocal] = useState<string>();
   const all = together({ artifact: useRead(paths.read.artifact(id)), kinds: useRead(paths.read.kinds) });
-  const open = openOutside ?? setLocal;
   return (
     <>
-      <Wait of={all} what="the artifact">{({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} open={open} opening={opening || local !== undefined} />}</Wait>
-      {openOutside === undefined && <OpenLink url={local} close={() => setLocal(undefined)} />}
+      <Wait of={all} what="the artifact">{({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} open={setLocal} opening={local !== undefined} />}</Wait>
+      <OpenLink url={local} close={() => setLocal(undefined)} />
     </>
   );
 }
@@ -152,7 +158,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
     },
   };
   // A pull request and a flag say in one line where they stand. What that line, the checks and the reviewers say stands nowhere else but in Details.
-  const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data) : undefined;
+  const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);
   const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;
   const nextLine = pull ? prNextStep(artifact, pull) : flag;
@@ -170,7 +176,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
     addWords(host, NEW_TASK, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
     go(promptAt(task.projectId));
   };
-  const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId);
+  const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId && one.taskId === task.id);
   // What a rule still waits for stays in sight, also while it cannot work.
   const listed = can.filter((one) => impossible(one, artifact) === undefined || (ruled(one)?.who ?? "owner") !== "owner");
   const activeRules = listed.flatMap((action) => {
@@ -275,7 +281,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
           <section aria-label="Since you last looked" className="grid gap-2 border-b border-border bg-working-soft/50 px-4 py-3">
             <p className="text-xs font-semibold text-working">Since you last looked</p>
             <ol className="grid list-none gap-2">
-              {freshLines.map((line) => <UpdateLine key={line.key} line={line} fresh badge={false} artifact={artifact} kind={kind} open={open} of={of} again={undefined} />)}
+              {freshLines.map((line) => <UpdateLine key={line.key} line={line} fresh badge={false} artifact={artifact} kind={kind} of={of} again={undefined} />)}
             </ol>
           </section>
         )}
@@ -292,10 +298,10 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
           </div>
         )}
 
-        {pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} open={open} />}
-        {pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} open={open} />}
+        {pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} pull={verifiedAddress(artifact)} />}
+        {pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} pull={verifiedAddress(artifact)} />}
 
-        {kind?.contains && <ContainsIt of={artifact} taskId={task.id} open={open} />}
+        {kind?.contains && <ContainsIt of={artifact} taskId={task.id} />}
 
         {/* Facts in a quiet table. */}
         {rest.length > 0 && <Fields of={rest} />}
@@ -326,7 +332,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {hold && <OnHold artifact={artifact} hold={hold} />}
       {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
-      {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
+      {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
       {artifact.rulesRest.map((rest) => <section key={rest.taskId} className={cardVariants({ tone: "needs" })} aria-label="Your rules ask first"><RestingRules rests={[rest]} path={paths.task(rest.taskId)} focus="artifact" names={artifact.rulesRest.length > 1 || rest.taskId !== task.id} /></section>)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
@@ -355,13 +361,13 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
         )}
 
         <div className="py-1.5">
-          <Happened open={activityOpen} setOpen={setActivityOpen} artifact={artifact} kind={kind} openLink={open} newest={newest} of={of} again={again} lines={lines} />
+          <Happened open={activityOpen} setOpen={setActivityOpen} artifact={artifact} kind={kind} newest={newest} of={of} again={again} lines={lines} />
         </div>
 
         {artifact.entries.length > 0 && (
           <div className="py-1.5">
             <More title={<>{kind?.entries.length === 1 ? <Inert text={kind.entries[0]!.title} /> : "Comments"} <span className="font-normal text-muted-foreground">({artifact.entries.length}{artifact.more && " of more"})</span></>}>{() => (
-              <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} open={open} /></li>)}</ul>
+              <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} outside /></li>)}</ul>
             )}</More>
           </div>
         )}
@@ -498,12 +504,12 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 }
 
 /** Somebody else ended the draft, or there is another version since. The yes is to that one alone, so a later one asks again. */
-function WasDraft({ artifact, after: { again, byItself: acts }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
+function WasDraft({ artifact, after: { again, byItself: acts, beforeUpdate }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
   const change = useChange();
-  const shown = useShown({ version: artifact.version ?? "", reading: artifact.reading, again, byItself: acts }, { reading: "the reading", version: "what stands there", again: "it was a draft again", byItself: actsChanged });
+  const shown = useShown({ version: artifact.version ?? "", reading: artifact.reading, again, byItself: acts }, { reading: "what stands there", version: "what stands there", again: "it was a draft again", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It was a draft">
-      <p><b className="font-semibold">It was a draft, or can have been one, so your rules rest here.</b> Look at what is there now{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}. Your yes counts for exactly that.</p>
+      <p><b className="font-semibold">{beforeUpdate ? "An update ended your earlier approval. Please look again." : "It was a draft, or can have been one, so your rules rest here."}</b> {beforeUpdate ? "Your yes counts for what is here now" : "Look at what is there now"}{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}.{!beforeUpdate && " Your yes counts for exactly that."}</p>
       <ActsThen of={acts} />
       <Act change={change} shown={shown} look={primary ? "go" : "plain"} onAct={(was) => void change.send<Artifact, YesAfterDraft>(`${paths.artifact(artifact.id)}/after-draft`, was, { say: "Your rules count here now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Let my rules act</Act>
     </section>
@@ -514,12 +520,21 @@ function WasDraft({ artifact, after: { again, byItself: acts }, primary }: { art
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
   const from = link.madeBy;
   const change = useChange();
-  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
+  const byItself = link.byItself ?? [];
+  const lead = link.lead ?? [];
+  const worker = link.worker ?? [];
+  const shown = useShown(
+    { number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself, lead, worker, endsYes: !!link.confirmEndsYes },
+    { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase",
+      byItself: actsChanged, lead: leadChanged, worker: workerChanged, endsYes: "what happens to your approval" },
+  );
+  const actions = [...byItself, ...lead.map((one) => ({ ...one, who: "lead" as const })), ...worker.map((one) => ({ ...one, who: "worker" as const }))];
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
       <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { panel: artifactPanel(link.taskId, from.artifactId) })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
-      <ActsThen of={link.byItself ?? []} />
-      <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
+      {link.confirmEndsYes && <p>Confirming changes the rules you approved. They need your approval again.</p>}
+      <ActsThen of={actions} />
+      <Act change={change} shown={shown} look="go" onAct={({ phaseId, ...read }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { ...read, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );
 }
@@ -547,7 +562,7 @@ function useSeen({ id, unseen, news }: Artifact): number {
   return before;
 }
 
-export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, ours, olderVersion }, open }: { entry: ArtifactEntry; open?: (url: string) => void }) {
+export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, ours, olderVersion }, outside }: { entry: ArtifactEntry; outside?: boolean }) {
   const address = openableAddress(link);
   return (
     <div className="grid gap-1 border-l-3 border-input pl-3">
@@ -555,7 +570,7 @@ export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, 
         <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
-      {address !== undefined && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(address)}>Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
+      {address !== undefined && outside && <><Address url={address} /><LinkOutside url={address} className="link min-h-6 justify-self-start text-sm touch:min-h-touch">Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></LinkOutside></>}
     </div>
   );
 }
@@ -586,8 +601,8 @@ function linesOf({ news, actions }: Artifact): Line[] {
   return [...lines.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact, kind, open, of, again }: {
-  line: Line; fresh: boolean; badge?: boolean; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined;
+function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact, kind, of, again }: {
+  line: Line; fresh: boolean; badge?: boolean; artifact: Artifact; kind: Kind | undefined; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined;
 }) {
   const versions = news.filter(ofVersion);
   // How a request ended stands in its own line already.
@@ -597,7 +612,7 @@ function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact,
     <li className="grid grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 text-sm">
       <span aria-hidden="true" className={cn("size-2 rounded-full", action ? actionColor(action) : fresh ? "bg-working" : "bg-border")} />
       <div className="grid min-w-0 gap-1">
-        {action && <Did action={action} of={of(action.action)} artifact={artifact} kind={kind} open={open} again={again} />}
+        {action && <Did action={action} of={of(action.action)} artifact={artifact} kind={kind} again={again} />}
         {said.map((one, i) => (
           <p key={one.id} className={action ? "text-muted-foreground" : undefined}>
             <span className={action ? undefined : "font-semibold"}><Inert text={one.says} /></span>
@@ -615,8 +630,8 @@ function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact,
 }
 
 /** What happened outside and what Orchard did there, with whose yes it was. Folded by default. */
-function Happened({ open, setOpen, artifact, kind, openLink, newest, of, again, lines }: {
-  open: boolean; setOpen: (next: boolean) => void; artifact: Artifact; kind: Kind | undefined; openLink: (url: string) => void; newest: number; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined; lines: Line[];
+function Happened({ open, setOpen, artifact, kind, newest, of, again, lines }: {
+  open: boolean; setOpen: (next: boolean) => void; artifact: Artifact; kind: Kind | undefined; newest: number; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined; lines: Line[];
 }) {
   // A line that was shown stays while the page is open. The browser holds the page still by a line in sight, and lets go if that one goes.
   const [folded, setFolded] = useState(() => new Set(lines.slice(AT_FIRST).map(stands)));
@@ -634,7 +649,7 @@ function Happened({ open, setOpen, artifact, kind, openLink, newest, of, again, 
           <ol className="grid w-full list-none gap-3">
             {lines.filter((line) => !earlier.includes(line)).map((line) => {
               const fresh = line.news.some(({ id, actionId }) => actionId === undefined && id > newest);
-              return <UpdateLine key={line.key} line={line} fresh={fresh} artifact={artifact} kind={kind} open={openLink} of={of} again={line.action === last ? again : undefined} />;
+              return <UpdateLine key={line.key} line={line} fresh={fresh} artifact={artifact} kind={kind} of={of} again={line.action === last ? again : undefined} />;
             })}
           </ol>
         )}
@@ -648,7 +663,7 @@ const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
   running: "is working", asked: "was asked for", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
 };
 
-function Did({ action, of, artifact, kind, open, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; again: ((question: Question) => void) | undefined }) {
+function Did({ action, of, artifact, kind, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; kind: Kind | undefined; again: ((question: Question) => void) | undefined }) {
   const { state, title, says, why } = action;
   const failed = state === "refused" || state === "did_not";
   const request = state === "asked" || failed ? action.request : undefined;
@@ -659,12 +674,12 @@ function Did({ action, of, artifact, kind, open, again }: { action: ArtifactActi
     <>
       <p><b className="font-semibold"><Inert text={title} /></b> {request ? <Inert text={requestSaid(request)} /> : ENDED[state as keyof typeof ENDED]} {by && <span className="text-muted-foreground">{by}</span>}{state === "running" && <span className="text-working"> …</span>}</p>
       {says && <p className={request && "text-sm text-muted-foreground"}><Inert text={says} /></p>}
-      {request && <CameOf request={request} kind={kind} version={action.version} open={open} />}
+      {request && <CameOf request={request} kind={kind} version={action.version} />}
       {(state === "outdated" || (state === "refused" && !request)) && why && <p className="text-muted-foreground"><Inert text={why} /></p>}
       {action.rule && <p className="text-sm text-muted-foreground">Your rule: <Inert text={action.rule} /></p>}
       {input && state !== "did" && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={input} /></p>}
       {/* Often only the version was another one. What the owner wrote for it is not lost. */}
-      {of && again && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
+      {of && again && !action.mergeStopped && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
     </>
   );
 }
@@ -759,13 +774,17 @@ export function PhaseWaits({ phase, kept }: { phase: Phase; kept: KeptForPerson[
 
 function Leave({ link, artifact, task, cancel }: { link: ArtifactLink; artifact: Artifact; task: Task; cancel?: () => void }) {
   const change = useChange();
-  const shown = useShown({ number: link.number }, { number: "how it is linked" });
+  const shown = useShown({ number: link.number, endsYes: !!link.unlinkEndsYes }, { number: "how it is linked", endsYes: "what happens to your approval" });
   return (
     <div className="grid gap-2.5 text-sm">
       <p>Take <Inert text={artifact.title} /> off this task? Nothing changes outside. The task stops tracking updates from it.</p>
+      {link.unlinkEndsYes && <p>This changes the rules you approved. They need your approval again.</p>}
       <div className="flex flex-wrap items-end gap-2">
-        <Act change={change} shown={shown} look="stop" onAct={({ number }) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, { number }, {
-          say: `“${artifact.title}” is off this task`, next: () => { location.hash = href(["tasks", task.id]).slice(1); }, focus: "artifacts",
+        <Act change={change} shown={shown} look="stop" onAct={(read) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, read, {
+          say: `“${artifact.title}” is off this task`, next: (now) => {
+            const other = now.afterDraft?.still === false && now.links.find((one) => one.confirmed);
+            location.hash = (other ? href(["tasks", other.taskId], { panel: artifactPanel(other.taskId, now.id) }) : href(["tasks", task.id])).slice(1);
+          }, focus: "artifacts",
         })}>Take it off</Act>
         {cancel && <Button variant="outline" onClick={cancel}>Cancel</Button>}
       </div>

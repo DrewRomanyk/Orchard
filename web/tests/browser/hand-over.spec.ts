@@ -534,3 +534,31 @@ test("a refused handoff without words leaves the field empty", async ({ page, or
   await expect(page.getByRole("alert")).toContainText("Read the thread again.");
   await expect(wish(page)).toHaveValue("");
 });
+
+test("the same words with another thread do not settle a lost handoff", async ({ page, browser, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-pack");
+  const { tried, hear } = await unheard(page);
+  await wish(page).fill("Make a plan");
+  await hand(page).click();
+  await expect(unknown(page)).toBeVisible();
+  orchard.mock.loseNews = true;
+  const other = await browser.newPage();
+  try {
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    await other.goto(`${orchard.url}#/threads/h1/task?project=prj-pack`);
+    await wish(other).fill("Make a plan");
+    await hand(other).click();
+    await expect(other).toHaveURL(/panel=lead\.prj-pack/);
+  } finally {
+    await other.close();
+  }
+  expect(sentTo(orchard, PACK)).toMatchObject([{ thread: { threadId: "h1" } }]);
+  expect(tried[0]).toMatchObject({ thread: { threadId: "h2" } });
+  orchard.mock.loseNews = false;
+  await reads(page, PACK, () => orchard.mock.changed([], ["prj-pack"]));
+  await expect(unknown(page)).toBeVisible();
+  await expect(wish(page)).toHaveValue("Make a plan");
+  await hear();
+  await expect(hand(page)).toBeEnabled();
+});

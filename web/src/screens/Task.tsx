@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
+import { madeCommit } from "../ui/comparison.tsx";
 import { staysThere } from "../ui/focus.ts";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { madeFrom, nameOf, newerIn, textAt, textWith, type TextAt } from "../ui/design.ts";
@@ -263,5 +264,7 @@ function coversIn(panel: string | undefined, task: Task, bar: Phase | undefined)
   if (!bar) return shown?.split("..").at(-1) === newest ? undefined : { back: `Close these older ${what}`, leave: closePanel };
   const { commit } = bar.result!;
   if (shown === commit && (what === "changes" || phaseId === bar.id)) return undefined;
-  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, panelOf(what, bar, commit)), { replace: true }) };
+  const by = what === "changes" ? madeCommit(task, bar, commit) : bar;
+  if (!by) return { back: "Close these changes", leave: closePanel };
+  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, panelOf(what, by, commit)), { replace: true }) };
 }

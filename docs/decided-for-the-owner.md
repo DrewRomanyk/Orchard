@@ -124,6 +124,8 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 
 ## Closed rooms and Omnigent
 
+These decisions are historical. [Decision 006](decisions/006-who-runs-agents.md) explains what replaced them.
+
 | # | Question | Picked | Instead of |
 |---|---|---|---|
 | 65 | Build a plugin for Omnigent without a shared server to try? | Yes, against a stand-in, off until somebody attaches it | Wait |
@@ -219,7 +221,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 20 | A part of a bundle is wrong | All of it is refused, with one sentence. Orchard starts without it. | Load what fits |
 | 21 | Two bundles have the same name | The later one is refused | Both are |
 | 22 | How is a bundle checked in its repository? | `orchard check-bundle` | A second set of rules in Python |
-| 24 | How is a program held to the addresses it names? | Not at all so far, and the page says so. A [tunnel to named hosts](decisions/010-private-extensions.md#if-programs-get-a-closed-room) once there is a closed room for programs. | Orchard fetches for it |
+| 24 | How is a program held to the addresses it names? | Not at all so far, and the page says so. A [tunnel to named hosts](decisions/010-private-extensions.md#limiting-where-a-program-can-send-data) once there is a closed room for programs. | Orchard fetches for it |
 | 25 | May a private skill have the name of an engineering skill? | Yes, always shown with its pack | No |
 
 ## Data, upgrades and projects

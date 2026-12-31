@@ -1,4 +1,6 @@
 // Guards rights, tap, data: only the owner ends work, for what was on screen, all or nothing
+// Runs with: rights
+// In Orchard: yes
 //! Only the owner ends work: they drop a task or complete an initiative, for exactly what was on
 //! screen, and it is over once every worker is confirmed stopped. Each case runs over real
 //! connections to one SQLite file. The Host, the repository and workers are stand-ins.
@@ -25,12 +27,13 @@ use orchard_core::{
 };
 use orchard_store::{
     About, AcceptBrief, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule,
-    CameBack, Choice, Completing, Decide, Dropping, Ending, First, FoundSending, GoesOn,
-    InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved,
-    NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan,
-    Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store,
-    TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting,
-    WaitingWords, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
+    CameBack, Choice, Completing, Decide, Dropping, Ending, FindingChoice, FindingChosen, First,
+    FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked,
+    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
+    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt,
+    Saving, Sends, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
+    UpstreamView, Verdict, Waiting, WaitingWords, WaitsFor, Wanted, WantedAction, WarningView,
+    Wished, Worker, Would,
 };
 use sqlx::Result;
 use writers::writers;
@@ -1071,6 +1074,7 @@ const STILL: &[(&str, &str)] = &[
     ("create_project", "about a project"),
     ("create_empty_project", "creates a project without a task"),
     ("change_project", "about a project"),
+    ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
@@ -1137,6 +1141,7 @@ const STILL: &[(&str, &str)] = &[
     ("finish_lead", "about the Lead's own run"),
     ("news_for_lead", "about the Lead's own run"),
     ("talk_for_lead", "about the Lead's own run"),
+    ("prior_reply", "only a receipt and the run's deadline"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
     ("interrupt_lead", "a word to the project's Lead"),
@@ -1250,6 +1255,10 @@ const STILL: &[(&str, &str)] = &[
     ("send_prepared", "refused, see ask-and-hear.rs"),
     ("send_tapped", "the owner's own tap about a thing outside"),
     ("account_changed", "only says why nothing went out"),
+    (
+        "merge_interrupted",
+        "records why a merge never left and limits further starts",
+    ),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
     ("forget_moments", "about what a kind wants to hear"),
@@ -1267,6 +1276,7 @@ const STILL: &[(&str, &str)] = &[
     ("decline_action", "only says no"),
     ("wait_for", "needs a worker that is not cut off"),
     ("end_waits", "how a wait ended, and nobody starts for it"),
+    ("deployment_kinds", "about the Host"),
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
@@ -1280,6 +1290,14 @@ const STILL: &[(&str, &str)] = &[
         "saw_flag",
         "only says who has a flag, see `open-step-by-step`",
     ),
+    ("take_back", "inside reopen or tap_flag_end, both refused"),
+    ("tap_flag_end", "refused, see `end-of-a-flag`"),
+    ("may_still_delete", "refused, see `end-of-a-flag`"),
+    (
+        "watch_flag_end",
+        "what a look says, and the Host asks for none of a dropped task, see `end-of-a-flag`",
+    ),
+    ("report_flags", "a word about what is outside"),
 ];
 
 /// The work on a task as it goes to `tide/timer`.
@@ -1443,6 +1461,20 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         verdict: Verdict::SendBack,
         note: "Softer",
     };
+    let accept = Decide {
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        ..back
+    };
+    let said = store.accept_for_sending(tap(), accept, "{}").await?;
+    check("accept_for_sending", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .decide_after(tap(), accept, Some("{}"), "[]", |_| {
+            std::future::ready(true)
+        })
+        .await?;
+    check("decide_after", said == Tapped::Refused(NO)).await?;
     let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",
@@ -1455,6 +1487,17 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.send_back_and_go_on(tap(), back, on).await?;
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
+    let chosen = [FindingChosen {
+        finding: 1,
+        choice: FindingChoice::Follow,
+        words: "Softer".into(),
+    }];
+    let sends = Sends {
+        findings: Some(("r99", &chosen)),
+        goes_on: Some(on),
+    };
+    let said = store.send_back_with(tap(), back, sends).await?;
+    check("send_back_with", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
     let said = store
@@ -1492,6 +1535,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .approve_after(tap(), &undecided, approve, "[]", |_| {
+            std::future::ready(true)
+        })
+        .await?;
+    check("approve_after", said == Tapped::Refused(NO)).await?;
     let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
     check("let_move", said == Tapped::Refused(NO)).await?;
     let undoes = Undoes {
@@ -1500,6 +1549,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.reopen(tap(), &accepted, undoes, "Again").await?;
     check("reopen", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .reopen_with(tap(), &accepted, undoes, "Again", sends)
+        .await?;
+    check("reopen_with", said == Tapped::Refused(NO)).await?;
     let said = store.retry_branch(tap(), &accepted, "orchard/x").await?;
     check("retry_branch", said == Tapped::Refused(NO)).await?;
     let new = sending(&result);
@@ -1517,6 +1570,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.leave_out(tap(), &undecided, &rest).await?;
     check("leave_out", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .leave_out_after(tap(), &undecided, &rest, "[]", |_| std::future::ready(true))
+        .await?;
+    check("leave_out_after", said == Tapped::Refused(NO)).await?;
     let said = store.bring_back(tap(), &undecided, "l1").await?;
     check("bring_back", said == Tapped::Refused(NO)).await?;
     let said = store

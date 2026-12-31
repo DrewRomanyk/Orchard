@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } fr
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
-import { THREAD_TASK, DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { THREAD_TASK, DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, received, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { beside, giveBack, hasLines, letGo, original, sentAway, startOf, tappedOf, toldOf } from "../talk/sent.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { nextAs } from "../talk/models.ts";
@@ -13,7 +13,7 @@ import { Act, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
 import { both, useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useStatus } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead, useRenewing, useSending, useStatus } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
 import { NotListed } from "./AgentLine.tsx";
@@ -128,7 +128,15 @@ export function ToTheLead(goes: Goes) {
 /** Once the Lead is there, its field takes the place of the one in here, and the owner can be writing in that. */
 function Hands({ to, children }: { to: string; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
-  useHandsOver(box, to);
+  useLayoutEffect(() => {
+    const own = box.current;
+    return () => {
+      // useGoesOnTyping already hands the field over before the next key. A second focus
+      // after the next frame would reopen a keyboard the owner just dismissed.
+      const active = document.activeElement;
+      if (active && active.id !== to && own?.contains(active)) focusOn(to, undefined, active);
+    };
+  }, [to]);
   return <section ref={box} aria-label="Write to the Lead" className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">{children}</section>;
 }
 
@@ -189,7 +197,7 @@ function useArrival(key: string, next: Goes["next"]): boolean {
     ? one.repo === fresh.folder && one.base === (fresh.checkout?.base ?? "main") && (!fresh.checkout || one.git === fresh.checkout.git)
     : one.id === projectId));
   const said = useRead(found && paths.read.leadTalk(found.id));
-  const arrived = tapped && !sending && found && said.value?.findLast((one) => one.from === "owner" && one.n > tapped.newest && isWhatWasSent(one, tapped.body));
+  const arrived = tapped && !sending && found && said.value?.findLast((one) => one.from === "owner" && one.n > tapped.newest && isWhatWasSent(one, { ...tapped.body, requestId: tapped.requestId }));
   const to = arrived ? found!.id : undefined;
   const made = arrived ? madeFor(arrived) : undefined;
   useEffect(() => {
@@ -227,7 +235,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     else if (told.requestId === undefined) free();
   }, [host, key, told, known, said]);
   if (!told) return undefined;
-  const { requestId, prompt: _, ...sent } = told;
+  const { requestId, receipt: _receipt, prompt: _, ...sent } = told;
   return {
     change: { ...change, busy },
     undo: () => { host.forget(at); free(); },
@@ -235,7 +243,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
       host.recall(at, sent, requestId);
       void change.send<LeadMessage[], WriteToLead>(to, sent, {
         say: "Your words are with the project", at, again: true, refused: free, done,
-        next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
+        next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && received(one, told)))),
       });
     },
   };
@@ -372,7 +380,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
-            <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
+            <ModelPicker quiet setting called="Model for the Lead" none="Lead model" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
         {tapped || leftOver ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => (tapped ? send(tapped) : leftOver?.again?.())}>{says ?? SEND}</Act>

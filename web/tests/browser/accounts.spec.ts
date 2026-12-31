@@ -237,6 +237,44 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(row("Codex")).toContainText("Codex does not say which models it has.");
 });
 
+test("hiding a reading leaves the warning and the waiting work in place", async ({ page, orchard }) => {
+  const { left, world } = orchard.mock;
+  const account = world.accounts.find(({ id }) => id === "acc-codex")!;
+  delete account.limit;
+  account.waitingAtLimit = [
+    { taskId: "t-logs", phaseId: "p-build", title: "Alarms", step: "Build", model: "Large", until: ago(-3600) },
+    { taskId: "t-logs", phaseId: "p-read", title: "Alarms", step: "Read", why: "5% left, you keep 10%" },
+  ];
+  const weekly = { name: "Weekly", of: "Large models", total: "100", unit: "%" };
+  const first = { ...weekly, key: "one", left: 11, used: "89" };
+  const other = { ...weekly, key: "two", left: 70, used: "30" };
+  left.set(account.id, { limits: [first, other] });
+  await orchard.open("accounts");
+  const wait = page.getByRole("link", { name: "Alarms — Build" });
+  await expect(wait).toHaveAttribute("href", /tasks\/t-logs.*p-build/);
+  await expect(wait.locator("..")).toContainText("Alarms — Build · Large · until ");
+  await expect(page.getByRole("link", { name: "Alarms — Read" }).locator("..")).toHaveText("Alarms — Read · 5% left, you keep 10%");
+  const hide = page.getByRole("button", { name: "Hide Weekly · Large models" });
+  await expect(page.getByText(/Weekly 11% left/)).toBeVisible();
+  await hide.first().click();
+  left.set(account.id, { limits: [other, first] });
+  orchard.mock.changed();
+  await expect(page.getByText("1 hidden")).toBeVisible();
+  await expect(page.getByText(/Weekly 11% left/)).toHaveCount(0);
+  await expect(page.getByText(/Weekly 70% left/)).toBeVisible();
+  await expect(wait).toBeVisible();
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await takes(card, /Codex/);
+  await expect(card.getByText("Little is left on Codex:")).toContainText("Weekly 11% left");
+  await orchard.open("accounts");
+  await page.getByText("1 hidden").click();
+  await audit(page);
+  await page.getByRole("button", { name: "Show Weekly · Large models" }).click();
+  await expect(hide).toHaveCount(2);
+  await expect(page.getByText("1 hidden")).toHaveCount(0);
+});
+
 test("what is left of the limits stands on Accounts, with its age, and beside Start only once little is left of the agent that starts", async ({ page, orchard }) => {
   const { left } = orchard.mock;
   const soon = (hours: number) => ago(-hours * 3600);

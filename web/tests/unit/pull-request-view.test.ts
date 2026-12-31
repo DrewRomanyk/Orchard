@@ -238,7 +238,7 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
     ],
     end: "A model wrote this review with Orchard. I read it before I sent it.",
   };
-  const replyChanges: Changes = { of: "sent", from: "b", to: "c1234567", files: [{ path: "scripts/schedule.sh", added: 8, removed: 0, patch: PATCH }], more: [] };
+  const replyChanges: Changes = { of: "c1234567", from: "b", to: "c1234567", files: [{ path: "scripts/schedule.sh", added: 8, removed: 0, patch: PATCH }], more: [] };
   const replyHtml = await renderScreen("ReviewText", "ReviewTextPart", { task: reviewTask },
     [paths.read.reviewText(reviewTask.id), paths.read.changes("t-rev-0", "c1234567")],
     { ...baseAnswers, [paths.read.reviewText(reviewTask.id)]: replyPayload, [paths.read.changes("t-rev-0", "c1234567")]: replyChanges });
@@ -344,4 +344,15 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   assert.deepEqual(onItsWay("t1", [flag, closed]), { says: "Closed without merging" });
   assert.equal(onItsWay("t1", [flag, pr(open, "unknown")]), undefined);
   assert.deepEqual(onItsWay("t1", [flag, pr([{ name: "state", value: "merged" }])]), { says: "25% live" });
+});
+
+test("check and review names stay when the Host offers no link", () => {
+  const link = "https://shop.test/result";
+  const raw = JSON.stringify({ checks: [{ name: "Build", state: "passed", link }], reviews: [{ by: "A", state: "approved", link }] });
+  const plain = parsePrData(raw);
+  assert.deepEqual(plain?.checks, [{ name: "Build", state: "passed" }]);
+  assert.deepEqual(plain?.reviews, [{ by: "A", state: "approved" }]);
+  const shown = parsePrData(raw, [link]);
+  assert.equal(shown?.checks[0]?.link, link);
+  assert.equal(shown?.reviews[0]?.link, link);
 });

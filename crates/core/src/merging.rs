@@ -21,6 +21,17 @@ pub struct MergeOf {
     pub reviewed: Vec<Condition>,
 }
 
+/// The result behind this exact head of a pull request sent by Orchard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Work {
+    #[default]
+    LinkedOnly,
+    Accepted,
+    Replaced,
+    Unaccepted,
+    Unknown,
+}
+
 /// What Orchard itself knows about exactly this version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InOrchard {
@@ -30,6 +41,11 @@ pub struct InOrchard {
     pub hold_unknown: bool,
     /// A reviewer found something, or the owner sent it back.
     pub opposed: bool,
+    /// Orchard sent this exact commit for a result that the owner took back.
+    pub taken_back: bool,
+    pub work: Work,
+    /// The push of this head has no certain answer yet.
+    pub sending: bool,
     /// Every check of its project passed on it.
     pub checked: bool,
     /// Every review that its workflow asks for found nothing. If it asks for none, the owner accepted it.
@@ -63,6 +79,10 @@ pub enum Merging {
     Opposed,
     Unchecked,
     Unreviewed,
+    TakenBack,
+    Replaced,
+    Unaccepted,
+    Sending,
 }
 
 impl MergeOf {
@@ -88,6 +108,9 @@ pub fn held_there(kind: Option<&MergeOf>, now: &Values) -> HeldThere {
 }
 
 impl Merging {
+    pub const REPLACED: &str = "Newer work replaced this result.";
+    pub const UNACCEPTED: &str = "This result still needs acceptance in Orchard.";
+
     /// `now` is empty if nobody could read it. What nobody knows is never a yes.
     pub fn of(kind: Option<&MergeOf>, now: &Values, here: InOrchard) -> Self {
         let all = |of: fn(&MergeOf) -> &Vec<Condition>| {
@@ -101,12 +124,27 @@ impl Merging {
             _ if here.hold_unknown => return Self::HoldUnknown,
             HeldThere::No | HeldThere::NoSuch => {}
         }
+        if here.taken_back {
+            return Self::TakenBack;
+        }
+        if here.sending {
+            return Self::Sending;
+        }
+        if here.work == Work::Replaced {
+            return Self::Replaced;
+        }
+        if here.work == Work::Unaccepted {
+            return Self::Unaccepted;
+        }
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
         }
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
         if !(all(|kind| &kind.checked) || only_here && here.checked) {
             return Self::Unchecked;
+        }
+        if here.work == Work::Unknown {
+            return Self::Unreviewed;
         }
         match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
             true => Self::Free,
@@ -165,6 +203,9 @@ mod tests {
         held: false,
         hold_unknown: false,
         opposed: false,
+        taken_back: false,
+        work: Work::LinkedOnly,
+        sending: false,
         checked: false,
         reviewed: false,
         awaited: false,
@@ -173,6 +214,9 @@ mod tests {
         held: false,
         hold_unknown: false,
         opposed: false,
+        taken_back: false,
+        work: Work::LinkedOnly,
+        sending: false,
         checked: true,
         reviewed: true,
         awaited: false,

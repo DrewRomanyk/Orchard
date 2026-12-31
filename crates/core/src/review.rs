@@ -23,6 +23,26 @@ impl Word {
     }
 }
 
+/// Whether a change stayed inside the design that the owner approved, as its reviewer says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Inside,
+    Outside,
+    /// It did not say. That is no yes.
+    Unknown,
+}
+
+impl Scope {
+    /// `outside` are the parts that it names, or `None` if it said nothing.
+    pub fn of(outside: Option<&[String]>) -> Self {
+        match outside {
+            None => Self::Unknown,
+            Some([]) => Self::Inside,
+            Some(_) => Self::Outside,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Misfit {
     Missing,
@@ -30,6 +50,11 @@ pub enum Misfit {
     NoReview,
     ClearWithGaps,
     FindingsWithoutText,
+    /// It reviews no change of an approved design, so nobody asked it about the scope.
+    NoScope,
+    InsideWithParts,
+    OutsideWithoutParts,
+    PartsWithoutScope,
 }
 
 /// `is_review` is what the workflow of its task says about the phase.
@@ -41,6 +66,18 @@ pub fn may_end(is_review: bool, word: Option<Word>, gaps: usize) -> Result<(), M
         (true, Some(Word::Clear)) if gaps > 0 => Err(Misfit::ClearWithGaps),
         (true, Some(Word::Findings)) if gaps == 0 => Err(Misfit::FindingsWithoutText),
         (true, Some(_)) => Ok(()),
+    }
+}
+
+/// The parts that a review names as outside the design, as [`Scope::of`] reads them. No word is
+/// allowed, because a reviewer that is made to say one would guess.
+pub fn outside(says: Scope, parts: Vec<String>) -> Result<Option<Vec<String>>, Misfit> {
+    match (says, parts.is_empty()) {
+        (Scope::Unknown, true) => Ok(None),
+        (Scope::Unknown, false) => Err(Misfit::PartsWithoutScope),
+        (Scope::Inside, false) => Err(Misfit::InsideWithParts),
+        (Scope::Outside, true) => Err(Misfit::OutsideWithoutParts),
+        (Scope::Inside, true) | (Scope::Outside, false) => Ok(Some(parts)),
     }
 }
 
@@ -69,5 +106,24 @@ mod tests {
             assert_eq!(Word::named(word.name()), Some(word));
         }
         assert_eq!(Word::named("Clear"), None);
+    }
+
+    #[test]
+    fn what_a_review_says_about_the_scope_fits_the_parts_that_it_names() {
+        let parts = || vec!["A dark mode".to_owned()];
+        for (says, named, expected) in [
+            (Scope::Unknown, vec![], Ok(None)),
+            (Scope::Inside, vec![], Ok(Some(vec![]))),
+            (Scope::Outside, parts(), Ok(Some(parts()))),
+            (Scope::Unknown, parts(), Err(Misfit::PartsWithoutScope)),
+            (Scope::Inside, parts(), Err(Misfit::InsideWithParts)),
+            (Scope::Outside, vec![], Err(Misfit::OutsideWithoutParts)),
+        ] {
+            let kept = outside(says, named);
+            assert_eq!(kept, expected, "{says:?}");
+            if let Ok(kept) = kept {
+                assert_eq!(Scope::of(kept.as_deref()), says);
+            }
+        }
     }
 }

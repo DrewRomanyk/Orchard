@@ -297,6 +297,7 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Send accepted work to its pull request. The page has what would be sent.",
             None,
         ),
+        InboxKind::ToMerge => ("Decide whether to merge the pull request.", None),
         InboxKind::ToSettle => (
             "Say whether accepted work is merged. The page says what is known.",
             None,
@@ -321,9 +322,6 @@ fn place_of(item: &InboxItem) -> String {
         InboxKind::AcceptBrief => place.push("show=brief".into()),
         InboxKind::ApproveDesign => place.push("show=design".into()),
         _ => {}
-    }
-    if item.kind == InboxKind::Rollout {
-        place.push("show=rollout".into());
     }
     match place.join("&") {
         all if all.is_empty() => format!("tasks/{}", item.task_id),
@@ -639,6 +637,12 @@ mod tests {
     }
 
     #[test]
+    fn a_rollout_notice_opens_the_task_at_its_question() {
+        let notice = item("t", InboxKind::Rollout, Section::NeedsYou);
+        assert_eq!(place_of(&notice), "tasks/t");
+    }
+
+    #[test]
     fn a_yes_leads_to_the_text_that_it_is_about() {
         let about = |kind, is_design| {
             let one = InboxItem {
@@ -671,6 +675,7 @@ mod tests {
             PullRequest,
             ToOpen,
             ToSettle,
+            ToMerge,
         ] {
             let (_, said) = asked(&item("t1", kind, Section::NeedsYou), false).unwrap();
             assert_eq!(said, None, "{kind:?}");

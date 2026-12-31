@@ -86,17 +86,21 @@ fn place(review: &ReviewView, one: &Finding) -> (String, String) {
     let Some((file, line)) = &one.place else {
         return Default::default();
     };
-    // Anything that could be the end of a line, or of the code in which the name stands.
-    let name = harmless(&file.replace(|c: char| c == '`' || c.is_whitespace(), " "));
-    let (line, at) = match line {
-        Some(line) => (format!(", line {line}"), format!("#L{line}")),
-        None => Default::default(),
-    };
+    let at = line.map(|line| format!("#L{line}")).unwrap_or_default();
     let (host, scope, commit) = (&review.host, &review.scope, &review.version);
     let path = in_address(file);
-    let read = format!("`{name}`{line}");
+    let read = named_place(file, *line);
     let link = format!(" [{read}](https://{host}/{scope}/blob/{commit}/{path}{at})");
     (format!(" {read}"), link)
+}
+
+/// Nothing in the name can end the line, or the code in which it stands.
+pub(super) fn named_place(file: &str, line: Option<u64>) -> String {
+    let name = harmless(&file.replace(|c: char| c == '`' || c.is_whitespace(), " "));
+    match line {
+        Some(line) => format!("`{name}`, line {line}"),
+        None => format!("`{name}`"),
+    }
 }
 
 fn in_address(path: &str) -> String {

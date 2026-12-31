@@ -214,3 +214,36 @@ test("a step with nothing but edits set aside never says that it saved nothing, 
   await expect(step).toContainText("These edits are set aside as unfinished. Worker 2 went on with the edits of worker 1.");
   await expect(step).not.toContainText("no other worker");
 });
+
+test("going on without Review sends the displayed effects and ignores merge progress", async ({ page, orchard }) => {
+  const task = changed(orchard);
+  const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "It merges by itself once 2 people have approved." };
+  const open = { fact: { kind: "open" as const, target: "tide/timer", later: false, then: [] }, says: "Can open a pull request and merge it when your rule’s other conditions are met.", rules: ["Merge after the release."] };
+  task.afterEnding = { endsWith: task.phaseDetails[0]!.result!.id, accept: [merge, open], onlyAccept: [merge], send: [], sendDraft: [], hasWork: false, nothing: "" };
+  await orchard.open("tasks/t-index");
+  const part = await more(page, `${NAME}…`);
+  await expect(part.getByRole("list", { name: "After you go on" })).toContainText(open.says);
+  const anyway = part.getByRole("list", { name: "Happens anyway" });
+  await expect(anyway).toContainText(merge.says);
+  await part.getByText("View rule").click();
+  await expect(part).toContainText(open.rules[0]!);
+  merge.says = "The merge is in progress.";
+  orchard.mock.changed([task.id]);
+  await expect(anyway).toContainText(merge.says);
+  await part.getByRole("button", { name: NAME }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { effects: [merge.fact, open.fact] } });
+});
+
+test("going on without Review waits for another look when a right changes", async ({ page, orchard }) => {
+  const task = changed(orchard);
+  task.afterEnding = { endsWith: task.phaseDetails[0]!.result!.id, accept: [], onlyAccept: [], send: [], sendDraft: [], hasWork: false, nothing: "Accepting sends nothing." };
+  await orchard.open("tasks/t-index");
+  const part = await more(page, `${NAME}…`);
+  const go = part.getByRole("button", { name: NAME });
+  await expect(go).toBeEnabled();
+  task.afterEnding.accept = [{ fact: { kind: "draft", target: "tide/timer", later: false, then: [] }, says: "Can open a draft." }];
+  orchard.mock.changed([task.id]);
+  await expect(go).toBeDisabled();
+  await expect(part).toContainText("Can open a draft.");
+  await expect(part).toContainText("what going on does");
+});

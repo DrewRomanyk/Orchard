@@ -1225,6 +1225,60 @@ function words(): Kept & { all: Map<string, string> } {
 /** What a page that is loaded now finds there. */
 const foundIn = (box: ReturnType<typeof storage>) => Object.fromEntries([...keptIn(() => box).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
 
+test("task notes and requests for changes survive a reload but hold the tab open", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const answers = words();
+  const { host } = await open({ answers });
+  for (const what of ["back", "reopen", "tested", "note", "say"]) {
+    const key = `${what} result-1`;
+    host.setDraft(key, "Leave the bell alone");
+    assert.equal(host.hasDrafts(), true, what);
+    const next = await open({ answers });
+    assert.equal(next.host.draft(key), "Leave the bell alone");
+    assert.equal(next.host.hasDrafts(), true);
+    host.setDraft(key, undefined);
+    assert.equal(host.hasDrafts(), false);
+  }
+});
+
+test("a preference and a note keep their own drafts and retry receipts", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const answers = words();
+  const { host, wire } = await open({ answers });
+  const preference = "preference p1 name", note = "note p1";
+  const first = { was: "Old", value: "New" };
+  host.setDraft(preference, first);
+  host.setDraft(note, "New");
+  const rename = () => host.change("/api/projects/p1/name", { name: first.value, was: first.was }, undefined, preference);
+  wire.held.add("POST /api/projects/p1/name");
+  const lost = rename();
+  assert.equal((await rename()).kind, "ignored");
+  wire.posts()[0]!.drop();
+  assert.equal((await lost).kind, "unknown");
+  await settle();
+  wire.held.clear();
+  const reloaded = await open({ answers });
+  assert.deepEqual(reloaded.host.draft(preference), first);
+  assert.equal(reloaded.host.draft(note), "New");
+  const ids: string[] = [];
+  await host.change("/api/phases/p1/note", { text: "New" }, undefined, note, false, (id) => ids.push(id));
+  host.dropDraft(note, "New");
+  assert.equal(host.hasDrafts(), true);
+  assert.equal(host.isUnsure(preference), true);
+  wire.held.add("POST /api/projects/p1/name");
+  const retry = rename();
+  const newer = { ...first, value: "Newer" };
+  host.setDraft(preference, newer);
+  wire.posts()[2]!.answer(200, { name: "New" });
+  assert.equal((await retry).kind, "done");
+  host.dropDraft(preference, first);
+  assert.deepEqual(ids, ["tap-2"]);
+  assert.deepEqual(wire.posts().map((call) => call.body!.requestId), ["tap-1", "tap-2", "tap-1"]);
+  assert.deepEqual(host.draft(preference), newer);
+  assert.equal(host.draft(note), undefined);
+  assert.equal(host.hasDrafts(), true);
+});
+
 test("words for a new task are there for the next page, so nothing waits for them", async () => {
   let renewed = 0;
   const kept = words();

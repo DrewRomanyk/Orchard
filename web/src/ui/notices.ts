@@ -31,7 +31,7 @@ export function placeOf(item: InboxItem): string {
   return href(["tasks", item.taskId], {
     phase: item.phaseId,
     question: item.requestId,
-    show: item.kind === "approve_design" ? "design" : item.kind === "accept_brief" ? "brief" : item.kind === "rollout" ? "rollout" : undefined,
+    show: item.kind === "approve_design" ? "design" : item.kind === "accept_brief" ? "brief" : undefined,
   });
 }
 
@@ -42,7 +42,7 @@ export function placeOf(item: InboxItem): string {
  * a question its time counts and not which one it is.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "question" || kind === "result" || kind === "stopped" ? at : kind === "approve_design" || kind === "accept_brief" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
+  const which = kind === "question" || kind === "result" || kind === "stopped" ? at : kind === "approve_design" || kind === "accept_brief" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_merge" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", (kind === "question" ? undefined : requestId) ?? actionId ?? artifactId ?? "", which]);
 }
 

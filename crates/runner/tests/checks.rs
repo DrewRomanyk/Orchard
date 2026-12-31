@@ -1,4 +1,6 @@
 // Guards room, data: a check gets away from nothing and leaves nothing, also after a crash
+// Runs with: room
+// In Orchard: no, To start a sandbox, and `ps`
 //! One check as the Host runs it: in folders of its own, on a leash, in the sandbox, through
 //! run-checks. Real processes that try to get away.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
@@ -529,11 +531,23 @@ fn checks_at_the_same_time_leave_each_other_alone() {
     let short = Attempt::make(&bench.root).unwrap();
     let mut outsider = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let first = bench
-        .check(&long, "sleep 4; echo survived")
+        .check(
+            &long,
+            r#"touch "$TMPDIR/ready" || exit 1
+               left=80
+               while [ -f "$TMPDIR/ready" ]; do
+                   [ "$left" -gt 0 ] || exit 1
+                   sleep 0.05
+                   left=$((left - 1))
+               done
+               echo survived"#,
+        )
         .spawn()
         .unwrap();
-    sleep(SECOND);
+    let ready = long.scratch().join("ready");
+    wait_for("the long check starts", || ready.exists());
     let output = bench.check(&short, "echo quick").output().unwrap();
+    fs::remove_file(ready).unwrap();
     assert!(
         said(&output).contains(r#""value":"pass""#),
         "{}",
@@ -613,16 +627,16 @@ fn a_check_that_nobody_waits_for_any_more_never_starts() {
     std::fs::create_dir(&closed).unwrap();
     let rules = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))\
         (deny file-read* (subpath (param \"CLOSED\")))";
-    // By then the shell that started it is gone, and what stopped it counts like a signal.
-    let later = "{ sleep 0.5; exec /usr/bin/sandbox-exec -p \"$1\" -D \"CLOSED=$2\" \"$3\" inside \
-        \"$2\" /usr/bin/touch \"$4\"; } > \"$5\" 2>&1 &";
+    // Only the orphan can tell us how the inner half ended. Its parent is gone.
+    let later = r#"/usr/bin/sandbox-exec -p "$1" -D "CLOSED=$2" "$3" orphan "$6" inside "$2" /usr/bin/touch "$4" > "$5" 2>&1 &"#;
     let log = root.join("log");
+    let done = root.join("done");
     let status = Command::new("/bin/sh")
         .args(["-c", later, "sh", rules])
-        .args([&closed, &leash().program, &marker, &log])
+        .args([&closed, &leash().program, &marker, &log, &done])
         .status();
     assert!(status.unwrap().success());
-    std::thread::sleep(Duration::from_secs(3));
+    wait_for("the orphan returns from the check", || done.exists());
     let left = std::fs::read_to_string(&log).unwrap();
     assert_eq!((left.as_str(), marker.exists()), ("", false));
 }
@@ -813,7 +827,10 @@ mod linux {
     /// Also in the moment before the kernel is told to end the check with it.
     #[test]
     fn whenever_the_leash_is_ended_by_force_the_check_goes_with_it() {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
         let bench = Bench::new();
+        let mut errors = Vec::new();
         let mut all = Vec::new();
         for wait in 0..16 {
             let attempt = Attempt::make(&bench.root).unwrap();
@@ -823,10 +840,23 @@ mod linux {
             sleep(Duration::from_millis(u64::from(wait) * 5));
             kill(&child.id().to_string());
             child.wait().unwrap();
+            errors.push(child.stderr.take().unwrap());
             all.push(away);
         }
-        // One that nobody holds would have started by now.
-        sleep(3 * SECOND);
+        // The inner leash inherits standard error. Until it closes, it could still start the check.
+        let end = Instant::now() + 3 * SECOND;
+        for (error, away) in errors.iter().zip(&all) {
+            let mut pipe = [PollFd::new(error, PollFlags::empty())];
+            loop {
+                let left =
+                    Timespec::try_from(end.saturating_duration_since(Instant::now())).unwrap();
+                match poll(&mut pipe, Some(&left)) {
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Ok(1) if pipe[0].revents().contains(PollFlags::HUP) => break,
+                    other => panic!("The check could still start {away}: {other:?}"),
+                }
+            }
+        }
         let left: Vec<_> = all.iter().filter(|away| alive(away)).collect();
         assert!(left.is_empty(), "{left:?}");
     }

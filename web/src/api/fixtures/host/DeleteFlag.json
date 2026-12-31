@@ -1,0 +1,13 @@
+[
+  {
+    "changes": "The flag is no longer in the file.",
+    "protects": "Other flags stay.",
+    "risk": "An edit of another program may be lost.",
+    "title": "Delete the flag"
+  },
+  {
+    "changes": "The flag is no longer in the file.",
+    "protects": "Other flags stay.",
+    "title": "Delete the flag"
+  }
+]

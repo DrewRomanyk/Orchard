@@ -1,4 +1,6 @@
 // Guards rights: an agent reads only the answer about its own task
+// Runs with: outside, kinds
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and Node
 //! Merged is not live. A small kind of a stranger says what a place contains, and Orchard asks it about
 //! the merges of the linked tasks. A folder stands in for GitHub.
 

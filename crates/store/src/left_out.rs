@@ -49,14 +49,33 @@ impl Store {
     /// The owner goes on without `rest`, which has to be what [`rest`] gives now. No phase of it
     /// gets a result, so whoever asks for a review of the change finds none.
     pub async fn leave_out(&self, tap: Tap<'_>, task: &str, shown: &Rest) -> Result<Tapped<()>> {
+        self.leave_out_after(tap, task, shown, "[]", |_| std::future::ready(true))
+            .await
+    }
+
+    /// Compare the effects of making an earlier result final before committing the tap.
+    pub async fn leave_out_after<F: Future<Output = bool>>(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: &Rest,
+        effects: &str,
+        agrees: impl FnOnce(Option<(String, Option<crate::ToCreate>)>) -> F,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
         let phases: BTreeSet<_> = shown.phases.iter().collect();
         let on = (shown.publication, &shown.result, &shown.last);
         let what = json(&("leave out", task, on, &phases));
+        let what = if effects == "[]" {
+            what
+        } else {
+            json(&(what, effects))
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
+        let before = crate::wishes::whole(&mut tx, space, task).await?;
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
@@ -86,6 +105,10 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         settle(&mut tx, space, &[task], New::default()).await?;
+        let ending = crate::wishes::endings(&mut tx, space, task, before).await?;
+        if !agrees(ending.into_iter().find(|(id, _)| id == &shown.result)).await {
+            return Ok(Refusal::EffectsChanged.into());
+        }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -117,10 +140,9 @@ impl Store {
             return Ok(Refusal::AlreadySent.into());
         }
         let board = Board::read(&mut tx, space).await?;
-        let words = board.words();
         // Somebody can have merged the branch in the owner's folder.
-        let merged = board.look(&words).find(task);
-        if merged.is_some_and(|known| known.stands(Point::Merged)) {
+        let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
+        if known.task(&known.words()).stands(Point::Merged) {
             return Ok(Refusal::AlreadyMerged.into());
         }
         let at = tick(&mut tx).await?;

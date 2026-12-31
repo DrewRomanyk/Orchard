@@ -1,4 +1,6 @@
 // Guards room, rights, data: no check reaches the next one, also after a crash, and one that was stopped is no pass
+// Runs with: room
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and `ps`
 //! No check reaches the next one, whatever it leaves behind, and nobody calls it a result when
 //! Orchard cannot say how a check ended. All through the real program.
 
@@ -535,4 +537,212 @@ fn the_inner_leash_can_still_end_a_detached_check_after_a_crash() {
     host.signal("-KILL");
     host.died();
     wait_for("the inner leash ends it", || escaped(&name).is_empty());
+}
+
+#[test]
+fn a_failed_poll_never_leaves_two_copies_of_the_check() {
+    let slow = "test -e other.txt && exit 0; touch began; \
+        for i in $(seq 300); do test -e done && exit 0; sleep 0.1; done; exit 1";
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", slow] }]);
+    let story = Checked::on(&checks, |place| {
+        Orchard::start_and_fail_at(place, "check status").0
+    });
+    let host = story.host();
+    let first = host.until_status(&story.task, BUILD, "result");
+    let running = || {
+        story
+            .attempts()
+            .into_iter()
+            .filter(|path| path.join("copy/began").exists())
+            .collect::<Vec<_>>()
+    };
+    wait_for("the first command began", || running().len() == 1);
+    story
+        .place
+        .script("implement", &format!("write other.txt x\n{FINISH}"));
+    let second = host.add_task(text(&first["projectId"]), "Other");
+    host.start_phase(&second, BUILD);
+    let pending = host.until_status(&second, BUILD, "result");
+    assert_eq!(phase(&pending, BUILD)["checks"][0]["state"], "waiting");
+    let fail = story.place.path("fail");
+    fs::write(&fail, "").unwrap();
+    wait_for("the status read failed", || !fail.exists());
+    wait_for("the first command ended or its retry began", || {
+        running().len() != 1
+    });
+    let copies = running();
+    for path in &copies {
+        let _ = fs::write(path.join("copy/done"), "");
+    }
+    assert!(
+        copies.is_empty(),
+        "{} copies of the same command",
+        copies.len()
+    );
+    host.until(&second, BUILD, |phase| {
+        phase["checks"][0]["state"] == "pass"
+    });
+    let task = host.get(&format!("/api/tasks/{}", story.task));
+    let check = &phase(&task, BUILD)["checks"][0];
+    assert_eq!(check["state"], "unknown");
+    assert_eq!(check["attempt"], 1);
+}
+
+#[test]
+fn a_failed_completion_write_neither_repeats_the_check_nor_strands_the_next() {
+    failed_completion(AfterFailure::Wait);
+}
+
+#[test]
+fn a_stop_while_the_completion_write_is_failing_still_counts() {
+    failed_completion(AfterFailure::Stop);
+}
+
+#[test]
+fn closing_retries_the_finished_result_before_restart() {
+    failed_completion(AfterFailure::Close);
+}
+
+#[test]
+fn closing_retries_an_accepted_stop_before_restart() {
+    failed_completion(AfterFailure::StopAndClose);
+}
+
+#[test]
+fn new_work_wakes_a_failed_completion_write() {
+    failed_completion(AfterFailure::NewWork);
+}
+
+enum AfterFailure {
+    Wait,
+    Stop,
+    Close,
+    StopAndClose,
+    NewWork,
+}
+
+fn failed_completion(after: AfterFailure) {
+    let stop = matches!(after, AfterFailure::Stop | AfterFailure::StopAndClose);
+    let close = matches!(after, AfterFailure::Close | AfterFailure::StopAndClose);
+    let checks = json!([
+        {"name": "First", "command": ["echo", "Original output"]},
+        {"name": "Second", "command": ["true"]},
+    ]);
+    let place = Place::new();
+    place.script("implement", FINISH);
+    let (program, log) = place.program_that_writes_down_what_it_says();
+    let (at, hold) = Hold::at(&place, "check ended");
+    let limits = if matches!(after, AfterFailure::Wait) {
+        ""
+    } else {
+        "retry result=30000"
+    };
+    let host = Orchard::start_with(
+        &program,
+        &place,
+        &[("ORCHARD_HOLD_AT", &at), ("ORCHARD_LIMITS", limits)],
+    );
+    let project = host.add_project_with(&place, &checks);
+    let task = host.add_task(&project, "Quiet hours");
+    hold.on();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    host.until_status(&task, BUILD, "result");
+    place.rows(
+        "CREATE TRIGGER refuse_completion BEFORE UPDATE OF state ON checks
+         WHEN old.name='First' AND new.state IN ('pass','cancelled')
+         BEGIN SELECT RAISE(ABORT, 'cannot store the finished check'); END",
+    );
+    hold.go_on();
+    wait_for("the completion write failed", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("cannot store the finished check")
+    });
+    if !close {
+        place.rows("DROP TRIGGER refuse_completion");
+    }
+    if stop {
+        let task = host.get(&format!("/api/tasks/{task}"));
+        let shown = phase(&task, BUILD);
+        let check = &shown["checks"][0];
+        assert!(check["startedAt"].is_string());
+        let tap =
+            json!({"requestId":new_id(), "commit":check["commit"], "name":"First", "attempt":1});
+        host.tap(
+            &format!("/api/phases/{}/checks/stop", text(&shown["id"])),
+            &tap,
+        );
+    }
+    if matches!(after, AfterFailure::NewWork) {
+        place.script("implement", &format!("write other.txt x\n{FINISH}"));
+        let second = host.add_task(&project, "Other");
+        host.start_phase(&second, BUILD);
+    }
+    let host = if close {
+        if stop {
+            wait_for("Stop wakes the retry", || {
+                fs::read_to_string(&log)
+                    .unwrap()
+                    .matches("cannot store the finished check")
+                    .count()
+                    >= 2
+            });
+        }
+        place.rows("DROP TRIGGER refuse_completion");
+        assert!(host.stop().success());
+        Orchard::start(&place)
+    } else {
+        host
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let done = host.until(&task, BUILD, |phase| {
+        let checks = &phase["checks"];
+        assert!(
+            Instant::now() < deadline,
+            "after restoring writes: {checks:#}"
+        );
+        checks[1]["state"] == "pass"
+    });
+    let first = &phase(&done, BUILD)["checks"][0];
+    assert_eq!(first["attempt"], 1);
+    if stop {
+        assert_eq!(first["state"], "cancelled");
+        assert!(text(&first["output"]).starts_with("You stopped it."));
+    } else {
+        assert_eq!(first["state"], "pass");
+        assert_eq!(text(&first["output"]).trim(), "Original output");
+    }
+    assert_eq!(
+        place.number("SELECT count(*) FROM events WHERE kind='check_changed' AND key='First'"),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_failed_command_read_settles_the_attempt_and_runs_the_next_check() {
+    let checks = json!([
+        {"name":"First","command":["echo","Must not run"]},
+        {"name":"Second","command":["true"]},
+    ]);
+    let story = Checked::on(&checks, |place| {
+        let (host, fail) = Orchard::start_and_fail_at(place, "check command");
+        fs::write(fail, "").unwrap();
+        host
+    });
+    let host = story.host();
+    host.until_status(&story.task, BUILD, "result");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let task = host.until(&story.task, BUILD, |phase| {
+        let checks = &phase["checks"];
+        assert!(
+            Instant::now() < deadline,
+            "after failed command read: {checks:#}"
+        );
+        checks[1]["state"] == "pass"
+    });
+    let first = &phase(&task, BUILD)["checks"][0];
+    assert_eq!(first["state"], "unknown");
+    assert_eq!(first["attempt"], 1);
 }
