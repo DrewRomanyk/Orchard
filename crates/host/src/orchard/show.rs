@@ -3464,6 +3464,7 @@ mod tests {
             stood: Stood::Merged,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let opened = |stood| SendingState::Opened {
             number: 7,
@@ -3472,6 +3473,7 @@ mod tests {
             stood,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let half = || SendingState::Half {
             why: String::new(),

@@ -98,6 +98,8 @@ pub struct RuleHere {
     pub asks_anew: bool,
     /// The owner keeps this for a person, so the rule rests.
     pub needs: Option<NeedsPerson>,
+    /// Which switch on this link keeps the rule from acting.
+    pub missing: Option<&'static str>,
 }
 
 /// Something that nobody taps now.
@@ -653,7 +655,9 @@ impl Store {
             let here = (space, artifact, action.as_str());
             let of = (&**task, &*rule.says);
             let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+            let access = crate::artifact_access::read(&mut tx, space, artifact, task, kind).await?;
             all.push(RuleHere {
+                missing: access.and_then(|access| access.missing(&there.kind, kind, action)),
                 asked_owner: !asked.is_empty(),
                 asks_anew: !asked.is_empty() && !is_settled(&asked),
                 came_back,
@@ -1082,7 +1086,7 @@ async fn stamp(
         .bind(space).bind(what.artifact).bind(what.task).bind(project).fetch_one(tx).await
 }
 
-async fn kind_allowed(
+pub(crate) async fn kind_allowed(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -1464,6 +1468,14 @@ async fn allowed(
             }),
             why: NotNow::AskedOwner,
         }));
+    }
+    if let Some(access) =
+        crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?
+        && access
+            .missing(&there.kind, wanted.kind, place.action)
+            .is_some()
+    {
+        return Ok(Err(NotNow::Rule(No::NotTheirs).into()));
     }
     Ok(Ok((rule, there, input)))
 }

@@ -358,6 +358,7 @@ fn opened() -> SendingState {
         merged_as: None,
         draft: false,
         by_us: true,
+        created: false,
     }
 }
 

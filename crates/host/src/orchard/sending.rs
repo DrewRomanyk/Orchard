@@ -495,6 +495,7 @@ pub(super) fn opened(one: orchard_runner::Opened) -> SendingState {
         },
         merged_as: one.merged_as.map(|commit| commit.as_str().into()),
         by_us: one.by_us,
+        created: one.created,
     }
 }
 

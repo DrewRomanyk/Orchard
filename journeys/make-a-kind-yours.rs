@@ -1509,3 +1509,34 @@ fn a_link_names_a_place_rule_for_an_agent_and_refuses_without_it() {
     assert!(linked["id"].is_string(), "{linked}");
     desk.host.stop();
 }
+
+#[test]
+fn linking_a_ticket_gives_neither_task_the_right_to_comment() {
+    let desk = Desk::open(Orchard::start);
+    desk.set(&tells("Tell the shop"));
+    desk.agree();
+    desk.write("shared", json!({"agreed": true}));
+    let first = desk.link("shared");
+    let other = desk.host.add_task(&desk.project, "Other menu");
+    desk.host
+        .tap("/api/artifacts", &desk.to_link_to(&other, "shared", true));
+    let shown = desk.waits(&first);
+    assert_eq!(desk.comments("shared"), [""; 0]);
+    let link = &shown["links"][0];
+    assert_eq!(link["taskId"], desk.task);
+    assert_eq!(link["access"]["comment"], false);
+    assert_eq!(link["access"]["change"], false);
+    assert_eq!(shown["links"][1]["access"]["comment"], false);
+    let route = format!("/api/links/{}/access", text(&link["id"]));
+    let grant = json!({"number":link["number"],"shown":link["access"]["shown"],"action":"comment","allow":true});
+    desk.host.tap(&route, &grant);
+    until("only the first task wrote", || {
+        (desk.comments("shared") == ["Tell the shop"]).then_some(())
+    });
+    let now = desk.host.get(&at(&first, ""));
+    assert_eq!(now["links"][0]["access"]["comment"], true);
+    assert_eq!(now["links"][0]["access"]["change"], false);
+    assert_eq!(now["links"][1]["access"]["comment"], false);
+    assert_eq!(desk.host.refused(&route, &grant).0, 409);
+    assert_eq!(desk.comments("shared"), ["Tell the shop"]);
+}

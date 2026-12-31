@@ -1,5 +1,6 @@
 mod action_rules;
 mod archives;
+mod artifact_access;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -71,6 +72,7 @@ pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
 };
+pub use artifact_access::{AccessChange, LinkAccess};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
@@ -234,7 +236,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 83; // logs before a step
+pub const VERSION: i64 = 91; // permissions on a task's link
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -748,6 +750,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
+        ("sendings", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         ("deliveries", "given", "TEXT"),
@@ -825,6 +828,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_access = known
+        .get("sendings")
+        .is_some_and(|columns| !columns.contains("created"));
     for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
         if let Some(there) = known.get_mut(table)
@@ -925,6 +931,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if before_access {
+        artifact_access::upgrade(&mut tx).await?;
+    }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
         "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN

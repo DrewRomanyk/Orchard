@@ -335,7 +335,7 @@ impl Orchard {
                 Ok(())
             };
             // A kind that never asks can write as soon as it starts.
-            if matches!(asked.last, Last::Rollout)
+            if matches!(asked.last, Last::Rollout | Last::Rule(_))
                 && !kind.asks_before.contains(&asked.runs)
                 && let Err(why) = decide()
             {

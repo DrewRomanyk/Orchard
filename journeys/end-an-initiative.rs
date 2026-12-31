@@ -1642,6 +1642,17 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("prepare_action", said.is_none()).await?;
     let said = store.change_link(tap(), &letter.link, 1, about).await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
+    let access = orchard_store::AccessChange {
+        link: letter.link.clone(),
+        number: 1,
+        shown: String::new(),
+        action: "comment".into(),
+        allow: true,
+    };
+    let said = store
+        .set_access(tap(), &access, &orchard_store::OfKind::default(), 4)
+        .await?;
+    check("set_access", said == Tapped::Refused(NO)).await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;
     check("unlink", said == Tapped::Refused(NO)).await?;
     let said = store.handle_news(tap(), &letter.link, &held, true);

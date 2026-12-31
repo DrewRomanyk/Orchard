@@ -2564,6 +2564,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
             stood: Stood::Open,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let there = |request| There {
             branch: Some(true),

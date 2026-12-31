@@ -14,7 +14,7 @@ use orchard_core::{
 };
 use orchard_packs::CREATE;
 use orchard_store::{
-    self as store, Allowed, ArtifactView, AskedByRule, ByRule, Draft, DraftYes, NewRule, RulePlace,
+    self as store, ArtifactView, AskedByRule, ByRule, Draft, DraftYes, NewRule, RulePlace,
     RuleView, ToActFor, ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
@@ -275,6 +275,7 @@ impl Orchard {
                 standing,
                 fields,
                 needs: person,
+                missing,
                 ..
             } = one;
             // One counts once, also if the artifact is linked to two tasks.
@@ -315,6 +316,7 @@ impl Orchard {
                     Some(ONLY_YOU.to_owned())
                 } else {
                     rests(&rule.choice, standing)
+                        .or_else(|| missing.map(|_| "Needs permission for this task.".into()))
                 },
                 kept: person.as_ref().map(needs_person::kept),
                 who: who(rule.choice.who),
@@ -772,35 +774,19 @@ impl Orchard {
             operation: &operation,
             words: &said,
         };
-        let (id, version, input, last) = if known.kind.asks_before.contains(&action.runs) {
-            let Some(plan) = self.store.prepare_action(SPACE, wanted, now()).await? else {
-                return Ok(());
-            };
-            (
-                None,
-                plan.version.clone(),
-                plan.input.clone(),
-                Last::Rule(Arc::new(plan)),
-            )
-        } else {
-            let Allowed::Now { id, version, input } =
-                self.store.begin_by_rule(SPACE, wanted, now()).await?
-            else {
-                return Ok(());
-            };
-            fault::point("a rule began");
-            (Some(id), version, input, Last::Already)
+        let Some(plan) = self.store.prepare_action(SPACE, wanted, now()).await? else {
+            return Ok(());
         };
         let asked = Asked {
-            id,
-            last,
+            id: None,
+            version: plan.version.clone(),
+            input: plan.input.clone(),
+            last: Last::Rule(Arc::new(plan)),
             account: account_of(&there),
             theirs: there.theirs,
-            version,
             runs: action.runs.clone(),
             did_it: action.did_it,
             only_asks: action.only_asks(),
-            input,
             settings: of_kind.settings,
             operation,
         };

@@ -630,6 +630,14 @@ sent! {
         by_itself: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
+        access: TaskAccess,
+    }
+
+    struct TaskAccess {
+        shown: String,
+        ;
+        comment: bool,
+        change: bool,
     }
 
     struct MadeBy {
@@ -958,6 +966,14 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    struct SetTaskAccess {
+        request_id: RequestId,
+        number: i64,
+        shown: String,
+        action: String,
+        allow: bool,
     }
 
     struct Unlink { request_id: RequestId, number: i64, }

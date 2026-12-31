@@ -751,6 +751,7 @@ export type ArtifactLink = {
   byItself?: Array<ActsThen>,
   /** An action through Orchard made the artifact, and so it was linked. */
   madeBy?: MadeBy,
+  access?: TaskAccess,
 };
 
 export type ArtifactNews = {
@@ -5217,6 +5218,14 @@ export type SetStarts = {
   byUse: PaidByUse,
 };
 
+export type SetTaskAccess = {
+  requestId: string,
+  number: number,
+  shown: string,
+  action: string,
+  allow: boolean,
+};
+
 /** Reads the branch before anything is changed, so a wrong name is refused. */
 export type SetUpstream = {
   requestId: string,
@@ -5669,6 +5678,12 @@ export type Task = {
   initiativeId?: string,
   /** The account of the agent that worked on it last. Absent if none ever did. */
   agent?: string,
+};
+
+export type TaskAccess = {
+  shown: string,
+  comment?: boolean,
+  change?: boolean,
 };
 
 /** The same, for the page of the task. */
@@ -6489,7 +6504,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy", access: "TaskAccess" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },

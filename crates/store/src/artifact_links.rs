@@ -1509,7 +1509,7 @@ async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'
 }
 
 /// The open link that a tap is about, and its task. The error is what the tap gets instead.
-async fn shown_link(
+pub(crate) async fn shown_link(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
     what: &str,

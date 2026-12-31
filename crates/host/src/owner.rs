@@ -204,6 +204,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/log-readers", let_logs_go),
         tap!("/api/rollouts/{id}", move_rollout),
         tap!("/api/links/{id}", change_link),
+        tap!("/api/links/{id}/access", set_task_access),
         tap!("/api/links/{id}/unlink", unlink),
         tap!("/api/links/{id}/news", handle_news),
         show!("/api/projects", projects),

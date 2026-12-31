@@ -2767,6 +2767,8 @@ CREATE TABLE IF NOT EXISTS sendings (
     is_draft INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1)),
     verified INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),
     by_us INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1)),
+    -- Only a matching answer from the create call itself, never a later search.
+    created INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0, 1)),
     request_title TEXT,
     allowed_by INTEGER,
     rule_ended INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1)),
@@ -3750,3 +3752,65 @@ SELECT t.space, t.id, CASE
             AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
     ELSE 'accepted' END
 FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);
+
+-- A link is never reused. Its number fences a tap and a prepared action across a revoke and regrant.
+CREATE TABLE IF NOT EXISTS link_access (
+    space TEXT NOT NULL,
+    link TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('comment','change')),
+    scope TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space,link,action),
+    FOREIGN KEY (space,link) REFERENCES artifact_links(space,id)
+) STRICT;
+
+-- What was published before Orchard kept the create response. This is a question, never a right.
+CREATE TABLE IF NOT EXISTS earlier_publications (
+    space TEXT NOT NULL,
+    link TEXT NOT NULL,
+    through INTEGER NOT NULL,
+    kind_number INTEGER NOT NULL,
+    PRIMARY KEY (space,link),
+    FOREIGN KEY (space,link) REFERENCES artifact_links(space,id)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS end_link_access AFTER UPDATE OF ended ON artifact_links
+WHEN new.ended IS NOT NULL BEGIN
+    DELETE FROM link_access WHERE space=new.space AND link=new.id;
+    DELETE FROM earlier_publications WHERE space=new.space AND link=new.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS access_dropped AFTER INSERT ON drops BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task=new.task
+        AND id IN (SELECT link FROM link_access WHERE space=new.space);
+    DELETE FROM link_access WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS access_accepted AFTER UPDATE OF decision, superseded ON results WHEN new.decision IS 'accepted' AND new.superseded=0 BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id);
+    DELETE FROM link_access WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id));
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id));
+END;
+
+CREATE TRIGGER IF NOT EXISTS access_done AFTER UPDATE OF done ON plans WHEN new.done IS NOT NULL AND old.done IS NULL BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task=new.task
+        AND id IN (SELECT link FROM link_access WHERE space=new.space);
+    DELETE FROM link_access WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS access_completed AFTER UPDATE OF confirmed ON initiatives WHEN new.confirmed IS NOT NULL AND old.confirmed IS NULL BEGIN
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id);
+    DELETE FROM link_access WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id));
+    DELETE FROM earlier_publications WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM members WHERE space=new.space AND initiative=new.id));
+END;

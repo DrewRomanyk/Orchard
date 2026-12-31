@@ -756,6 +756,50 @@ impl Orchard {
         self.show_artifact(&all, &artifact).await
     }
 
+    pub(super) async fn allow_at_link(
+        &self,
+        owner: &str,
+        link: &str,
+        set: SetTaskAccess,
+    ) -> Reply<Artifact> {
+        let turn = self.owner_turn.lock().await;
+        let id = self.artifact_of(link).await?;
+        let all = self.all_kinds().await?;
+        let there = self
+            .store
+            .artifact(SPACE, &id)
+            .await?
+            .ok_or_else(|| nothing_here("artifact"))?
+            .artifact;
+        let known = all
+            .named(&there.kind)
+            .filter(|known| known.may_run())
+            .ok_or_else(|| nothing_here("kind"))?;
+        let wanted = store::AccessChange {
+            link: link.into(),
+            number: set.number,
+            shown: set.shown,
+            action: set.action,
+            allow: set.allow,
+        };
+        let change = self
+            .store
+            .set_access(
+                tap(owner, &set.request_id),
+                &wanted,
+                &known.of_kind(&there),
+                now(),
+            )
+            .await?;
+        let changed = did(change)?;
+        drop(turn);
+        if matches!(changed, Did::Now(_)) {
+            self.changed();
+            self.rules_soon(&id);
+        }
+        self.show_artifact(&all, &id).await
+    }
+
     pub(super) async fn end_link(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
         let tap = tap(owner, &un.request_id);
         let artifact = match did(self.store.unlink(tap, link, un.number, now()).await?)? {
@@ -806,6 +850,20 @@ impl Orchard {
                     .acts_once_confirmed(known, there, &link.task_id)
                     .await?;
                 link.by_itself = Some(then).filter(|then| !then.is_empty());
+            }
+        }
+        if let Some(known) = known.filter(|known| known.may_run()) {
+            let kind = known.of_kind(there);
+            for link in &mut summary.links {
+                let access = self
+                    .store
+                    .link_access(SPACE, id, &link.task_id, &kind)
+                    .await?;
+                link.access = access.map(|one| TaskAccess {
+                    shown: one.shown,
+                    comment: one.comment,
+                    change: one.change,
+                });
             }
         }
         let rules = self.rules_at(known, there).await?;
@@ -1161,6 +1219,7 @@ fn link(view: &LinkView) -> ArtifactLink {
         number: view.number,
         phase_id: view.phase.clone(),
         by_itself: None,
+        access: None,
         made_by: view.made_by.as_ref().map(|from| MadeBy {
             artifact_id: from.artifact.clone(),
             artifact: from.of.clone(),

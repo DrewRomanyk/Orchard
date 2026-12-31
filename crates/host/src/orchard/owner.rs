@@ -1010,6 +1010,15 @@ impl OwnerDesk for Orchard {
         self.set_link(owner, link, new).await
     }
 
+    async fn set_task_access(
+        &self,
+        owner: &str,
+        link: &str,
+        set: SetTaskAccess,
+    ) -> Reply<Artifact> {
+        self.allow_at_link(owner, link, set).await
+    }
+
     async fn unlink(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
         self.end_link(owner, link, un).await
     }

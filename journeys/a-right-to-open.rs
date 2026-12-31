@@ -705,6 +705,7 @@ async fn what_is_linked_after_the_tap_asks_if_it_was_there_before() -> Result<()
                 stood: Stood::Open,
                 merged_as: None,
                 by_us: true,
+                created: false,
             };
             let there = There {
                 branch: Some(true),
@@ -2277,6 +2278,7 @@ impl Office {
             stood,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let there = There {
             branch: Some(true),
@@ -3129,6 +3131,7 @@ async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
         stood: Stood::Open,
         merged_as: None,
         by_us: true,
+        created: false,
     };
     let there = There {
         branch: Some(true),

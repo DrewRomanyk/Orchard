@@ -135,6 +135,8 @@ pub enum SendingState {
         /// `false` if somebody else may have opened it, as far as Orchard could tell when it first
         /// saw it.
         by_us: bool,
+        /// The create operation itself answered with this number.
+        created: bool,
     },
 }
 
@@ -411,6 +413,7 @@ pub(crate) async fn sending(
                 stood: stood(&row)?,
                 merged_as: row.try_get("merged_as")?,
                 by_us: row.try_get("by_us")?,
+                created: row.try_get("created")?,
             },
             (None, "sending") => SendingState::Sending,
             _ => SendingState::Half {
@@ -1211,7 +1214,7 @@ impl Store {
                 branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9,
                 merge=iif(merged_as IS ?13, merge,
                     (SELECT coalesce(max(merge),0)+1 FROM sendings)),
-                merged_as=?13, is_draft=?14, by_us=?15,
+                merged_as=?13, is_draft=?14, by_us=?15, created=?16,
                 verified=(?1='opened' AND ?3 AND ?15 AND ?4 IS 'open'
                     AND (onto IS NOT NULL OR draft=?14))
             WHERE space=?10 AND id=?11 AND tries=?12 AND state IN ('sending','half')",
@@ -1230,7 +1233,8 @@ impl Store {
         .bind(tries)
         .bind(merged_as)
         .bind(draft)
-        .bind(by_us);
+        .bind(by_us)
+        .bind(matches!(state, SendingState::Opened { created: true, .. }));
         changed.execute(&mut *tx).await?;
         tx.commit().await
     }

@@ -113,6 +113,8 @@ pub struct Opened {
     /// `false` if somebody else may have opened it from our branch. It is certain only if its number
     /// is an answer to our own opening, or if the same account opened it with exactly our words.
     pub by_us: bool,
+    /// The create operation itself answered with this number.
+    pub created: bool,
 }
 
 /// The owner can have changed both since it was opened.
@@ -247,6 +249,7 @@ impl Listed {
             as_sent,
             merged_as: became.and_then(|id| Commit::parse(id).ok()),
             by_us,
+            created: false,
         }
     }
 
@@ -878,7 +881,9 @@ impl Request {
             by_us = ours.iter().find(|one| as_written(one) && mine(one));
         }
         let one = by_us.unwrap_or(first);
-        Ok(Found::Ours(one.opened(&self.commit, by_us.is_some())))
+        let mut opened = one.opened(&self.commit, by_us.is_some());
+        opened.created = made == Some(one.number);
+        Ok(Found::Ours(opened))
     }
 
     fn ask_to_open(&self) -> std::result::Result<Listed, NotOpened> {
@@ -919,7 +924,8 @@ impl Request {
     /// What was opened, if it has our commit. Between the last look and the opening somebody can
     /// have put something else in its place.
     fn as_opened(&self, one: &Listed, got: Got) -> std::result::Result<Opened, Half> {
-        let opened = one.opened(&self.commit, true);
+        let mut opened = one.opened(&self.commit, true);
+        opened.created = true;
         if opened.as_sent {
             return Ok(opened);
         }

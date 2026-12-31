@@ -224,6 +224,7 @@ async fn merge(desk: &Desk, id: &str, number: i64, commit: &str) -> Result<()> {
         merged_as: Some(commit.into()),
         draft: false,
         by_us: true,
+        created: false,
     };
     desk.stands("home", id, &merged).await
 }
@@ -1974,6 +1975,7 @@ async fn a_merge_found_after_a_lost_reply_gets_its_number_once() -> Result<()> {
         merged_as: Some("c2".into()),
         draft: false,
         by_us: true,
+        created: false,
     };
     let there = orchard_store::There {
         branch: Some(true),
