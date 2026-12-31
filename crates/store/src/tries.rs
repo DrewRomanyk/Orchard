@@ -97,7 +97,7 @@ pub(crate) async fn due(
     let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
         return Ok(None);
     };
-    if one.may_try().is_none() {
+    if one.lost.is_some() || one.may_try().is_none() {
         return Ok(None);
     }
     let Some(facts) = PhaseFacts::read(tx, space, phase).await? else {

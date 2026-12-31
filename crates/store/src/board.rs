@@ -787,6 +787,7 @@ impl<'a> Look<'a> {
         let next = one.phases.first();
         let (first, agent, retry) = one.upcoming().next()?;
         let position = next.unwrap_or(first).position;
+        let waiting = one.ended.is_none() && one.lost.is_some();
         let says = match one.ended {
             Some(why) => {
                 let what = match next {
@@ -813,6 +814,23 @@ impl<'a> Look<'a> {
                 }
                 says
             }
+            None if waiting => {
+                let lost = one.lost.as_deref().unwrap();
+                let on = one.on(lost);
+                let step = one
+                    .upcoming()
+                    .find(|(step, ..)| step.id == lost)
+                    .map(|(step, ..)| known.name_of(Step::Phase(step.position)));
+                if on.signed_in.is_none() && !on.kind.says_who() {
+                    format!(
+                        "{} cannot tell who signed in again. Please approve {} again.",
+                        on.name,
+                        step.unwrap_or("the start")
+                    )
+                } else {
+                    format!("Waits until you are signed in to {}.", on.name)
+                }
+            }
             None => {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
@@ -822,33 +840,43 @@ impl<'a> Look<'a> {
                 let before = before.filter(|phase| !known.is_over(phase));
                 let before = before.map(|phase| &*phase.name);
                 let title = |id: &String| self.title(id);
-                let starts = next.map(|step| {
-                    let later: Vec<_> = one
-                        .phases
-                        .iter()
-                        .skip(1)
-                        .map(|at| known.name_of(Step::Phase(at.position)))
-                        .collect();
-                    wait::starts(
-                        known.name_of(Step::Phase(step.position)),
-                        &one.on(&step.id).name,
-                        before,
-                        &holding,
-                        if one.agents.is_empty() { &later } else { &[] },
-                        title,
-                    )
-                });
-                let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
-                let mut says = parts.join(" ");
-                if retry && !one.agents.is_empty() {
+                let mixed = retry && !one.agents.is_empty();
+                let starts = next
+                    .filter(|step| !mixed || one.on(&step.id).may_spend)
+                    .map(|step| {
+                        let later: Vec<_> = one
+                            .phases
+                            .iter()
+                            .skip(1)
+                            .map(|at| known.name_of(Step::Phase(at.position)))
+                            .collect();
+                        wait::starts(
+                            known.name_of(Step::Phase(step.position)),
+                            &one.on(&step.id).name,
+                            before,
+                            &holding,
+                            if one.agents.is_empty() { &later } else { &[] },
+                            title,
+                        )
+                    });
+                let mut parts = Vec::new();
+                if mixed && agent.may_spend {
                     let name = known.name_of(Step::Phase(first.position));
-                    says = format!("A retry of {name} uses {}. {says}", agent.name);
+                    parts.push(format!("If {name} fails, {} tries again.", agent.name));
+                }
+                parts.extend(starts);
+                if mixed {
                     for (step, on, _) in one.upcoming().filter(|(_, on, _)| !on.may_spend) {
                         let name = known.name_of(Step::Phase(step.position));
-                        says +=
-                            &format!(" {name} waits until you decide what {} may spend.", on.name);
+                        parts.push(format!(
+                            "{name} waits until you decide what {} may spend.",
+                            on.name
+                        ));
                     }
+                } else {
+                    parts.extend(one.says_tries());
                 }
+                let mut says = parts.join(" ");
                 if agent.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&agent.name));
                 }
@@ -865,6 +893,7 @@ impl<'a> Look<'a> {
             }
         };
         Some(StartsView {
+            waiting,
             upcoming: one
                 .upcoming()
                 .map(|(phase, agent, again)| crate::beforehand::Upcoming {

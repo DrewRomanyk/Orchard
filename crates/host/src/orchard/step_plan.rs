@@ -100,6 +100,25 @@ fn matches_shown(plan: &StepPlan, shown: (&str, Option<&Asks>)) -> bool {
         && (plan.account_id.as_str(), plan.asks.as_ref()) == shown
 }
 
+/// The task agent is a fallback. When every step has a choice, its model starts nowhere.
+pub(super) fn task_asks(
+    asks: Option<&Asks>,
+    choices: Option<&[StepChoice]>,
+    agents: Option<&[StepAgent]>,
+) -> orchard_store::Asks {
+    let assigned = agents.unwrap_or_default();
+    if choices.is_some_and(|steps| {
+        !steps.is_empty()
+            && steps
+                .iter()
+                .all(|step| assigned.iter().any(|one| one.phase_id == step.phase_id))
+    }) {
+        orchard_store::Asks::NOTHING
+    } else {
+        super::asks::asked(asks)
+    }
+}
+
 impl Orchard {
     pub(super) async fn resolve_step(&self, choice: &StepChoice) -> Reply<StepPlan> {
         let all = self.store.accounts(SPACE).await?;
@@ -150,7 +169,9 @@ impl Orchard {
             return Ok(());
         }
         let changed = || outdated("Who would start a step has changed.");
-        if !choices.iter().map(|c| &c.phase_id).eq(phases) {
+        let expected: std::collections::BTreeSet<_> = phases.iter().collect();
+        let seen: std::collections::BTreeSet<_> = choices.iter().map(|c| &c.phase_id).collect();
+        if seen != expected || seen.len() != choices.len() || expected.len() != phases.len() {
             return Err(changed());
         }
         for choice in choices {
@@ -249,6 +270,22 @@ mod tests {
                         );
                         assert!(!matches_shown(&plan, ("other", Some(&asks))));
                         assert!(!matches_shown(&plan, (id, None)));
+                        if listed {
+                            for count in [1, 2] {
+                                accounts[0].1 = offers();
+                                accounts[0].1.truncate(count);
+                                assert_eq!(resolve(&choice, &accounts).asks.as_ref(), Some(&asks));
+                                for offered in &mut accounts[0].1 {
+                                    offered.stands_for = Some("claude-opus-6".into());
+                                }
+                                let moved = resolve(&choice, &accounts);
+                                assert!(!matches_shown(&moved, (id, Some(&asks))));
+                                assert_eq!(
+                                    moved.asks.unwrap().model.as_deref(),
+                                    Some("claude-opus-6")
+                                );
+                            }
+                        }
                     }
                 }
             }

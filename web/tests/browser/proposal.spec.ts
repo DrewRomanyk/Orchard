@@ -760,3 +760,41 @@ for (const tool of ["antigravity", "claude"] as const) {
     expect(lists(orchard)[0]!.body["starts"]).toMatchObject([{ agents: [{ asks: { model: tool === "claude" ? "claude-opus-5" : model } }] }, {}]);
   });
 }
+
+for (const picked of [false, true]) {
+  test(`when two aliases move after ${picked ? "the owner picked" : "the Lead proposed"} a step the new model needs a look`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    usual(orchard);
+    const offers = (version: number) => mock.offers.set("acc-claude", ["opus-current", "latest-opus"].map((name) => ({ name, standsFor: "claude-opus-" + version })));
+    offers(5);
+    mock.proposes().tasks[0]!.starts!.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: picked ? "latest-opus" : "opus-current" }];
+    await orchard.open(AT);
+    if (picked) {
+      await page.getByRole("button", { name: /^Agent for Review:/ }).click();
+      const picker = page.getByRole("dialog", { name: "Agent for Review" });
+      await picker.getByRole("button", { name: /Opus 5 \(opus-current\)/ }).first().click();
+    }
+    await expect(decide(page)).toContainText(/Review ·\s+Claude Code, Opus 5/);
+    offers(6);
+    mock.changed();
+    await expect(changed(page)).toContainText("model");
+    expect(lists(orchard)).toEqual([]);
+    await changed(page).getByRole("button", { name: "I read what changed" }).click();
+    await accept(page).click();
+    await expect.poll(() => lists(orchard).length).toBe(1);
+    expect(lists(orchard)[0]!.body["starts"]).toMatchObject([{ agents: [{ asks: { model: "claude-opus-6" } }] }, {}]);
+  });
+}
+
+test("a task alias resolves even when its name has a dash", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard);
+  mock.proposes();
+  usual(orchard, "acc-claude", "latest-opus");
+  mock.offers.set("acc-claude", [{ name: "latest-opus", standsFor: "claude-opus-5" }]);
+  await orchard.open(AT);
+  await expect(decide(page)).toContainText("Opus 5");
+  await accept(page).click();
+  await expect.poll(() => lists(orchard).length).toBe(1);
+  expect(lists(orchard)[0]!.body["starts"]).toMatchObject([{}, { asks: { model: "claude-opus-5" } }]);
+});

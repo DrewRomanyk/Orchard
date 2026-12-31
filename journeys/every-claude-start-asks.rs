@@ -326,7 +326,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
 
     fn start(&mut self) {
         let disk = self.place().path("disk");
-        let limits = format!("{LIMITS}|look for room=100");
+        let limits = format!("{LIMITS}|look for room=100|waiting for sign-in=100");
         let (hold, _) = self.hold();
         let variables = [
             ("ORCHARD_HOLD_AT", &*hold),
@@ -1007,12 +1007,54 @@ fn one_approval_names_a_claude_plan_only_for_the_review() {
     body["startsItself"]["choices"][2] = json!({
         "phaseId":phase(&shown, "Review")["id"], "accountId":CLAUDE,"source":"owner"
     });
+    body["startsItself"]["choices"]
+        .as_array_mut()
+        .unwrap()
+        .swap(1, 2);
     host.tap(&path, &body);
     world.until_began(&[STAND_IN]);
     world.is_done(&task, BUILD);
     world.until_began(&[STAND_IN, STAND_IN]);
+    fs::write(world.place().path("tools/who"), r#"{"loggedIn":false}"#).unwrap();
+    let asked = host.tap("/api/accounts/claude/ask", &json!({}));
+    assert_eq!(asked["account"]["available"], false);
     world.is_done(&task, "Verify");
+    let waits = &host.task(&task)["startsItself"];
+    assert_eq!(waits["holds"], true, "{waits}");
+    assert!(
+        text(&waits["says"]).contains("Waits until you are signed in"),
+        "{waits}"
+    );
+    assert!(
+        host.get("/api/inbox")
+            .to_string()
+            .contains("Waits until you are signed in")
+    );
+    world.signs_in("anna");
+    // No account or task page is open. Only the Host can notice.
     world.until_began(&[STAND_IN, STAND_IN, CLAUDE]);
     world.is_done(&task, "Review");
     assert_eq!(world.runs(), Some(3));
+}
+
+#[test]
+fn a_model_of_the_unused_task_agent_cannot_hold_back_a_step() {
+    let world = World::new();
+    let host = world.host();
+    let task = host.draft_task(&world.project, "Quiet hours", SMALL_CHANGE, DESIGN);
+    let shown = host.task(&task);
+    let mut body = approval(&shown);
+    let mut starts = starts_itself(host, &shown, BUILD);
+    let id = &phase(&shown, BUILD)["id"];
+    starts["accountId"] = CLAUDE.into();
+    starts["signedIn"] = host.signed_in(CLAUDE);
+    starts["asks"] = json!({"model":"opus"});
+    starts["agents"] =
+        json!([{"phaseId":id,"accountId":STAND_IN,"signedIn":host.signed_in(STAND_IN)}]);
+    starts["choices"] = json!([{"phaseId":id,"accountId":STAND_IN,"source":"owner"}]);
+    body["startsItself"] = starts;
+    host.tap(&format!("/api/tasks/{task}/approve"), &body);
+    world.until_began(&[STAND_IN]);
+    world.is_done(&task, BUILD);
+    assert_eq!(world.runs(), Some(1));
 }

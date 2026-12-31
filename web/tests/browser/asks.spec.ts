@@ -795,7 +795,10 @@ test("Who and what names a funded retry before a review that waits", async ({ pa
   await page.getByText("What comes by itself after this").click();
   const itself = page.getByRole("region", { name: "Starts by itself" });
   await itself.getByText("Who and what", { exact: true }).click();
-  await expect(itself).toContainText("A retry of Build uses Codex.");
+  await expect(itself).toContainText("If Build fails, Codex tries again.");
+  await expect(itself).not.toContainText("Review starts");
+  await expect(itself).not.toContainText("chooses the effort");
+  await expect(itself.getByRole("link", { name: "decide what Claude Code may spend" })).toHaveAttribute("href", /accounts/);
   await expect(itself).toContainText("Review waits");
   await expect(itself).toContainText("gpt-large");
   await expect(itself).toContainText("claude-opus-5");

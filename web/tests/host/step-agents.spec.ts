@@ -1,5 +1,5 @@
 // Guards tap, rights: one approval shows and keeps a different agent for review
-import { dock, newTask, sidebar } from "../browser/orchard.ts";
+import { dock, newTask, sidebar, tapRow } from "../browser/orchard.ts";
 import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
 test.use({ demo: true });
@@ -9,11 +9,21 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   await orchard.open("needs-you");
   const link = (await sidebar(page)).getByRole("link", { name: "ridgeline-web", exact: true });
   const project = /projects\/([^/?]+)/.exec((await link.getAttribute("href"))!)![1]!;
+  // Keep the approved list on screen across reload, before the demo can start Build.
+  await link.click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Pause" }));
+  const paused = page.getByRole("heading", { name: "Paused" });
+  const confirm = page.getByRole("button", { name: /^Pause/ });
+  await expect(paused.or(confirm)).toBeVisible();
+  if (await confirm.isVisible()) await confirm.click();
+  await expect(paused).toBeVisible();
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change", design: QUIET_PLAN });
   const approve = page.getByRole("region", { name: "Approve r1" });
   const change = approve.getByRole("button", { name: "Another agent for a step" });
   const review = approve.getByRole("button", { name: /^Agent for Review:/ });
   await expect(review).toHaveCount(0);
+  await expect(approve).toContainText("Nothing starts before the project goes on.");
   await change.click();
   await page.getByRole("option", { name: "Review" }).click();
   await review.click();

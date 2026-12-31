@@ -622,6 +622,19 @@ impl Orchard {
             self.throw_away_old_drafts().await;
             self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
+            let due = self.tools.to_ask(Ask::Waiting);
+            if !due.is_empty() {
+                match self.store.waiting_for_sign_in(SPACE).await {
+                    Ok(waiting) => {
+                        for id in due.into_iter().filter(|id| waiting.contains(*id)) {
+                            self.begin_to_ask(id, Ask::Waiting);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Could not check which starts wait for a sign-in: {error}")
+                    }
+                }
+            }
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }
@@ -690,7 +703,9 @@ impl Orchard {
         let (orchard, tool, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
         let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
-        if changed {
+        if changed
+            || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(Some(_)))))
+        {
             if let Some(sign_in) = sign_in {
                 self.store.observed_person(SPACE, id, sign_in).await?;
             }

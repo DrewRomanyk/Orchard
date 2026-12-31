@@ -78,7 +78,8 @@ export function takesChanged(was: Takes | undefined, now: Takes | undefined): st
 export const sentAsks = (of: { asks?: Asks | undefined } | undefined): { asks?: Asks } => (of?.asks && !same(of.asks, {}) ? { asks: of.asks } : {});
 
 /** What a run is or was asked for, inside a sentence. `name` is the account's. */
-export function InWords({ asks: { model, effort }, name }: { asks: Asks; name: string }) {
+export function InWords({ asks: { model, effort }, name, short = false }: { asks: Asks; name: string; short?: boolean }) {
+  if (short && effort === undefined) return model === undefined ? <>Chooses the model</> : <code><Inert text={model} /></code>;
   if (model === undefined) return <><Inert text={name} /> chooses the model{effort === undefined ? " and the effort" : <>, with <Inert text={effort} /> effort</>}</>;
   return <><code><Inert text={model} /></code>{effort === undefined ? <>, and <Inert text={name} /> chooses the effort</> : <> with <Inert text={effort} /> effort</>}</>;
 }

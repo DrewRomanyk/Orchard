@@ -180,7 +180,7 @@ export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, acc
       <div className={steps ? "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]" : "flex flex-wrap items-center gap-x-3 gap-y-1.5"}>
         <span className={steps ? "font-semibold" : "font-semibold max-sm:order-1"}>{does}<span className="max-sm:hidden">:</span></span>
         <div className={steps ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" : "contents"}>
-          <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
+          <ModelPicker accounts={accounts} chosen={alone && !unused && takes?.asks ? { accountId: takes.accountId, asks: takes.asks } : agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
           {account && <PaidBy account={account} short={short} className="text-sm text-muted-foreground max-sm:order-2" />}
         </div>
         {steps}

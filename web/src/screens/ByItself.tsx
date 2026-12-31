@@ -4,6 +4,7 @@ import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByIts
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
 import { agentFor, lastOfAgent } from "../ui/phases.ts";
@@ -100,7 +101,7 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
     return on ? [{ phaseId, ...chosenAccount(on), ...sentAsks(takes) }] : [];
   });
   if (agents.length !== overrides.length) return undefined;
-  return { choices: was.agents.map((one) => one.input), ...(agents.length > 0 && { agents }), ...chosenAccount(account), ...sentAsks(was.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries };
+  return { choices: was.agents.map((one) => one.input), ...(agents.length > 0 && { agents }), ...chosenAccount(account), ...sentAsks(was.agents.find((one) => !one.exception)?.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
@@ -135,8 +136,12 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const known = useUsual(view, whyNotItself, task.startsItself?.agents ? undefined : first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
   const steps = useStepAgents(task, phaseIds, agent.agent, view.accounts);
-  const chosen: Chosen = { needsFullName: Boolean(agent.takes?.needsFullName), agents: steps.agents, all: steps.all, accountId: agent.accountId, phaseIds, tries };
-  return { steps, phases, chosen, agent, ...known, not, leaveOut, setTries };
+  const inherited = steps.all.find((one) => !one.exception)?.takes;
+  const chosen: Chosen = { needsFullName: Boolean(inherited?.needsFullName), agents: steps.agents, all: steps.all, accountId: agent.accountId, phaseIds, tries };
+  // A returning agent with no known model still shows “Same model”. IfNew names
+  // the full fallback the tap sends when it cannot continue.
+  const shown = inherited && !agent.keepsUnknown ? { ...agent, takes: inherited } : agent;
+  return { steps, phases, chosen, agent: shown, ...known, not, leaveOut, setTries };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
@@ -189,6 +194,21 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   );
 }
 
+function StartWords({ now, accounts }: { now: NonNullable<Task["startsItself"]>; accounts: Account[] | undefined }) {
+  const { says } = now;
+  const words: ReactNode[] = [];
+  let from = 0;
+  for (const step of now.upcoming ?? [now]) {
+    if ("maySpend" in step && step.maySpend) continue;
+    const link = `decide what ${accountName(accounts, step.accountId)} may spend`;
+    const at = says.indexOf(link, from);
+    if (at < 0) continue;
+    words.push(<Fragment key={at}><Inert text={says.slice(from, at)} /><a href={href(["accounts"])}><Inert text={link} /></a></Fragment>);
+    from = at + link.length;
+  }
+  return <>{words}<Inert text={says.slice(from)} /></>;
+}
+
 /** What the owner let start by itself, for a phase that did not yet, with the way back. */
 export function StartsItself({ task, accounts, retry }: { retry?: Id; task: Task; accounts: Account[] | undefined }) {
   const now = task.startsItself;
@@ -198,7 +218,7 @@ export function StartsItself({ task, accounts, retry }: { retry?: Id; task: Task
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <Stuck kept={task.kept} what="It could not start yet:" says={now.stuck} account={accounts?.find((one) => one.id === next.accountId)} />}
-      <p><Inert text={now.says} /></p>
+      <p><StartWords now={now} accounts={accounts} /></p>
       <AskMeFirst task={task} number={now.number} focus="title" />
       <More title="Who and what">{() => (
         <Facts rows={[
@@ -206,9 +226,10 @@ export function StartsItself({ task, accounts, retry }: { retry?: Id; task: Task
             const phase = task.phaseDetails.find((one) => one.id === step.phaseId);
             const name = accountName(accounts, step.accountId);
             return [`${phase?.name ?? step.phaseId}${step.source === "retry" ? " retry" : ""}`,
-              <><Inert text={name} /> · <InWords asks={step.asks ?? {}} name={name} />
+              <><Inert text={name} /> · <InWords asks={step.asks ?? {}} name={name} short />
                 {step.blocked ? <> · <Inert text={step.blocked} /></> : !step.maySpend && " · Waiting for a budget"}</>];
           }) : [["Agent", <Inert text={accountName(accounts, next.accountId)} />] as [string, ReactNode]]),
+          ...(now.upcoming?.some((step) => step.source === "retry") ? [["Retries left", now.tries - now.triesUsed] as [string, ReactNode]] : []),
           // Only the stand-in has no model.
           ...((now.upcoming?.length ?? 0) < 2 && (next.asks || accounts?.some((one) => one.id === next.accountId && one.kind !== "stand_in"))
             ? [["Model", <><InWords asks={next.asks ?? {}} name={accountName(accounts, next.accountId)} />{next.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),

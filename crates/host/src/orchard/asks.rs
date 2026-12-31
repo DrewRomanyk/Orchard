@@ -65,7 +65,7 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         }
-        let unfit = unfit(account, asks, when != For::Tap);
+        let unfit = unfit(account, asks, when);
         let (orchard, id) = (self.clone(), account.id.clone());
         let look = move || {
             let offered = match when {
@@ -87,7 +87,7 @@ impl Orchard {
         if *asks == store::Asks::NOTHING {
             return Ok(());
         }
-        let unfit = unfit(account, asks, true);
+        let unfit = unfit(account, asks, For::Start);
         let (orchard, id) = (self.clone(), account.id.clone());
         let why = blocking(move || orchard.tools.known_misfit(&id, unfit)).await?;
         why.map_or(Ok(()), |why| Err(no(why)))
@@ -119,8 +119,9 @@ fn is_named(model: &OfferedModel, name: &str) -> bool {
 fn unfit(
     account: &AccountView,
     asks: &store::Asks,
-    listed: bool,
+    when: For,
 ) -> impl Fn(&[OfferedModel]) -> Option<String> + use<> {
+    let listed = when != For::Tap;
     let (by, asks) = (account.name.clone(), asks.clone());
     let can_name = matches!(
         account.kind,
@@ -134,8 +135,11 @@ fn unfit(
             let alias = offered.iter().any(|model| {
                 model.name == *name && model.stands_for.as_ref().is_some_and(|full| full != name)
             });
-            if alias
-                || (can_name && offered.is_empty() && short.bytes().all(|c| c.is_ascii_lowercase()))
+            if when == For::Later
+                && (alias
+                    || (can_name
+                        && offered.is_empty()
+                        && short.bytes().all(|c| c.is_ascii_lowercase())))
             {
                 return Some(format!(
                     "Choose the full name of {name} on {by} before approving a later start."
@@ -250,14 +254,21 @@ mod tests {
             }]
         };
         let alias = asks("opus", "high");
-        assert!(unfit(&account, &alias, true)(&offers("claude-opus-5")).is_some());
-        assert!(unfit(&account, &alias, true)(&[]).is_some());
+        assert!(unfit(&account, &alias, For::Later)(&offers("claude-opus-5")).is_some());
+        assert!(unfit(&account, &alias, For::Later)(&[]).is_some());
         assert_eq!(
-            unfit(&account, &alias, false)(&offers("claude-opus-5")),
+            unfit(&account, &alias, For::Tap)(&offers("claude-opus-5")),
             None
         );
         let asked = asks("claude-opus-5", "high");
-        let unfit = unfit(&account, &asked, true);
+        for list in [offers("claude-opus-5").to_vec(), vec![]] {
+            assert_eq!(
+                unfit(&account, &alias, For::Start)(&list),
+                None,
+                "older approvals keep the name they stored"
+            );
+        }
+        let unfit = unfit(&account, &asked, For::Start);
         assert_eq!(unfit(&offers("claude-opus-5")), None);
         // The short name stands for a newer one by now. Nothing takes its place.
         let why = unfit(&offers("claude-opus-6")).unwrap();

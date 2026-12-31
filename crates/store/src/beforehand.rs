@@ -105,6 +105,8 @@ pub struct StartsByItself<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartsView {
+    /// A sign-in pause leaves the approval in force, so the owner can still take it back.
+    pub waiting: bool,
     /// The possible retry, followed by unstarted steps, in dispatch order.
     pub upcoming: Vec<Upcoming>,
     pub agents: Vec<(String, Agent)>,
@@ -564,7 +566,7 @@ async fn given(
 ) -> Result<Vec<(String, Beforehand)>> {
     let mut all = answered(tx, space, task).await?;
     all.extend(read(tx, space, task).await?);
-    all.retain(|(_, one)| one.ended.is_none() && one.has_left());
+    all.retain(|(_, one)| one.ended.is_none() && one.lost.is_none() && one.has_left());
     Ok(all)
 }
 
@@ -1170,8 +1172,7 @@ async fn select(
             budget: because == Some("budget"),
             starts_from: because == Some("starts_from"),
             account: end == Some("account"),
-            signed_in: end == Some("signed_in")
-                || (end.is_none() && row.try_get::<Option<&str>, _>("lost_phase")?.is_some()),
+            signed_in: end == Some("signed_in"),
             dropped: row.try_get("dropped")?,
             left_out: row.try_get("left_out")?,
             design: row.try_get("design")?,
@@ -1247,6 +1248,33 @@ pub enum SignIn {
 }
 
 impl Store {
+    /// Only accounts holding up a current approval, also when no page is open.
+    pub async fn waiting_for_sign_in(&self, space: &str) -> Result<BTreeSet<String>> {
+        let mut tx = self.0.begin().await?;
+        let any: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM beforehand_phases s
+            JOIN beforehand b ON b.number=s.number WHERE s.space=? AND s.unidentified=1
+            AND s.retired=0 AND b.ended IS NULL)",
+        )
+        .bind(space)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut accounts = BTreeSet::new();
+        if any {
+            let mut all = answered(&mut tx, space, None).await?;
+            all.extend(read(&mut tx, space, None).await?);
+            for (_, one) in all {
+                if one.ended.is_none()
+                    && one.has_left()
+                    && let Some(lost) = &one.lost
+                {
+                    accounts.insert(one.on(lost).account.clone());
+                }
+            }
+        }
+        Ok(accounts)
+    }
+
     /// Only a different identity ends an approval. While signed out, even a later step
     /// waits. A tool without identities cannot prove a return to the same account.
     pub async fn observed_person(&self, space: &str, account: &str, sign_in: SignIn) -> Result<()> {

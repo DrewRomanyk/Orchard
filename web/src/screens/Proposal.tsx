@@ -155,9 +155,10 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
     const account = accounts?.find((a) => a.id === agent?.accountId);
     const why = !accounts ? undefined : agent === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
     const { agents, all: resolved } = plans[i]!;
-    const waiting = takes[i]?.needsFullName || resolved.some(({ takes }) => takes.needsFullName);
+    const inherited = resolved.find((one) => !one.exception)?.takes;
+    const waiting = resolved.some(({ takes }) => takes.needsFullName);
     const blocked = agents.some(({ takes, missing, plan }) => plan?.blocked || missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
-    return [{ line, resolved, agents, agent, takes: takes[i], phases: line.starts.phases, why: waiting ? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
+    return [{ line, resolved, agents, agent, takes: inherited ?? takes[i], phases: line.starts.phases, why: waiting ? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
   });
   const wants = all.filter(({ line }) => !without.has(line.key));
   const known = accounts !== undefined && (sure || later || !wants.some((one) => one.from === "usual"));
@@ -560,7 +561,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           const agents = steps.filter((s) => s.exception).map(({ phaseId, takes }) => ({
             phaseId, ...chosenAccount(was.accounts.find((a) => a.id === takes.accountId)!), ...sentAsks(takes),
           }));
-          return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
+          return on ? [{ choices: steps.map((s) => s.input), ...(agents.length > 0 && { agents }), key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(steps.find((step) => !step.exception)?.takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
         ...(begins.length > 0 && { ...was.pause, tries }), ...(builds(tasks) && yesTo(was.drafts)),
@@ -581,7 +582,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
         return (
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             {ways.map((some) => (
-              <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact account={account} of={{ next: true, ...(some[0]!.agent.asks && { asks: some[0]!.agent.asks }) }} /></p>
+              <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(single.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact account={account} of={{ next: true, ...(some[0]!.takes.asks && { asks: some[0]!.takes.asks }) }} /></p>
             ))}
             {mine.filter(({ agents }) => agents.length).flatMap(({ line, resolved }) => {
               const groups = Map.groupBy(resolved, ({ takes }) => JSON.stringify([takes.accountId, takes.asks]));

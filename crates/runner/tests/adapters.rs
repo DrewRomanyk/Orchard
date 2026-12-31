@@ -2540,6 +2540,12 @@ fn a_tool_says_whether_its_answer_is_definite() {
     assert_eq!(setup(none, empty, "echo gemini"), None);
     let slow = setup(none, empty, "echo timed out >&2; exit 1");
     assert_eq!(slow, passing("Antigravity could not list its models"));
+    let unclear = setup(
+        none,
+        empty,
+        "echo Could not check sign in status >&2; exit 1",
+    );
+    assert_eq!(unclear, slow);
     let out = setup(none, empty, "echo Please sign in; exit 1");
     assert_eq!(out, definite("Antigravity is signed out. Run agy login"));
     let failed = setup("exit 1", empty, "echo gemini");

@@ -3351,8 +3351,13 @@ fn phase_item(
         Status::Ready | Status::Continue | Status::Stopped | Status::Waits | Status::Result
     );
     // It is about to go on. If it cannot, the owner has to know.
+    let waiting = task.plan.starts.as_ref().filter(|one| one.waiting);
     let stuck = match can && is_about_to(task, &phase.id) {
-        true => Some(around.stuck(&phase.id)?),
+        true => Some(
+            waiting
+                .map(|one| one.says.clone())
+                .or_else(|| around.stuck(&phase.id))?,
+        ),
         false => None,
     };
     Some(match phase.status {
@@ -3387,7 +3392,7 @@ fn phase_item(
             InboxItem {
                 kind: InboxKind::Result,
                 section: match &result.offer {
-                    Some(offer) if offer.with_lead => Section::Waiting,
+                    Some(offer) if offer.with_lead && waiting.is_none() => Section::Waiting,
                     _ => Section::NeedsYou,
                 },
                 detail: stuck.or(asks).unwrap_or_else(|| result.summary.clone()),

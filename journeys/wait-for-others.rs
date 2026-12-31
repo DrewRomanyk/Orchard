@@ -3558,6 +3558,21 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 .observed_person("home", "paid-test", orchard_store::SignIn::In(None))
                 .await?;
             assert!(store.to_start("home").await?.is_empty());
+            assert!(
+                store
+                    .waiting_for_sign_in("home")
+                    .await?
+                    .contains("paid-test")
+            );
+            let paused = desk.plan(&task).await?.starts.unwrap();
+            assert!(
+                paused.ended.is_none()
+                    && paused
+                        .says
+                        .contains("Waits until you are signed in to Second."),
+                "{}",
+                paused.says
+            );
             store
                 .observed_person(
                     "home",
@@ -3570,6 +3585,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 1,
                 "the approved person returned"
             );
+            assert!(store.waiting_for_sign_in("home").await?.is_empty());
             continue;
         }
         if loss == "budget" {
@@ -3607,7 +3623,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
 }
 
 #[tokio::test]
-async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<()> {
+async fn a_sign_out_waits_for_the_owner_if_the_tool_names_nobody() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     store
@@ -3662,7 +3678,7 @@ async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<(
         .await?;
     let start = desk.plan(&task).await?.starts.unwrap();
     assert!(
-        start.ended.is_some() && start.says.contains("Verify"),
+        start.ended.is_none() && start.says.contains("Verify") && start.says.contains("approve"),
         "{}",
         start.says
     );
@@ -3731,7 +3747,9 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
     assert!(!review.again && !review.may_spend && review.phase == second.phase);
     assert_eq!(review.agent.asks, second.asks);
     assert!(
-        starts.says.contains("Verify waits") && !starts.says.contains("nothing starts"),
+        starts.says.contains("Verify waits")
+            && !starts.says.contains("nothing starts")
+            && !starts.says.contains("Verify starts"),
         "{}",
         starts.says
     );

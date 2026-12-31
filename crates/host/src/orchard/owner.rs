@@ -2327,7 +2327,11 @@ impl OwnerDesk for Orchard {
                 .await?;
             }
             self.can_ask_steps(tap, one.agents.as_deref()).await?;
-            let what = asks::asked(one.asks.as_ref());
+            let what = super::step_plan::task_asks(
+                one.asks.as_ref(),
+                one.choices.as_deref(),
+                one.agents.as_deref(),
+            );
             let can = self.can_ask_later(tap, &one.account_id, &what).await;
             asks.insert(&*one.key, (what, can));
         }
@@ -2577,7 +2581,9 @@ impl OwnerDesk for Orchard {
             fits("The brief", text, most_for(&now))?;
         }
         let starts = accept.starts_itself.as_ref();
-        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        let asks = starts.map_or(store::Asks::NOTHING, |s| {
+            super::step_plan::task_asks(s.asks.as_ref(), s.choices.as_deref(), s.agents.as_deref())
+        });
         let steps = starts.and_then(|s| s.agents.as_deref());
         self.can_ask_steps(tap, steps).await?;
         if let Some(starts) = starts {
@@ -2620,7 +2626,9 @@ impl OwnerDesk for Orchard {
     async fn approve(&self, owner: &str, task: &str, approval: Approval) -> Reply<Task> {
         let tap = tap(owner, &approval.request_id);
         let starts = approval.starts_itself.as_ref();
-        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        let asks = starts.map_or(store::Asks::NOTHING, |s| {
+            super::step_plan::task_asks(s.asks.as_ref(), s.choices.as_deref(), s.agents.as_deref())
+        });
         let steps = starts.and_then(|s| s.agents.as_deref());
         self.can_ask_steps(tap, steps).await?;
         if let Some(starts) = starts {
@@ -2720,7 +2728,11 @@ impl OwnerDesk for Orchard {
         )
         .await?;
         self.can_ask_steps(tap, new.agents.as_deref()).await?;
-        let asks = asks::asked(new.asks.as_ref());
+        let asks = super::step_plan::task_asks(
+            new.asks.as_ref(),
+            new.choices.as_deref(),
+            new.agents.as_deref(),
+        );
         self.can_ask_later(tap, account, &asks).await?;
         let _turn = self.owner_turn.lock().await;
         let agents = self.step_agents(tap, new.agents.as_deref()).await?;
