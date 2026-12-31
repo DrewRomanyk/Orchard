@@ -517,8 +517,20 @@ fn when_the_host_dies_each_reviewer_remains_missing_until_another_start() {
 #[test]
 fn two_clear_reviews_do_not_make_up_for_one_at_its_limit() {
     let place = Place::lasting();
-    place.script("docs", "limit 3600\n");
+    for name in ["code", "tests"] {
+        place.script(name, "say Reading the commit\nhang\n");
+    }
+    place.script("docs", "say Reading the commit\nhear\nlimit 3600\n");
     let (orchard, task) = review_group(&place, 1);
+    // A limit before launch holds the entire account. Here all three workers are already reading.
+    for name in ["Code", "Tests", "Docs"] {
+        orchard.until(&task, name, |step| {
+            step["status"] == "working" && orchard.log_text(step).contains("Reading the commit")
+        });
+    }
+    let (path, mut body) = note(&orchard.task(&task), "Docs", "Check the example too.");
+    body["steer"] = true.into();
+    orchard.tap(&path, &body);
     let view = orchard.until_status(&task, "Docs", "stopped");
     let missing = phase(&view, "Docs");
     assert_eq!(missing["run"]["atLimit"], true, "{missing:#}");
