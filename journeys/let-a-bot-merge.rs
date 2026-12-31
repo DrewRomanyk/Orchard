@@ -559,7 +559,7 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     assert_eq!(doors.orders(42), Vec::<String>::new());
     doors.pause_over();
     doors.look_until(&at, "the first order after the label is gone", |request| {
-        request["state"] == "failed" && request["why"] != "flaky"
+        request["state"] == "failed" && request["why"] == "real"
     });
     assert_eq!(doors.orders(42), ["/merge"]);
     assert!(doors.host.stop().success());
