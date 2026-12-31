@@ -874,7 +874,8 @@ CREATE TABLE IF NOT EXISTS flag_ends (
     -- How often somebody had said by then that this result is not merged. After one more, what the owner said
     -- about it counts no more, also if it is merged again.
     noes INTEGER NOT NULL DEFAULT 0,
-    -- Only a look begun after the owner's yes can prove absence. Older data has no such proof.
+    -- The last absence, and the last look begun before a decision, attempt, deployment or return.
+    -- Only a later look is current. Older data has no proof of absence.
     gone_look INTEGER,
     after_look INTEGER NOT NULL DEFAULT 0,
     -- The places where it ran at some time.

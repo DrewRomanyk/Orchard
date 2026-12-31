@@ -1376,7 +1376,7 @@ async fn a_lost_answer_is_looked_up_and_nothing_is_deleted_twice() -> Result<()>
         .bind(&begun.action)
         .fetch_one(&shop.desk.raw)
         .await?;
-    assert_eq!(state, "did", "nobody asks about it any more");
+    assert_eq!(state, "unsure", "absence is no receipt for our own attempt");
     Ok(())
 }
 
@@ -1401,9 +1401,14 @@ async fn a_try_that_nobody_knows_waits_for_a_look_before_the_next() -> Result<()
     assert!(shop.is_done().await?);
     assert_eq!((shop.tries().await?, shop.deleted.len()), (2, 1));
     let answer: String = sqlx::query_scalar("SELECT state FROM artifact_actions WHERE id=?")
-        .bind(first)
+        .bind(&first)
         .fetch_one(&shop.desk.raw)
         .await?;
+    let open: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM open_actions WHERE id=?)")
+        .bind(&first)
+        .fetch_one(&shop.desk.raw)
+        .await?;
+    assert!(!open, "a successful retry closes the question");
     assert_eq!(
         answer, "unsure",
         "a second try says nothing about the first"
@@ -2582,6 +2587,8 @@ async fn a_deployed_commit_cannot_override_the_owners_no() -> Result<()> {
             .report(repository(&shop.task, &result, merged))
             .await?;
     }
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::Leaves));
+    shop.owner_says_merged(true).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     Ok(())
 }
@@ -2594,6 +2601,15 @@ async fn an_unknown_answer_is_not_a_fresh_report_that_the_flag_is_gone() -> Resu
     shop.look_at_flag("menu").await?;
     shop.flags.get_mut("menu").unwrap().answers = false;
     shop.ticks().await?;
+    let flag = shop
+        .desk
+        .store
+        .artifact("home", &shop.flags["menu"].id)
+        .await?
+        .unwrap()
+        .artifact;
+    assert!(!flag.gone);
+    assert_eq!(flag.why.as_deref(), Some("Nobody answers."));
     assert_eq!(shop.over("menu").await?, None);
     assert!(!shop.is_done().await?);
     shop.flags.get_mut("menu").unwrap().answers = true;
@@ -2660,5 +2676,220 @@ async fn seventeen_changes_can_leave_one_flag_at_one_place() -> Result<()> {
         &shop.tapped("menu", "delete").await?,
         "one still needs the flag",
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_flag_look_must_begin_after_the_last_change() -> Result<()> {
+    for (when, order) in [
+        ("owner correction", &["live", "gone", "no", "yes"][..]),
+        ("before deployment", &["gone", "live"]),
+        ("during deployment", &["begin", "live", "finish"]),
+        ("before restore", &["live", "gone", "archive", "restore"]),
+        ("before resume", &["live", "gone", "drop", "resume"]),
+        (
+            "during resume",
+            &["live", "drop", "begin", "resume", "finish"],
+        ),
+        ("shared place", &["gone", "drop", "live", "resume"]),
+        ("rolled back", &["live", "gone", "back", "live"]),
+    ] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        let commit = shop.is_taken_out("menu").await?;
+        shop.runs("production", &commit, Contains::No).await?;
+        let id = shop.flags["menu"].id.clone();
+        let mut look = None;
+        for event in order {
+            let store = &shop.desk.store;
+            match *event {
+                "gone" => {
+                    shop.flags.get_mut("menu").unwrap().is_there = false;
+                    shop.look_at_flag("menu").await?;
+                    shop.flags.get_mut("menu").unwrap().is_there = true;
+                }
+                "begin" => look = store.begin_look("home", &id, shop.now).await?,
+                "finish" => {
+                    store
+                        .keep_look(
+                            "home",
+                            &id,
+                            look.unwrap(),
+                            &flags(),
+                            Seen::Gone("Absent."),
+                            shop.now,
+                        )
+                        .await?;
+                }
+                "no" => shop.owner_says_merged(false).await?,
+                "yes" => shop.owner_says_merged(true).await?,
+                "archive" => shop.archive().await?,
+                "restore" => {
+                    let pause = store.archived_projects("home").await?[0].pause;
+                    done(
+                        store
+                            .bring_project_back(tap(), &shop.desk.project, pause)
+                            .await?,
+                    );
+                }
+                "drop" => {
+                    shop.desk.drop(&shop.task).await?;
+                }
+                "resume" => {
+                    shop.desk.take_up(&shop.task).await?;
+                }
+                "live" => shop.runs("production", &commit, Contains::Yes).await?,
+                "back" => shop.runs("production", &commit, Contains::No).await?,
+                _ => unreachable!(),
+            }
+        }
+        let rollout = &shop.flags["menu"].rollout;
+        shop.with_looked(None, async |looked| {
+            shop.desk
+                .store
+                .watch_flag_end("home", rollout, looked, shop.now)
+                .await
+        })
+        .await?;
+        assert_eq!(shop.over("menu").await?, None, "{when}");
+        assert!(!shop.is_done().await?, "{when}");
+        assert_eq!(
+            shop.view("menu").await?.next,
+            Some(Next::Stands(Why::FlagUnknown)),
+            "{when}"
+        );
+        assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete), "{when}");
+        shop.flags.get_mut("menu").unwrap().is_there = false;
+        shop.ticks().await?;
+        assert_eq!(shop.over("menu").await?, Some(FlagOver::Gone), "{when}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_flag_look_before_the_answer_cannot_offer_another_delete() -> Result<()> {
+    for answer in [ActionState::Did, ActionState::Unsure] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        shop.is_ready("menu").await?;
+        let begun = shop.begins("menu").await?;
+        shop.look_at_flag("menu").await?;
+        shop.ended(&begun.action, answer).await?;
+        assert!(
+            !shop.view("menu").await?.may_keep,
+            "still waiting for the first look"
+        );
+        shop.now += 10 * 60_000;
+        let view = shop.view("menu").await?;
+        assert_eq!(view.next, Some(Next::Stands(Why::FlagUnknown)));
+        assert_eq!(view.share, None);
+        let flag = shop
+            .desk
+            .store
+            .artifact("home", &shop.flags["menu"].id)
+            .await?
+            .unwrap()
+            .artifact;
+        assert!(!flag.gone && flag.why.is_some());
+        assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_flag_that_is_missing_cannot_free_waiting_work() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let other = shop.desk.task("Next menu").await?;
+    done(
+        shop.desk
+            .set(&other, None, &[until(&shop.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    for (there, answers, goes) in [
+        (true, true, true),
+        (false, true, false),
+        (false, false, false),
+        (true, true, true),
+    ] {
+        let flag = shop.flags.get_mut("menu").unwrap();
+        (flag.is_there, flag.answers) = (there, answers);
+        shop.look_at_flag("menu").await?;
+        let store = &shop.desk.store;
+        let rollout = &shop.flags["menu"].rollout;
+        let reached = |reads| reads == orchard_core::point::Reading::Reached;
+        if !goes {
+            assert!(!reached(shop.desk.plan(&other).await?.waits[0].reads));
+        }
+        store.report_flags("home", rollout).await?;
+        shop.ticks().await?;
+        assert_eq!(reached(shop.desk.plan(&other).await?.waits[0].reads), goes);
+        assert_eq!(
+            store.rollout("home", rollout).await?.unwrap().seen,
+            goes.then_some(EVERYONE)
+        );
+        assert_eq!(shop.view("menu").await?.share, goes.then_some(EVERYONE));
+    }
+    Ok(())
+}
+
+/// New ways to treat a stored reading as current must go through observation().
+#[test]
+fn every_reader_of_a_flag_uses_the_same_evidence() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut readers = BTreeMap::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let mut function = "";
+        for line in text.lines() {
+            if let Some((_, rest)) = line.split_once("fn ") {
+                function = rest.split('(').next().unwrap();
+            }
+            for field in ["gone", "was_gone", "flag_read", "absence", "last_change"] {
+                if line.contains(&format!("(\"{field}\")")) && line.contains("try_get") {
+                    *readers
+                        .entry(format!("{name}::{function} {field}"))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let expected = [
+        "artifact_links::why_over gone",
+        "artifacts::keep_look gone",
+        "flag_ends::places gone",
+        "flag_ends::observation was_gone",
+        "flag_ends::observation flag_read",
+        "flag_ends::observation absence",
+        "flag_ends::observation last_change",
+        "rollouts::live gone",
+    ];
+    assert_eq!(readers, expected.map(|name| (name.to_owned(), 1)).into());
+}
+
+#[tokio::test]
+async fn a_refused_retry_does_not_break_the_chain_of_attempts() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let first = shop.begins("menu").await?;
+    shop.ended(&first.action, ActionState::Unsure).await?;
+    shop.later(10 * 60_000).await?;
+    let second = shop.begins("menu").await?;
+    shop.ended(&second.action, ActionState::Refused).await?;
+    let last = shop.begins("menu").await?;
+    shop.deletes("menu", &last).await?;
+    shop.ended(&last.action, ActionState::Did).await?;
+    shop.ticks().await?;
+    let chain: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT again_of FROM artifact_actions WHERE id IN (?,?)")
+            .bind(&second.action)
+            .bind(&last.action)
+            .fetch_all(&shop.desk.raw)
+            .await?;
+    assert_eq!(chain, vec![Some(first.action); 2]);
+    assert!(shop.is_done().await?);
     Ok(())
 }

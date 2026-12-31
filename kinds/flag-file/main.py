@@ -272,7 +272,7 @@ def did_end(q):
         with directory(path) as fd:
             now = read(snapshot(fd, os.path.basename(path))[0], key)[2]
     except Gone:
-        return {"did": {"says": "The flag is no longer in the file."}}
+        return {"unsure": "The flag is gone. Nobody knows who removed it."}
     except (Refusal, *errors):
         return {"unsure": "Nobody can read this file now."}
     if now["version"] == q["artifact"]["version"]:

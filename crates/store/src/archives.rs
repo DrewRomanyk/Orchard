@@ -286,6 +286,7 @@ impl Store {
         if back.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        crate::flag_ends::changed(&mut tx, space, None, Some(project)).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

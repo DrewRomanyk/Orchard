@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use orchard_core::{
     artifact::{Contains, Value, Values},
     flag_end::{self as rule, Ask, Can, Code, Flag, Next, Now, Other, Reads, Runs, Tried, Why},
-    point::{CleanUp as Owes, Point},
+    point::{CleanUp as Owes, Point, Reading, Task},
     rollout::{CleanUp, Ended, Schedule},
 };
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -233,6 +233,122 @@ pub(crate) async fn was_seen(
     Ok(())
 }
 
+const REQUIRE_LOOK: &str =
+    "UPDATE flag_ends SET after_look=(SELECT a.looks FROM rollouts r JOIN artifacts a
+            ON a.space=r.space AND a.id=r.artifact WHERE r.space=?1 AND r.id=flag_ends.rollout)
+        WHERE space=?1 AND over IS NULL AND ";
+
+/// A merge alone cannot remove a flag. It can complete an end on an earlier
+/// absence, including one still on its way. A present flag still needs the owner's
+/// tap and a new reading, and the owner can be asked where the new code runs.
+pub(crate) async fn merge_changed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<()> {
+    sqlx::query(&format!(
+        "{REQUIRE_LOOK}begun IS NOT NULL AND rollout IN (SELECT r.id FROM rollouts r
+            JOIN artifacts a ON a.space=r.space AND a.id=r.artifact WHERE r.space=?1
+            AND r.task=?2 AND (a.gone OR a.looks>a.kept))",
+    ))
+    .bind(space)
+    .bind(task)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A flag can be restored during an interruption.
+pub(crate) async fn changed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    project: Option<&str>,
+) -> Result<()> {
+    sqlx::query(&format!(
+        "{REQUIRE_LOOK}rollout IN (SELECT r.id FROM rollouts r
+            JOIN tasks t ON t.space=r.space AND t.id=r.task WHERE r.space=?1
+            AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3))",
+    ))
+    .bind(space)
+    .bind(task)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Include actions interrupted by a restart. In that case this runs while they still say running.
+pub(crate) async fn attempted(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: Option<&str>,
+) -> Result<()> {
+    sqlx::query(&format!(
+        "{REQUIRE_LOOK}rollout IN (SELECT d.rollout FROM flag_deletes d
+            JOIN artifact_actions x ON x.space=d.space AND x.id=d.action WHERE d.space=?1
+            AND (d.action=?2 OR (?2 IS NULL AND x.state='running')))",
+    ))
+    .bind(space)
+    .bind(action)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A repeated answer, even with another explanation, is the same deployment.
+/// A different answer matters even if nobody was watching the end of this flag.
+pub(crate) async fn deployment(
+    tx: &mut SqliteConnection,
+    space: &str,
+    place: &str,
+    before: &SqliteRow,
+    now: &[orchard_core::artifact::Contained],
+) -> Result<()> {
+    let earlier = contained::of(before)?.unwrap_or_default();
+    let unread = before.try_get::<Option<&str>, _>("why")?.is_some();
+    let changed = now.iter().any(|answer| {
+        let last = earlier.iter().find(|one| one.version == answer.version);
+        match (answer.is, last) {
+            (Contains::CannotTell, _) => false,
+            (is, Some(one)) if !unread && !one.asked => one.last != Some(is == Contains::Yes),
+            (is, Some(one)) => unread || one.is != is,
+            (_, None) => true,
+        }
+    });
+    if !changed {
+        return Ok(());
+    }
+    sqlx::query(&format!(
+        "{REQUIRE_LOOK}begun IS NOT NULL AND rollout IN (
+            SELECT r.id FROM rollouts r JOIN artifact_links l ON l.space=r.space AND l.task=r.task
+            WHERE r.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND r.artifact<>?2)",
+    ))
+    .bind(space)
+    .bind(place)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Retract the percentage in the transaction that lost sight of the flag.
+/// A watcher can be asleep or the task dropped when that happens.
+pub(crate) async fn lost(tx: &mut SqliteConnection, space: &str, flag: &str) -> Result<()> {
+    let rollouts: Vec<String> = sqlx::query_scalar(
+        "UPDATE rollouts SET seen=NULL WHERE space=? AND artifact=? AND ended='done'
+        AND seen IS NOT NULL AND EXISTS (SELECT 1 FROM flag_ends e WHERE e.space=rollouts.space
+            AND e.rollout=rollouts.id AND e.over IS NULL) RETURNING id",
+    )
+    .bind(space)
+    .bind(flag)
+    .fetch_all(&mut *tx)
+    .await?;
+    for rollout in rollouts {
+        report_flags(tx, space, &rollout).await?;
+    }
+    Ok(())
+}
+
 /// How many readings wait for somebody who asks. Nobody does while its project is archived.
 const MOST_READINGS: i64 = 100;
 
@@ -346,15 +462,59 @@ pub(crate) async fn of_tasks(
     Ok(all)
 }
 
-const COLUMNS: &str = "SELECT e.*, r.task, r.artifact, r.place, r.schedule, r.ended, r.newest,
-        r.publication, a.theirs, a.version, a.fields, a.kept, a.gone,
-        a.why IS NULL AND a.read_at IS NOT NULL AS readable,
+/// The source is the artifact (kind and external ID), shared by every task that uses it.
+/// Compare look numbers, never the clock. A reply already on its way when the code
+/// went live, the task came back or an attempt ended proves nothing about what followed.
+macro_rules! evidence {
+    () => {
+        "a.kept AS flag_look, a.gone AS was_gone, a.why AS unread, a.read_at AS flag_read,
+        (SELECT max(f.after_look) FROM rollouts o JOIN flag_ends f ON f.space=o.space AND f.rollout=o.id
+            WHERE o.space=a.space AND o.artifact=a.id AND f.over IS NULL) AS last_change,
+        (SELECT max(f.gone_look) FROM rollouts o JOIN flag_ends f ON f.space=o.space AND f.rollout=o.id
+            WHERE o.space=a.space AND o.artifact=a.id AND f.over IS NULL) AS absence"
+    };
+}
+pub(crate) use evidence;
+
+#[derive(PartialEq)]
+pub(crate) enum Observation<'a> {
+    Present,
+    Gone,
+    Unknown(Option<&'a str>),
+}
+
+pub(crate) fn observation(row: &SqliteRow) -> Result<Observation<'_>> {
+    use Observation::{Gone, Present, Unknown};
+    let look: i64 = row.try_get("flag_look")?;
+    let after: Option<i64> = row.try_get("last_change")?;
+    let absent: Option<i64> = row.try_get("absence")?;
+    let gone: bool = row.try_get("was_gone")?;
+    let why: Option<&str> = row.try_get("unread")?;
+    Ok(
+        if after.is_some_and(|change| look <= change || gone && absent != Some(look)) {
+            Unknown(Some("Waiting for a new look at the flag."))
+        } else if gone {
+            Gone
+        } else if why.is_some() || row.try_get::<Option<i64>, _>("flag_read")?.is_none() {
+            Unknown(why)
+        } else {
+            Present
+        },
+    )
+}
+
+const COLUMNS: &str = concat!(
+    "SELECT e.*, r.task, r.artifact, r.place, r.schedule, r.ended, r.newest,
+        r.publication, a.theirs, a.version, a.fields, ",
+    evidence!(),
+    ",
         EXISTS (SELECT 1 FROM rollout_moves m JOIN rollouts o ON o.space=m.space AND o.id=m.rollout
             JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
             WHERE o.space=r.space AND o.task=r.task AND o.artifact=r.artifact AND m.becomes>0
             AND m.seen_at IS NOT NULL AND x.state='did') AS opened_here
     FROM flag_ends e JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
-    JOIN artifacts a ON a.space=r.space AND a.id=r.artifact";
+    JOIN artifacts a ON a.space=r.space AND a.id=r.artifact"
+);
 
 async fn row(tx: &mut SqliteConnection, space: &str, rollout: &str) -> Result<Option<SqliteRow>> {
     sqlx::query(&format!("{COLUMNS} WHERE e.space=? AND e.rollout=?"))
@@ -373,24 +533,15 @@ impl EndLooked<'_> {
 }
 
 fn flag_of(row: &SqliteRow, looked: &EndLooked<'_>) -> Result<Flag> {
-    let fresh = looked.is_fresh(row.try_get("artifact")?, row.try_get("kept")?);
+    let fresh = looked.is_fresh(row.try_get("artifact")?, row.try_get("flag_look")?);
     let Some(way) = looked.way.filter(|_| fresh) else {
         return Ok(Flag::Unknown);
     };
-    if row.try_get("gone")? {
-        // An unknown answer keeps the last known state of the artifact, but advances kept.
-        let kept: i64 = row.try_get("kept")?;
-        let gone: Option<i64> = row.try_get("gone_look")?;
-        return Ok(if gone == Some(kept) && kept > row.try_get("after_look")? {
-            Flag::Gone
-        } else {
-            Flag::Unknown
-        });
+    match observation(row)? {
+        Observation::Gone => Ok(Flag::Gone),
+        Observation::Unknown(_) => Ok(Flag::Unknown),
+        Observation::Present => there(way, row.try_get("fields")?),
     }
-    if !row.try_get::<bool, _>("readable")? {
-        return Ok(Flag::Unknown);
-    }
-    there(way, row.try_get("fields")?)
 }
 
 fn there(way: Way<'_>, fields: &str) -> Result<Flag> {
@@ -470,10 +621,13 @@ impl Out {
             }
             _ => (before.commit.clone(), before.result.clone()),
         };
+        // A deployment cannot overrule the owner's no, even when the repository changes its mind.
         let commit = commit.filter(|_| {
-            !result
-                .as_deref()
-                .is_some_and(|id| rule::disputed(&words, id))
+            let then = Task {
+                result: result.as_deref(),
+                ..work
+            };
+            then.said(Point::Merged) != Reading::NotYet
         });
         let was = before.commit.as_deref().filter(|was| !was.is_empty());
         let is_same_commit = was.is_none_or(|was| commit.as_deref() == Some(was));
@@ -1031,18 +1185,6 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
         .await?;
         is_new |= seen.rows_affected() > 0;
     }
-    if state.view.is_gone {
-        // There is nothing left to find out about the last try.
-        sqlx::query(
-            "UPDATE artifact_actions SET state='did' WHERE space=?1 AND artifact=?2 AND state='unsure'
-                AND id IN (SELECT action FROM flag_deletes WHERE space=?1)
-                AND id IN (SELECT id FROM open_actions WHERE space=?1)",
-        )
-        .bind(space)
-        .bind(&state.flag)
-        .execute(&mut *tx)
-        .await?;
-    }
     if is_new {
         // In the same step, because nobody looks at one that is over again.
         report_flags(tx, space, rollout).await?;
@@ -1308,7 +1450,7 @@ impl Store {
                 Err(refusal) => return Ok(refusal.into()),
             },
         }
-        if !matches!(wants, EndTap::Keep(_)) {
+        if matches!(wants, EndTap::TakeOut(_) | EndTap::IsLive) {
             sqlx::query(
                 "UPDATE flag_ends SET after_look=(SELECT looks FROM artifacts
                 WHERE space=?1 AND id=?3) WHERE space=?1 AND rollout=?2",
@@ -1409,10 +1551,19 @@ async fn delete(
     if runs {
         return Ok(Err(Refusal::StillUnsure));
     }
-    // A new yes replaces an uncertain try. The flag could have been restored since that try.
-    let again = tried(tx, space, &state.flag, None)
-        .await?
-        .filter(|(_, last)| last.ended == Ended::Unsure);
+    // A refusal or a known non-action leaves the earlier question open.
+    // A receipt closes it without rewriting the first attempt.
+    let again: Option<String> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT iif(x.state='unsure', x.id, NULL) FROM flag_deletes d
+        JOIN artifact_actions x ON x.space=d.space AND x.id=d.action
+        WHERE x.space=? AND x.artifact=? AND x.state IN ('did','unsure')
+        ORDER BY d.rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(&state.flag)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,
@@ -1432,7 +1583,7 @@ async fn delete(
     .bind(now)
     .bind(tap.owner)
     .bind(values_json(&new.kind.settings))
-    .bind(again.map(|(_, last)| last.action))
+    .bind(again)
     .execute(&mut *tx)
     .await?;
     sqlx::query(

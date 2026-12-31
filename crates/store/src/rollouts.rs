@@ -1316,7 +1316,7 @@ async fn last_move(
 }
 
 const COLUMNS: &str = concat!(
-    "SELECT r.*, t.project, t.title AS task_title, a.title, a.theirs, ",
+    "SELECT r.*, t.project, t.title AS task_title, a.title, a.theirs, ", flag_ends::evidence!(), ", ",
     can_be_open!(),
     " AS may_be_open, ",
     looked_since!(),
@@ -1412,7 +1412,11 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         ended,
         turn: row.try_get("turn")?,
         at,
-        seen: row.try_get("seen")?,
+        seen: if flag_ends::observation(row)? == flag_ends::Observation::Present {
+            row.try_get("seen")?
+        } else {
+            None
+        },
         may_be_open: row.try_get("may_be_open")?,
         unwatched: row.try_get("unwatched")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
@@ -1442,15 +1446,19 @@ async fn there(
     flag: &str,
     (look, way): (Option<i64>, Option<Way<'_>>),
 ) -> Result<Option<There>> {
-    let now: (i64, String, String, bool) = sqlx::query_as(
-        "SELECT kept, version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL
-        FROM artifacts WHERE space=? AND id=?",
-    )
+    let now = sqlx::query(concat!(
+        "SELECT version, fields, ",
+        flag_ends::evidence!(),
+        " FROM artifacts a WHERE space=? AND id=?",
+    ))
     .bind(space)
     .bind(flag)
     .fetch_one(tx)
     .await?;
-    let (kept, version, fields, readable) = now;
+    let kept: i64 = now.try_get("flag_look")?;
+    let version = now.try_get("version")?;
+    let fields: String = now.try_get("fields")?;
+    let readable = flag_ends::observation(&now)? == flag_ends::Observation::Present;
     if look.is_some_and(|look| look != kept) {
         return Ok(None);
     }
@@ -1484,14 +1492,16 @@ pub(crate) async fn report_flags(
         return Ok(());
     };
     let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
-    let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
-        "SELECT iif(e.is_out IS 1,100.0,iif(r.as_agreed OR r.seen<=0,r.seen,NULL)), r.ended IS NULL OR r.ended='done' FROM rollouts r
+    let all = sqlx::query(concat!(
+        "SELECT ", flag_ends::evidence!(), ", e.is_out IS 1 AS is_out,
+        iif(r.as_agreed OR r.seen<=0,r.seen,NULL) AS share, r.ended IS NULL OR r.ended='done' AS watched
+        FROM rollouts r JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
         LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
         WHERE r.space=?1 AND r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
             WHERE space=?1 AND task=?2)
         AND NOT EXISTS (SELECT 1 FROM rollouts n WHERE n.space=r.space AND n.task=r.task
             AND n.publication=r.publication AND n.artifact=r.artifact AND n.rowid>r.rowid)",
-    )
+    ))
     .bind(space)
     .bind(&task)
     .fetch_all(&mut *tx)
@@ -1500,11 +1510,22 @@ pub(crate) async fn report_flags(
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
     let (flag, result) = (known.flag.clone(), known.counted().map(str::to_owned));
     let source = Source::Connector(CONNECTOR);
-    let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
-    let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
-        return words::cannot_read(tx, space, source, (&project, Some(&task))).await;
-    };
-    let least = seen.into_iter().fold(100.0, f64::min);
+    let mut least = 100.0_f64;
+    for row in all {
+        let share = if !row.try_get::<bool, _>("watched")? {
+            None
+        } else if row.try_get("is_out")? {
+            Some(100.0)
+        } else if flag_ends::observation(&row)? == flag_ends::Observation::Present {
+            row.try_get("share")?
+        } else {
+            None
+        };
+        let Some(share) = share else {
+            return words::cannot_read(tx, space, source, (&project, Some(&task))).await;
+        };
+        least = least.min(share);
+    }
     let (Some(flag), Some(result)) = (flag, result) else {
         return Ok(());
     };
