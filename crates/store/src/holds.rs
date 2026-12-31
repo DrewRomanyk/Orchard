@@ -835,14 +835,20 @@ async fn sending_state(
             JOIN result_decisions d ON d.space=r.space AND d.result=r.id
             WHERE NOT l.uncertain AND r.decision='accepted' AND NOT r.superseded AND d.role='owner'
             UNION ALL
-            -- Preview the link record_acceptance would add for a final result.
-            SELECT s.id,r.rowid FROM ({CURRENT_SENDING}) s
+            -- drafts_accepted and drafts_left_out both repoint a current
+            -- draft. Only a new acceptance can also link a non-draft through
+            -- record_acceptance. Leaving steps out never changes who accepted.
+            SELECT s.id,r.rowid FROM sendings s
             JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
             JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
-            WHERE s.space=?1 AND s.id=?4 AND s.commit_id=?3 AND r.id=?5 AND r.decision IS NULL AND NOT r.superseded
+            WHERE s.space=?1 AND s.id=?4 AND s.commit_id=?3 AND s.later IS NULL AND r.id=?5 AND NOT r.superseded
+                AND (r.decision='accepted' AND s.by_design IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM result_decisions d WHERE d.space=r.space AND d.result=r.id AND d.role='owner')
+                OR r.decision IS NULL AND (s.by_design IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM ({CURRENT_SENDING}) c WHERE c.space=s.space AND c.id=s.id))
                 AND NOT EXISTS (SELECT 1 FROM phases later
                     WHERE later.space=p.space AND later.line=p.line AND later.position>p.position
-                    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=later.space AND x.phase=later.id))
+                    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=later.space AND x.phase=later.id)))
         )
         SELECT (SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
         WHERE (old.superseded AND old.decision='accepted' OR old.decision='sent_back') AND NOT EXISTS (

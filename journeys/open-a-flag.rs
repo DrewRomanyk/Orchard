@@ -505,12 +505,33 @@ fn first_look_is_over(shop: &Shop) {
     }
 }
 
+// Linking a deployment place invalidates the flag reading made when it was linked.
+fn read_menu_before_approval(host: &Orchard, task: &str) {
+    let shown = host.task(task);
+    let flag = shown["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| &link["artifact"])
+        .find(|one| one["kindId"] == FLAG)
+        .unwrap();
+    let id = text(&flag["id"]);
+    let read = host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    assert!(
+        read.get("why").is_none() && read["reading"].as_i64().is_some_and(|n| n > 0),
+        "before: {flag}, after: {read}"
+    );
+}
+
 /// Orchard looks at such a flag only now and then, so right before nobody watches it any more it looks again.
 #[test]
 fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
     for way in ["drop", "archive", "complete", "approve"] {
         let shop = Shop::new();
-        let host = shop.host();
+        // Approval starts a look. A timer can queue another before the first finishes
+        // and see the hand edit before the tap that must discover it.
+        let seldom = ("ORCHARD_LIMITS", "look around=600000");
+        let host = Orchard::start_as(&shop.place, Some(seldom));
         let task = shop.task(&host);
         shop.link_all(&host, &task);
         let project = text(&host.task(&task)["projectId"]).to_owned();
@@ -518,6 +539,7 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
         let made = host.tap(&format!("/api/projects/{project}/initiatives"), &new);
         let to = json!({ "initiativeId": made["id"] });
         host.tap(&format!("/api/tasks/{task}/initiative"), &to);
+        read_menu_before_approval(&host, &task);
         approve(&host, &task);
         until_state(&host, &task, "waits");
         first_look_is_over(&shop);
@@ -559,8 +581,7 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
             text(&says["message"]).contains("somebody can have it"),
             "{way}: {says}"
         );
-        // It says at once why, on the page and in the Inbox, and did not touch the flag. By itself it would
-        // look again a minute after the last time.
+        // The tap itself must tell the page and the Inbox without waiting for the timer.
         let refused = Instant::now();
         until_state(&host, &task, "asks");
         assert!(
@@ -592,6 +613,8 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
         let (status, says) = tapped();
         assert_eq!(status, 200, "{way}: {says}");
         host.stop();
+        assert_eq!(shop.flag(), (true, 20), "{way}");
+        assert!(shop.moves().is_empty(), "{way}");
     }
 }
 
@@ -1057,6 +1080,7 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
     shop.link(&host, FLAG, "flags.json#menu", &task);
     shop.link(&host, places::PLACE, "shop.json", &task);
     host.tap("/api/artifacts", &link);
+    read_menu_before_approval(&host, &task);
     approve(&host, &task);
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
