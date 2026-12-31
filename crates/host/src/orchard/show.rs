@@ -42,8 +42,7 @@ use crate::{
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
-    /// The accounts that are at a limit now, by ID, with when it is over in Unix seconds, if a tool said that.
-    pub limited: BTreeMap<String, Option<i64>>,
+    pub limits: store::LimitWaits,
     /// The commit that new work in the project starts from, or why there is none. Empty if nobody
     /// asked, or it takes long.
     pub head: Option<Reply<String>>,
@@ -951,6 +950,7 @@ fn phase(
     around: &Around,
 ) -> Phase {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
+    let ask = around.limits.ask(line);
     // The steps that design changed nothing, so where they began says nothing about the work.
     let first = (0..=position).rfind(|at| view.begins(*at));
     let first = first.and_then(|first| view.phases[first].base.as_ref());
@@ -1040,8 +1040,11 @@ fn phase(
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
-        asks_at: waits_to_ask(&view.summary, line, around).map(|at| moment(at * 1000)),
-        limit_is_over: limit_is_over(&view.summary, line, around).then_some(true),
+        asks_at: match ask {
+            Some(store::AskAfterLimit::At(at)) => Some(moment(at * 1000)),
+            _ => None,
+        },
+        limit_is_over: (ask == Some(store::AskAfterLimit::Over)).then_some(true),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -3242,40 +3245,6 @@ fn goes_on_after_limit(task: &store::TaskSummary, phase: &str) -> bool {
     after.is_some_and(|one| matches!(one.next, NextAfterLimit::GoesOn(_)))
 }
 
-/// When the limit resets that this run ended at, in Unix seconds. `None` if no calendar has it.
-fn resets(run: &store::RunView) -> Option<i64> {
-    let at = (run.limited_until).filter(|_| run.ending == Some(store::Ending::Failed));
-    at.filter(|at| (1..=253_402_300_799).contains(at))
-}
-
-/// By default nothing asks the owner before the reset, because nothing can go on there until then. If
-/// they chose something else that cannot happen, they are asked at once. In Unix seconds.
-///
-/// Another run on the account can have reached a limit since then that takes longer.
-fn waits_to_ask(
-    task: &store::TaskSummary,
-    phase: &store::PhaseSummary,
-    around: &Around,
-) -> Option<i64> {
-    let is_default = |after: &store::AfterLimitView| {
-        // As it would go on by itself at the reset, but for the owner's setting.
-        let needs = after.needs.is_some() && after.step == After::Reset;
-        needs || matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
-    };
-    let rests = match phase.status {
-        Status::Stopped => true,
-        // Something came for the next worker, and that changes nothing about the limit.
-        Status::Continue => !is_about_to(task, &phase.id),
-        _ => false,
-    };
-    let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
-    let resets = phase.run.as_ref().and_then(|run| {
-        let longer = around.limited.get(&run.account).copied().flatten();
-        Some(resets(run)?.max(longer.unwrap_or(0)))
-    });
-    resets.filter(|at| asks && at * 1000 > super::runs::now())
-}
-
 /// What a phase waits for that goes on after a limit, or what the owner does there.
 fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> String {
     let name = around.account(&one.account);
@@ -3310,20 +3279,8 @@ fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
             .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
 }
 
-/// Whether the limit has reset that the last run ended at, and the owner is asked. A time that had passed
-/// when the run ended says nothing.
-fn limit_is_over(task: &store::TaskSummary, phase: &store::PhaseSummary, around: &Around) -> bool {
-    let rests = matches!(phase.status, Status::Stopped | Status::Continue);
-    let reset = phase.run.as_ref().and_then(|run| {
-        let ended = run.ended_at.as_ref()?;
-        if around.limited.contains_key(&run.account) {
-            return None;
-        }
-        resets(run).filter(|at| *ended < moment(at * 1000))
-    });
-    rests
-        && !is_about_to(task, &phase.id)
-        && reset.is_some_and(|at| at * 1000 <= super::runs::now())
+pub(super) fn reached_limit(name: &str) -> String {
+    format!("{name} has reached its limit for now.")
 }
 
 fn phase_item(
@@ -3358,6 +3315,18 @@ fn phase_item(
         .clone()
         .or(ended)
         .unwrap_or_else(|| "It ended without a result.".into());
+    if let Some(account) = around.limits.held_start(phase)
+        && is_about_to(task, &phase.id)
+    {
+        let name = around.account(account);
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: reached_limit(&name),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
     // Orchard looks at it before the owner has to, unless it cannot go on.
     if let Next::Later | Next::Again(_) = &phase.tries.next
         && (!phase.tries.is_due() || around.stuck(&phase.id).is_none())
@@ -3409,7 +3378,8 @@ fn phase_item(
             ..base
         });
     }
-    if waits_to_ask(task, phase, around).is_some()
+    let ask = around.limits.ask(phase);
+    if let Some(store::AskAfterLimit::At(_)) = ask
         && let Some(run) = run
     {
         let name = around.account(&run.account);
@@ -3424,8 +3394,8 @@ fn phase_item(
     let what = |after| after_limit(after, task.plan.held, around);
     // What to do about a limit stands in what follows, and not in what the tool said about it.
     let left = match run {
-        Some(run) if limit_is_over(task, phase, around) => format!(
-            "The limit of {} has reset. {}",
+        Some(run) if ask == Some(store::AskAfterLimit::Over) => format!(
+            "The limit of {} no longer applies. {}",
             around.account(&run.account),
             after.map_or("Continue when you want.".into(), what)
         ),

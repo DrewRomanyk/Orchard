@@ -25,7 +25,7 @@ use crate::{
     optional::SWITCHED_OFF,
     pauses::{For, pace},
     projects::{dispatch, stored_policy},
-    read::limits,
+    read::{Limits, limits},
     runs::{Ending, close_run},
     tasks::project_of,
     values::{PhaseFacts, from_json, json, new_id},
@@ -866,17 +866,15 @@ async fn awaited(
     space: &str,
     paused: Option<&str>,
 ) -> Result<Vec<ToContinue>> {
-    let mut all = news_came(tx, space).await?;
-    all.retain(|came| {
-        came.open && came.pause_of.as_deref() == paused && !came.one.away && !came.one.limited
-    });
+    let mut all = news_came(tx, space, None).await?;
+    all.retain(|came| came.ready(paused) && !came.one.limited);
     Ok(all.into_iter().map(|came| came.one).collect())
 }
 
 /// What is kept for a person now of all whose news came, also if a pause is in its way, its turn went away or
 /// its project is archived. Each of these can pass without anybody naming it again.
 pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToContinue>> {
-    let all = news_came(tx, space).await?.into_iter();
+    let all = news_came(tx, space, None).await?.into_iter();
     Ok(all
         .map(|came| came.one)
         .filter(|one| one.needs.is_some())
@@ -891,7 +889,30 @@ struct Came {
     open: bool,
 }
 
-async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> {
+impl Came {
+    fn ready(&self, paused: Option<&str>) -> bool {
+        self.open && self.pause_of.as_deref() == paused && !self.one.away
+    }
+}
+
+pub(crate) async fn news_for_limits(
+    tx: &mut SqliteConnection,
+    space: &str,
+    active: &Limits,
+) -> Result<Vec<ToContinue>> {
+    Ok(news_came(tx, space, Some(active))
+        .await?
+        .into_iter()
+        .filter(|came| came.ready(None) && came.one.needs.is_none())
+        .map(|came| came.one)
+        .collect())
+}
+
+async fn news_came(
+    tx: &mut SqliteConnection,
+    space: &str,
+    active: Option<&Limits>,
+) -> Result<Vec<Came>> {
     let rows = sqlx::query(
         "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort,
             (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) AS paused
@@ -905,7 +926,10 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
-    let limited = limits(&mut *tx, space, 0).await?;
+    let limited = match active {
+        Some(snapshot) => snapshot,
+        None => &limits(&mut *tx, space, 0).await?,
+    };
     for row in &rows {
         let (phase, account): (String, String) = (row.try_get("phase")?, row.try_get("account")?);
         let paused: Option<String> = row.try_get("paused")?;

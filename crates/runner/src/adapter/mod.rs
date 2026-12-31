@@ -21,7 +21,7 @@ pub use claude::Claude;
 pub use codex::Codex;
 use conversation::remove_named;
 pub use conversation::{Conversation, is_an_id};
-pub use left::{LeftOf, WhatIsLeft};
+pub use left::{LeftOf, LimitReading, WhatIsLeft};
 pub use models::{Answered, Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
 pub(crate) use probe::{answer, ask_with as asked};
