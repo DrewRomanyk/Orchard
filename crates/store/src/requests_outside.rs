@@ -874,7 +874,7 @@ async fn failed(
             .await?;
     }
     let waits = match retry {
-        Retry::Resting { others } => others,
+        Retry::Resting { .. } => false,
         Retry::Coming { back } => back == Some(now) && one.next_at.unwrap_or(at) <= now,
         Retry::Ended => false,
     };
