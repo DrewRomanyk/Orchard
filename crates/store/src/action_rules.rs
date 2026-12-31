@@ -129,11 +129,16 @@ impl RuleHere {
     }
 
     pub fn merge_when(&self, kind: &OfKind) -> Option<MergeWhen> {
+        self.merge_when_after(kind, self.standing.merging)
+    }
+
+    /// A preview does not change the standing that permits the act.
+    pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
         if self.rule.action != "merge"
             || self.needs.is_some()
             || self.came_back.is_some()
             || self.asked_owner && !self.asks_anew
-            || self.standing.merging != Merging::Free && !self.merges_by_itself
+            || after == self.standing.merging && after != Merging::Free && !self.merges_by_itself
         {
             return None;
         }
@@ -146,6 +151,7 @@ impl RuleHere {
             &Values::new(),
             &self.fields,
             Standing {
+                merging: Merging::Free,
                 paused: false,
                 ..self.standing
             },
@@ -155,14 +161,9 @@ impl RuleHere {
         let requested = ["reviews_awaited", "asked_without_approval"]
             .iter()
             .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.));
-        match may {
-            Ok(_) => Some(MergeWhen::Now),
-            Err(No::Pause) => Some(MergeWhen::Retry),
-            Err(No::Merging(Merging::Sending)) => Some(MergeWhen::Push),
-            Err(No::Merging(Merging::Unchecked)) if matches!(checks,Some(Value::Text(value)) if value == "waiting") => {
-                Some(MergeWhen::Checks)
-            }
-            Err(No::Merging(Merging::Unreviewed)) if requested => Some(MergeWhen::Review),
+        let by_rule = match may {
+            Ok(_) => MergeWhen::Now,
+            Err(No::Pause | No::TooSoon) => MergeWhen::Retry,
             Err(No::Condition(_)) => {
                 for condition in choice
                     .conditions
@@ -178,9 +179,22 @@ impl RuleHere {
                         _ => {}
                     }
                 }
-                Some(MergeWhen::Conditions)
+                MergeWhen::Conditions
             }
-            _ => None,
+            _ => return None,
+        };
+        match after {
+            Merging::Free => Some(by_rule),
+            Merging::Sending => Some(MergeWhen::Push),
+            Merging::Unchecked => matches!(checks, Some(Value::Text(value)) if value == "waiting")
+                .then_some(MergeWhen::Checks),
+            Merging::Unreviewed => requested.then_some(MergeWhen::Review),
+            Merging::Held
+            | Merging::HoldUnknown
+            | Merging::Opposed
+            | Merging::TakenBack
+            | Merging::Replaced
+            | Merging::Unaccepted => None,
         }
     }
 }
