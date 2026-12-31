@@ -149,7 +149,7 @@ async function play() {
       const { passed, failed, skipped } = count(text), names = [...new Set(failedTests(text))], unmet = unmetOf(what, outputs);
       const notTried = [...new Set(text.match(/^Not tried: .+$/gm))].filter(line => !unmet.some(one => line.startsWith(`Not tried: ${one} `)));
       const isNothing = passed + failed === 0 && /^Error: No tests found/m.test(text), empty = what.kind === "script" ? outputs.filter(one => namesIn(one.text).every(name => name.endsWith(one.command.at(-1)))).length : 0;
-      ended = { is: "tried", passed: Math.max(0, passed - empty), failed, skipped, unmet, isNothing, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
+      ended = { is: "tried", passed: Math.max(0, passed - empty), failed, skipped, unmet, isNothing, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTriedCount: notTried.length, notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
     } else if (code !== 0) {
       ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
       break;
@@ -204,6 +204,8 @@ function headline(end, code) {
   const { passed, failed, skipped } = end;
   if (failed) return title + `${failed} failed, ${passed} passed, ${skipped} skipped`;
   if (code !== 0) return title + "test command failed";
+  const missing = end.notTriedCount ?? end.notTried.length;
+  if (missing) return title + `${passed} passed, ${missing} not tried${skipped ? `, ${skipped} skipped` : ""}`;
   return title + `all passed (${passed} passed, ${skipped} skipped)`;
 }
 

@@ -85,6 +85,8 @@ test("no words of a try sound like a check that passed, and nothing without a te
     assert.doesNotMatch(said.title, /all passed/);
   }
   for (const { text } of [good, ...others.map(([, , end]) => sayEnd(end, SHA))]) assert.doesNotMatch(text, /\bpass(ed)?\b|\bgreen\b|\bsuccess/i);
+  assert.equal(sayEnd({ ...END, passed: 1, notTried: ["Not tried: no service"] }, SHA).title, "Try (no check) — 1 passed, 1 not tried");
+  assert.equal(sayEnd({ ...END, notTried: ["Not tried: no service"], notTriedCount: 7 }, SHA).title, "Try (no check) — 5 passed, 7 not tried");
   assert.match(sayEnd({ ...END, notTried: ["Not tried: x needs y"] }, SHA).text, /\nNot tried: x needs y$/);
   const line = end => `2026-12-29T02:00:00.1234567Z TRIED ${JSON.stringify(end)}`;
   assert.equal(endOf(`${line(END)}\n${line({ ...END, failed: 1 })}\r\n`).failed, 1, "a test can print such a line, and the last one is ours");
