@@ -1973,7 +1973,32 @@ mod orders {
                 for position in 0..=events.len() {
                     let mut held = events.clone();
                     held.insert(position, HoldAndRelease);
-                    assert_eq!(run(&held, &mut seen).await?, plain, "{held:?}");
+                    let after = run(&held, &mut seen).await?;
+                    // Cancelling the waiting tap can expose the link question in
+                    // time to decline it. Only that actual answer may differ.
+                    if after.declined && !plain.declined {
+                        assert!(held[..position].contains(&Tap), "{held:?}");
+                        assert!(held[position + 1..].contains(&Decline), "{held:?}");
+                        assert!(plain.question.is_some(), "{held:?}");
+                        assert_eq!(
+                            after,
+                            Answer {
+                                declined: true,
+                                ..Answer::default()
+                            },
+                            "{held:?}"
+                        );
+                        assert_eq!(
+                            plain,
+                            Answer {
+                                question: plain.question.clone(),
+                                ..Answer::default()
+                            },
+                            "{held:?}"
+                        );
+                    } else {
+                        assert_eq!(after, plain, "{held:?}");
+                    }
                 }
             }
         }
