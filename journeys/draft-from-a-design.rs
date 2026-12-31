@@ -400,7 +400,10 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
         }
         let (status, why) = orchard.refused(&path, &old);
         assert_eq!(status, 409, "{why}");
-        assert!(why.contains("something else"), "{why}");
+        assert!(
+            why.contains("What your rules can do has changed. Read them again."),
+            "{why}"
+        );
         assert_eq!(desk.merges(), 0);
         let own = held.then(|| orchard.tap(&format!("{at}/hold"), &json!({})));
         let now = orchard.tap(&path, &yes(&look()));
