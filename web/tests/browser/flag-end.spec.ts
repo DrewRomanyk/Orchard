@@ -14,6 +14,40 @@ const ready: Partial<FlagEnd> = {
 };
 const asksOut: Partial<FlagEnd> = { outOfCode: "now", asks: true, can: ["take_out", "keep"], now: "Shall an agent take the flag out of the code?", tells: "Take the flag “who-pays” out of the code." };
 
+test("a folded flag still asks about opening it before its end begins", async ({ page, orchard }) => {
+  const task = orchard.mock.task(TASK);
+  const [one] = orchard.mock.ends(task, { "who-pays": { now: "It begins once everyone has the flag." } });
+  const now = "Shall it go to 50%?";
+  Object.assign(one!, { state: "asks", share: "10%", now });
+  await orchard.open(`tasks/${TASK}`);
+  const flag = card(page, "who-pays");
+  await expect(page.getByRole("group", { name: "Flag who-pays" })).toContainText(now);
+  await flag.getByRole("button", { name: "Fold who-pays" }).click();
+  await expect(flag).toContainText(now);
+  await expect(flag).not.toContainText("It begins once everyone has the flag.");
+});
+
+test("a delete names the source of this flag even when another has the same key", async ({ page, orchard }) => {
+  orchard.mock.artifacts.fill();
+  const task = orchard.mock.task("t-pays");
+  const flag = orchard.mock.artifacts.get("art-flag");
+  flag.theirs = "/projects/cafe/shop-service/production/config/flags.json#who-pays";
+  const [one, other] = orchard.mock.ends(task, { "who-pays": ready, "second": ready });
+  one!.artifactId = flag.id;
+  other!.flag = one!.flag;
+  await orchard.open("tasks/t-pays");
+  const picked = card(page, "who-pays").first();
+  const heading = picked.getByRole("heading", { name: /who-pays/ });
+  await expect(heading).toContainText(flag.theirs);
+  const box = await heading.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(125);
+  expect(box!.height).toBeLessThan(140);
+  expect(await picked.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(picked.getByText(/No file/)).toContainText(flag.theirs);
+  await picked.getByRole("button", { name: "Delete the flag…" }).click();
+  await expect(page.getByRole("group", { name: "Delete who-pays" })).toContainText(flag.theirs);
+});
+
 test("one card has the whole life of a flag on one bar, and needs nobody while its days go by", async ({ page, orchard }) => {
   orchard.mock.ends(orchard.mock.task(TASK), { "who-pays": { until: new Date(Date.now() + 864e5).toISOString() } });
   await orchard.open(`tasks/${TASK}`);
@@ -69,6 +103,16 @@ test("the tap that takes a flag out says what the agent is told, and belongs to 
   await expect(flag).toContainText("is on its way");
 });
 
+test("the owner can confirm where the code runs with the button named on the card", async ({ page, orchard }) => {
+  const now = "Link the deployment again, or choose “It runs everywhere” if you have checked every place.";
+  orchard.mock.ends(orchard.mock.task(TASK), { "who-pays": { now, asks: true, can: ["is_live", "keep"] } });
+  await orchard.open(`tasks/${TASK}`);
+  const flag = card(page, "who-pays");
+  await expect(flag).toContainText(now);
+  await flag.getByRole("button", { name: "It runs everywhere", exact: true }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-who-pays/end", body: { does: "is_live", shown: "e1" } });
+});
+
 test("deleting takes a second tap that says what goes for good, and the page never says more than its source", async ({ page, orchard }) => {
   const task = orchard.mock.task(TASK);
   orchard.mock.ends(task, { "who-pays": ready });
@@ -92,6 +136,7 @@ test("deleting takes a second tap that says what goes for good, and the page nev
   await flag.getByRole("button", { name: "Delete it for good" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-who-pays/end", body: { does: "delete", shown: "e7" } });
   await expect(flag).toContainText("The last try did not delete it.");
+  await expect(flag).toContainText("Last answer: “Its file is read-only.”");
   // The card says something else now, so it is read before the next tap.
   await flag.getByRole("button", { name: "I read what changed" }).click();
   orchard.mock.deleting = "did";

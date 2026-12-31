@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { RUNS_EVERYWHERE } from "../api/generated.ts";
 import { same } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { EndDoes, EndFlag, FlagEnd, PlaceIs, Rollout, Task } from "../api/types.ts";
@@ -26,9 +27,10 @@ const PLACE_ICON: Record<PlaceIs, typeof Check | undefined> = { runs: Check, not
 /** A flag that everyone has: where it is on its way out, and what the owner can do about it. */
 export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Rollout; end: FlagEnd; heading: string } & Opens) {
   const { id, flag } = of;
+  const source = task.artifacts.find(({ artifact }) => artifact.id === of.artifactId)?.artifact.theirs;
   const change = useChange();
   const { can, shown: mark, tells, delete: deletes, places, reads, names, until, at, over } = end;
-  const shown = useShown({ id, shown: mark }, { id: "which flag this is", shown: "how the flag stands, or where its change runs" });
+  const shown = useShown({ id, shown: mark, source }, { source: "where the flag is", id: "which flag this is", shown: "how the flag stands, or where its change runs" });
   const [asked, ask] = useConfirmed(shown);
   const [{ text }, write, forget] = useWords(`keep ${id}`, id);
   const [keeping, keep] = useConfirmed(useShown({ id }, { id: "which flag this is" }));
@@ -55,10 +57,11 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
         </ul>
       )}
       {reads && <p className="text-sm">Is it still read? <Inert text={reads} /></p>}
-      {!over && <Names names={names} />}
+      {!over && <Names names={names} source={source} />}
       {tells && <More title="What the agent is told">{() => <p className="text-sm"><Inert text={tells} /></p>}</More>}
       {asked && deletes && (
         <div id={question} tabIndex={-1} role="group" aria-label={`Delete ${flag}`} className="note grid grid-cols-[minmax(0,1fr)] gap-2 outline-none">
+          {source && <p className="wrap-anywhere">Source <Inert text={source} /></p>}
           <p><b>Delete the flag <Inert text={flag} /> for good?</b> <Inert text={deletes.changes} /></p>
           <p><Inert text={deletes.protects} /></p>
           {deletes.risk && <p><Inert text={deletes.risk} /></p>}
@@ -87,7 +90,7 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
           ) : (
             <>
               {can.includes("take_out") && <Act look="go" change={change} shown={shown} onAct={does("take_out")}>Take it out of the code</Act>}
-              {can.includes("is_live") && <Act look="go" change={change} shown={shown} onAct={does("is_live")}>It runs everywhere</Act>}
+              {can.includes("is_live") && <Act look="go" change={change} shown={shown} onAct={does("is_live")}>{RUNS_EVERYWHERE}</Act>}
               {can.includes("delete") && <Act look="stop" change={change} shown={shown} onAct={() => { ask(true); focusOn(question); }}>Delete the flag…</Act>}
               {keeps}
             </>
@@ -107,12 +110,13 @@ function Keep({ change, id, end, why, onKeep }: { change: Change; id: string; en
   return <Act look="go" change={change} shown={shown} off={!why && "Write why it stays first."} onAct={(was) => onKeep({ id: was.id, shown: was.flag.shown })}>Keep the flag</Act>;
 }
 
-/** The files that still have its name. That says nothing about what they do with it, so it holds nothing up. */
-function Names({ names }: { names: string[] | undefined }) {
-  if (!names) return <p className="text-sm text-muted-foreground">Nobody could search the code for its name.</p>;
-  if (!names.length) return <p className="text-sm">No file of the project has its name.</p>;
+/** A name alone can match a different flag, so these are only possible uses. */
+function Names({ names, source }: { names: string[] | undefined; source: string | undefined }) {
+  const which = source ? `the flag at ${source}` : "this flag";
+  if (!names) return <p className="wrap-anywhere text-sm text-muted-foreground">Nobody could search the code for <Inert text={which} />.</p>;
+  if (!names.length) return <p className="wrap-anywhere text-sm">No file matched the search for <Inert text={which} />.</p>;
   return (
-    <More title={names.length === 1 ? "1 file still has its name" : `${names.length} files still have its name`}>
+    <More title={<span className="wrap-anywhere">Possible uses of <Inert text={which} /> ({names.length})</span>}>
       {() => <ul className="grid list-none gap-0.5 text-sm">{names.map((one) => <li key={one}><code className="wrap-anywhere"><Inert text={one} /></code></li>)}</ul>}
     </More>
   );

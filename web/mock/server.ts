@@ -1772,7 +1772,7 @@ export class Mock {
     if (does === "keep") Object.assign(end, left, { kept: true, over: true, at: iso(), now: `${this.world.owner} keeps this flag. The reason: “${why}”` });
     else if (does === "take_out") Object.assign(end, left, { outOfCode: "now", now: "The change that takes it out of the code is on its way." });
     else if (does === "is_live") Object.assign(end, { asks: true, can: ["delete", "keep"], outOfCode: "over", deleted: "now", now: "No code that runs asks for the flag any more. Delete it?" });
-    else if (this.deleting === "refused") Object.assign(end, { now: "The last try did not delete it. Its program said: “Its file is read-only.” No code that runs asks for the flag any more. Delete it?" });
+    else if (this.deleting === "refused") Object.assign(end, { now: "The last try did not delete it. Last answer: “Its file is read-only.” No code that runs asks for the flag any more. Delete it?" });
     else Object.assign(end, left, { outOfCode: "over", deleted: "over", over: true, at: iso(), now: "The flag is gone, and no code asks for it any more." });
   }
 

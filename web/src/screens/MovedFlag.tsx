@@ -90,6 +90,8 @@ const isWrong = ({ state, end }: Rollout) => state === "off" || state === "stand
  */
 export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { task: Task; of: Rollout; accounts: Account[] | undefined; alone: boolean } & Opens) {
   const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused, logs, nextAt, end } = of;
+  const source = end && state === "done" ? task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact.theirs : undefined;
+  const title = source ? `${flag} at ${source}` : flag;
   const asks = useAsking(task).some((one) => one.id === id);
   const [unfolded, unfold] = useCard(`flag ${id}`, alone || asks || isWrong(of));
   const heading = flagHeading(id);
@@ -111,18 +113,21 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
     return (
       <section aria-labelledby={heading} className="flex min-h-11 flex-wrap items-center gap-x-2.5 rounded-lg border border-border px-4 py-1">
         {fold}
-        <h3 id={heading} tabIndex={-1} className="max-w-1/2 min-w-0 truncate font-semibold outline-none"><Inert text={flag} /></h3>
+        <h3 id={heading} tabIndex={-1} className="max-w-1/2 min-w-0 truncate font-semibold outline-none"><Inert text={title} /></h3>
         <SmallBar of={of} />
-        <p className="min-w-40 flex-1 truncate text-sm text-muted-foreground">{asks ? <Sign state="rollout"><Inert text={end?.now ?? now} /></Sign> : <Inert text={end && state === "done" ? end.now : now} />}</p>
+        <p className="min-w-40 flex-1 truncate text-sm text-muted-foreground">{asks ? <Sign state="rollout"><Inert text={end && state === "done" ? end.now : now} /></Sign> : <Inert text={end && state === "done" ? end.now : now} />}</p>
       </section>
     );
   }
   return (
     <section aria-labelledby={heading} className={CARD}>
-      <div className="flex min-h-8 items-center gap-2.5">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
         {fold}
         <KindIcon icon="flag" />
-        <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 truncate font-semibold outline-none"><a {...menuOf(artifactPanel(task.id, artifactId))} href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a></h3>
+        <h3 id={heading} tabIndex={-1} className={cn("min-w-0 flex-1 wrap-anywhere font-semibold outline-none", source && "basis-36")}>
+          <a {...menuOf(artifactPanel(task.id, artifactId))} href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a>
+          {source && <span className="block text-sm font-normal text-muted-foreground"><Inert text={source} /></span>}
+        </h3>
         <MoreAbout about={artifactPanel(task.id, artifactId)} name={flag} className="size-touch shrink-0" />
         {!gone && <span className="shrink-0 text-sm">{state === "done" && (!end || end.over) ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>

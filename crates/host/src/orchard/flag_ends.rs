@@ -158,9 +158,6 @@ fn other_task(end: &EndView, at: usize) -> String {
 
 /// Why it is where it is, in one sentence that also stands in the folded card.
 fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
-    if end.missing_place {
-        return "Nothing shows that the cleanup is live. Link the deployment again or start the waiting task by hand.".into();
-    }
     if matches!(
         next,
         Next::Stands(Why::Shows | Why::Deleting | Why::FlagUnknown)
@@ -171,13 +168,24 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
     {
         return says_next(one, end, Next::Stands(Why::TakenBack(at)));
     }
-    let says = says_next(one, end, next);
+    let says = if end.missing_place {
+        let confirm = if next == Next::Asks(Ask::IsLive) {
+            format!(", or choose “{RUNS_EVERYWHERE}” if you have checked every place")
+        } else {
+            String::new()
+        };
+        format!(
+            "Orchard cannot tell whether the code without the flag runs everywhere. Link the deployment again{confirm}. You can also start the waiting task by hand if there is one."
+        )
+    } else {
+        says_next(one, end, next)
+    };
     let old_code_runs = matches!(
         next,
         Next::Stands(Why::NotLive(_) | Why::TakenBack(_) | Why::CannotTellLive(_))
             | Next::Asks(Ask::IsLive)
     );
-    match end.is_gone && old_code_runs {
+    match end.is_gone && (old_code_runs || end.missing_place) {
         true => format!("The flag is gone at its source already. {says}"),
         false => says,
     }
@@ -188,7 +196,7 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
     let what_said = |tried: &TriedToDelete| {
         let says = tried.says.as_deref();
         says.map_or_else(String::new, |says| {
-            format!(" Its program said: {}", quoted(says))
+            format!(" Last answer: {}", quoted(says))
         })
     };
     match next {
@@ -348,14 +356,21 @@ fn can(end: &EndView, next: Next) -> Vec<EndDoes> {
     all.map(|(does, _)| does).collect()
 }
 
+fn leave_out_source(files: &mut Vec<String>, repo: &str, source: &str) {
+    let Some((path, _)) = source.rsplit_once('#') else {
+        return;
+    };
+    files.retain(|file| std::path::Path::new(repo).join(file) != std::path::Path::new(path));
+}
+
 fn reads_says(end: &EndView) -> String {
     match end.reads {
         Reads::NobodyCounts => {
             "Unknown. Its source does not say whether somebody still reads it.".into()
         }
-        Reads::Unknown => "Unknown. Its source does not say it now.".into(),
         Reads::Times(times) if times > 0.0 => format!("{times} times, says its source."),
-        Reads::Times(_) => "No, says its source.".into(),
+        Reads::Times(0.0) => "No, says its source.".into(),
+        Reads::Times(_) | Reads::Unknown => "Unknown. Its source does not say it now.".into(),
     }
 }
 
@@ -665,8 +680,11 @@ impl Orchard {
             .ok()?;
         // Where the flag itself is kept is no code that asks for it.
         let source = linked.iter().find(|there| there.id == one.flag);
-        let source = source.map(|there| there.theirs.split('#').next().unwrap_or_default());
-        found.retain(|file| source.is_none_or(|source| !source.ends_with(&format!("/{file}"))));
+        if let Some(source) = source
+            && let Ok(project) = self.project_view(project).await
+        {
+            leave_out_source(&mut found, &project.repo, &source.theirs);
+        }
         let kept = (commit.to_owned(), terms, found.clone());
         lock(&self.flag_names).insert(one.id.clone(), kept);
         Some(found)
@@ -938,6 +956,70 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_count_is_not_zero() {
+        let mut view = end(Next::Stands(Why::ReadsUnknown));
+        view.reads = Reads::Times(-1.0);
+        assert!(reads_says(&view).starts_with("Unknown"));
+    }
+
+    #[test]
+    fn only_the_program_says_it_deleted_the_flag() {
+        let next = Next::Stands(Why::Shows);
+        let mut view = end(next);
+        view.tried = Some(store::TriedToDelete {
+            confirmed_by: None,
+            action: "delete".into(),
+            ended: orchard_core::rollout::Ended::Did,
+            says: None,
+            at: 1,
+        });
+        let said = says_next(&flag("menu"), &view, next);
+        assert!(
+            said.contains("program says") && said.contains("source still shows"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn asking_again_does_not_claim_that_a_lost_try_failed() {
+        use orchard_core::rollout::Ended;
+        let next = Next::Asks(Ask::Delete);
+        let mut view = end(next);
+        for (ended, expected) in [
+            (Ended::Unsure, "Nobody knows"),
+            (Ended::Did, "program says"),
+            (Ended::Refused, "did not delete"),
+        ] {
+            view.tried = Some(store::TriedToDelete {
+                confirmed_by: None,
+                action: "delete".into(),
+                ended,
+                says: Some("The flag is there.".into()),
+                at: 1,
+            });
+            let says = says_next(&flag("menu"), &view, next);
+            assert!(
+                says.contains(expected) && says.contains("The flag is there."),
+                "{says}"
+            );
+            assert_eq!(
+                says.contains("did not delete"),
+                ended == Ended::Refused,
+                "{says}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_source_itself_is_left_out_of_the_files() {
+        let mut files = vec!["config/flags.json".to_owned(), "flags.json".to_owned()];
+        leave_out_source(&mut files, "/shop", "/srv/config/flags.json#menu");
+        assert_eq!(files, ["config/flags.json", "flags.json"]);
+        leave_out_source(&mut files, "/shop", "/shop/config/flags.json#menu");
+        assert_eq!(files, ["flags.json"]);
+    }
+
+    #[test]
     fn what_nobody_counts_is_unknown_and_never_unread() {
         let page = shown(&flag("menu"), &says(), end(Next::Asks(Ask::Delete)));
         assert!(page.reads.unwrap().starts_with("Unknown."));
@@ -1117,9 +1199,19 @@ mod tests {
         let mut view = end(Next::Asks(Ask::IsLive));
         view.runs_everywhere = false;
         view.missing_place = true;
+        let mut waiting = view.clone();
+        waiting.next = Some(Next::Stands(Why::FlagUnknown));
+        let blocked = shown(&flag("menu"), &says(), waiting);
+        assert!(!blocked.can.contains(&EndDoes::IsLive));
+        assert!(!blocked.now.contains("It runs everywhere"));
+        assert!(blocked.now.contains("Link the deployment again"));
         let page = shown(&flag("menu"), &says(), view);
+        assert!(page.can.contains(&EndDoes::IsLive));
         assert!(
-            page.now.contains("Nothing shows that the cleanup is live")
+            page.now
+                .contains("Orchard cannot tell whether the code without the flag runs everywhere")
+                && page.now.contains("choose “It runs everywhere”")
+                && page.now.contains("checked every place")
                 && page.now.contains("Link the deployment again")
                 && page.now.contains("start the waiting task by hand")
         );
@@ -1159,6 +1251,48 @@ mod tests {
             let page = shown(&flag("menu"), &says(), view);
             assert!(
                 page.now.contains("Sam") && !page.now.contains("program"),
+                "{}",
+                page.now
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_deployment_does_not_hide_the_absence_of_the_flag() {
+        let mut view = end(Next::Asks(Ask::IsLive));
+        view.runs_everywhere = false;
+        view.missing_place = true;
+        view.is_gone = true;
+        let page = shown(&flag("menu"), &says(), view);
+        assert!(
+            page.now.contains("gone at its source already"),
+            "{}",
+            page.now
+        );
+        assert!(
+            page.now.contains("Link the deployment again"),
+            "{}",
+            page.now
+        );
+        assert!(page.now.contains("if there is one"), "{}", page.now);
+    }
+
+    #[test]
+    fn an_interruption_is_not_a_reply_from_the_program() {
+        for next in [Next::Stands(Why::Shows), Next::Asks(Ask::Delete)] {
+            let mut view = end(next);
+            view.tried = Some(TriedToDelete {
+                action: "first".into(),
+                ended: orchard_core::rollout::Ended::Unsure,
+                says: Some("Orchard ended before its program had answered.".into()),
+                at: 0,
+                confirmed_by: None,
+            });
+            let page = shown(&flag("menu"), &says(), view);
+            assert!(
+                page.now.contains("Last answer")
+                    && page.now.contains("Orchard ended")
+                    && !page.now.contains("Its program said"),
                 "{}",
                 page.now
             );
