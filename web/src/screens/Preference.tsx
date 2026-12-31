@@ -25,6 +25,7 @@ interface Edit<T> {
 // A timer belongs to an edit, not the screen. After reload a draft has no timer:
 // read the project first and leave an unconfirmed write for an explicit retry.
 const pending = new WeakSet<object>();
+const waiting = new WeakMap<object, () => void>();
 export const preference = (project: string, field: string) => `preference ${project} ${field}`;
 
 export function usePreference<T>(project: Project, field: string, spec: Field<T>) {
@@ -51,7 +52,11 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
     if (spec.invalid?.(edit.value) || !host.status().online) return set(edit);
     pending.add(edit);
     set(edit);
-    setTimeout(async () => {
+    const hide = () => { if (document.hidden) void send(); };
+    const send = async () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", hide);
+      waiting.delete(edit);
       if (host.draft(key) !== edit) return;
       const sent = { value: clean(edit.value) };
       const latestRead = host.peek(paths.read.projects).value?.find((one) => one.id === project.id);
@@ -81,7 +86,11 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       } else {
         set({ was, value: latest.value, ...(outcome.kind === "unknown" && { sent }), error: outcome.kind === "refused" ? outcome.refusal.message : "Could not confirm the change." });
       }
-    }, delay);
+    };
+    const timer = setTimeout(send, delay);
+    waiting.set(edit, send);
+    document.addEventListener("visibilitychange", hide);
+    if (document.hidden) void send();
   }
 
   function edit(next: T, delay = 0) {
@@ -119,5 +128,9 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       <Button size="sm" variant="outline" onClick={() => schedule({ was: reconciled ? saved : draft.was, value }, 0)}>Retry</Button>
     </>}
   </div>;
-  return { value, edit, progress, status, written: !!draft && !received };
+  const flush = () => {
+    const current = host.draft<Edit<T>>(key);
+    if (current) waiting.get(current)?.();
+  };
+  return { value, edit, flush, progress, status, written: !!draft && !received };
 }

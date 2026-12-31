@@ -369,6 +369,8 @@ export class Host {
   hasDrafts(): boolean {
     const whose = this.#whose;
     return [...this.#drafts.keys()].some((key) => {
+      // A preference survives reload in this tab, but closing the tab would lose the edit.
+      if (key.startsWith("preference ")) return true;
       const [words, kept] = [wordsOf(key), this.#keptAt(key)];
       // Without words it does not matter for which project they are.
       return key !== WISH_IN && (!whose || !kept?.holds(whose, words, this.#parts(words)));

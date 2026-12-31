@@ -64,7 +64,7 @@ export function IdentityPart({ project }: { project: Project }) {
           </div>
         </fieldset>
         <Field label="Or any emoji">
-          {(ids) => <input {...ids} className="w-24!" value={now.emoji ?? ""} spellCheck={false} autoComplete="off" onChange={(e) => typeEmoji(e.target.value)} />}
+          {(ids) => <input {...ids} className="w-24!" value={now.emoji ?? ""} spellCheck={false} autoComplete="off" onBlur={mark.flush} onChange={(e) => typeEmoji(e.target.value)} />}
         </Field>
         {mark.status}
         <fieldset className="grid min-w-0 gap-1.5">
@@ -78,7 +78,7 @@ export function IdentityPart({ project }: { project: Project }) {
             ))}
           </div>
           <label className="flex min-h-touch w-fit cursor-pointer items-center gap-2.5">
-            <input type="color" value={isColor(now.color) ? now.color : "#52606d"} onChange={(e) => colorChoice.edit(e.target.value.toLowerCase(), 300)} className="size-9! min-h-0! cursor-pointer rounded-md border border-input bg-background p-1!" />
+            <input type="color" value={isColor(now.color) ? now.color : "#52606d"} onBlur={colorChoice.flush} onChange={(e) => colorChoice.edit(e.target.value.toLowerCase(), 300)} className="size-9! min-h-0! cursor-pointer rounded-md border border-input bg-background p-1!" />
             <span>Your own color{own && <span className="text-muted-foreground">, {now.color}</span>}</span>
           </label>
         </fieldset>

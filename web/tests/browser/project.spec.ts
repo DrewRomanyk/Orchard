@@ -1347,3 +1347,40 @@ test("the save status appears only beside the edited preference and moves no con
   await toGroup(page, "Work");
   await expect(saved).toHaveCount(0);
 });
+
+test("leaving a preference sends it now and closing warns only while it is unsaved", async ({ page, orchard }) => {
+  const mayClose = () => page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await page.clock.install();
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  expect(await mayClose()).toBe(true);
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  await name.fill("Leave");
+  expect(await mayClose()).toBe(false);
+  await name.blur();
+  await expect(page.locator("h1")).toHaveText("Settings of Leave");
+  await expect.poll(mayClose).toBe(true);
+  await name.fill("Hide");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try { document.dispatchEvent(new Event("visibilitychange")); }
+    finally { Reflect.deleteProperty(document, "hidden"); }
+  });
+  await expect(page.locator("h1")).toHaveText("Settings of Hide");
+  await expect.poll(mayClose).toBe(true);
+  await page.clock.resume();
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  await name.fill("Refused");
+  await name.blur();
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  expect(await mayClose()).toBe(false);
+  await page.reload();
+  await expect(name).toHaveValue("Refused");
+  expect(await mayClose()).toBe(false);
+  await name.fill("");
+  await name.blur();
+  expect(await mayClose()).toBe(false);
+  await name.fill("Hide");
+  await expect.poll(mayClose).toBe(true);
+  expect(orchard.sent().map(({ body }) => body.name)).toEqual(["Leave", "Hide"]);
+});

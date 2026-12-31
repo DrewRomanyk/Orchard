@@ -111,7 +111,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
         <Groups label="Groups of settings" all={(Object.keys(GROUPS) as SettingsGroup[]).map((one) => ({ name: GROUPS[one], to: toSettings(project.id, one), on: one === group, written: written[one] }))} />
         {group === "general" && (
           <Group id="general" name="General" named>
-            <Typed name={<>Name{name.progress}</>} label="Name" value={name.value} onChange={(text) => name.edit(text, 450)} status={name.status} />
+            <Typed name={<>Name{name.progress}</>} label="Name" value={name.value} onChange={(text) => name.edit(text, 450)} onBlur={name.flush} status={name.status} />
             <IdentityPart project={project} />
             <Setting id="folder" name="Folder" says={<><Inert text={project.repo} />{!isInside(project) && <>, which belongs to the repository <Inert text={project.git} /></>}</>} />
             <ArchiveSetting project={project} />
@@ -244,12 +244,12 @@ function SaveBar({ children }: { children: ReactNode }) {
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 
 /** A setting that is one line of words. */
-function Typed({ name, label, says, status, value, onChange, all }: { name: ReactNode; label: string; says?: string; status?: ReactNode; value: string; onChange: (next: string) => void; /** The branches to choose from, where it is one. */ all?: string[] }) {
+function Typed({ name, label, says, status, value, onChange, onBlur, all }: { name: ReactNode; label: string; says?: string; status?: ReactNode; value: string; onChange: (next: string) => void; onBlur?: () => void; /** The branches to choose from, where it is one. */ all?: string[] }) {
   const id = useId();
   const looks = "min-h-9! w-full! py-1.5! sm:w-72! touch:min-h-touch!";
   return <Setting field id={id} name={name} says={says} end={all
     ? <Suggest aria-label={label} called="Branches" className={looks} all={all} value={value} onChange={onChange} />
-    : <input aria-label={label} className={looks} value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />}>{status}</Setting>;
+    : <input aria-label={label} className={looks} onBlur={onBlur} value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />}>{status}</Setting>;
 }
 
 /** A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */
