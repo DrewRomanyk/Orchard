@@ -1,4 +1,6 @@
 // Guards rights, data: nothing starts in an archived project, and nothing of it is lost
+// Runs with: rights
+// In Orchard: yes
 //! The owner archives a project and brings it back. Nothing of it is deleted, and until
 //! it is back nothing in it starts or changes. Each case runs over real connections to one SQLite
 //! file. The Host, its Lead and workers are stand-ins.
@@ -1817,5 +1819,84 @@ async fn deleting_a_lighter_success_keeps_only_its_model_free() -> Result<()> {
         assert_eq!(ready.len(), 1, "model, deleted={deleted}");
         assert_eq!(ready[0].task, waiting);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_projects_limit_still_belongs_to_the_same_plan() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let kind = orchard_core::AccountKind::Claude;
+    desk.store
+        .save_account("home", "claude", "Claude", kind)
+        .await?;
+    done(
+        desk.store
+            .set_budget(tap(), "claude", Budget::NoLimit, Budget::NotSet)
+            .await?,
+    );
+    let task = desk.ready("At the limit").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let mut plan = orchard_store::Order {
+        account: "claude",
+        ..order()
+    };
+    plan.policy.route = kind.route();
+    let run = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], plan)
+            .await?,
+    );
+    desk.store.runs_for(&run.worker, "personal").await?;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&run.worker, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&run.worker).await?);
+    delete_and_reopen(&mut desk).await?;
+    for (who, held) in [("personal", true), ("team", false)] {
+        let all = desk
+            .store
+            .accounts_for("home", |_| Some(who.into()))
+            .await?;
+        let claude = all.into_iter().find(|one| one.id == "claude").unwrap();
+        assert_eq!(claude.limit.is_some(), held);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_success_keeps_the_model_that_answered() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    desk.in_project(&other, async |there| {
+        let hit = there.ready("At the limit").await?;
+        large_hits(there, &hit).await?;
+        let waiting = there.ready("Waiting").await?;
+        done(there.by_itself(&waiting, &[0]).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')")
+        .execute(&desk.raw)
+        .await?;
+    let task = desk.ready("Try anyway").await?;
+    let asks = Asks {
+        model: Some("alias".into()),
+        effort: None,
+    };
+    let run = done(desk.start_on(&task, 0, "codex", &asks).await?);
+    let named = orchard_store::Named {
+        model: "large".into(),
+        answered: true,
+    };
+    assert!(desk.store.name_model(&run.worker, &named).await?);
+    desk.finish(&run).await?;
+    assert!(!desk.store.to_start("home").await?.remove(0).limited);
+    delete_and_reopen(&mut desk).await?;
+    assert_eq!(desk.start_approved().await?.len(), 1);
     Ok(())
 }

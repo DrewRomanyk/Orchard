@@ -160,6 +160,13 @@
               ],
               "confirmed": false,
               "id": "link-1",
+              "lead": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
+                }
+              ],
               "madeBy": {
                 "action": "Try it again",
                 "artifact": "Old menu",
@@ -173,6 +180,13 @@
                 {
                   "event": "test_failed",
                   "how": "wake"
+                }
+              ],
+              "worker": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
                 }
               ]
             }
@@ -283,6 +297,118 @@
       "begins": "Why is the export slow?",
       "threadId": "h-1"
     },
+    "changeReviews": [
+      {
+        "accountId": "a-1",
+        "at": "2026-12-21T22:20:00Z",
+        "commit": "c1",
+        "findings": [
+          {
+            "answer": {
+              "became": "repaired",
+              "commit": "c2",
+              "why": "The switch waits now."
+            },
+            "chosen": {
+              "choice": "follow",
+              "finding": 1,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "answer": {
+              "became": "not_followed",
+              "commit": "c2",
+              "why": "The switch waits now."
+            },
+            "chosen": {
+              "choice": "follow",
+              "finding": 2,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "answer": {
+              "became": "answered",
+              "commit": "c2",
+              "why": "The switch waits now."
+            },
+            "chosen": {
+              "choice": "ask",
+              "finding": 3,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "chosen": {
+              "choice": "set_aside",
+              "finding": 4,
+              "words": "Does the switch wait too?"
+            },
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          },
+          {
+            "found": {
+              "evidence": "Read it.",
+              "place": {
+                "file": "src/quiet.rs",
+                "line": 4
+              },
+              "text": "It rings while the switch still saves.",
+              "weight": "matters"
+            }
+          }
+        ],
+        "gaps": [
+          "No phone was at hand."
+        ],
+        "generation": 1,
+        "madeBy": "p-1",
+        "outside": [
+          "A dark mode, which nobody asked for."
+        ],
+        "phaseId": "p-3",
+        "resultId": "r-3",
+        "scope": "outside",
+        "summary": "It does what the design says, but for one moment.",
+        "word": "findings"
+      }
+    ],
     "design": {
       "edit": {
         "closes": [
@@ -856,6 +982,7 @@
             "id": "m-1",
             "kind": "note",
             "outdated": true,
+            "receipt": "left-note",
             "text": "Keep it."
           },
           {

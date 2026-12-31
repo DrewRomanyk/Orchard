@@ -305,7 +305,7 @@ pub fn opens(orchard: &Orchard, project: &str, was: &Value, kind: &str) -> Value
 }
 
 pub fn take_off(orchard: &Orchard, link: &Value) {
-    let off = json!({ "number": link["number"] });
+    let off = json!({ "number": link["number"], "endsYes":link["unlinkEndsYes"] });
     orchard.tap(&format!("/api/links/{}/unlink", text(&link["id"])), &off);
 }
 

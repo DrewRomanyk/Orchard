@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { ActsThen as WillAct, Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
+import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
@@ -14,8 +14,8 @@ import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
-import { actsMore, count, list } from "../ui/words.ts";
-import { actsChanged, ActsThen } from "./ActsThen.tsx";
+import { count, list } from "../ui/words.ts";
+import { actsChanged, ActsThen, leadChanged, workerChanged } from "./ActsThen.tsx";
 import { KindIcon } from "./Artifact.tsx";
 import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 
@@ -42,8 +42,6 @@ type FocusTarget = "list" | "address" | "card" | "back" | { kind: string } | { p
 
 const STATE_TONES = { good: "bg-done-soft text-done", bad: "bg-destructive-soft text-destructive", working: "bg-working-soft text-working" };
 const nameOf = ({ kindId, theirs }: FoundArtifact) => `${kindId} ${theirs}`;
-const leadChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what the Lead may do" : undefined);
-const workerChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what a worker may do" : undefined);
 
 export function LinkArtifact({ task, open }: { task: Task; open: (id: string) => void }) {
   const [kept, keep] = useDraft<Draft>(`add-artifact ${task.id}`);
@@ -547,6 +545,7 @@ function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind
       byItself: value.byItself,
       lead: value.lead,
       worker: value.worker,
+      endsYes: !!value.endsYes,
     },
     {
       kindId: "its kind",
@@ -555,6 +554,7 @@ function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind
       byItself: actsChanged,
       lead: leadChanged,
       worker: workerChanged,
+      endsYes: "what happens to your approval",
     },
   );
   const meaning = value ? linkMeaning({ kind, would: value }) : undefined;

@@ -1,4 +1,6 @@
 // Guards room: a check cannot lock what has to go
+// Runs with: room
+// In Orchard: no, To lock files with flags and access lists. The sandbox forbids both, because a check could keep its folders from ever being removed.
 //! Folders that a program locked with flags or access lists, on macOS. The sandbox for checks
 //! forbids both, so none of this can pass inside Orchard.
 #![cfg(target_os = "macos")]

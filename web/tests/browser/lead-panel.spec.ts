@@ -149,10 +149,12 @@ test("a message on its way takes nothing from what was opened since", async ({ p
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard");
   await page.getByRole("textbox", { name: "Ask the Lead of Orchard" }).fill("How are you?");
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await send(page).click();
+  await pendingChange.asked;
   await expect.poll(() => orchard.sent().length).toBe(1);
   await page.goto(`${orchard.url}#/tasks/t-late?panel=lead.prj-orchard.task.t-late`);
+  pendingChange.release();
   await expect(tray(page)).toContainText("How are you?");
   await expect(field(page)).toHaveValue("");
   await expect(field(page)).toBeEnabled();
@@ -965,4 +967,62 @@ test("what the Lead does now stays in sight above the field, however much one wr
   await expect.poll(free).toBeGreaterThanOrEqual(0);
   await field(page).fill("One\nmore\nline\nand\nanother\none");
   await expect.poll(free).toBeGreaterThanOrEqual(0);
+});
+
+test("the first question cannot replace an unsent paragraph", async ({ page, orchard }) => {
+  orchard.mock.world.tasks = orchard.mock.world.tasks.filter((one) => one.projectId !== "prj-pack");
+  await orchard.open("projects/prj-pack");
+  const first = page.getByRole("textbox", { name: "Describe it" });
+  const suggestion = page.getByRole("button", { name: "ask the Lead what it would do first" });
+  await expect(suggestion).toBeVisible();
+  await first.fill("Keep the current menu while we test the new one.");
+  if (await suggestion.isVisible() && await suggestion.isEnabled()) await suggestion.click();
+  await expect(first).toHaveValue("Keep the current menu while we test the new one.");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the first question cannot change the words of a pending send", async ({ page, orchard }) => {
+  orchard.mock.world.tasks = orchard.mock.world.tasks.filter((one) => one.projectId !== "prj-pack");
+  await orchard.open("projects/prj-pack");
+  const first = page.getByRole("textbox", { name: "Describe it" });
+  const suggestion = page.getByRole("button", { name: "ask the Lead what it would do first" });
+  await suggestion.click();
+  await expect(first).toHaveValue("What would you do first in this project?");
+  await first.fill("Start with the tests.");
+  await page.route("**/lead/messages", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  if (await suggestion.isVisible() && await suggestion.isEnabled()) await suggestion.click();
+  const visible = await first.inputValue();
+  await page.unroute("**/lead/messages");
+  await send(page).click();
+  await expect(page).toHaveURL(/panel=lead\.prj-pack/);
+  expect(last(orchard).body["text"]).toBe(visible);
+  expect(visible).toBe("Start with the tests.");
+});
+
+test("a new task sent before receipts goes to the Lead after an update if the words arrived", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new");
+  const words = "Ring the bell after dark";
+  await page.getByLabel("What should be done?").fill(words);
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  const sent = mock.world.leadTalk.get("prj-orchard")!.at(-1)!;
+  expect(sent.text).toBe(words);
+  expect(sent.receipt).toBeDefined();
+  delete sent.receipt;
+  // Neither the page nor the Host used to keep a receipt.
+  await page.evaluate(() => {
+    const key = "orchard.words.2 new task";
+    const old = JSON.parse(localStorage.getItem(key)!);
+    delete old.beside.sent.value.told.receipt;
+    localStorage.setItem(key, JSON.stringify(old));
+  });
+  mock.loseAnswers = mock.loseNews = false;
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Not read yet" }).getByText(words)).toHaveCount(1);
+  await expect(field(page)).toHaveValue("");
+  expect(await page.evaluate(() => localStorage.getItem("orchard.words.2 new task"))).toBeNull();
 });

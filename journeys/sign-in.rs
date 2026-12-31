@@ -1,4 +1,6 @@
 // Guards rights, leaves: only the owner gets in, and only from Orchard's page
+// Runs with: rights
+// In Orchard: no, A local port
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
@@ -1029,6 +1031,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/trials", "trials x"),
     ("GET /api/projects/:id/downloads", "downloads x"),
     ("GET /api/projects/:id/pull-request", "incoming x c1"),
+    ("POST /api/projects/:id/name", "Drew rename_project x 1"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
     ("POST /api/projects/:id/identity", "Drew set_identity x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),

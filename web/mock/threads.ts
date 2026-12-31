@@ -72,7 +72,7 @@ export class Threads {
   }
 
   /** Also starts an agent, unless one is at work. `at` is what that gets of the folder. */
-  write(one: KeptThread, body: Omit<WriteInThread, "requestId">, at?: ReadAt): No | undefined {
+  write(one: KeptThread, body: Omit<WriteInThread, "requestId"> & { requestId?: string }, at?: ReadAt): No | undefined {
     const { run, status, talk } = one;
     const working = status === "working";
     if (run.generation !== body.generation || working !== body.working || talk.at(-1)!.n !== body.newest || working && run.accountId !== body.accountId)
@@ -80,7 +80,7 @@ export class Threads {
     if (body.text === undefined && (working || !talk.some(open))) return ["invalid", "Write a note, so the next worker knows why."];
     if (!working && one.isEnding)
       return ["blocked", "Orchard has not confirmed yet that the last run ended, so nothing was sent. If this takes longer than a minute, the end of its log says what may still run."];
-    if (body.text !== undefined) this.#says(one, { from: "owner", by: this.#owner, text: body.text.trim(), state: "waits", fate: fates.waits() });
+    if (body.text !== undefined) this.#says(one, { from: "owner", by: this.#owner, text: body.text.trim(), ...(body.requestId && { receipt: body.requestId }), state: "waits", fate: fates.waits() });
     if (!working) Object.assign(one, { status: "working", away: undefined, run: this.#run(run.generation, body.accountId, body.asks), ...(one.reads && at && { reads: { ...one.reads, at } }) });
     return undefined;
   }

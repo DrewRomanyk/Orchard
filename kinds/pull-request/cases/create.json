@@ -269,6 +269,86 @@
             "base": "main",
             "draft": true
           },
+          "status": 503,
+          "headers": { "retry-after": "1" },
+          "body": {
+            "message": "Bad Gateway"
+          }
+        }
+      ],
+      "answers": [
+        {
+          "unsure": "GitHub has a problem of its own (503)."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls",
+          "sends": {
+            "title": "New menu",
+            "body": "With soup.",
+            "head": "orchard/new-menu",
+            "base": "main",
+            "draft": true
+          },
+          "status": 408,
+          "headers": { "retry-after": "1" },
+          "body": {
+            "message": "Bad Gateway"
+          }
+        }
+      ],
+      "answers": [
+        {
+          "unsure": "GitHub has a problem of its own (408)."
+        }
+      ]
+    },
+    {
+      "ask": {
+        "question": "create",
+        "place": "github.com/cafe/shop",
+        "commit": {
+          "id": "9c1d4b7a2f6e8d0c1b3a5f7e9d8c6b4a2f0e1d3c",
+          "branch": "orchard/new-menu",
+          "base": "main"
+        },
+        "input": {
+          "title": "New menu",
+          "text": "With soup.",
+          "draft": true
+        },
+        "operation": "op-1"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/pulls",
+          "sends": {
+            "title": "New menu",
+            "body": "With soup.",
+            "head": "orchard/new-menu",
+            "base": "main",
+            "draft": true
+          },
           "status": 502,
           "body": {
             "message": "Bad Gateway"

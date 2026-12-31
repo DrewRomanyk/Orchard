@@ -462,8 +462,10 @@ test("the newest base branch comes in only if the owner wants it", async ({ page
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.newerBase = "bbbbbbb12345";
   const looked = page.waitForResponse((answer) => answer.url().includes("of=bbbbbbb12345"));
+  orchard.mock.wouldBring = { ...orchard.mock.wouldBring, commits: 4 };
   orchard.mock.changed();
   await looked;
+  await expect(panel).toContainText("has 4 commits that this work does not include");
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
   await go.click();
   await expect.poll(() => orchard.sent().length).toBe(1);
@@ -697,11 +699,13 @@ test("what came of asking stands on the page, and leaves an owner alone who went
 
   // Meanwhile the owner chooses another one, and that is what they start.
   mock.toolsHang = false;
-  mock.slow = 600;
+  const pendingChange = mock.holdChange();
   mock.toolSays = { asking: undefined, why: "Signed out." } as object;
   await ask.click();
+  await pendingChange.asked;
   await takes(card, /Claude Code/);
   await expect(ask).toHaveCount(0);
+  pendingChange.release();
   await expect.poll(() => codex!.why).toBe("Signed out.");
   await expect(chosen(card)).toBeFocused();
   // Neither that nor a third one that changes says anything about the one that is chosen.
@@ -748,12 +752,14 @@ test("a start that has to ask first can be refused as too slow, and says early w
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect(page.getByRole("alert")).toContainText("Codex is too slow at the moment.");
   delete codex!.kept;
-  mock.slow = 4500;
+  const pendingChange = mock.holdChange();
   mock.changed();
   await expect(card.getByText("Since then:")).toHaveCount(0);
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await pendingChange.asked;
   await expect(dock(page).getByText("Sending…")).toBeVisible();
   await expect(dock(page).getByText("Orchard may be asking Codex first. This can take half a minute.")).toBeVisible();
+  pendingChange.release();
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
 });
 
@@ -1360,17 +1366,18 @@ test("a slow save keeps newer typing and leaves the owner where they went", asyn
   await page.getByRole("button", { name: "Edit the brief" }).click();
   const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill("# First");
-  orchard.mock.slow = 500;
+  const pendingChange = orchard.mock.holdChange();
   await page.getByRole("button", { name: "Save as a new revision" }).click();
+  await pendingChange.asked;
   await text.fill("# First\n\nand more");
   await page.goto(`${orchard.url}#/accounts`);
+  pendingChange.release();
   await expect.poll(() => orchard.mock.task("t-logs").design.latest.number).toBe(2);
   await page.waitForTimeout(150);
   expect(page.url()).toContain("#/accounts");
   await page.goto(`${orchard.url}#/tasks/t-logs?show=design`);
   await expect(text).toHaveValue("# First\n\nand more");
   await expect(page.getByText(/was saved while you were editing/)).toHaveCount(0);
-  orchard.mock.slow = 0;
   await page.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
 });
@@ -1636,11 +1643,13 @@ test("a refusal stands with its question and takes the focus", async ({ page, or
 test("a refusal does not follow the owner to another page's field", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
-  orchard.mock.slow = 400;
+  const pendingChange = orchard.mock.holdChange();
   await page.getByRole("button", { name: "Answer and continue" }).click();
+  await pendingChange.asked;
   await page.goto(`${orchard.url}#/projects/new`);
   await useRepository(page);
   await page.getByLabel("Repository folder").focus();
+  pendingChange.release();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).toContainText("About the page you left:");
   await expect(page.getByLabel("Repository folder")).toBeFocused();
@@ -1649,9 +1658,11 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
 test("a refusal at another step of the same task does not speak of a page one left", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
-  orchard.mock.slow = 400;
+  const pendingChange = orchard.mock.holdChange();
   await page.getByRole("button", { name: "Answer and continue" }).click();
+  await pendingChange.asked;
   await page.getByRole("link", { name: "Brief", exact: true }).click();
+  pendingChange.release();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });
@@ -1828,11 +1839,15 @@ test("a change of the project's agent changes nothing for whoever took another o
     const part = page.getByRole("region", { name: region });
     const news = dock(page).getByRole("group", { name: "What changed" });
     await takes(part, /Codex/);
-    await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/projects")), Promise.resolve().then(() => changes({ accountId: "acc-claude", asks: { effort: "high" } }))]);
+    project.name = "Changed effort";
+    changes({ accountId: "acc-claude", asks: { effort: "high" } });
+    await expect(page.getByText(project.name, { exact: true }).first()).toBeVisible();
     await expect(chosen(part)).toHaveAccessibleName("Agent and model: Codex chooses the model");
     await expect(news).toHaveCount(0);
     // Another window gives the same account to the project, with an effort that the owner did not choose here.
-    await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/projects")), Promise.resolve().then(() => changes({ accountId: "acc-codex", asks: { effort: "low" } }))]);
+    project.name = "Changed account";
+    changes({ accountId: "acc-codex", asks: { effort: "low" } });
+    await expect(page.getByText(project.name, { exact: true }).first()).toBeVisible();
     await expect(chosen(part)).toHaveAccessibleName("Agent and model: Codex chooses the model");
     await expect(news).toHaveCount(0);
   }
@@ -1991,7 +2006,8 @@ const COMES: Record<string, { at: string; before: (o: Orchard) => void; was: str
 const accepted = (o: Orchard) => o.sent().filter((sent) => sent.path.endsWith("/result"));
 
 /** Lets one of these happen, and gives the middle of the button as soon as it is there. */
-async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeof COMES)[string]): Promise<{ x: number; y: number }> {
+async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeof COMES)[string], onArrival = false): Promise<{ x: number; y: number }> {
+  if (onArrival) await page.clock.install();
   before(o);
   await o.open(at);
   if (was === undefined) {
@@ -2002,6 +2018,8 @@ async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeo
     await expect(old).toBeVisible();
     await expect(old).not.toHaveAttribute("data-moved");
   }
+  // Stop page time near arrival so a delay before the real mouse click cannot spend the refusal interval.
+  if (onArrival) await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   const there = page.evaluate(() => new Promise<{ x: number; y: number }>((done) => {
     const look = () => {
       const now = [...document.querySelectorAll("#dock button")].find((one) => one.textContent === "Accept")?.getBoundingClientRect();
@@ -2012,13 +2030,23 @@ async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeo
   }));
   change(o);
   o.mock.changed();
+  if (onArrival) {
+    let ready = false;
+    const position = there.then(point => { ready = true; return point; });
+    await expect.poll(async () => {
+      await page.clock.runFor(16);
+      return ready;
+    }, { intervals: [20] }).toBe(true);
+    return position;
+  }
   return there;
 }
 
 for (const [name, one] of Object.entries(COMES)) {
   test(`a tap meant for what stood there does not accept: ${name}`, async ({ page, orchard }) => {
-    const { x, y } = await comes(page, orchard, one);
+    const { x, y } = await comes(page, orchard, one, true);
     await page.mouse.click(x, y);
+    await page.clock.resume();
     await expect(page.getByText(NOTHING_SENT)).toBeVisible();
     expect(accepted(orchard)).toEqual([]);
 
@@ -2034,9 +2062,10 @@ for (const [name, one] of Object.entries(COMES)) {
   test(`what a refused tap says moves no button, also where letters are wide: ${name}`, async ({ page, orchard }) => {
     // Letters take more room on Linux, and on a Mac nobody would notice.
     if (process.platform === "darwin") await page.addInitScript(() => addEventListener("DOMContentLoaded", () => { document.body.style.letterSpacing = "1px"; }));
-    const { x, y } = await comes(page, orchard, one);
+    const { x, y } = await comes(page, orchard, one, true);
     const before = await accept(page).boundingBox();
     await page.mouse.click(x, y);
+    await page.clock.resume();
     await expect(page.getByText(NOTHING_SENT)).toBeVisible();
     expect(await accept(page).boundingBox()).toEqual(before);
   });
@@ -2325,4 +2354,42 @@ test("a repository confirmation does not cross a gap in the preview", async ({ p
   await expect(add).toBeDisabled();
   await other.check();
   await expect(add).toBeEnabled();
+});
+
+test("a third result keeps both earlier drafts for changes", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const note = page.getByLabel("What should change?");
+  for (const words of ["Fix the typo.", "Check the date.", "Keep the link."]) {
+    if (words !== "Fix the typo.") {
+      newResult(orchard);
+      orchard.mock.changed();
+      await dock(page).getByRole("button", { name: "I read what changed" }).click();
+    }
+    await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+    await expect(note).toHaveValue("");
+    await note.fill(words);
+  }
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  await page.reload();
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("Keep the link.");
+  await expect(page.getByText("Check the date.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the typo.", { exact: true })).toBeVisible();
+  const earlier = (words: string) => page.locator("div").filter({ has: page.locator(":scope > blockquote", { hasText: words }) });
+  await earlier("Check the date.").getByRole("button", { name: "Throw it away" }).click();
+  await expect(page.getByText("Check the date.", { exact: true })).toHaveCount(0);
+  await earlier("Fix the typo.").getByRole("button", { name: "Use it here" }).click();
+  await expect(note).toHaveValue("Keep the link.\nFix the typo.");
+  await expect(page.getByRole("button", { name: "Use it here" })).toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
+  await page.goto(`${orchard.url}#/settings`);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(note).toHaveValue("");
 });

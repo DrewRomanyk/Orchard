@@ -32,6 +32,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 |---|---|---|
 | `POST /api/new-folder` | The folder must still be free. | `name` `folder` |
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` `howToTry` |
+| `POST /api/projects/:id/name` | `was` | `name` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/priority` | `was` | `priority` |
 | `POST /api/projects/:id/identity` | `was` | `identity` |
@@ -84,11 +85,11 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, `interrupt`, which only ends an agent that was at work on screen and still is, and `steer`, which only tells an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/notes/interrupt` | `message` `was` `generation` `publication` | |
-| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
 | `POST /api/previews/stop` | `previewId` | |
-| `POST /api/phases/:id/reopen` | `resultId` `publication` `design` `undoes` `closes` `saves` `opens` `leftOut` | `note` |
+| `POST /api/phases/:id/reopen` | `resultId` `publication` `design` `undoes` `closes` `saves` `opens` `leftOut` `findings` `continues` | `note` |
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |

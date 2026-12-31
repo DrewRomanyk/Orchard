@@ -217,6 +217,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         gaps: vec![s("Windows")],
         at: s(AT),
         decision: decision.map(|kind| Decided {
+            receipt: (kind == ResultVerdict::SentBack).then(|| s("left-note")),
             kind,
             by: s("Drew"),
             at: s(AT),
@@ -260,6 +261,15 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+            scope: (kind == ResultVerdict::SentBack).then_some(ReviewScope::Outside),
+        }),
+        outside: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            vec![OutsideClaim {
+                result_id: s("r-1"),
+                phase_id: s("p-1"),
+                generation: 1,
+                parts: vec![s("A dark mode, which nobody asked for.")],
+            }]
         }),
         steered: match decision {
             None => Some(SteeredWord::Unknown),
@@ -307,6 +317,7 @@ pub fn full_phase() -> Phase {
             chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
+            receipt: (kind == MessageKind::Note).then(|| s("left-note")),
             id: s("m-1"),
             kind,
             text: s("Keep it."),
@@ -331,6 +342,7 @@ pub fn full_phase() -> Phase {
             model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
+            receipt: None,
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
@@ -691,6 +703,7 @@ fn fate_at(state: TalkState) -> FateState {
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from: if state.is_some() {
             With::Owner
@@ -821,6 +834,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+        change_reviews: None,
     }
 }
 
@@ -888,6 +902,57 @@ pub fn design_review() -> DesignReview {
             found(Some(answer(FindingBecame::Repaired))),
             found(Some(answer(FindingBecame::NotFollowed))),
         ],
+    }
+}
+
+pub fn change_review() -> ChangeReview {
+    let chose = |finding, choice| FindingChosen {
+        finding,
+        choice,
+        words: s("Does the switch wait too?"),
+    };
+    let said = |became| ChangeAnswer {
+        became,
+        why: s("The switch waits now."),
+        commit: s("c2"),
+    };
+    let found = |chosen, answer| ChangeFinding {
+        found: Finding {
+            weight: Weight::Matters,
+            text: s("It rings while the switch still saves."),
+            evidence: s("Read it."),
+            place: Some(FoundAt {
+                file: s("src/quiet.rs"),
+                line: Some(4),
+            }),
+        },
+        chosen,
+        answer,
+    };
+    let follow = |finding| Some(chose(finding, FindingChoice::Follow));
+    ChangeReview {
+        phase_id: s("p-3"),
+        result_id: s("r-3"),
+        commit: s("c1"),
+        account_id: s("a-1"),
+        generation: 1,
+        at: s(AT),
+        word: ReviewWord::Findings,
+        scope: ReviewScope::Outside,
+        outside: vec![s("A dark mode, which nobody asked for.")],
+        summary: s("It does what the design says, but for one moment."),
+        gaps: vec![s("No phone was at hand.")],
+        findings: vec![
+            found(follow(1), Some(said(FindingBecame::Repaired))),
+            found(follow(2), Some(said(FindingBecame::NotFollowed))),
+            found(
+                Some(chose(3, FindingChoice::Ask)),
+                Some(said(FindingBecame::Answered)),
+            ),
+            found(Some(chose(4, FindingChoice::SetAside)), None),
+            found(None, None),
+        ],
+        made_by: Some(s("p-1")),
     }
 }
 
@@ -1437,6 +1502,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         had: 9,
         is_ending: false,
         waiting: vec![Message {
+            receipt: None,
             id: s("m-3"),
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
@@ -1785,6 +1851,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         None => (Speaker::Agent, "codex"),
     };
     ThreadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from,
         by: s(by),
@@ -1940,15 +2007,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
             "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
             "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
-            json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
+            json!({"requestId": "1", "number": 1, "lead": [acts_then()], "worker": [acts_then()], "role": "The switch of the new menu",
             "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -1977,7 +2044,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
-        ("Unlink", json!({"requestId": "1", "number": 1})),
+        (
+            "Unlink",
+            json!({"requestId": "1", "number": 1, "endsYes": true}),
+        ),
         ("LookAgain", json!({"requestId": "1"})),
         ("SeeNews", json!({"requestId": "1", "newest": 7})),
         (
@@ -2048,6 +2118,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}],
             "howToTry": {"command": ["serve"], "opens": "/"}}),
+        ),
+        (
+            "RenameProject",
+            json!({"requestId": "1", "name": "n", "was": "m"}),
         ),
         (
             "ChangeProject",
@@ -2344,12 +2418,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
             "opens": {"id": "i", "version": 2}, "leftOut": "l",
-            "design": {"revision": 3, "review": "r2"}, "note": "n"}),
+            "design": {"revision": 3, "review": "r2"}, "note": "n",
+            "findings": {"reviewId": "r3", "chosen": [{"finding": 1, "choice": "follow", "words": ""}]},
+            "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
+            "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"}}),
+        ),
+        (
+            "SendFindings",
+            json!({"reviewId": "r3", "chosen": [{"finding": 1, "choice": "ask", "words": "Why?"}]}),
         ),
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
             "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n",
+            "findings": {"reviewId": "r3", "chosen": [{"finding": 2, "choice": "set_aside", "words": ""}]},
             "continues": {"accountId": "a", "asks": {"model": "m"}, "signedIn": "m1", "plan": 1,
                 "newest": 2, "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"},
             "sends": {"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
@@ -2871,6 +2953,7 @@ pub fn full_task() -> Task {
         review: Some(review()),
         rollouts: vec![rollout(RolloutState::Asks)],
         rollout_plans: Some(rollout_plans()),
+        change_reviews: Some(vec![change_review()]),
         ..task
     }
 }
@@ -3268,6 +3351,10 @@ pub fn artifact_step() -> ArtifactStep {
 
 pub fn artifact_link() -> ArtifactLink {
     ArtifactLink {
+        lead: Some(vec![acts_then()]),
+        worker: Some(vec![acts_then()]),
+        confirm_ends_yes: None,
+        unlink_ends_yes: None,
         id: s("link-1"),
         task_id: s("t-1"),
         role: s("The switch of the new menu"),
@@ -3294,6 +3381,7 @@ pub fn made_by() -> MadeBy {
 
 pub fn would_act() -> WouldAct {
     WouldAct {
+        ends_yes: None,
         by_itself: vec![acts_then()],
         lead: vec![merges()],
         worker: vec![acts_then()],
@@ -3302,6 +3390,8 @@ pub fn would_act() -> WouldAct {
 
 fn merges() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
+        asks: None,
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
@@ -3311,6 +3401,8 @@ fn merges() -> ActsThen {
 
 pub fn acts_then() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
+        asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
@@ -3371,6 +3463,7 @@ pub fn artifact() -> Artifact {
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),
+            task_id: s("t-1"),
             number: 1,
             action: s("set_percent"),
             who: WhoMay::ByItself,
@@ -3410,6 +3503,7 @@ pub fn artifact() -> Artifact {
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
             still: true,
+            before_update: None,
             again: 1,
             by_itself: vec![
                 acts_then(),
@@ -3470,6 +3564,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        tried_again: matches!(state, ActionState::Unsure).then_some(true),
         request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
     }
@@ -3501,6 +3596,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
 
 pub fn action_rule() -> ActionRule {
     ActionRule {
+        save_again: None,
         kind_id: s("example/switch-file"),
         action: s("set_percent"),
         title: s("Change how many people get it"),

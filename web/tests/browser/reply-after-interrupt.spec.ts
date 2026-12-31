@@ -197,8 +197,12 @@ for (const [arrived, tapped = arrived !== undefined] of [[undefined], [undefined
   await button(page, "Ask for changes…").click();
   const change = page.getByRole("textbox", { name: "What should change?" });
   await expect(change).toHaveValue(WORDS);
+  let receipt = "";
   if (tapped) {
-    await page.route("**/result", (route) => route.abort());
+    await page.route("**/result", (route) => {
+      receipt = route.request().postDataJSON().requestId;
+      return route.abort();
+    });
     await dock(page).getByRole("button", { name: "Ask for changes", exact: true }).click();
     await expect(page.getByText(/not known whether/).first()).toBeVisible();
     await page.unroute("**/result");
@@ -206,8 +210,8 @@ for (const [arrived, tapped = arrived !== undefined] of [[undefined], [undefined
   // Its check failed, and the next worker is there already.
   if (arrived === "among its messages") {
     delete phase.result;
-    phase.takenUp.push({ id: "m-late", kind: "note", text: WORDS, at: new Date().toISOString() });
-  } else phase.result = { ...result, decision: { kind: "sent_back", by: "Orchard", at: new Date().toISOString(), note: arrived ? WORDS : "The check failed." } };
+    phase.takenUp.push({ id: "m-late", receipt, kind: "note", text: WORDS, at: new Date().toISOString() });
+  } else phase.result = { ...result, decision: { kind: "sent_back", by: "Orchard", at: new Date().toISOString(), note: arrived ? WORDS : "The check failed.", ...(arrived && { receipt }) } };
   phase.status = "working";
   phase.run = { ...phase.run!, generation: phase.run!.generation + 1 };
   delete phase.run.endedAt;

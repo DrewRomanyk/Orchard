@@ -1,4 +1,6 @@
 // Guards tap: the page shows what the Host really sent, and the Host reads what a tap says
+// Runs with: rights
+// In Orchard: yes
 //! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
@@ -189,6 +191,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("DesignFinding", review.findings.iter().map(json).collect());
     let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
     add("FindingAnswer", answers.map(json).collect());
+    let looked = change_review();
+    let nobody = ChangeReview {
+        made_by: None,
+        ..change_review()
+    };
+    add("ChangeReview", vec![json(&looked), json(&nobody)]);
+    add("ChangeFinding", looked.findings.iter().map(json).collect());
+    let answers = looked.findings.iter().filter_map(|one| one.answer.as_ref());
+    add("ChangeAnswer", answers.map(json).collect());
+    let chosen = looked.findings.iter().filter_map(|one| one.chosen.as_ref());
+    add("FindingChosen", chosen.map(json).collect());
     let alone = OffStep {
         part_of: None,
         ..off_step()
@@ -797,6 +810,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        lead: None,
+        worker: None,
+        confirm_ends_yes: Some(true),
+        unlink_ends_yes: Some(true),
         phase_id: None,
         by_itself: None,
         made_by: None,
@@ -832,6 +849,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..found_artifact()
     };
     let rule = ActionRule {
+        save_again: Some(true),
         task_id: None,
         artifact_id: None,
         every_hours: None,
@@ -851,7 +869,16 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
-        ("WouldAct", vec![json(&would_act())]),
+        (
+            "WouldAct",
+            vec![
+                json(&would_act()),
+                json(&WouldAct {
+                    ends_yes: Some(true),
+                    ..would_act()
+                }),
+            ],
+        ),
         (
             "FoundArtifact",
             vec![json(&found_artifact()), json(&found_new)],
@@ -1010,6 +1037,7 @@ const PARTS: &[&str] = &[
     "Model",
     "Original",
     "OneFolder",
+    "OutsideClaim",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
@@ -1099,6 +1127,7 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "RenameProject" => reads::<RenameProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
@@ -1213,6 +1242,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "SendFindings" => reads::<SendFindings>(name, &body, required),
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),

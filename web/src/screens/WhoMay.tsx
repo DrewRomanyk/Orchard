@@ -24,11 +24,13 @@ interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId:
 /** Who may trigger one action, and what it waits for now. One line for the usual case, that only the owner may. */
 export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere | undefined; choose: () => void }) {
   const conditions = here ? standing(here) : [];
+  const elsewhere = about.artifact.rules.filter((rule) => rule.action === about.action.name && rule.taskId !== about.taskId);
+  const another = elsewhere.some((rule) => rule.projectId !== about.projectId);
   // The request of this version that the rule goes on with, if there is one.
   const asked = about.artifact.actions.find(({ action, request, version }) => action === about.action.name && request && request.tries.length > 0 && version === about.artifact.version)?.request;
   if (about.action.onlyYou && (!here || here.who === "owner")) return <p className="text-sm text-muted-foreground">Always only you.</p>;
   if (!here || here.who === "owner") {
-    return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">Only you. <button type="button" className="link min-h-6 touch:min-h-touch" aria-label={`Let somebody else: ${plain(about.action.title)}`} onClick={choose}>Let somebody else</button></p>;
+    return <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">{another ? "Only you here. Another project has a rule for this action." : elsewhere.length ? "Only you here. Another task has a rule for this action." : "Only you."} <button type="button" className="link min-h-6 touch:min-h-touch" aria-label={`Let somebody else: ${plain(about.action.title)}`} onClick={choose}>Let somebody else</button></p>;
   }
   return (
     <div className="grid justify-items-start gap-1.5 border-l-3 border-primary pl-3 text-sm">
@@ -45,6 +47,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
         <StopHere here={here} {...about} />
         {!about.action.onlyYou && <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>}
       </div>
+      {about.artifact.links.length > 1 && <p>“Stop it here” applies to all linked tasks in this project.{another && " Other projects keep their rules."}</p>}
     </div>
   );
 }
@@ -65,7 +68,7 @@ function StopHere({ here, artifact, kind, action, projectId, taskId }: About & {
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Rules, SetRule>(`${paths.project(projectId)}/rules`, {
       kindId: kind.id, action: action.name, artifactId: artifact.id, who: "owner", conditions: [], input: [], shown: was.files, number: was.number,
-    }, { say: `Stopped here. “${action.title}” waits for you now.`, shows: paths.read.rules(projectId) })}>Stop it here</Act>
+    }, { say: artifact.links.length > 1 ? `Stopped “${action.title}” for this artifact in this project.` : `Stopped here. “${action.title}” waits for you now.`, shows: paths.read.rules(projectId) })}>Stop it here</Act>
   );
 }
 
@@ -74,11 +77,13 @@ const whoSays = (who: WhoMay, action: string): string => ({
   by_itself: "Orchard does it as soon as every condition holds.",
 }[who]);
 
+const draftKey = ({ projectId, taskId, artifact, action }: Omit<About, "kind">) => `who ${projectId} ${taskId} ${artifact.id} ${action.name}`;
+
 export function ChooseWhoMay({ about, close }: { about: About | undefined; close: () => void }) {
   const rules = useRead(about && paths.read.rules(about.projectId));
   return (
     <Question open={about !== undefined} close={close} instead={() => document.getElementById("artifact")} className="w-144">
-      {about && <Wait of={rules} what="the rules">{({ rules: all }) => <Chooser key={about.action.name} {...about} rules={all} close={close} />}</Wait>}
+      {about && <Wait of={rules} what="the rules">{({ rules: all }) => <Chooser key={draftKey(about)} {...about} rules={all} close={close} />}</Wait>}
     </Question>
   );
 }
@@ -93,7 +98,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const group = useId();
   const there = { action: action.name, kindId: kind.id, artifactId: artifact.id, taskId };
   const now = counting(rules, there);
-  const key = `who ${artifact.id} ${action.name}`;
+  const key = draftKey({ projectId, taskId, artifact, action });
   const [kept, keep] = useDraft<Choosing>(key);
   const readyOf = (name: string | undefined): KindChoice | undefined => action.choices.find((one) => one.name === name);
   const others = (all: Condition[], when?: string) => all.filter((one) => ![...action.always, ...readyOf(when)?.conditions ?? []].some((fixed) => same(one, fixed)));
@@ -114,7 +119,8 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const beyond = chosen.scope === "place" || chosen.scope === "everywhere";
   const where = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
   const off = whyNot(action, chosen, ready);
-  const differs = !same(chosen, usual);
+  const saveAgain = own?.saveAgain && !beyond;
+  const differs = !same(chosen, usual) || saveAgain;
   const isException = own && chosen.scope !== "project";
   const [lets, says] = chosen.who === "owner" ? ["Only I decide", `“${action.title}” waits for you each time`] : ["Let this happen", "The rule counts from now on"];
   const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
@@ -151,7 +157,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
         {differs && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }), ...(chosen.when !== undefined && { when: chosen.when }), ...(chosen.again && { again: chosen.again }),
-        }, was, says)}>{lets}</Act>}
+        }, was, says)}>{saveAgain ? "Save it again" : lets}</Act>}
       </DialogFooter>}
     </>
   );

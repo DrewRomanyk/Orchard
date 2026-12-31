@@ -735,8 +735,15 @@ impl Orchard {
         }
     }
 
+    async fn accounts_on_current_plans(&self) -> Reply<Vec<AccountView>> {
+        Ok(self
+            .store
+            .accounts_for(SPACE, |id| self.tools.who(id))
+            .await?)
+    }
+
     async fn account(&self, id: &str) -> Reply<AccountView> {
-        let accounts = self.store.accounts(SPACE).await?;
+        let accounts = self.accounts_on_current_plans().await?;
         let found = accounts.into_iter().find(|account| account.id == id);
         found.ok_or_else(|| nothing_here("account"))
     }

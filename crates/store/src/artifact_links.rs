@@ -18,6 +18,7 @@ use crate::{
     artifact_actions::ActionWords,
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
+    drafted::end_changed_terms,
     holds,
     leads::may_act,
     left_out::WENT_ON,
@@ -273,6 +274,7 @@ impl Store {
             Linked::New(ids) => ids,
             Linked::Already(ids) => {
                 change(&mut tx, tap.space, &ids.link, about).await?;
+                end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
                 ids
             }
             _ => return Ok(Refusal::Missing.into()),
@@ -340,6 +342,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         }
         change(&mut tx, tap.space, id, about).await?;
+        end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
@@ -362,12 +365,17 @@ impl Store {
             Err(tapped) => return Ok(tapped),
         };
         let rests = kept::resting(&mut tx, tap.space, &task).await?;
-        sqlx::query("UPDATE artifact_links SET ended=? WHERE space=? AND id=?")
-            .bind(now)
-            .bind(tap.space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let confirmed: bool = sqlx::query_scalar(
+            "UPDATE artifact_links SET ended=? WHERE space=? AND id=? RETURNING confirmed",
+        )
+        .bind(now)
+        .bind(tap.space)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if confirmed {
+            end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
+        }
         holds::mark_if_held(&mut tx, tap.space, &ids.artifact).await?;
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
@@ -556,11 +564,11 @@ impl Store {
             .bind(one.reading)
             .execute(&mut *tx)
             .await?;
-            came_since(&mut tx, space, &link, one, true).await?;
+            came_since(&mut tx, space, &link, one).await?;
         }
         sqlx::query(
-            "INSERT INTO news_waits(space,phase,generation,for_events,since,until)
-            VALUES (?,?,?,?,?,?)",
+            "INSERT INTO news_waits(space,phase,generation,for_events,since,until,through)
+            VALUES (?,?,?,?,?,?,(SELECT coalesce(max(seq),0) FROM events))",
         )
         .bind(space)
         .bind(phase)
@@ -684,7 +692,7 @@ impl Store {
         if waited.as_deref() != Some(order.account) {
             return Ok(Err(Refusal::Outdated));
         }
-        if let Some(why) = why_not(&mut tx, space, phase, order.account).await? {
+        if let Some(why) = why_not(&mut tx, space, phase, &order).await? {
             return Ok(Err(Refusal::Handoff(why)));
         }
         let facts = match startable(&mut tx, space, phase, &order).await? {
@@ -885,6 +893,7 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
         {
             continue;
         }
+        let asks = Asks::from(row)?;
         let one = ToContinue {
             paused: paused.is_some(),
             away: status != Some(Status::Continue),
@@ -892,9 +901,9 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
             task: row.try_get("task")?,
             phase,
             generation: row.try_get("generation")?,
-            limited: limited.contains_key(&account),
+            limited: limited.holds(&account, None, asks.model.as_deref()),
             account,
-            asks: Asks::from(row)?,
+            asks,
         };
         if has_news(tx, space, &one.phase, one.away).await? {
             all.push(Came {
@@ -912,12 +921,12 @@ async fn why_not(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
-    account: &str,
+    order: &Order<'_>,
 ) -> Result<Option<Blocked>> {
     match pace(tx, space, For::Phase(phase), None).await? {
         Pace::Paused => Ok(Some(Blocked::Paused)),
         Pace::NeedsPerson => Ok(Some(Blocked::NeedsPerson)),
-        Pace::Runs => holds_back(tx, space, phase, account).await,
+        Pace::Runs => holds_back(tx, space, phase, order).await,
     }
 }
 
@@ -946,10 +955,13 @@ async fn holds_back(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
-    account: &str,
+    order: &Order<'_>,
 ) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
-    if limits(&mut *tx, space, 0).await?.contains_key(account) {
+    if limits(&mut *tx, space, 0)
+        .await?
+        .holds(order.account, None, order.asks.model.as_deref())
+    {
         return Ok(Some(Blocked::Denied));
     }
     let goes_on = has_news(tx, space, phase, false).await?;
@@ -988,21 +1000,16 @@ pub(crate) struct Link {
     id: String,
     pub task: String,
     wants: BTreeMap<String, How>,
-    /// The events that an agent of the task waits for.
+    /// Deliver these even after the wait ends without them.
     awaited: BTreeSet<String>,
-    /// Those that one waited for until its wait ended without them. They wake nobody, and the next agent of its
-    /// phase still gets them.
-    missed: BTreeSet<String>,
 }
 
 impl Link {
     /// What this task does with an event for which its kind, or Orchard, suggests that.
     pub fn how(&self, event: &str, suggests: How) -> How {
-        if self.awaited.contains(event) {
-            return How::Wake;
-        }
+        // A wait changes delivery. Only that wait can turn the delivery into a wake.
         match self.wants.get(event).copied().unwrap_or(suggests) {
-            How::Observe if self.missed.contains(event) => How::Batch,
+            How::Observe if self.awaited.contains(event) => How::Batch,
             how => how,
         }
     }
@@ -1015,8 +1022,8 @@ pub(crate) async fn open_links(
 ) -> Result<Vec<Link>> {
     let mut all = Vec::new();
     for (link, _) in read_links(tx, space, "l.artifact=?2", Some(artifact)).await? {
-        let waits: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT w.for_events, w.ended IS NOT NULL FROM phase_facts f JOIN news_waits w ON w.space=f.space AND w.phase=f.phase
+        let waits: Vec<String> = sqlx::query_scalar(
+            "SELECT w.for_events FROM phase_facts f JOIN news_waits w ON w.space=f.space AND w.phase=f.phase
                 AND w.generation=f.generation
             WHERE f.space=? AND f.task=? AND w.by_news=0 AND f.accepted=0 AND f.left_out=0",
         )
@@ -1024,19 +1031,17 @@ pub(crate) async fn open_links(
         .bind(&link.task)
         .fetch_all(&mut *tx)
         .await?;
-        let (mut awaited, mut missed) = (BTreeSet::new(), BTreeSet::new());
-        for (text, over) in waits {
+        let mut awaited = BTreeSet::new();
+        for text in waits {
             let on: Vec<WaitsFor> = from_json(&text)?;
             let on = on.into_iter().filter(|one| one.artifact == artifact);
-            let events = if over { &mut missed } else { &mut awaited };
-            events.extend(on.flat_map(|one| one.events));
+            awaited.extend(on.flat_map(|one| one.events));
         }
         all.push(Link {
             id: link.id,
             task: link.task,
             wants: link.wants.into_iter().collect(),
             awaited,
-            missed,
         });
     }
     Ok(all)
@@ -1205,29 +1210,26 @@ async fn came_since(
     space: &str,
     link: &str,
     one: &WaitsFor,
-    wakes: bool,
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO link_news(space,link,seq,state,wakes)
-        SELECT n.space, l.id, n.seq, iif(n.closed=1 OR n.action IS NOT NULL,'waiting','held'), ?6
+        SELECT n.space, l.id, n.seq, iif(n.closed=1 OR n.action IS NOT NULL,'waiting','held'), 0
         FROM artifact_links l JOIN artifact_news n ON n.space=l.space AND n.artifact=?3
         WHERE l.space=?1 AND l.id=?2 AND n.reading>?4
         AND n.older=0 AND n.event IN (SELECT value FROM json_each(?5))
         AND (n.edited=1 OR NOT EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space
             AND x.artifact=n.artifact AND x.entry=n.entry AND x.task=l.task))
-        AND (n.event NOT IN (?7,?8) OR EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
+        AND (n.event NOT IN (?6,?7) OR EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
             AND s.task=l.task AND s.merged_as=json_extract(n.is_now,'$')))
         AND NOT EXISTS (SELECT 1 FROM link_news o JOIN artifact_links t ON t.space=o.space AND t.id=o.link
             WHERE o.space=n.space AND o.seq=n.seq AND t.task=l.task AND o.state IN ('settled','dismissed'))
-        ON CONFLICT(space,link,seq) DO UPDATE SET wakes=max(wakes,excluded.wakes)
-        WHERE state IN ('held','waiting','given')",
+        ON CONFLICT(space,link,seq) DO NOTHING",
     )
     .bind(space)
     .bind(link)
     .bind(&one.artifact)
     .bind(one.reading)
     .bind(json(&one.events))
-    .bind(wakes)
     .bind(ARRIVED)
     .bind(LEFT)
     .execute(tx)
@@ -1266,7 +1268,7 @@ pub(crate) async fn ends_waits(
             .fetch_optional(&mut *tx)
             .await?;
             if let Some(link) = link {
-                came_since(tx, space, &link, &one, false).await?;
+                came_since(tx, space, &link, &one).await?;
             }
         }
     }
@@ -1486,8 +1488,11 @@ pub(crate) async fn link(
     .bind(who)
     .bind(confirmed)
     .bind(now)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    if confirmed {
+        end_changed_terms(tx, space, &artifact).await?;
+    }
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 
@@ -1556,19 +1561,21 @@ async fn waits(
     only_open: bool,
 ) -> Result<Vec<NewsWaitView>> {
     let rows = sqlx::query(
-        "SELECT w.*, (SELECT min(s.at) FROM artifact_news s WHERE s.space=w.space AND s.seq IN
-                (SELECT n.seq FROM link_news n JOIN link_phases l USING(space,link)
-                WHERE n.space=w.space AND l.phase=w.phase AND n.wakes=1
-                AND n.state IN ('held','waiting'))) AS first,
-            (SELECT max(s.at) FROM artifact_news s WHERE s.space=w.space AND s.seq IN
-                (SELECT n.seq FROM link_news n JOIN link_phases l USING(space,link)
-                WHERE n.space=w.space AND l.phase=w.phase AND n.wakes=1
-                AND n.state IN ('held','waiting'))) AS last
+        // A request can end without a new reading. Count it if it arrived after the wait
+        // began. For earlier news only changes since the agent's reading count.
+        "SELECT w.*, min(s.at) AS first, max(s.at) AS last
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        LEFT JOIN link_phases l ON l.space=w.space AND l.phase=w.phase AND w.ended IS NULL
+        LEFT JOIN link_news n ON n.space=l.space AND n.link=l.link AND n.state IN ('held','waiting')
+        LEFT JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq AND (n.wakes=1 OR
+            (s.older=0 AND EXISTS (SELECT 1 FROM json_each(w.for_events) wanted
+                WHERE json_extract(wanted.value,'$.artifact')=s.artifact
+                AND (s.seq>w.through OR s.reading>json_extract(wanted.value,'$.reading'))
+                AND s.event IN (SELECT value FROM json_each(wanted.value,'$.events')))))
         WHERE w.space=?1 AND (?2 IS NULL OR p.task=?2) AND (?3=0 OR w.ended IS NULL)
         AND w.generation=(SELECT max(o.generation) FROM workers o
             WHERE o.space=w.space AND o.phase=w.phase)
-        ORDER BY w.since, w.rowid",
+        GROUP BY w.rowid ORDER BY w.since, w.rowid",
     )
     .bind(space)
     .bind(task)

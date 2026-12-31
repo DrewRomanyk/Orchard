@@ -1,4 +1,6 @@
 // Guards rights, tap, leaves, data: an agent only asks, the owner says what is sent, and it is sent once
+// Runs with: outside
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and Node
 //! An agent asks for a pull request, and the owner sends it, changes it or says no. If they gave the right
 //! for it, Orchard opens it once, and everything that they did not say yes to waits for them. A folder
 //! stands in for GitHub.
@@ -2329,4 +2331,67 @@ finish
     assert_eq!(during.0, 200, "GET /api/inbox: {}", during.1);
     assert_eq!(lines(&during.1, &question), before);
     assert!(lines(&during.1, &asked).is_empty());
+}
+
+#[test]
+fn a_restart_keeps_the_draft_the_owner_chose_when_accepting() {
+    the_owner_still_sends(true);
+}
+
+#[test]
+fn a_failed_second_write_keeps_the_draft_the_owner_chose_when_accepting() {
+    the_owner_still_sends(false);
+}
+
+fn the_owner_still_sends(restart: bool) {
+    let (desk, orchard, project) = begun(None);
+    let (task, path, mut body) = last_of(&orchard, &project);
+    allow(&orchard, &project, ("by_itself", false, false));
+    body["sends"]["draft"] = true.into();
+    body["sends"]["title"] = "For discussion".into();
+    let orchard = if restart {
+        orchard.stop();
+        let orchard = Orchard::start_and_die_at(&desk.place, Some("accept recorded"));
+        assert_eq!(orchard.try_tap(&path, &body), None);
+        orchard.died();
+        Orchard::start(&desk.place)
+    } else {
+        desk.place.rows(
+            "CREATE TRIGGER fail_write BEFORE INSERT ON sendings WHEN NEW.allowed_by IS NULL
+            BEGIN SELECT RAISE(ABORT, 'cannot record the sending'); END",
+        );
+        let (_, why) = orchard.refused(&path, &body);
+        assert!(
+            why.starts_with("The result is accepted. Nothing was sent yet:"),
+            "{why}"
+        );
+        desk.place.rows("DROP TRIGGER fail_write");
+        orchard
+    };
+    assert_eq!(orchard.task(&task)["stage"], "on_its_way");
+    for _ in 0..2 {
+        pause(&orchard, &project);
+        go_on(&orchard, &project);
+    }
+    stays_so(&orchard, &desk, &task);
+    let pending = "SELECT count(*) FROM result_decisions WHERE pending_send IS NOT NULL";
+    assert_eq!(desk.place.number(pending), Some(1));
+    let mut changed = body.clone();
+    changed["sends"]["draft"] = false.into();
+    assert_eq!(orchard.refused(&path, &changed).0, 400);
+    assert_eq!(desk.place.number(pending), Some(1));
+    for _ in 0..2 {
+        orchard.tap(&path, &body);
+    }
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["draft"], true);
+    assert_eq!(sent["title"], body["sends"]["title"]);
+    assert_eq!(sent["allowedBy"], Value::Null);
+    assert_eq!(desk.place.number(pending), Some(0));
+    let accepted = format!(
+        "SELECT count(*) FROM result_decisions WHERE result='{}'",
+        text(&body["resultId"])
+    );
+    assert_eq!(desk.place.number(&accepted), Some(1));
+    assert_eq!(desk.asked("create").len(), 1);
 }

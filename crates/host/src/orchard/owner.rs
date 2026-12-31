@@ -392,6 +392,18 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
     }
 }
 
+fn sends<'a>(
+    findings: Option<&'a SendFindings>,
+    chosen: &'a [store::FindingChosen],
+    continues: Option<&'a Continues>,
+    asks: &'a store::Asks,
+) -> Option<store::Sends<'a>> {
+    (findings.is_some() || continues.is_some()).then(|| store::Sends {
+        findings: findings.map(|sent| (&*sent.review_id, chosen)),
+        goes_on: continues.map(|on| goes_on(on, asks)),
+    })
+}
+
 fn workers(shown: &[SeenWorker]) -> Vec<(String, i64)> {
     let shown = shown.iter();
     shown.map(|w| (w.phase_id.clone(), w.generation)).collect()
@@ -463,7 +475,7 @@ impl Orchard {
         };
         let waits = self.store.news_waits(SPACE, None).await?;
         let stuck = lock(&self.stuck).clone();
-        let accounts = self.store.accounts(SPACE).await?;
+        let accounts = self.accounts_on_current_plans().await?;
         let until = |one: &store::AccountView| {
             let limit = one.limit.as_ref()?;
             Some((one.id.clone(), (!limit.guessed).then_some(limit.until_at)))
@@ -644,6 +656,7 @@ impl Orchard {
         owner: &str,
         phase: &str,
         decision: ResultDecision,
+        pending: Option<&str>,
     ) -> Reply<()> {
         let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &decision.request_id);
@@ -668,17 +681,13 @@ impl Orchard {
             verdict,
             note: decision.note.as_deref().unwrap_or_default(),
         };
-        let done = match &decision.continues {
-            None => self.store.decide(tap, decide).await?,
-            Some(on) => {
-                if !self.store.was_made(tap).await? {
-                    self.can_go_on(on).await?;
-                }
-                let asks = asks::asked(on.asks.as_ref());
-                (self.store)
-                    .send_back_and_go_on(tap, decide, goes_on(on, &asks))
-                    .await?
-            }
+        let (findings, continues) = (decision.findings.as_ref(), decision.continues.as_ref());
+        let (chosen, asks) = self.sent(tap, findings, continues).await?;
+        let done = match (sends(findings, &chosen, continues, &asks), pending) {
+            (None, None) => self.store.decide(tap, decide).await?,
+            (None, Some(choice)) => self.store.accept_for_sending(tap, decide, choice).await?,
+            (Some(back), None) => self.store.send_back_with(tap, decide, back).await?,
+            (Some(_), Some(_)) => return Err(outdated("Only an accepted result can be sent.")),
         };
         did(done)?;
         drop(turn);
@@ -691,10 +700,27 @@ impl Orchard {
         Ok(())
     }
 
+    /// What goes with a tap that sends a result back or opens its phase again.
+    async fn sent(
+        &self,
+        tap: Tap<'_>,
+        findings: Option<&SendFindings>,
+        continues: Option<&Continues>,
+    ) -> Reply<(Vec<store::FindingChosen>, store::Asks)> {
+        if let Some(on) = continues
+            && !self.store.was_made(tap).await?
+        {
+            self.can_go_on(on).await?;
+        }
+        let chosen = findings.iter().flat_map(|sent| &sent.chosen).cloned();
+        let asks = continues.and_then(|on| on.asks.as_ref());
+        Ok((chosen.map(show::chosen).collect(), asks::asked(asks)))
+    }
+
     /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
     /// again, so there it would be for good.
     async fn can_go_on(&self, on: &Continues) -> Reply<()> {
-        let all = self.store.accounts(SPACE).await?;
+        let all = self.accounts_on_current_plans().await?;
         if all
             .iter()
             .any(|one| one.id == on.account_id && one.plugin.is_some())
@@ -758,7 +784,7 @@ impl Orchard {
     }
 
     pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
-        let all = self.store.accounts(SPACE).await?;
+        let all = self.accounts_on_current_plans().await?;
         let found = all.iter().find(|account| account.id == id);
         Ok(self
             .tools
@@ -1316,7 +1342,11 @@ impl OwnerDesk for Orchard {
             Some(since) => {
                 let all = task.summary.phases.iter().filter(|one| one.id == phase);
                 let mut tries = all.flat_map(|one| &one.tries.all);
-                let known = tries.any(|one| one.from == since && one.to.as_deref() == Some(of));
+                // From the commit of a review the page finds where the lines are now that it named. It can
+                // still show one that has been followed by another since.
+                let (store, id) = (&self.store, &task.summary.id);
+                let known = tries.any(|one| one.from == since && one.to.as_deref() == Some(of))
+                    || store.was_reviewed(SPACE, id, since).await?;
                 known
                     .then(|| since.to_owned())
                     .ok_or_else(|| nothing_here("try"))?
@@ -1395,7 +1425,7 @@ impl OwnerDesk for Orchard {
     async fn accounts(&self) -> Reply<Vec<Account>> {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
-        let accounts = self.store.accounts(SPACE).await?;
+        let accounts = self.accounts_on_current_plans().await?;
         let shown = accounts.iter().map(|a| self.tools.show(a, &accounts));
         Ok(shown.collect())
     }
@@ -1615,6 +1645,23 @@ impl OwnerDesk for Orchard {
         };
         self.changed();
         self.full_project(&id).await
+    }
+
+    async fn rename_project(
+        &self,
+        owner: &str,
+        project: &str,
+        change: RenameProject,
+    ) -> Reply<Project> {
+        check_new(&change.name, &[])?;
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &change.request_id);
+        did(self
+            .store
+            .rename_project(tap, project, change.name.trim(), &change.was)
+            .await?)?;
+        self.changed();
+        self.full_project(project).await
     }
 
     async fn change_project(
@@ -2927,7 +2974,7 @@ impl OwnerDesk for Orchard {
             ));
         }
         let done = match decision.sends.take() {
-            None => self.decide(owner, phase, decision).await,
+            None => self.decide(owner, phase, decision, None).await,
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,
         };
         // Only now, or a right to open could send it before the owner's own words are on record.
@@ -2950,7 +2997,10 @@ impl OwnerDesk for Orchard {
             left_out: reopen.left_out.as_deref(),
             design: (reopen.design.as_ref()).map(|one| (one.revision, one.review.as_deref())),
         };
-        let done = (self.store).reopen(tap, &reopen.result_id, undoes, &reopen.note);
+        let (findings, continues) = (reopen.findings.as_ref(), reopen.continues.as_ref());
+        let (chosen, asks) = self.sent(tap, findings, continues).await?;
+        let sends = sends(findings, &chosen, continues, &asks).unwrap_or_default();
+        let done = (self.store).reopen_with(tap, &reopen.result_id, undoes, &reopen.note, sends);
         did(done.await?)?;
         self.changed();
         if let Some(opened) = &reopen.opens {
@@ -3317,7 +3367,9 @@ impl OwnerDesk for Orchard {
         self.everything_changed();
         self.maybe_free.notify_one();
         Ok(ToolAnswer {
-            account: self.tools.show(&view, &self.store.accounts(SPACE).await?),
+            account: self
+                .tools
+                .show(&view, &self.accounts_on_current_plans().await?),
             at,
             answered: self.tools.answered_since(account, called),
         })

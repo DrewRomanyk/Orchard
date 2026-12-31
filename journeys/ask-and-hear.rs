@@ -1,4 +1,6 @@
 // Guards rights, data: what was asked for happens once, only where it may, and never reads as done too early
+// Runs with: none
+// In Orchard: yes
 //! Some actions only ask for something, and what comes of it is known later: a comment asks a bot to
 //! merge, and its job does that or fails. The kind, its bot and the clock are stand-ins, and the clock
 //! moves only when a case says so.
@@ -440,6 +442,7 @@ impl World {
             proposal: None,
             again_of,
             names: &[],
+            places: &[],
             tasks: &[],
             retry_of: None,
         };
@@ -1647,6 +1650,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     proposal: None,
                     again_of: None,
                     names: &[],
+                    places: &[],
                     tasks: &[],
                     retry_of: None,
                 };

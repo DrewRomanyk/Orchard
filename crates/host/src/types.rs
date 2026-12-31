@@ -200,6 +200,10 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// Whether a change stayed inside the design that the owner approved.
+    ///
+    /// - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+    enum ReviewScope { Inside, Outside, Unknown, }
     /// - `yes`: somebody did.
     /// - `unknown`: Orchard cannot tell.
     enum SteeredWord { Yes, Unknown, }
@@ -207,9 +211,14 @@ words! {
     /// - `matters`: it should be repaired.
     /// - `small`: it can stay, also beside the word `clear`.
     enum Weight { Blocks, Matters, Small, }
-    /// - `repaired`: the next version of the design has it.
-    /// - `not_followed`: the agent that designs decided against it, and said why.
-    enum FindingBecame { Repaired, NotFollowed, }
+    /// What the agent whose work was reviewed says. Nobody checked it.
+    ///
+    /// - `repaired`: what it handed in next has it.
+    /// - `not_followed`: it decided against it, and said why.
+    /// - `answered`: only in a change. It answered what the owner asked, and the finding is still open.
+    enum FindingBecame { Repaired, NotFollowed, Answered, }
+    /// What the owner wants of the agent that made the change. `ask` needs words.
+    enum FindingChoice { Follow, SetAside, Ask, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
     enum PaceIs { Under, On, Over, }
@@ -1015,6 +1024,9 @@ sent! {
         off_steps: Vec<OffStep>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
+        /// The newest review of the change by each step that is one, also after the work went on. Absent
+        /// if nobody reviewed it yet.
+        change_reviews: Vec<ChangeReview>,
         /// The owner allowed it with the design, and it counts now.
         drafts: AllowsDrafts,
     }
@@ -1052,6 +1064,58 @@ sent! {
         on: String,
         /// An agent proposed it, so it still waits for the owner's yes after that tap.
         still_asks: bool,
+    }
+
+    /// What somebody who did not write a change found in exactly one commit of it. It approves nothing,
+    /// and says nothing about any other commit.
+    struct ChangeReview {
+        phase_id: Id,
+        result_id: Id,
+        commit: String,
+        account_id: Id,
+        /// The run of that phase which said it.
+        generation: i64,
+        at: String,
+        word: ReviewWord,
+        scope: ReviewScope,
+        /// Each part of the change that is outside the approved design, in the reviewer's words. Only a
+        /// claim of theirs.
+        outside: Vec<String>,
+        summary: String,
+        /// What it should have looked at and could not.
+        gaps: Vec<String>,
+        /// The heaviest first. Everybody counts them from 1 in this order.
+        findings: Vec<ChangeFinding>,
+        ;
+        /// The phase whose agent made the change. Only that one can repair something. Absent if there is
+        /// none.
+        made_by: Id,
+    }
+
+    struct ChangeFinding {
+        found: Finding,
+        ;
+        /// What the owner sent last.
+        chosen: FindingChosen,
+        /// What came back since then.
+        answer: ChangeAnswer,
+    }
+
+    /// Words of the agent that made the change. Nobody checked them.
+    struct ChangeAnswer {
+        became: FindingBecame,
+        why: String,
+        /// What it handed in with this.
+        commit: String,
+    }
+
+    #[derive(Deserialize)]
+    struct FindingChosen {
+        /// Counted from 1 in the order of the review.
+        finding: i64,
+        choice: FindingChoice,
+        /// In the owner's own words. Empty if they wrote none.
+        words: String,
     }
 
     /// How far a task is in which an agent designs with the owner. See decision 022.
@@ -1483,6 +1547,8 @@ sent! {
         /// The lines across the conversation right below this message, oldest first.
         marks: Vec<LeadMark>,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
@@ -1902,7 +1968,10 @@ sent! {
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
-        /// What the review of a pull request found, the heaviest first. Absent if it has no such list.
+        /// What reviews of exactly this commit say is outside the approved design, oldest first. One that
+        /// went back or was replaced still counts. Absent if none says so.
+        outside: Vec<OutsideClaim>,
+        /// What a review found, the heaviest first. Absent if it has no such list.
         findings: Vec<Finding>,
         /// Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
         /// Orchard ran them itself. It blocks nothing.
@@ -1954,6 +2023,19 @@ sent! {
         word: ReviewWord,
         /// Its run in the phase.
         generation: i64,
+        ;
+        /// Absent if nobody asked it, because it reviews a design or somebody else's pull request.
+        scope: ReviewScope,
+    }
+
+    /// What one reviewer says, and nothing that Orchard checked.
+    struct OutsideClaim {
+        result_id: Id,
+        phase_id: Id,
+        /// The run of that phase which said it.
+        generation: i64,
+        /// At least one, in the reviewer's words.
+        parts: Vec<String>,
     }
 
     /// How the owner gets exactly this commit into a folder of its own, to test it before they
@@ -1972,6 +2054,8 @@ sent! {
         at: String,
         ;
         note: String,
+        /// The request that sent the owner's note back with this result.
+        receipt: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
         /// Every required check as it was at that moment, by name. One can run again later. Absent
@@ -1995,6 +2079,8 @@ sent! {
         text: String,
         at: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
@@ -2278,6 +2364,8 @@ sent! {
         at: String,
         text: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
         /// Only for the owner's.
@@ -3399,6 +3487,13 @@ received! {
         how_to_try: Option<HowToTry>,
     }
 
+    /// Changes just the name, independently of executable settings.
+    struct RenameProject {
+        request_id: RequestId,
+        name: String,
+        was: String,
+    }
+
     struct ChangeProject {
         request_id: RequestId,
         name: String,
@@ -3996,6 +4091,8 @@ received! {
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,
+        /// If it goes back: what the owner chose for the findings of its newest review.
+        findings: Option<SendFindings>,
         /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
         /// With the same tap that sends it back: the phase goes on once, as soon as it can. Absent
@@ -4006,8 +4103,16 @@ received! {
         sends: Option<SendsThen>,
     }
 
+    /// Refused if this is not the newest review of what the phase made any more.
+    struct SendFindings {
+        /// `ChangeReview.resultId`.
+        review_id: Id,
+        chosen: Vec<FindingChosen>,
+    }
+
     /// As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
     /// came stands in `Task.pullRequest`.
+    #[derive(Serialize)]
     struct SendsThen {
         sends: Sends,
         instead: Option<SendingShown>,
@@ -4039,6 +4144,10 @@ received! {
         /// The newest design on screen. Only for a step that designs.
         design: Option<SeenDesign>,
         note: String,
+        /// What the owner chose for the findings of the newest review of this phase's change.
+        findings: Option<SendFindings>,
+        /// With the same tap: the phase goes on once, as soon as it can. Absent only opens it.
+        continues: Option<Continues>,
     }
 
     /// `review` is as in `Approval`.

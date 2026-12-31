@@ -68,15 +68,13 @@ test("the settings name the agent for new work, and the owner chooses another or
   const area = page.getByRole("region", { name: "Agent for new tasks" });
   await expect(area).toContainText("Codex chooses the model · low");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
-  await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(area.getByRole("button", { name: "Save this agent" })).toHaveCount(0);
   await audit(page);
   await takes(area, /^Ask me each time/);
-  // It stays in sight until it is saved.
-  await expect(area.getByRole("button", { name: "Close the agent for new tasks" })).toHaveCount(0);
-  await area.getByRole("button", { name: "Save this agent" }).click();
+  await expect(area).toContainText("Saved");
   await expect(area).toContainText("You choose at each start");
   expect(project(orchard).agent).toBeUndefined();
-  await expect(area.getByRole("heading")).toBeFocused();
+  await expect(area.getByRole("button", { name: /^Agent for new tasks/ })).toBeFocused();
 });
 
 test("the owner changes the settings of a project", async ({ page, orchard }) => {
@@ -115,13 +113,17 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await expect(page.getByLabel("Command of check 2")).toHaveValue("dotnet test 'My App'");
   await toGroup(page, "General");
   await page.getByLabel("Name", { exact: true }).fill("Orchard two");
-  await saving(page).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   await expect(saving(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]).toMatchObject({
+  expect(project(orchard).checks).toEqual(was);
+  await toGroup(page, "Work");
+  await saving(page).click();
+  await expect(saving(page)).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(2);
+  expect(orchard.sent()[1]).toMatchObject({
     path: "/api/projects/prj-orchard/settings",
-    body: { name: "Orchard two", base: "main", checks: [was[1], { name: "Ports", command: ["dotnet", "test", "My App"], loopback: true }], was: { name: "Orchard", base: "next", checks: was } },
+    body: { name: "Orchard two", base: "main", checks: [was[1], { name: "Ports", command: ["dotnet", "test", "My App"], loopback: true }], was: { name: "Orchard two", base: "next", checks: was } },
   });
 });
 
@@ -154,15 +156,15 @@ test("the settings show one group at a time, each at its own address, and Back l
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("There is nothing at this address");
 });
 
-test("what is not saved is marked at its group, and the save says what else it takes along", async ({ page, orchard }) => {
+test("what is not saved is marked at its group, and no save takes along another group", async ({ page, orchard }) => {
   await settings(orchard, page, "General");
   const begun = groups(page).getByRole("link", { name: /not saved yet/ });
   await expect(begun).toHaveCount(0);
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await page.getByLabel("Name", { exact: true }).fill("");
   await expect(begun).toHaveText([/^General/]);
   await expect(page.getByText("This also saves what you changed under")).toHaveCount(0);
   await toGroup(page, "Work");
-  await expect(page.getByText("This also saves what you changed under General.")).toBeVisible();
+  await expect(page.getByText("This also saves what you changed under General.")).toHaveCount(0);
   await page.getByLabel("A line beside the link").fill("Mine");
   await toGroup(page, "Connections");
   await page.getByLabel("Repository on GitHub").fill("tide/timer");
@@ -175,9 +177,11 @@ test("what is not saved is marked at its group, and the save says what else it t
   await toGroup(page, "General");
   await groups(page).getByRole("link", { name: /^Lead/ }).click();
   await expect(page.getByRole("button", { name: "Save without a Lead" })).toBeVisible();
-  await page.getByRole("group", { name: "Save", exact: true }).getByRole("link", { name: "General" }).click();
+  await expect(saving(page)).toHaveCount(0);
+  await groups(page).getByRole("link", { name: /^General/ }).click();
   await expect(groups(page).getByRole("link", { name: /^General/ })).toBeFocused();
-  await saving(page).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   await expect(begun).toHaveText([/^Lead/, /^Work/, /^Connections/]);
   // Another one's change is nothing that the owner began.
@@ -429,25 +433,26 @@ test("the owner's own save is never news, also if they went on writing or the an
   await settings(orchard, page, "General");
   const name = page.getByLabel("Name", { exact: true });
   const newer = page.getByRole("group", { name: "Changed since you began" });
+  const pendingChange = mock.holdChange();
   await name.fill("One");
-  mock.slow = 600;
-  await saving(page).click();
+  await pendingChange.asked;
+  expect(orchard.sent()).toHaveLength(1);
   await name.fill("One two");
+  pendingChange.release();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One");
   await expect(newer).toHaveCount(0);
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
   await expect(name).toHaveValue("One two");
-  mock.slow = 0;
-  await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of One two");
-  expect(orchard.sent().at(-1)!.body.was).toMatchObject({ name: "One" });
+  expect(orchard.sent().at(-1)!.body.was).toBe("One");
 
   await name.fill("Three");
   mock.loseAnswers = true;
-  await saving(page).click();
   await expect.poll(() => project(orchard).name).toBe("Three");
   mock.loseAnswers = false;
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Three", { timeout: 15_000 });
   await expect(newer).toHaveCount(0);
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
   await expect(saving(page)).toHaveCount(0);
 });
 
@@ -460,9 +465,10 @@ test("settings that were not saved survive a lost sign-in, and still know what t
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByLabel("Command of check 1")).toHaveValue("just check");
-  await page.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await expect(page.getByRole("button", { name: "Go on with what I wrote" })).toHaveCount(0);
   await toGroup(page, "General");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs");
+  await toGroup(page, "Work");
   await saving(page).click();
   await expect(saving(page)).toHaveCount(0);
   expect(project(orchard)).toMatchObject({ name: "Theirs", checks: [{ command: ["just", "check"] }, {}] });
@@ -488,23 +494,23 @@ test("settings that changed elsewhere are not written over unseen", async ({ pag
   await page.getByLabel("Name", { exact: true }).fill("Mine");
   Object.assign(project(orchard), { name: "Theirs", checks: [{ name: "One", command: ["just", "one thing"] }] });
   orchard.mock.changed([], ["prj-orchard"]);
-  const newer = page.getByRole("group", { name: "Changed since you began" });
-  await expect(newer).toContainText("Name: Theirs");
-  await expect(newer).toContainText("One: just 'one thing'");
+  const newer = page.getByRole("status").filter({ hasText: "Saved elsewhere" });
+  await expect(newer).toContainText("Saved elsewhere: Theirs");
+  await expect(newer).toContainText("Yours: Mine");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Mine");
-  await expect(saving(page)).toHaveAccessibleDescription("First decide what counts, above.");
+  await expect(saving(page)).toHaveCount(0);
   await audit(page);
-  await newer.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await newer.getByRole("button", { name: "Keep mine" }).click();
   await expect(newer).toHaveCount(0);
-  await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Mine");
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]!.body.was).toMatchObject({ name: "Theirs" });
+  expect(orchard.sent()[0]!.body.was).toBe("Theirs");
+  expect(project(orchard).checks).toEqual([{ name: "One", command: ["just", "one thing"] }]);
 
   await page.getByLabel("Name", { exact: true }).fill("Mine again");
   project(orchard).name = "Theirs again";
   orchard.mock.changed([], ["prj-orchard"]);
-  await newer.getByRole("button", { name: "Take the saved ones" }).click();
+  await newer.getByRole("button", { name: "Use saved" }).click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs again");
   expect(orchard.sent()).toHaveLength(1);
 });
@@ -832,12 +838,13 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   expect(said(orchard).slice(1)).toEqual(["Do it once", "Do this too"]);
   // The session ends before the answer. What was written is there again after the sign-in, unless it arrived.
   await field.fill("And that");
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await send.click();
+  await pendingChange.asked;
   await expect(field).toBeDisabled();
   mock.endSessions();
   await expect(page.getByLabel("One-time code")).toBeVisible();
-  mock.slow = 0;
+  pendingChange.release();
   await expect.poll(() => said(orchard).length).toBe(4);
   await page.getByLabel("One-time code").fill(mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -885,10 +892,11 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   // A long conversation opens at its end.
   await expect(field).toBeInViewport({ ratio: 1 });
   await field.fill("First");
-  mock.slow = 600;
+  const pendingChange = mock.holdChange();
   await send.click();
+  await pendingChange.asked;
   await expect(field).toBeDisabled();
-  mock.slow = 0;
+  pendingChange.release();
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   await page.keyboard.type("Second");
@@ -1167,6 +1175,7 @@ test("new work starts from the branch that the folder stands on, unless the owne
 
 test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
   const { mock } = orchard;
+  orchard.oneRequestPerConnection();
   await orchard.open("projects/new");
   await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
@@ -1175,6 +1184,7 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   mock.loseAnswers = true;
   await add(page).click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  expect(orchard.sent()).toHaveLength(1);
   mock.loseAnswers = false;
   mock.standsOn.set("/Users/drew/guide", "topic");
   await page.goto(`${orchard.url}#/accounts`);
@@ -1182,6 +1192,7 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   await expect(base(page)).toHaveValue("main");
   await add(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
+  expect(orchard.sent()).toHaveLength(2);
   const [first, again] = orchard.sent();
   expect(again!.body).toEqual(first!.body);
 });
@@ -1287,4 +1298,229 @@ test("each task of a project says what it needs, also when no phase is concerned
   await orchard.open("projects/prj-orchard");
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
   await expect(row).toContainText("Ready to approve");
+});
+
+test("a pending name belongs to its project and cannot save hidden work", async ({ page, orchard }) => {
+  await settings(orchard, page);
+  await page.getByLabel("Command of check 1").fill("false");
+  await toGroup(page, "General");
+  await page.getByLabel("Name", { exact: true }).fill("Chimes");
+  await expect(saving(page)).toHaveCount(0);
+  await page.goto(orchard.url + "#/projects/prj-pack/settings");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Engineering pack");
+  await expect.poll(() => project(orchard).name).toBe("Chimes");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/name"]);
+  expect(project(orchard).checks[0]!.command).not.toEqual(["false"]);
+  await page.goBack();
+  await toGroup(page, "Work");
+  await expect(page.getByLabel("Command of check 1")).toHaveValue("false");
+});
+
+test("a refused preference remains editable and retry sends only the name", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  await name.fill("Rejected");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  await expect(name).toHaveValue("Rejected");
+  expect(project(orchard).name).toBe("Orchard");
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of Rejected");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/name"]);
+});
+
+test("the save status appears only beside the edited preference and moves no controls", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  const saved = page.getByText("Saved", { exact: true });
+  await expect(saved).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await name.focus();
+  const before = await name.boundingBox();
+  await name.fill("Bells");
+  await expect(page.getByRole("status").filter({ hasText: "Saving…" })).toBeAttached();
+  expect(await name.boundingBox()).toEqual(before);
+  await expect(saved).toBeVisible();
+  expect(await name.boundingBox()).toEqual(before);
+  await expect(saved).toHaveCount(0);
+  expect(await name.boundingBox()).toEqual(before);
+  await toGroup(page, "Work");
+  await expect(saved).toHaveCount(0);
+});
+
+test("leaving a preference sends it now and closing warns only while it is unsaved", async ({ page, orchard }) => {
+  const mayClose = () => page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await page.clock.install();
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  expect(await mayClose()).toBe(true);
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  await name.fill("Leave");
+  expect(await mayClose()).toBe(false);
+  await name.blur();
+  await expect(page.locator("h1")).toHaveText("Settings of Leave");
+  await expect.poll(mayClose).toBe(true);
+  await name.fill("Hide");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try { document.dispatchEvent(new Event("visibilitychange")); }
+    finally { Reflect.deleteProperty(document, "hidden"); }
+  });
+  await expect(page.locator("h1")).toHaveText("Settings of Hide");
+  await expect.poll(mayClose).toBe(true);
+  await page.clock.resume();
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  await name.fill("Refused");
+  await name.blur();
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  expect(await mayClose()).toBe(false);
+  await page.reload();
+  await expect(name).toHaveValue("Refused");
+  expect(await mayClose()).toBe(false);
+  await name.fill("");
+  await name.blur();
+  expect(await mayClose()).toBe(false);
+  await name.fill("Hide");
+  await expect.poll(mayClose).toBe(true);
+  expect(orchard.sent().map(({ body }) => body.name)).toEqual(["Leave", "Hide"]);
+});
+
+test("a repeated rename receipt cannot confirm a value another window replaced", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  orchard.mock.loseNews = true;
+  await page.route("**/api/projects/*/name", async (route) => {
+    await route.fetch();
+    expect(project(orchard).name).toBe("Mine");
+    project(orchard).name = "Orchard";
+    await route.abort();
+  }, { times: 1 });
+  await name.fill("Mine");
+  await page.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 15000 });
+  const conflict = page.getByRole("status").filter({ hasText: "Saved elsewhere: Orchard" });
+  await expect(conflict).toContainText("Yours: Mine");
+  await expect(name).toHaveValue("Mine");
+  await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+  const ids = orchard.sent().map(({ body }) => body.requestId);
+  expect(ids).toEqual([ids[0], ids[0]]);
+  await conflict.getByRole("button", { name: "Keep mine" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(project(orchard).name).toBe("Mine");
+  expect(orchard.sent()[2]!.body.requestId).not.toBe(ids[0]);
+});
+
+test("the receipt of an earlier rename leaves the newer offline words alone", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  orchard.mock.loseNews = true;
+  await page.route("**/api/projects/*/name", async (route) => {
+    await route.fetch();
+    orchard.mock.up = false;
+    await route.abort();
+  }, { times: 1 });
+  await name.fill("One");
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  await name.fill("Orchard");
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  await name.fill("One two");
+  orchard.mock.up = true;
+  await expect(page.locator("h1")).toHaveText("Settings of One", { timeout: 15000 });
+  await expect(name).toHaveValue("One two");
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of One two");
+  expect(orchard.sent()[1]!.body.was).toBe("One");
+});
+
+test("a rename answer still counts when the next project read is lost", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const { mock } = orchard;
+  mock.loseNews = true;
+  const rename = mock.holdChange();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("One");
+  await rename.asked;
+  await name.fill("One two");
+  await page.route("**/api/projects", async (route) => {
+    mock.up = false;
+    await route.abort();
+  }, { times: 1 });
+  rename.release();
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  expect(project(orchard).name).toBe("One");
+  mock.up = true;
+  await expect(page.locator("h1")).toHaveText("Settings of One", { timeout: 15000 });
+  await expect(name).toHaveValue("One two");
+  await expect(page.getByText(/Saved elsewhere/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of One two");
+  expect(orchard.sent().map(({ body }) => body.was)).toEqual(["Orchard", "One"]);
+});
+
+test("a refused name goes with a deleted project even away from its settings", async ({ page, orchard }) => {
+  const mayClose = () => page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await settings(orchard, page, "General");
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  await page.getByLabel("Name", { exact: true }).fill("Refused");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  await page.goto(orchard.url + "#/projects/prj-pack/settings");
+  const other = page.getByLabel("Name", { exact: true });
+  await expect(other).toHaveValue("Engineering pack");
+  expect(await mayClose()).toBe(false);
+  const projects = orchard.mock.world.projects;
+  projects.splice(projects.indexOf(project(orchard)), 1);
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect.poll(mayClose).toBe(true);
+  await page.reload();
+  await expect(other).toHaveValue("Engineering pack");
+  expect(await mayClose()).toBe(true);
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a name stays with a project brought back between the list and archive reads", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("Refused");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  await page.goto(orchard.url + "#/projects/prj-pack/settings");
+  await expect(name).toHaveValue("Engineering pack");
+  const projects = orchard.mock.world.projects;
+  const one = project(orchard);
+  await page.route("**/api/archived-projects", async (route) => {
+    projects.push(one);
+    await route.continue();
+  }, { times: 1 });
+  const archived = page.waitForResponse("**/api/archived-projects");
+  projects.splice(projects.indexOf(one), 1);
+  orchard.mock.changed([], [one.id]);
+  await (await archived).finished();
+  await page.reload();
+  await expect(name).toHaveValue("Engineering pack");
+  await page.goto(orchard.url + "#/projects/prj-orchard/settings");
+  await expect(name).toHaveValue("Refused");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+});
+
+test("an answered rename still shows the saved name during a lost refresh", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const { mock } = orchard;
+  mock.loseNews = true;
+  const rename = mock.holdChange();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("One");
+  await rename.asked;
+  await page.route("**/api/projects", async (route) => {
+    mock.up = false;
+    await route.abort();
+  }, { times: 1 });
+  rename.release();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(name).toHaveValue("One");
+  await expect(page.locator("h1")).toHaveText("Settings of One");
+  mock.up = true;
+  await expect(page.getByText("Orchard is not answering.")).toHaveCount(0, { timeout: 15000 });
+  await expect(name).toHaveValue("One");
+  expect(orchard.sent()).toHaveLength(1);
 });

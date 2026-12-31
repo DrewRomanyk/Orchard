@@ -176,6 +176,54 @@
           "method": "POST",
           "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
           "sends": { "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" },
+          "status": 503,
+          "headers": { "retry-after": "1" },
+          "body": ""
+        }
+      ],
+      "answers": [{ "unsure": "GitHub has a problem of its own (503)." }]
+    },
+    {
+      "ask": {
+        "question": "act",
+        "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
+        "action": "comment",
+        "input": { "text": "Thank you!\n\nThe order is fine." },
+        "operation": "op-7"
+      },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "id": "PR_kwDOAAAB2s4AAAAM",
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "baseRefName": "main",
+                "isInMergeQueue": false,
+                "isMergeQueueEnabled": false,
+                "mergeStateStatus": "CLEAN",
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true,
+                  "viewerDefaultMergeMethod": "SQUASH"
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/cafe/shop/issues/12/comments",
+          "sends": { "body": "Thank you!\n\nThe order is fine.\n\n<!-- orchard:op-7 -->" },
           "status": 502,
           "body": ""
         }

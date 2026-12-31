@@ -13,8 +13,8 @@ pub use orchard_core::effective::Action as KindAction;
 use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
-        Input, Logs, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION,
-        Value, ValueTitles, Values, When, check_input,
+        Input, Logs, Look, Measured, Measurement, OWN_EVENTS, Of, Reading, Signed, Test, Titled,
+        Type, VERSION, Value, ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     merging::MergeOf,
@@ -1478,11 +1478,19 @@ impl Kind {
     }
 
     /// Nobody asked about another time, so an answer about one is none.
-    fn measured(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Measured, String> {
+    fn measured(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Measurement, String> {
         ensure(self.measures, || {
             "it has measured, and kind.json does not say measures".into()
         })?;
         let (first, last) = asked.ok_or("it has measured, and nobody asked for a time")?;
+        if let Some(empty) = given.get("emptyUntil") {
+            fields_of(given, &["emptyUntil"])?;
+            let at = moment_of(&time_of(empty)?).ok_or("emptyUntil needs a real time")?;
+            ensure(first < at && at <= last, || {
+                "emptyUntil needs a line in the time that was asked for".into()
+            })?;
+            return Ok(Measurement::EmptyUntil(at));
+        }
         let given = fields_of(given, &["highest", "lowest", "samples", "from", "until"])?;
         let one = |name: &str| {
             let value = given.get(name).and_then(number);
@@ -1507,7 +1515,7 @@ impl Kind {
         ensure(fits, || {
             "measured needs a lowest that is no more than its highest, and samples from 0".into()
         })?;
-        Ok(measured)
+        Ok(Measurement::Values(measured))
     }
 
     fn logs(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Logs, String> {

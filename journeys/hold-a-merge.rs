@@ -1,4 +1,6 @@
-// Guards rights: nothing merges a change that somebody holds, and afterwards only the usual rules act
+// Guards rights, data: nothing merges a change that somebody holds, and afterwards only the usual rules act
+// Runs with: rights
+// In Orchard: yes
 //! Somebody holds the merge of one change, in Orchard or where it is. Nothing merges it then, and what merges by itself was checked and reviewed exactly as it is.
 
 mod before_holds;
@@ -398,6 +400,7 @@ impl Change {
             again_of: None,
             names: &[],
             tasks: &[],
+            places: &[],
             retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await

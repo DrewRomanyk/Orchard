@@ -395,7 +395,7 @@ macro_rules! note_fate {
                 AND (d.generation=v.generation OR d.given>=n.started_at)) THEN 'may_work'
             WHEN d.state='pending' AND d.given='' THEN 'unknown'
             WHEN d.state='leased' OR d.given IS NOT NULL THEN 'unsure'
-            WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given, d.first,
+            WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given, d.first, d.receipt,
         d.state='leased' AND EXISTS (SELECT 1 FROM workers v WHERE v.space=d.space
             AND v.phase=d.phase AND v.generation=d.generation AND v.state='active') AS has_it"
     };
@@ -446,8 +446,8 @@ async fn note_again(
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query_scalar(
-        "INSERT INTO deliveries(space,phase,seq,state,first)
-        SELECT space, ?, ?, 'pending', coalesce(first,id) FROM deliveries WHERE id=? RETURNING id",
+        "INSERT INTO deliveries(space,phase,seq,state,first,receipt)
+        SELECT space, ?, ?, 'pending', coalesce(first,id), receipt FROM deliveries WHERE id=? RETURNING id",
     )
     .bind(phase)
     .bind(seq)

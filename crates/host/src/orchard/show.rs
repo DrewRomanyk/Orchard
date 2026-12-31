@@ -21,7 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
-    review::Word as Says,
+    review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
@@ -33,7 +33,7 @@ use super::{
     newer, optional, quoted, rollouts, upstream::Asked,
 };
 use crate::{
-    desk::{HandedThread, TalkLine},
+    desk::{AnsweredFinding, HandedThread, TalkLine},
     panel::Panels,
     types::*,
 };
@@ -537,6 +537,7 @@ fn mark(mark: store::Mark) -> LeadMark {
 
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
+        receipt: message.receipt,
         n: message.seq,
         from: match message.state {
             Some(_) => With::Owner,
@@ -704,6 +705,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         optional: optional::of_task(view, snapshot.as_ref().ok()),
         off_steps: optional::off(design),
+        change_reviews: (!view.change_reviews.is_empty())
+            .then(|| view.change_reviews.iter().map(change_review).collect()),
     }
 }
 
@@ -1283,6 +1286,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
         gaps: result.gaps.clone(),
         at: result.at.clone(),
         decision: result.decision.as_ref().map(|decision| Decided {
+            receipt: decision.receipt.clone(),
             kind: if decision.accepted {
                 ResultVerdict::Accepted
             } else {
@@ -1327,6 +1331,16 @@ fn result(result: &store::ResultView) -> PhaseResult {
         review: result.review.map(|word| Reviewed {
             word: review_word(word),
             generation: result.generation,
+            scope: result.scope.map(review_scope),
+        }),
+        outside: (!result.outside.is_empty()).then(|| {
+            let claims = result.outside.iter().map(|one| OutsideClaim {
+                result_id: one.result.clone(),
+                phase_id: one.phase.clone(),
+                generation: one.generation,
+                parts: one.parts.clone(),
+            });
+            claims.collect()
         }),
     }
 }
@@ -1356,9 +1370,75 @@ pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<Str
 }
 
 pub fn became(one: &store::FindingAnswer) -> FindingBecame {
-    match one.repaired {
-        true => FindingBecame::Repaired,
-        false => FindingBecame::NotFollowed,
+    match one.became {
+        store::FindingBecame::Repaired => FindingBecame::Repaired,
+        store::FindingBecame::NotFollowed => FindingBecame::NotFollowed,
+        store::FindingBecame::Answered => FindingBecame::Answered,
+    }
+}
+
+pub fn answered(one: AnsweredFinding) -> store::FindingAnswer {
+    store::FindingAnswer {
+        review: one.review,
+        finding: one.finding,
+        became: match one.became {
+            FindingBecame::Repaired => store::FindingBecame::Repaired,
+            FindingBecame::NotFollowed => store::FindingBecame::NotFollowed,
+            FindingBecame::Answered => store::FindingBecame::Answered,
+        },
+        why: one.why.trim().into(),
+    }
+}
+
+pub fn choice(one: store::FindingChoice) -> FindingChoice {
+    match one {
+        store::FindingChoice::Follow => FindingChoice::Follow,
+        store::FindingChoice::SetAside => FindingChoice::SetAside,
+        store::FindingChoice::Ask => FindingChoice::Ask,
+    }
+}
+
+pub fn chosen(one: FindingChosen) -> store::FindingChosen {
+    store::FindingChosen {
+        finding: one.finding,
+        choice: match one.choice {
+            FindingChoice::Follow => store::FindingChoice::Follow,
+            FindingChoice::SetAside => store::FindingChoice::SetAside,
+            FindingChoice::Ask => store::FindingChoice::Ask,
+        },
+        words: one.words,
+    }
+}
+
+fn change_review(one: &store::ChangeReview) -> ChangeReview {
+    let findings = one.findings.iter().map(|one| ChangeFinding {
+        found: finding(&one.found),
+        chosen: one.chosen.as_ref().map(|chosen| FindingChosen {
+            finding: chosen.finding,
+            choice: choice(chosen.choice),
+            words: chosen.words.clone(),
+        }),
+        answer: one.answer.as_ref().map(|(answer, commit)| ChangeAnswer {
+            became: became(answer),
+            why: answer.why.clone(),
+            commit: commit.clone(),
+        }),
+    });
+    ChangeReview {
+        phase_id: one.phase.clone(),
+        result_id: one.result.clone(),
+        commit: one.commit.clone(),
+        account_id: one.by.clone(),
+        generation: one.generation,
+        at: one.at.clone(),
+        // The store takes no review without one.
+        word: one.word.map_or(ReviewWord::Findings, review_word),
+        scope: review_scope(one.scope),
+        outside: one.outside.clone(),
+        summary: one.summary.clone(),
+        gaps: one.gaps.clone(),
+        findings: findings.collect(),
+        made_by: one.of.clone(),
     }
 }
 
@@ -1472,6 +1552,7 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
+        receipt: None,
         id: message_id(message.id),
         kind,
         text,
@@ -1497,6 +1578,7 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
+        receipt: message.receipt.clone(),
         // The news of a yes says that itself.
         outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
@@ -1507,6 +1589,14 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
             },
             designs,
         )
+    }
+}
+
+fn review_scope(scope: Scope) -> ReviewScope {
+    match scope {
+        Scope::Inside => ReviewScope::Inside,
+        Scope::Outside => ReviewScope::Outside,
+        Scope::Unknown => ReviewScope::Unknown,
     }
 }
 
@@ -3726,6 +3816,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let agent = message(&ended, false);
@@ -3755,6 +3846,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            receipt: None,
             has_it: false,
         };
         let note = |outdated| message(&old(outdated), false).text;

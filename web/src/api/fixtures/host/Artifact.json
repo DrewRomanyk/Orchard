@@ -271,6 +271,13 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "lead": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "madeBy": {
           "action": "Try it again",
           "artifact": "Old menu",
@@ -284,6 +291,13 @@
           {
             "event": "test_failed",
             "how": "wake"
+          }
+        ],
+        "worker": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
           }
         ]
       }
@@ -357,6 +371,7 @@
         "projectId": "pr-1",
         "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "taskId": "t-1",
         "waitsFor": [
           {
             "is": "failed",
@@ -630,6 +645,13 @@
         ],
         "confirmed": false,
         "id": "link-1",
+        "lead": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "madeBy": {
           "action": "Try it again",
           "artifact": "Old menu",
@@ -643,6 +665,13 @@
           {
             "event": "test_failed",
             "how": "wake"
+          }
+        ],
+        "worker": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
           }
         ]
       }
@@ -709,6 +738,7 @@
         "projectId": "pr-1",
         "rests": "The project is paused.",
         "says": "Orchard does “Change how many people get it” by itself, as soon as “Test” is “passed”. It does it for exactly the version that it checked, and once for each version.",
+        "taskId": "t-1",
         "waitsFor": [
           {
             "is": "failed",

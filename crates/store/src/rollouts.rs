@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    artifact::{ByShare, Contains, Drafted, Measured, Value, Values},
+    artifact::{ByShare, Contains, Drafted, Measured, Measurement, Value, Values},
     needs_person::Action,
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Read, Says, Schedule, Tried,
-        Why, is, may_be_open, named, next, open_at_most, percent,
+        Why, is, last_report, may_be_open, named, next, open_at_most, overdue, percent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -159,6 +159,7 @@ pub struct RolloutView {
     /// What it said the last time, and since when.
     pub stands: Option<(Next, i64)>,
     pub measured: Vec<Option<Measured>>,
+    pub last_report: BTreeMap<String, i64>,
     /// The newest one first.
     pub moves: Vec<MoveView>,
     /// The owner keeps its steps for a person. Turning it off after a crossed limit needs none.
@@ -203,7 +204,7 @@ pub struct Looked<'a> {
     pub flag: Option<i64>,
     pub place: AtPlace,
     /// `None` if nobody asked, because as far as Orchard knew nobody has the flag.
-    pub measured: Option<&'a [Option<Measured>]>,
+    pub measured: Option<&'a [Option<Measurement>]>,
     pub logs: LogsHere<'a>,
     /// `None` if its kind cannot do it any more.
     pub way: Option<Way<'a>>,
@@ -767,13 +768,26 @@ pub(crate) async fn begin(
         let waits = before.is_some_and(|before| before.waited);
         let step = schedule.after(at.share).filter(|_| waits);
         let waits = step.map(|step| step.share);
+        let mut clocks = BTreeMap::<String, i64>::new();
+        if one.share > 0.0
+            && let Some(before) = before.filter(|one| one.at.is_some())
+        {
+            let saved: String =
+                sqlx::query_scalar("SELECT missing_since FROM rollouts WHERE space=? AND id=?")
+                    .bind(space)
+                    .bind(&before.rollout)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            clocks = from_json(&saved)?;
+            clocks.retain(|number, _| one.numbers.contains(number));
+        }
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
                 says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
-                waited_for,found)
+                waited_for,found,missing_since)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL),?21,?22 FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),?21,?22,?23 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -797,6 +811,7 @@ pub(crate) async fn begin(
         .bind(before.is_some_and(|before| before.paused))
         .bind(waits)
         .bind(before.and_then(|before| before.unanswered(one.share)))
+        .bind(json(&clocks))
         .execute(&mut *tx)
         .await?;
         if let Some(logs) = one.logs {
@@ -1379,6 +1394,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     };
     Ok(RolloutView {
         logs,
+        last_report: from_json(row.try_get("missing_since")?)?,
         needs,
         id,
         task: row.try_get("task")?,
@@ -1688,6 +1704,14 @@ impl Store {
             _ => Logs::default(),
         };
         logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
+        let reports = looked.measured.unwrap_or_default();
+        let values: Vec<_> = reports
+            .iter()
+            .map(|report| match report {
+                Some(Measurement::Values(one)) => Some(*one),
+                Some(Measurement::EmptyUntil(_)) | None => None,
+            })
+            .collect();
         let mut given = Now {
             now,
             at: stood,
@@ -1695,7 +1719,7 @@ impl Store {
             share: there.share,
             as_agreed: there.as_agreed,
             live: &live,
-            numbers: looked.measured.unwrap_or_default(),
+            numbers: &values,
             hold: held(&mut tx, &row, looked.digest).await?,
             tried: last.map(|(_, tried)| tried),
             off: match looked.way {
@@ -1779,6 +1803,30 @@ impl Store {
             _ => now,
         };
         let done = matches!(said, Next::Done).then_some("done");
+        let previous: BTreeMap<String, i64> = from_json(row.try_get("missing_since")?)?;
+        let mut clocks = BTreeMap::new();
+        if done.is_none() && may_be_open(given.share, &at, given.tried.as_ref()) {
+            let numbers: Vec<String> = from_json(row.try_get("numbers")?)?;
+            for (index, id) in numbers.into_iter().enumerate() {
+                let report = reports.get(index).copied().flatten();
+                let heard = last_report(previous.get(&id).copied(), report, now);
+                clocks.insert(id, heard);
+            }
+        }
+        let warnings = |clocks: &BTreeMap<String, i64>, time| {
+            clocks
+                .iter()
+                .filter(|(_, since)| overdue(**since, time))
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        };
+        if warnings(&previous, stood.asked_at) != warnings(&clocks, now) {
+            sqlx::query("INSERT INTO changes (space, project) VALUES (?, ?)")
+                .bind(space)
+                .bind(row.try_get::<&str, _>("project")?)
+                .execute(&mut *tx)
+                .await?;
+        }
         let waits = match said {
             Next::Asks(Ask::NextStep(to)) if given.hold == Some(Hold::NeedsPerson) => Some(to),
             _ if lost => schedule.after(at.share).map(|step| step.share),
@@ -1787,7 +1835,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, waited_for=coalesce(?14,waited_for)
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, waited_for=coalesce(?14,waited_for), missing_since=?15
             WHERE space=?1 AND id=?2",
         )
         .bind(space)
@@ -1800,10 +1848,11 @@ impl Store {
         .bind(now)
         .bind(json(&stored(&said)))
         .bind(since)
-        .bind(measured_json(looked.measured.unwrap_or_default()))
+        .bind(measured_json(&values))
         .bind(done)
         .bind(there.share)
         .bind(waits)
+        .bind(json(&clocks))
         .execute(&mut *tx)
         .await?;
         let mut handed = None;
