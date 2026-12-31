@@ -108,8 +108,9 @@ pub struct Seen<'a> {
     pub names_gaps: bool,
     /// The Lead answered a question of this phase itself, and the owner did not answer it since.
     pub lead_answered: bool,
-    /// What the approved design says about what only the owner decides.
-    pub design: &'a Mentions,
+    pub brief: &'a Mentions,
+    /// Only where a design is a separate text.
+    pub design: Option<&'a Mentions>,
     /// The Lead works on the account that the owner had on screen when they set this.
     pub same_account: bool,
     /// As when Orchard looked at the change. False also if one ran again.
@@ -132,10 +133,10 @@ pub enum Doubt {
     AnswerUnseen,
     /// The owner opened the step or one before it again, sent a result of it back or wrote about it.
     OwnerSteppedIn,
-    DesignSays(Vec<String>),
+    Says(&'static str, Vec<String>),
     /// Nobody can tell under which heading these words stand.
-    DesignUnclear(Vec<String>),
-    OddHeading,
+    Unclear(&'static str, Vec<String>),
+    OddHeading(&'static str),
     OtherAccount,
     OtherChecks,
     UnknownChange,
@@ -177,18 +178,17 @@ impl Doubt {
                  result."
                     .into()
             }
-            Self::DesignSays(about) => {
-                format!("The brief says something under {}.", about.join(", "))
+            Self::Says(text, about) => {
+                format!("The {text} says something under {}.", about.join(", "))
             }
-            Self::DesignUnclear(about) => format!(
-                "Orchard cannot tell what stands under which heading of the brief, and it \
+            Self::Unclear(text, about) => format!(
+                "Orchard cannot tell what stands under which heading of the {text}, and it \
                  mentions {}.",
                 about.join(", ")
             ),
-            Self::OddHeading => {
-                "A heading of the brief cannot be read for certain. It holds a hidden character, a \
-                 letter that is not a plain one, such as an umlaut, or marks that hide a word."
-                    .into()
+            Self::OddHeading(text) => {
+                format!("A heading of the {text} cannot be read for certain. It holds a hidden character, a \
+                 letter that is not a plain one, such as an umlaut, or marks that hide a word.")
             }
             Self::OtherChecks => {
                 "A check changed or ran again after Orchard looked at the result.".into()
@@ -225,14 +225,31 @@ impl Doubt {
     }
 }
 
+/// The approved version and the exact brief it came from. A later edit of either cannot answer for it.
+pub fn about_texts(brief: &Mentions, design: Option<&Mentions>) -> Vec<Doubt> {
+    let mut doubts = vec![];
+    for (name, text) in [("brief", Some(brief)), ("design", design)] {
+        let Some(text) = text else { continue };
+        let about = |names: &[&str]| names.iter().map(|one| (*one).into()).collect();
+        if !text.under.is_empty() {
+            doubts.push(Doubt::Says(name, about(&text.under)));
+        }
+        if !text.somewhere.is_empty() {
+            doubts.push(Doubt::Unclear(name, about(&text.somewhere)));
+        }
+        if text.odd_heading {
+            doubts.push(Doubt::OddHeading(name));
+        }
+    }
+    doubts
+}
+
 /// Signs and no proof: a worker can leave out a gap, and a test can be weakened. The Lead may
 /// accept only if this is empty.
 pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
     let needs_review = needs.contains(&Need::IndependentReview);
     let no_checks = seen.checks == Checks::None && needs.contains(&Need::ChecksPassed);
     let not_clear = seen.review != Some(Word::Clear);
-    let about = |names: &[&str]| names.iter().map(|one| (*one).into()).collect();
-    let (says, maybe) = (&seen.design.under[..], &seen.design.somewhere[..]);
     let nothing = Touched::default();
     let touched = seen.touched.unwrap_or(&nothing);
     let all = [
@@ -244,9 +261,6 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (seen.found_something, Doubt::ReviewFound),
         (seen.names_gaps, Doubt::Gaps),
         (seen.lead_answered, Doubt::LeadAnswered),
-        (!says.is_empty(), Doubt::DesignSays(about(says))),
-        (!maybe.is_empty(), Doubt::DesignUnclear(about(maybe))),
-        (seen.design.odd_heading, Doubt::OddHeading),
         (!seen.same_account, Doubt::OtherAccount),
         (!seen.same_checks, Doubt::OtherChecks),
         (seen.touched.is_none(), Doubt::UnknownChange),
@@ -264,7 +278,9 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         ),
     ];
     let all = all.into_iter().filter(|(holds, _)| *holds);
-    all.map(|(_, doubt)| doubt).collect()
+    all.map(|(_, doubt)| doubt)
+        .chain(about_texts(seen.brief, seen.design))
+        .collect()
 }
 
 /// Where the checks may accept a result: a step that the owner let start by itself, and after which the
@@ -420,7 +436,8 @@ mod tests {
             review_steered: false,
             names_gaps: false,
             lead_answered: false,
-            design: &Mentions::default(),
+            brief: &Mentions::default(),
+            design: None,
             same_account: true,
             same_checks: true,
             touched: Some(&touched),
@@ -474,12 +491,12 @@ mod tests {
         }
         let money = Mentions::of("# Plan\n\n## Money\n\nIt costs 5.\n");
         let seen = Seen {
-            design: &money,
+            brief: &money,
             ..good.clone()
         };
         assert_eq!(
             doubts_of_checks(&seen, false),
-            [Doubt::DesignSays(vec!["Money".into()])]
+            [Doubt::Says("brief", vec!["Money".into()])]
         );
     }
 
@@ -511,7 +528,8 @@ mod tests {
             review_steered: false,
             names_gaps: false,
             lead_answered: false,
-            design: &Mentions::default(),
+            brief: &Mentions::default(),
+            design: None,
             same_account: true,
             same_checks: true,
             touched: Some(&nothing),
@@ -571,15 +589,24 @@ mod tests {
             },
         );
         for (design, doubt) in [
-            (&says, Doubt::DesignSays(vec!["Money".into()])),
-            (&maybe, Doubt::DesignUnclear(vec!["Money".into()])),
-            (&odd, Doubt::OddHeading),
+            (&says, Doubt::Says("brief", vec!["Money".into()])),
+            (&maybe, Doubt::Unclear("brief", vec!["Money".into()])),
+            (&odd, Doubt::OddHeading("brief")),
         ] {
             let seen = Seen {
-                design,
+                brief: design,
                 ..good.clone()
             };
             try_one(&seen, &doubt, true);
+            let separate = Seen {
+                design: Some(design),
+                ..good.clone()
+            };
+            let expected = doubt.words().replace("brief", "design");
+            for reasons in [doubts(&[], &separate), doubts_of_checks(&separate, false)] {
+                assert_eq!(reasons.len(), 1);
+                assert_eq!(reasons[0].words(), expected);
+            }
         }
         for (touched, doubt) in [
             (&checks, Doubt::CheckChanged(vec!["check.sh".into()])),

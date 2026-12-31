@@ -56,6 +56,8 @@ The project lead chose the default on 2026-12-30.
 
 It is no word about the work. The page says “by Orchard, because every check passed” and names what the same change touched of the tests, the news say it too, and the owner can reopen the step. A right of the project to [open a pull request by itself](014-publishing.md) still needs that the owner accepted every step.
 
+When the owner decides, the task and Home name every step that Orchard accepted. A step that was reopened drops out of that list.
+
 The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/src/checks_accept.rs) have a [test](../../journeys/checks-accept.rs) for each of these, and [another one](../../journeys/nobody-taps-between.rs) plays a whole task.
 
 ## Conditions
@@ -136,7 +138,9 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 - The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`.
 - A check changed or ran again after Orchard looked at the change.
 - The Lead cannot read all of the change, or Orchard cannot tell what it touches.
-- The brief says something under Money, Permissions, Personal data or Release, or Orchard cannot read a heading for certain.
+- The brief or the approved design says something under Money, Permissions, Personal data or Release, or Orchard cannot read a heading for certain. Where an agent designs, the Lead and Orchard both check the brief that this design came from, even when a different brief was accepted later. The reason names each text that caused the doubt.
+
+**Since 2026-12-30** the Lead also has to leave such a result to the owner when only the separate brief says it. The design can omit something the owner wrote. On upgrade, open offers affected by this change return to the owner. Decisions already made stand.
 
 **They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You". Most honest results name a gap, so this still asks often. That is meant. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks.
 

@@ -4,7 +4,7 @@
 
 use orchard_core::{
     RoutePolicy,
-    accept::{Checks, Seen, Who, doubts},
+    accept::{Checks, Seen, Who, about_texts, doubts},
     delivery::RESULT,
     document::Mentions,
     lead::MINUTES,
@@ -668,7 +668,8 @@ pub(crate) struct Facts {
     review_steered: bool,
     names_gaps: bool,
     lead_answered: bool,
-    design: Mentions,
+    brief: Mentions,
+    design: Option<Mentions>,
 }
 
 impl Facts {
@@ -682,7 +683,8 @@ impl Facts {
             review_steered: self.review_steered,
             names_gaps: self.names_gaps,
             lead_answered: self.lead_answered,
-            design: &self.design,
+            brief: &self.brief,
+            design: self.design.as_ref(),
             same_account: false,
             same_checks: false,
             touched,
@@ -721,17 +723,7 @@ impl Facts {
             Some((phase, ..)) => lead_answered(tx, space, phase).await?,
             None => false,
         };
-        let (gaps, design): (String, String) = sqlx::query_as(
-            "SELECT r.gaps, (SELECT v.text FROM phases p
-                JOIN publications u ON u.space=p.space AND u.task=p.task AND u.number=r.publication
-                JOIN revisions v ON v.space=u.space AND v.task=u.task AND v.number=u.revision
-                WHERE p.space=r.space AND p.id=r.phase)
-            FROM results r WHERE r.space=? AND r.id=?",
-        )
-        .bind(space)
-        .bind(result)
-        .fetch_one(&mut *tx)
-        .await?;
+        let (gaps, brief, design) = texts(tx, space, result).await?;
         Ok(Self {
             of_pull_request: is_of_pull_request(tx, space, found.task()).await?,
             checks,
@@ -740,9 +732,62 @@ impl Facts {
             review_steered,
             names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
             lead_answered: lead_answered(tx, space, &found.phase).await?,
-            design: Mentions::of(&design),
+            brief,
+            design,
         })
     }
+}
+
+async fn texts(
+    tx: &mut SqliteConnection,
+    space: &str,
+    result: &str,
+) -> Result<(String, Mentions, Option<Mentions>)> {
+    let (gaps, approved, from, brief): (String, String, Option<i64>, Option<String>) =
+        sqlx::query_as(
+            "SELECT r.gaps, v.text, d.accepted, b.text
+        FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN publications u ON u.space=p.space AND u.task=p.task AND u.number=r.publication
+        JOIN revisions v ON v.space=u.space AND v.task=u.task AND v.number=u.revision
+        LEFT JOIN design_versions d ON d.space=v.space AND d.task=v.task AND d.revision=v.number
+        LEFT JOIN brief_yes y ON y.space=d.space AND y.task=d.task AND y.number=d.accepted
+        LEFT JOIN revisions b ON b.space=y.space AND b.task=y.task AND b.number=y.revision
+        WHERE r.space=? AND r.id=?",
+        )
+        .bind(space)
+        .bind(result)
+        .fetch_one(tx)
+        .await?;
+    let approved = Mentions::of(&approved);
+    match from {
+        None => Ok((gaps, approved, None)),
+        Some(0) => Ok((gaps, Mentions::default(), Some(approved))),
+        Some(_) => {
+            let brief = brief.ok_or(sqlx::Error::RowNotFound)?;
+            Ok((gaps, Mentions::of(&brief), Some(approved)))
+        }
+    }
+}
+
+/// A Lead could already have read a result under the old rule. Close just the offers the brief rules out.
+pub(crate) async fn before_both_texts(tx: &mut SqliteConnection) -> Result<()> {
+    let waiting: Vec<(String, String)> =
+        sqlx::query_as("SELECT space, result FROM lead_queue WHERE result IS NOT NULL")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (space, result) in waiting {
+        let (_, brief, design) = texts(tx, &space, &result).await?;
+        let doubts = about_texts(&brief, design.as_ref());
+        if !doubts.is_empty() {
+            let why = doubts
+                .iter()
+                .map(|one| one.words())
+                .collect::<Vec<_>>()
+                .join(" ");
+            to_owner(tx, &space, Which::One(&result), &why).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the Lead answered a question of this phase, and the owner did not answer it since. If its agent

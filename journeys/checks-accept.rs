@@ -74,6 +74,10 @@ impl Trial {
 
     /// One whose workflow has this text.
     async fn task_of(&self, snapshot: &str, design: &str) -> Result<String> {
+        self.approved(snapshot, None, design).await
+    }
+
+    async fn approved(&self, snapshot: &str, brief: Option<&str>, design: &str) -> Result<String> {
         let phase = |name, read_only, review| NewPhase {
             name,
             purpose: "",
@@ -85,24 +89,73 @@ impl Trial {
             designs: false,
             skills: &[],
         };
+        let mut phases = vec![
+            phase("Implement", false, false),
+            phase("Verify", true, false),
+            phase("Review", true, true),
+        ];
+        if brief.is_some() {
+            phases.insert(
+                0,
+                NewPhase {
+                    designs: true,
+                    part_of: Some("Design"),
+                    ..phase("Design", true, false)
+                },
+            );
+        }
         let task = NewTask {
             project: &self.0.project,
             title: "Louder",
             outcome: "",
-            design,
+            design: brief.unwrap_or(design),
             workflow: "feature",
             snapshot,
-            phases: &[
-                phase("Implement", false, false),
-                phase("Verify", true, false),
-                phase("Review", true, true),
-            ],
+            phases: &phases,
             initiative: None,
             optional: &[],
             advice: &[],
         };
         let task = done(self.store().create_task(tap(), task, None).await?);
-        self.0.approve(&task).await?;
+        if brief.is_some() {
+            let plan = self.0.plan(&task).await?.version;
+            let yes = orchard_store::AcceptBrief {
+                revision: 1,
+                text: None,
+                newest: 1,
+                accepted: 0,
+                plan,
+                closes: &[],
+                stops: &[],
+                undoes: &[],
+                starts: None,
+            };
+            done(self.store().accept_brief(tap(), &task, yes).await?);
+            let revision = done(
+                self.store()
+                    .revise_design(tap(), &task, design, 1, 1)
+                    .await?,
+            );
+            let approval = orchard_store::Approve {
+                revision,
+                newest: revision,
+                publication: 0,
+                plan,
+                accepted: 1,
+                closes: &[],
+                stops: &[],
+                outdates: &[],
+                left_out: None,
+                review: None,
+                starts: None,
+                drafts: None,
+                optional: &[],
+                rollouts: &[],
+            };
+            done(self.store().approve(tap(), &task, approval).await?);
+        } else {
+            self.0.approve(&task).await?;
+        }
         Ok(task)
     }
 
@@ -130,7 +183,15 @@ impl Trial {
                 checks_accept: checks,
             },
             publication: 1,
-            newest: 1,
+            newest: self
+                .store()
+                .task("home", task)
+                .await?
+                .unwrap()
+                .revisions
+                .last()
+                .unwrap()
+                .number,
             plan: plan.version,
         };
         Ok(done(
@@ -155,7 +216,8 @@ impl Trial {
             ..order()
         };
         let base = base.as_deref().unwrap_or("base");
-        let handed = (self.store()).start_approved("home", &one.phase, base, order, Some(tap().owner));
+        let handed =
+            (self.store()).start_approved("home", &one.phase, base, order, Some(tap().owner));
         let handed = handed.await?.expect("it may start");
         self.store().runs_for(&handed.worker, tap().owner).await?;
         self.store().lease(&handed.worker, order.policy).await?;
@@ -195,7 +257,7 @@ impl Trial {
                 commit: &next.commit,
                 name: &next.name,
             };
-            let attempt = store.start_check(on).await?.unwrap();
+            let attempt = store.start_check(on, &next.phase).await?.unwrap();
             store.end_check(on, attempt, state, "").await?;
         }
         Ok(())
@@ -309,6 +371,10 @@ impl Trial {
 
     /// The owner says who accepts Implement, for this workflow.
     async fn sets(&self, who: Who, was: Option<SeenSetting>) -> Result<()> {
+        self.sets_for(who, was, false).await
+    }
+
+    async fn sets_for(&self, who: Who, was: Option<SeenSetting>, designs: bool) -> Result<()> {
         let phase = |name: &str, is_review, who| SetPhase {
             read_only: name != "Implement",
             is_review,
@@ -322,11 +388,20 @@ impl Trial {
                 },
             },
         };
-        let phases = [
+        let mut phases = vec![
             phase("Implement", false, who),
             phase("Verify", false, Who::Owner),
             phase("Review", true, Who::Owner),
         ];
+        if designs {
+            phases.insert(
+                0,
+                SetPhase {
+                    designs: true,
+                    ..phase("Design", false, Who::Owner)
+                },
+            );
+        }
         let set = SetWhoAccepts {
             workflow: "engineering/change",
             snapshot: "{}",
@@ -477,7 +552,7 @@ async fn without_that_yes_and_at_its_last_step_the_owner_accepts() -> Result<()>
     // The owner started this one with a tap of its own, so the yes is not about it.
     let task = trial.task(DESIGN).await?;
     trial.yes(&task, &[VERIFY, REVIEW], true, 0).await?;
-    let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
+    let handed = done(trial.0.start_from(&task, BUILD, "base").await?);
     trial.store().lease(&handed.worker, order().policy).await?;
     let result = trial.hands_in(&handed, &task, &[], None).await?;
     assert!(!trial.checks_first(&task, BUILD).await?);
@@ -699,7 +774,7 @@ async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
         } else {
             trial.decide(&result, Verdict::SendBack).await?;
         }
-        let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
+        let handed = done(trial.0.start_from(&task, BUILD, "base").await?);
         trial.store().lease(&handed.worker, order().policy).await?;
         let next = trial.hands_in(&handed, "another", &[], None).await?;
         trial.check(CheckState::Pass).await?;
@@ -740,7 +815,7 @@ async fn once_the_owner_opened_an_earlier_step_again_the_later_one_is_theirs_too
         done(opened.await?);
 
         for (at, base) in [(BUILD, "base"), (VERIFY, "another")] {
-            let handed = done(trial.0.start_on(&task, at, base).await?);
+            let handed = done(trial.0.start_from(&task, at, base).await?);
             trial.store().lease(&handed.worker, order().policy).await?;
             let next = trial.hands_in(&handed, "another", &[], None).await?;
             trial.check(CheckState::Pass).await?;
@@ -864,6 +939,10 @@ async fn the_owner_ends_it_with_whatever_ends_the_yes() -> Result<()> {
             Ends::AskMeFirst => {
                 let ended = (trial.store()).ask_first(tap(), &task, one.beforehand);
                 done(ended.await?);
+                assert!(!trial.look(&one, &nothing()).await?);
+                trial.stays_open(&result).await?;
+                assert!(trial.store().to_start("home").await?.is_empty());
+                assert_eq!(trial.view(&result).await?.looked, None);
             }
             Ends::Drop => drop(trial.0.drop(&task).await?),
             Ends::SendBack => trial.decide(&result, Verdict::SendBack).await?,
@@ -956,7 +1035,7 @@ async fn an_answer_of_the_lead_leaves_the_step_to_the_owner() -> Result<()> {
     let task = trial.task(DESIGN).await?;
     trial.yes(&task, &ALL, true, 0).await?;
     // The Lead answers only what a run asks that the owner started.
-    let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
+    let handed = done(trial.0.start_from(&task, BUILD, "base").await?);
     store.lease(&handed.worker, order().policy).await?;
     let asking = [Asking {
         kind: Kind::Clarification,
@@ -998,7 +1077,7 @@ async fn an_answer_of_the_lead_leaves_the_step_to_the_owner() -> Result<()> {
     let said = store.interpret(&lead.worker, choice, "The design", policy);
     said.await?;
     // So is the next one. The yes still covers the step.
-    let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
+    let handed = done(trial.0.start_from(&task, BUILD, "base").await?);
     store.lease(&handed.worker, policy).await?;
     let result = trial.hands_in(&handed, &task, &[], None).await?;
     trial.check(CheckState::Pass).await?;
@@ -1033,9 +1112,16 @@ async fn data_from_before_keeps_its_decisions_and_gives_no_check_a_right() -> Re
     let (accepted, old) = trial.built(DESIGN, false).await?;
     let (_, waits) = trial.built(DESIGN, false).await?;
     trial.check(CheckState::Pass).await?;
-    trial.decide(&old, ACCEPT).await?;
+    trial
+        .decide(
+            &old,
+            Verdict::OnlyAccept {
+                despite_checks: false,
+            },
+        )
+        .await?;
     let kept = "SELECT json_array(space,result,role,permission,setting,generation,reason,checks,
-        reviews,turn) FROM result_decisions ORDER BY result";
+        reviews,turn,only_accept) FROM result_decisions ORDER BY result";
     let was: Vec<String> = sqlx::query_scalar(kept).fetch_all(&trial.0.raw).await?;
     assert_eq!(was.len(), 1);
 
@@ -1058,7 +1144,8 @@ async fn data_from_before_keeps_its_decisions_and_gives_no_check_a_right() -> Re
             reason TEXT NOT NULL DEFAULT '',
             checks TEXT NOT NULL CHECK (json_valid(checks)),
             reviews TEXT NOT NULL CHECK (json_valid(reviews)),
-            turn INTEGER NOT NULL,
+            turn INTEGER,
+            only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
             PRIMARY KEY (space, result),
             FOREIGN KEY (space, result) REFERENCES results (space, id),
             CHECK ((role = 'owner') = (permission = 'own_tap')),
@@ -1066,7 +1153,7 @@ async fn data_from_before_keeps_its_decisions_and_gives_no_check_a_right() -> Re
             CHECK ((role = 'lead') = (generation IS NOT NULL))
         ) STRICT;
         INSERT INTO older SELECT space,result,role,permission,setting,generation,reason,checks,
-            reviews,turn FROM result_decisions;
+            reviews,turn,only_accept FROM result_decisions;
         DROP TABLE result_decisions; ALTER TABLE older RENAME TO result_decisions;
         PRAGMA user_version = {};",
         orchard_store::VERSION - 1
@@ -1087,5 +1174,166 @@ async fn data_from_before_keeps_its_decisions_and_gives_no_check_a_right() -> Re
     trial.check(CheckState::Pass).await?;
     assert!(trial.look(&trial.one().await?, &nothing()).await?);
     assert!(trial.view(&new).await?.decision.unwrap().by_checks);
+    Ok(())
+}
+
+#[tokio::test]
+async fn both_the_lead_and_orchard_read_the_approved_design_and_its_own_brief() -> Result<()> {
+    for lead in [false, true] {
+        for (brief, design, why) in [
+            (PAID, DESIGN, "The brief says something under Money."),
+            (DESIGN, PAID, "The design says something under Money."),
+            (
+                "## Permissions\nRead the log.",
+                "## Release\nSend it.",
+                "The brief says something under Permissions. The design says something under Release.",
+            ),
+            (
+                "## Personal data\nA name.",
+                DESIGN,
+                "The brief says something under Personal data.",
+            ),
+            (DESIGN, DESIGN, ""),
+        ] {
+            let trial = Trial::open().await?;
+            let store = trial.store();
+            let project = &trial.0.project;
+            if lead {
+                done(store.set_balanced(tap(), "codex", true, false).await?);
+                done(
+                    store
+                        .set_lead(tap(), project, Some("codex"), true, None, None)
+                        .await?,
+                );
+                trial.sets_for(Who::LeadWhenSure, None, true).await?;
+            }
+            let task = trial.approved("{}", Some(brief), design).await?;
+            let result = if lead {
+                let handed = done(trial.0.start(&task, 1).await?);
+                store.lease(&handed.worker, order().policy).await?;
+                trial.hands_in(&handed, &task, &[], None).await?
+            } else {
+                trial.yes(&task, &[1, 2, 3], true, 0).await?;
+                let (_, handed) = trial.starts().await?;
+                trial.hands_in(&handed, &task, &[], None).await?
+            };
+            trial.check(CheckState::Pass).await?;
+            if lead {
+                let offers = store.results_to_offer("home", project).await?;
+                assert_eq!(offers.len(), 1);
+                let offered = store
+                    .offer_result("home", &offers[0], Some(&nothing()), order().policy)
+                    .await?;
+                assert_eq!(offered, why.is_empty(), "{why}");
+                let view = store.result_offer("home", &result).await?.unwrap();
+                assert_eq!(view.because, why);
+            } else if why.is_empty() {
+                assert!(trial.look(&trial.one().await?, &nothing()).await?);
+            } else {
+                trial.owner_has(&result, &nothing(), why).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_files_must_be_from_this_project_and_the_step_as_it_began() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (_, result) = trial.built(DESIGN, true).await?;
+    trial.check(CheckState::Pass).await?;
+    let one = trial.one().await?;
+    for stale in [
+        ToAccept {
+            project: "another project".into(),
+            ..one.clone()
+        },
+        ToAccept {
+            base: Some("another commit".into()),
+            ..one.clone()
+        },
+    ] {
+        assert!(!trial.look(&stale, &nothing()).await?);
+        trial.stays_open(&result).await?;
+        assert_eq!(trial.view(&result).await?.looked, None);
+    }
+    assert!(trial.look(&one, &nothing()).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_lead_decision_stands_but_a_pending_offer_must_pass_both_texts() -> Result<()> {
+    let mut trial = Trial::open().await?;
+    let store = trial.store();
+    let project = &trial.0.project;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    done(
+        store
+            .set_lead(tap(), project, Some("codex"), true, None, None)
+            .await?,
+    );
+    trial.sets_for(Who::LeadWhenSure, None, true).await?;
+    let Order { policy, reach, .. } = order();
+    let mut offers = vec![];
+    for _ in 0..3 {
+        let task = trial.approved("{}", Some(DESIGN), DESIGN).await?;
+        let handed = done(trial.0.start(&task, 1).await?);
+        store.lease(&handed.worker, policy).await?;
+        let result = trial.hands_in(&handed, &task, &[], None).await?;
+        trial.check(CheckState::Pass).await?;
+        let pending = store.results_to_offer("home", project).await?;
+        assert_eq!(pending.len(), 1);
+        assert!(
+            store
+                .offer_result("home", &pending[0], Some(&nothing()), policy)
+                .await?
+        );
+        offers.push((task, result));
+    }
+    let LeadStarted::New(lead) = store
+        .start_lead("home", project, "notes", policy, reach)
+        .await?
+    else {
+        panic!("no Lead")
+    };
+    store.lease(&lead.worker, policy).await?;
+    let accepted = &offers[0].1;
+    assert_eq!(
+        store
+            .accept_as_lead(&lead.worker, accepted, "I read it", policy)
+            .await?,
+        orchard_store::LeadAnswer::Done
+    );
+    let decision = trial.view(accepted).await?.decision.unwrap();
+    // The old version offered these two even though their briefs said what it cost.
+    for (task, _) in &offers[..2] {
+        sqlx::query("UPDATE revisions SET text=? WHERE task=? AND number=1")
+            .bind(PAID)
+            .bind(task)
+            .execute(&trial.0.raw)
+            .await?;
+    }
+    let before = format!(
+        "ALTER TABLE beforehand DROP COLUMN checks_accept; PRAGMA user_version = {};",
+        orchard_store::VERSION - 1
+    );
+    sqlx::raw_sql(&before).execute(&trial.0.raw).await?;
+    trial.0.restart().await?;
+    assert_eq!(trial.view(accepted).await?.decision.unwrap(), decision);
+    let held = trial
+        .store()
+        .result_offer("home", &offers[1].1)
+        .await?
+        .unwrap();
+    assert!(!held.with_lead);
+    assert_eq!(held.because, "The brief says something under Money.");
+    assert!(
+        trial
+            .store()
+            .result_offer("home", &offers[2].1)
+            .await?
+            .unwrap()
+            .with_lead
+    );
     Ok(())
 }

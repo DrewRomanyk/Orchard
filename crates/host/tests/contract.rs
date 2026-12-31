@@ -430,8 +430,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     decision.lead_said = None;
     decision.note = None;
     decision.setting = None;
-    decision.by_checks = Some(ByChecks { tests: vec!["tests/ring.rs".into()] });
-    add("PhaseResult", [vec![json(&result(None)), json(&checking), json(&accepted)], decided].concat());
+    decision.by_checks = Some(ByChecks {
+        tests: vec!["tests/ring.rs".into()],
+    });
+    add(
+        "PhaseResult",
+        [
+            vec![json(&result(None)), json(&checking), json(&accepted)],
+            decided,
+        ]
+        .concat(),
+    );
     let deliveries = |state| {
         let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
         let failed = why.is_some();

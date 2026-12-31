@@ -160,6 +160,11 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(false);
         };
+        if found.facts.is_for.project() != Some(&new.project)
+            || new.base.is_some() && found.facts.started_from != new.base
+        {
+            return Ok(false);
+        }
         let waits = found.facts.status == Status::Result && found.waits(&new.commit);
         let of = (found.task(), &*found.phase, result);
         let one = match waits {

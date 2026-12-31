@@ -93,8 +93,9 @@ export type AcceptProposal = {
    * Absent if the project is not paused. If that is different now, the tap is outdated.
    */
   pause?: number,
-  /** As in `ByItself`, for each task of `starts`. Absent without one. */
+  /** Both as in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
+  checksAccept?: boolean,
   /**
    * With the same tap: Orchard may open the work of each task as a draft whose design this
    * approves.
@@ -1071,6 +1072,14 @@ export type Bundles = {
   attached: Array<Bundle>,
 };
 
+export type ByChecks = {
+  /**
+   * Tests, scripts and settings that the same change touches, so a check can say something else
+   * because of it.
+   */
+  tests: Array<string>,
+};
+
 /**
  * The phases that start by themselves, and the account for that. One that had a worker goes on
  * from its save.
@@ -1093,6 +1102,11 @@ export type ByItself = {
   startsFrom: string,
   /** `StartsItself.tries` that the owner chose, at most 3. Absent is 0. */
   tries?: number,
+  /**
+   * Orchard may accept a step by itself if every check passes on it, but never a review or the
+   * last step. Absent is false, and then the owner accepts each one.
+   */
+  checksAccept?: boolean,
 };
 
 export type CameFrom = {
@@ -1547,6 +1561,11 @@ export type Decided = {
   note?: string,
   /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
   leadSaid?: string,
+  /**
+   * Present if nobody decided it: every check had passed, and the owner allows that with
+   * “Approve and start”.
+   */
+  byChecks?: ByChecks,
   /**
    * Every required check as it was at that moment, by name. One can run again later. Absent
    * for a decision from before Orchard kept this.
@@ -3770,6 +3789,13 @@ export type PhaseResult = {
   decision?: Decided,
   /** Present if the owner lets the Lead accept such results and Orchard looked at this one. */
   offer?: LeadOffer,
+  /**
+   * Present if the owner lets the checks accept such results and Orchard looks at this one before
+   * the owner has to. They may decide it in any case.
+   */
+  checksFirst?: boolean,
+  /** Why the owner has it although they let the checks accept such results. */
+  checksLeft?: string,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
@@ -5399,9 +5425,10 @@ export type StartByItself = {
   /** `Task.plan.version` on screen. */
   plan: number,
   asks?: Asks,
-  /** Both as in `ByItself`. */
+  /** These as in `ByItself`. */
   startsFrom: string,
   tries?: number,
+  checksAccept?: boolean,
 };
 
 /**
@@ -6609,7 +6636,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Continues: { asks: "Asks" },
   CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
-  Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
+  Decided: { kind: "ResultVerdict", byChecks: "ByChecks", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
