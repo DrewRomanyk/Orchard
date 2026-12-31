@@ -3263,11 +3263,15 @@ fn phase_item(
     if let Some(account) = around.limits.held_start(phase)
         && is_about_to(task, &phase.id)
     {
-        let name = around.account(account);
+        let limit = reached_limit(&around.account(account));
+        let detail = match phase.status {
+            Status::Result => format!("A result is ready. {limit}"),
+            _ => limit,
+        };
         return Some(InboxItem {
             section: Section::Waiting,
             kind: InboxKind::Waiting,
-            detail: reached_limit(&name),
+            detail,
             at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
             ..base
         });
