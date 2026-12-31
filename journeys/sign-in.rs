@@ -1398,6 +1398,7 @@ fn every_tap_says_what_it_is_compared_with() {
             "POST /api/inbox/sorted",
             "POST /api/inbox/looked-at",
             // It only takes away, so it counts from an old page too.
+            "POST /api/artifacts/:id/hold",
             "POST /api/needs-person",
             "POST /api/projects/:id/needs-person",
             "POST /api/initiatives/:id/needs-person",

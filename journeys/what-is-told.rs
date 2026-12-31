@@ -2603,6 +2603,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let yes = json!({"version": ready["version"], "again": ready["afterDraft"]["again"], "byItself": names});
     let ready = taps.tap("POST /api/artifacts/:id/after-draft", &path, &yes);
     assert_eq!(ready["afterDraft"], Value::Null, "{ready:#}");
+    let path = switch::at(&other, "/hold");
+    let held = taps.tap("POST /api/artifacts/:id/hold", &path, &json!({}));
+    let path = switch::at(&other, "/hold/end");
+    let end = json!({"number": held["hold"]["own"]["number"]});
+    let free = taps.tap("POST /api/artifacts/:id/hold/end", &path, &end);
+    assert_eq!(free["hold"]["own"], Value::Null);
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 
