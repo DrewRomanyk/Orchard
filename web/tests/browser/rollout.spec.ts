@@ -1,6 +1,7 @@
 // Guards tap, rights: a yes to a flag counts for the flag that was on screen
+import { json } from "node:stream/consumers";
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, part, startLater, step, test } from "./orchard.ts";
+import { audit, dock, expect, type Orchard, part, startLater, step, test } from "./orchard.ts";
 
 const flag = (page: Page): Locator => part(page, "Rollout").getByRole("region", { name: "who-pays" });
 
@@ -310,6 +311,19 @@ test("a completed step has a visible check even without color", async ({ page, o
   await expect(steps.last().locator("svg")).toHaveCount(0);
 });
 
+// A request can go past page.route while the service worker takes over. Give it one answer at the mock.
+function answerMove({ mock }: Orchard, status: number, answer: () => Promise<unknown>) {
+  const handle = mock.handle.bind(mock);
+  const moves: unknown[] = [];
+  mock.handle = async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/api/rollouts/o-t-index") return handle(req, res);
+    moves.push(await json(req));
+    const body = await answer();
+    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  };
+  return moves;
+}
+
 test("taking over reports one pending answer and one refusal", async ({ page, orchard }) => {
   orchard.mock.rolls(orchard.mock.task("t-index"));
   await orchard.open("tasks/t-index");
@@ -317,9 +331,9 @@ test("taking over reports one pending answer and one refusal", async ({ page, or
   await card.getByText("Moves and what you agreed to").click();
   const sent = Promise.withResolvers<void>();
   const says = "The flag has just moved. Read it again.";
-  await page.route("**/api/rollouts/o-t-index", async (route) => {
+  const moves = answerMove(orchard, 409, async () => {
     await sent.promise;
-    await route.fulfill({ status: 409, json: { error: "blocked", message: says } });
+    return { error: "blocked", message: says };
   });
   await card.getByRole("button", { name: "Move it myself" }).click();
   try {
@@ -329,6 +343,7 @@ test("taking over reports one pending answer and one refusal", async ({ page, or
     sent.resolve();
   }
   await expect(card.getByText(says, { exact: true })).toHaveCount(1);
+  expect(moves).toMatchObject([{ does: "leave", shown: "m1" }]);
 });
 
 test("the approval explains once why turning off is not enough", async ({ page, orchard }) => {
@@ -360,10 +375,13 @@ test("turning off from the question announces when this flag is still on", async
   task.rollouts.unshift({ ...one, id: "other", flag: "new-menu", state: "opens", now: "Everyone has the new menu.", can: [] });
   await orchard.open("tasks/t-index");
   const answer = "The source still shows 10%. It could not turn the flag off.";
-  await page.route("**/api/rollouts/o-t-index", (route) => {
+  const moves = answerMove(orchard, 200, async () => {
     one.now = answer;
-    return route.fulfill({ json: task });
+    return task;
   });
   await page.getByRole("group", { name: "Flag who-pays" }).getByRole("button", { name: "Turn off for everyone" }).click();
   await expect(page.locator("p.unseen[role=status]")).toHaveText(answer);
+  await expect(flag(page)).toContainText("10% have it");
+  await expect(flag(page)).toContainText(answer);
+  expect(moves).toMatchObject([{ does: "off" }]);
 });
