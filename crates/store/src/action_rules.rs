@@ -107,6 +107,84 @@ pub struct RuleHere {
     pub asks_to_merge: bool,
 }
 
+/// A rule that can take the next step without the owner. The warning when
+/// releasing a hold covers more, including checks or reviews not yet arranged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeWhen {
+    Now,
+    Retry,
+    Conditions,
+    Checks,
+    Review,
+    Push,
+}
+
+impl RuleHere {
+    pub fn owner_next(
+        rules: &[Self],
+        kind: &OfKind,
+        progress: Option<crate::ActionProgress>,
+    ) -> bool {
+        progress.is_none() && rules.iter().all(|one| one.merge_when(kind).is_none())
+    }
+
+    pub fn merge_when(&self, kind: &OfKind) -> Option<MergeWhen> {
+        if self.rule.action != "merge"
+            || self.needs.is_some()
+            || self.came_back.is_some()
+            || self.asked_owner && !self.asks_anew
+        {
+            return None;
+        }
+        let choice = &self.rule.choice;
+        let part = kind
+            .later("merge")
+            .and_then(|one| one.later.part.as_deref());
+        let may = choice.allows(
+            Asker::Orchard,
+            &Values::new(),
+            &self.fields,
+            Standing {
+                paused: false,
+                ..self.standing
+            },
+            part,
+        );
+        let checks = self.fields.get("checks");
+        let requested = ["reviews_awaited", "asked_without_approval"]
+            .iter()
+            .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.));
+        match may {
+            Ok(_) => Some(MergeWhen::Now),
+            Err(No::Pause) => Some(MergeWhen::Retry),
+            Err(No::Merging(_)) if !self.merges_by_itself => None,
+            Err(No::Merging(Merging::Sending)) => Some(MergeWhen::Push),
+            Err(No::Merging(Merging::Unchecked)) if matches!(checks,Some(Value::Text(value)) if value == "waiting") => {
+                Some(MergeWhen::Checks)
+            }
+            Err(No::Merging(Merging::Unreviewed)) if requested => Some(MergeWhen::Review),
+            Err(No::Condition(_)) => {
+                for condition in choice
+                    .conditions
+                    .iter()
+                    .filter(|c| c.holds(&self.fields) != Some(true))
+                {
+                    match &*condition.of.key() {
+                        "checks" | "checks_ended_well" if matches!(checks,Some(Value::Text(value)) if value == "none") =>
+                        {
+                            return None;
+                        }
+                        "approvals" if !requested => return None,
+                        _ => {}
+                    }
+                }
+                Some(MergeWhen::Conditions)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// What the owner must be asked before a rule acts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleQuestions {
