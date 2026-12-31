@@ -215,11 +215,12 @@ fn search(
 
 /// As `lsof` lists it. `None` if it could not look.
 fn working(may: &[Seen]) -> io::Result<Option<String>> {
-    look_again(may, directories)
+    look_again(may, Table::read_within, directories)
 }
 
 fn look_again(
     may: &[Seen],
+    read: impl Fn(Duration) -> io::Result<Table>,
     mut look: impl FnMut(&[Seen], Duration) -> io::Result<String>,
 ) -> io::Result<Option<String>> {
     if may.is_empty() {
@@ -241,7 +242,11 @@ fn look_again(
             if remaining.is_zero() {
                 break;
             }
-            ask = Table::read_within(remaining)?.still(ask);
+            ask = match read(remaining) {
+                Ok(table) => table.still(ask),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Ok(None),
+                Err(error) => return Err(error),
+            };
             if ask.is_empty() {
                 return Ok(Some(said));
             }
@@ -688,24 +693,56 @@ mod tests {
         let listing = format!("p{}\nctool\nfcwd\nn/data/work/p1-1\n", program.id);
         for first in [Ok(String::new()), Err(io::Error::other("could not start"))] {
             let mut first = Some(first);
+            let pause = Duration::from_millis(5);
             let mut limits = vec![];
-            let said = look_again(std::slice::from_ref(&program), |ask, limit| {
-                assert_eq!(ask, std::slice::from_ref(&program));
-                limits.push(limit);
-                first.take().unwrap_or_else(|| Ok(listing.clone()))
-            })
+            let said = look_again(
+                std::slice::from_ref(&program),
+                Table::read_within,
+                |ask, limit| {
+                    assert_eq!(ask, std::slice::from_ref(&program));
+                    limits.push(limit);
+                    if first.is_some() {
+                        std::thread::sleep(pause);
+                    }
+                    first.take().unwrap_or_else(|| Ok(listing.clone()))
+                },
+            )
             .unwrap();
             assert_eq!(said.as_ref(), Some(&listing));
             assert_eq!(limits.len(), 2);
-            assert!(limits[1] <= limits[0] && limits[0] <= LIMIT);
+            assert!(limits[1] + pause <= limits[0] && limits[0] <= LIMIT);
         }
+    }
+
+    #[test]
+    fn a_missing_folder_listing_still_warns_when_ps_runs_out_of_time() {
+        let pause = Duration::from_millis(5);
+        let mut looks = 0;
+        let said = look_again(
+            &[own()],
+            |limit| {
+                assert!(limit + pause <= LIMIT);
+                Err(io::ErrorKind::TimedOut.into())
+            },
+            |_, _| {
+                looks += 1;
+                std::thread::sleep(pause);
+                Ok(String::new())
+            },
+        )
+        .unwrap();
+        assert_eq!(looks, 1);
+        assert_eq!(
+            traces().near(said.as_deref(), &[]).as_deref(),
+            Some("Orchard could not look which programs work in this run's folder.")
+        );
     }
 
     #[test]
     fn a_missing_folder_listing_still_warns_after_the_last_look() {
         for empty in [true, false] {
             let mut tries = 0;
-            let said = look_again(&[own()], |_, _| {
+            let said = look_again(&[own()], Table::read_within, |_, _| {
                 tries += 1;
                 if empty {
                     Ok(String::new())
