@@ -63,4 +63,15 @@ jobs:
           case $WHAT in *.rs*|*scripts/*|*tests/host/*) needs=room ;; *) needs=web ;; esac
           exec "$RUNNER_TEMP/own/scripts/github/ready.sh" $needs
       - name: Try
+        id: tried
         run: exec mise exec -- node "$RUNNER_TEMP/own/scripts/try.mjs" --play
+      - name: Keep pictures and traces of failed page tests
+        if: ${{ !cancelled() && steps.tried.outputs.folder != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-try-${{ github.run_attempt }}
+          path: ${{ steps.tried.outputs.folder }}
+          if-no-files-found: ignore
+          retention-days: 7

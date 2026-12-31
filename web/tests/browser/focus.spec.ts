@@ -156,9 +156,9 @@ test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
 });
 
 test("an answer and a refusal leave the search its focus", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const save = page.getByRole("button", { name: "Save the settings" });
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await page.getByLabel("Branch new work starts from").fill("main");
   const answers = await hold(page, "**/api/projects/prj-orchard/settings");
   await save.click();
   await search(page, "late");
@@ -710,6 +710,50 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
     await page.waitForTimeout(500);
     await expect(wish).not.toBeFocused();
   }
+});
+
+test("the first Lead takes the keyboard from a control that goes away", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.getByRole("textbox", { name: "What should be done?" });
+  await expect(wish).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#ask-project")).toBeFocused();
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("has no Lead yet")).toHaveCount(0);
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  await expect(wish).toHaveValue("Ring by day");
+});
+
+test("who leaves the replacement field as the project gets its first Lead stays out of it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.locator("#wish");
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  // Dismiss the keyboard just after the new field takes over, before the next frame.
+  await wish.evaluate((old) => {
+    const leave = (event: FocusEvent) => {
+      const field = event.target;
+      if (!(field instanceof HTMLTextAreaElement) || field.id !== old.id || field === old) return;
+      document.removeEventListener("focusin", leave);
+      queueMicrotask(() => {
+        field.blur();
+        field.dataset.left = "yes";
+      });
+    };
+    document.addEventListener("focusin", leave);
+  });
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(wish).toHaveAttribute("data-left", "yes");
+  await twoFrames(page);
+  await expect(wish).toHaveValue("Ring by day");
+  await expect(wish).not.toBeFocused();
 });
 
 /** And what each of them began. The page itself waits for one. */

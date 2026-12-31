@@ -820,7 +820,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
     let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
-    tables.insert("finding_answers");
+    tables.extend(["finding_answers", "requests"]);
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -909,17 +909,35 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(old).await?;
         }
     }
+    let (old_actions, old_pictures): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name='artifact_actions' AND sql NOT LIKE '%''asked''%'),
+            EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name='evidence_files' AND sql NOT LIKE '%AUTOINCREMENT%')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let lacks = |table: &str, column: &str| {
+        known
+            .get(table)
+            .is_some_and(|columns| !columns.contains(column))
+    };
     rebuild::phases(&mut tx).await?;
-    rebuild::actions(&mut tx).await?;
-    rebuild::requests(&mut tx).await?;
-    rebuild::beforehand(&mut tx).await?;
-    if known
-        .get("finding_answers")
-        .is_some_and(|columns| !columns.contains("result"))
-    {
+    if old_actions {
+        rebuild::actions(&mut tx).await?;
+    }
+    if lacks("requests", "place") {
+        rebuild::requests(&mut tx).await?;
+    }
+    if lacks("beforehand", "designs") {
+        rebuild::beforehand(&mut tx).await?;
+    }
+    if lacks("finding_answers", "result") {
         rebuild::finding_answers(&mut tx).await?;
     }
-    rebuild::evidence_files(&mut tx).await?;
+    if old_pictures {
+        rebuild::evidence_files(&mut tx).await?;
+    }
     // It knew only questions about an approval. Now one can be about a brief.
     tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
         .await?;

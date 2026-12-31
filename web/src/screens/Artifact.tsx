@@ -147,7 +147,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
     },
   };
   // A pull request and a flag say in one line where they stand. What that line, the checks and the reviewers say stands nowhere else but in Details.
-  const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data) : undefined;
+  const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);
   const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;
   const nextLine = pull ? prNextStep(artifact, pull) : flag;
@@ -165,7 +165,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
     addWords(host, NEW_TASK, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
     go(promptAt(task.projectId));
   };
-  const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId);
+  const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId && one.taskId === task.id);
   // What a rule still waits for stays in sight, also while it cannot work.
   const listed = can.filter((one) => impossible(one, artifact) === undefined || (ruled(one)?.who ?? "owner") !== "owner");
   const activeRules = listed.flatMap((action) => {

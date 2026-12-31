@@ -129,6 +129,7 @@ function pullRequest(): Kept {
       changes: comment.changes, protects: comment.protects, ...(comment.risk && { risk: comment.risk }), seenByOthers: comment.seenByOthers, canBeUndone: comment.canBeUndone, actsAs: "drew",
       why: "mira asked whether a long account name still fits. The change is in the last commit.",
     }],
+    dataLinks: [HERE, ...[1, 2, 3, 4].map((n) => `${HERE}/checks?run=${n}`), `${HERE}#review-77`],
     data: JSON.stringify({
       checks: [
         { name: "Rust checks", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
@@ -351,17 +352,17 @@ export class Artifacts {
   shown(id: string): T.Artifact {
     const one = this.get(id);
     const { kind, actions, fields, who } = this.#here(one);
-    const task = one.links[0]?.taskId;
-    const project = task === undefined ? undefined : this.#projectOf(task);
     const drafted = this.#drafted(one);
-    const rules = project === undefined ? [] : actions.flatMap((action): T.RuleHere[] => {
+    const tasks = new Set(one.links.map(({ taskId }) => taskId));
+    const rules = [...tasks].flatMap((task) => actions.flatMap((action): T.RuleHere[] => {
+      const project = this.#projectOf(task);
       const { name } = action;
       const found = counting(this.rules(project).rules, { action: name, kindId: kind.id, artifactId: id, taskId: task });
       const wide = one.placeBefore === undefined ? who.get(name) : undefined;
       const waits = found?.rule.who === "owner" ? undefined : action.onlyYou ? ONLY_YOU : drafted && RESTS[drafted];
       const rule = (found && { ...found.rule, ...(action.unsure !== undefined && { rests: action.unsure }), ...(waits !== undefined && { rests: waits }) }) ?? (wide && { ...wide, number: 0, rests: waits, conditions: [...action.always, ...wide.conditions], says: ruleSaid({ fields }, action, { ...wide, conditions: [...action.always, ...wide.conditions] }, one.place) });
-      if (!rule) return [];
-      return [{ projectId: project, number: rule.number, action: name, who: rule.who, says: rule.says, ...(!found && { from: action.from.who! }), ...(rule.rests !== undefined && { rests: rule.rests }), conditions: rule.conditions.map((each) => {
+      if (!rule || rule.who === "owner") return [];
+      return [{ projectId: project, taskId: task, number: rule.number, action: name, who: rule.who, says: rule.says, ...(!found && { from: action.from.who! }), ...(rule.rests !== undefined && { rests: rule.rests }), conditions: rule.conditions.map((each) => {
         const now = one.state === "known" ? holds(one.fields, each) : undefined;
         return { says: conditionSaid(fields, each), ...(now !== undefined && { holds: now }) };
       }), waitsFor: rule.conditions.filter((each) => holds(one.fields, each) !== true).map((each) => {
@@ -370,7 +371,7 @@ export class Artifacts {
         const title = of?.title ?? partOf(each.field) ?? each.field;
         return { title, needs: conditionSaid(fields, each).slice(`“${title}” is `.length), ...(value !== undefined && { is: within(of, value) }) };
       }) }];
-    });
+    }));
     const { seen: _, over: __, wasDraft: _w, yes: _y, ...rest } = one;
     const { asks, steps, unseen } = this.#summary(one);
     const panel = kind.hasPanel && kind.agreedAt !== undefined && this.#panelOf(kind.id) !== undefined;

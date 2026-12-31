@@ -5,7 +5,7 @@ import { audit, expect, pick, pickProject, projectChoice, sidebar, test, type Or
 // A project has an icon, a color and a key, and every place that names it shows them the same way.
 
 const area = (page: Page) => page.getByRole("region", { name: "Icon, color and key" });
-const saving = (page: Page) => area(page).getByRole("button", { name: "Save", exact: true });
+const saving = (page: Page) => area(page).getByRole("button", { name: "Change key", exact: true });
 const opening = (page: Page) => area(page).getByRole("button", { name: "Change the icon, color and key" });
 async function settings(orchard: Orchard, page: Page): Promise<void> {
   await orchard.open("projects/prj-orchard/settings");
@@ -17,20 +17,22 @@ const title = (page: Page) => page.getByRole("heading", { level: 1 });
 
 test("the owner chooses an icon, a color and a key, and every page shows them", async ({ page, orchard }) => {
   await settings(orchard, page);
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   await expect(area(page).getByRole("radio", { name: "Leaf" })).toBeChecked();
   await area(page).getByRole("radio", { name: "Rocket" }).check();
   await area(page).getByRole("radio", { name: "Pink" }).check();
   await area(page).getByRole("textbox", { name: "Key" }).fill("rg w");
   await expect(area(page).getByRole("textbox", { name: "Key" })).toHaveValue("RGW");
-  // Both looks are there before it is saved, and nothing else has changed yet.
+  // Both looks are there before the key changes.
+  await expect.poll(() => orchard.mock.project("prj-orchard").identity).toEqual({ icon: "rocket", color: "#be185d", key: "ORC" });
   await expect(area(page).locator("[data-slot=identity-sample]")).toHaveText([/^Orchard.*RGW-14$/, /^Orchard.*RGW-14$/]);
   await expect(area(page).locator("[data-slot=identity-sample] [data-mark=rocket]")).toHaveCount(2);
   await audit(page);
   await saving(page).click();
   await expect(area(page)).toContainText("Tasks are called RGW-1, RGW-2 and so on");
-  expect(orchard.sent()).toMatchObject([{ path: "/api/projects/prj-orchard/identity", body: {
-    identity: { icon: "rocket", color: "#be185d", key: "RGW" }, was: { icon: "leaf", color: "#0e7490", key: "ORC" },
+  expect(orchard.sent()).toHaveLength(3);
+  expect(orchard.sent().slice(-1)).toMatchObject([{ path: "/api/projects/prj-orchard/identity", body: {
+    identity: { icon: "rocket", color: "#be185d", key: "RGW" }, was: { icon: "rocket", color: "#be185d", key: "ORC" },
   } }]);
   for (const address of ["", "work", "projects/prj-orchard", "settings", "tasks/t-late"]) {
     await page.goto(`${orchard.url}#/${address}`);
@@ -46,11 +48,11 @@ test("any one emoji takes the place of the icon, and a word does not", async ({ 
   const emoji = area(page).getByLabel("Or any emoji");
   for (const no of ["ab", "🚀🚀", "🚀 up"]) {
     await emoji.fill(no);
-    await expect(saving(page)).toHaveAccessibleDescription("Enter exactly one emoji, or none.");
+    await expect(area(page)).toContainText("Enter exactly one emoji, or none.");
+    expect(orchard.sent()).toEqual([]);
     await expect(area(page).locator("[data-slot=identity-sample] [data-mark=leaf]")).toHaveCount(2);
   }
   await emoji.fill("👩‍🚀");
-  await saving(page).click();
   await expect.poll(() => orchard.mock.project("prj-orchard").identity.emoji).toBe("👩‍🚀");
   await expect(named((await sidebar(page))).first().locator("svg[data-mark]")).toHaveAttribute("data-mark", "👩‍🚀");
   await expect((await sidebar(page)).getByRole("list", { name: "Projects" }).getByRole("link", { name: "Orchard", exact: true })).toBeVisible();
@@ -79,10 +81,10 @@ test("a key of another project is refused with the reason, and nothing that was 
 
 test("a change that came meanwhile stops the tap", async ({ page, orchard }) => {
   await settings(orchard, page);
-  await area(page).getByRole("radio", { name: "Star" }).check();
-  orchard.mock.project("prj-orchard").identity.color = "#be185d";
+  await area(page).getByLabel("Key", { exact: true }).fill("NEW");
+  orchard.mock.project("prj-orchard").identity.key = "OTH";
   orchard.mock.changed([], ["prj-orchard"]);
-  await expect(area(page)).toContainText("the icon, the color or the key of this project");
+  await expect(area(page)).toContainText("the key of this project");
   expect(orchard.sent()).toEqual([]);
   expect(orchard.mock.project("prj-orchard").identity.icon).toBe("leaf");
 });
