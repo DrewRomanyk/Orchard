@@ -58,6 +58,7 @@ export function ChecksAccept({ choice, on, set, steps, commands, busy = false }:
         {lead.length > 0 && <>The Lead may accept {names(lead)}. </>}
         {other && (checked.length || lead.length ? "You accept the other steps." : "You accept each step before the next one starts.")}
       </p>
+      {checked.length > 0 && <p>If a review step finds nothing, a merge rule can act before you accept a step.</p>}
     </div>
   );
 }

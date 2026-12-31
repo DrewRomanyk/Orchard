@@ -665,7 +665,7 @@ pub(crate) async fn merging(
     if !merges(kind, action, says) {
         return Ok(Merging::Free);
     }
-    let here = in_orchard(tx, (space, artifact), version).await?;
+    let here = in_orchard(tx, (space, artifact), version, None).await?;
     Ok(Merging::of(kind.1.merge.as_ref(), now, here))
 }
 
@@ -768,6 +768,7 @@ async fn in_orchard(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
     version: &str,
+    accepting: Option<&str>,
 ) -> Result<InOrchard> {
     let own =
         hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
@@ -779,8 +780,8 @@ async fn in_orchard(
             states AS (SELECT c.state FROM sent s JOIN check_states c ON c.space=?1
                 AND c.task=s.task AND c.files=s.files),
             words AS (SELECT r.review AS word, r.decision,
-                    r.decision IS 'accepted' AND EXISTS (SELECT 1 FROM result_decisions d
-                        WHERE d.space=r.space AND d.result=r.id AND d.role='owner') AS by_owner
+                    (r.id IS ?4 AND r.decision IS NULL OR r.decision IS 'accepted' AND EXISTS (
+                        SELECT 1 FROM result_decisions d WHERE d.space=r.space AND d.result=r.id AND d.role='owner')) AS by_owner
                 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
                 WHERE r.superseded=0),
@@ -789,6 +790,9 @@ async fn in_orchard(
                     AND r.files=s.files AND r.superseded=0 AND r.review='clear') AS is_clear
                 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
                 WHERE p.review=1 AND p.designs=0
+                -- Ending at an earlier accepted result leaves out its later steps.
+                AND NOT EXISTS (SELECT 1 FROM results r JOIN phases e ON e.space=r.space AND e.id=r.phase
+                    WHERE r.space=p.space AND r.id=?4 AND e.task=p.task AND e.position<p.position)
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
                 AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
                     AND o.task=p.task AND o.position<p.position))
@@ -800,6 +804,7 @@ async fn in_orchard(
     .bind(space)
     .bind(version)
     .bind(artifact)
+    .bind(accepting)
     .fetch_one(&mut *tx)
     .await?;
     let (back, sending) = sending_state(tx, space, artifact, version).await?;
@@ -904,6 +909,19 @@ pub struct MergeSource {
 }
 
 impl Store {
+    /// Preview only. The real permission always reads the decisions already on file.
+    pub async fn merge_after_acceptance(
+        &self,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        result: &str,
+    ) -> Result<Merging> {
+        let mut tx = self.0.begin().await?;
+        let here = in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
+        Ok(Merging::of(kind.merge.as_ref(), &there.fields, here))
+    }
+
     /// Home may ask for a tap only if the same change is free for it.
     pub async fn needs_owner_merge(
         &self,

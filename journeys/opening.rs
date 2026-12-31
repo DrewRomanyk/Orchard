@@ -46,7 +46,7 @@ const look = ({ id, follow = [], whyFailed }) => {
   const seen = is("heads") ? readFileSync(here("kind-heads"), "utf8").split("\n") : [];
   if (is("checks") && !seen.includes(one.head.sha)) { seen.push(one.head.sha); writeFileSync(here("kind-heads"), seen.filter(Boolean).join("\n")); }
   const { why, ...checks } = all_checks[seen.filter(Boolean).indexOf(one.head.sha)] ?? {};
-  return { id, reading: { ...(whyFailed && { whyFailed: why }), parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true, approvals: 1, ...checks }, entries: [], data: {} } };
+  return { id, reading: { ...(whyFailed && { whyFailed: why }), parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { approvals: 1, ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true, ...checks }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -73,7 +73,7 @@ switch (asked.question) {
     const repo = { full_name: "tide/timer" };
     const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), was_draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
-    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
+    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one, ...all().filter((other) => other.number !== one.number)])); appendFileSync(here("opened"), "7\n"); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
     say({ did: { says: "It is open.", made: { id: "node-7", title, link: link(one), place: at } } });
   }
@@ -112,6 +112,7 @@ impl Desk {
                 {"name": "against", "title": "Who wants changes", "type": "number"},
                 {"name": "checked", "title": "Its checks passed", "type": "yes_no",
                     "perVersion": true},
+                {"name":"reviews_awaited","title":"Requested reviews","type":"number"},
                 {"name": "approvals", "title": "Approvals", "type": "number", "perVersion": true}],
             // Nothing merges by itself without checks and a review, and somebody did both here.
             "merge": {"hold": "on_hold", "heldBy": "held_by",

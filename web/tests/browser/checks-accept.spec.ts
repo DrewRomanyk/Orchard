@@ -2,6 +2,7 @@
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, made, more, startLater, step, test, type Orchard } from "./orchard.ts";
 
+const MERGE = "If a review step finds nothing, a merge rule can act before you accept a step.";
 const TICK = "Accept a step by itself if every check passes";
 const tick = (page: Page) => page.getByRole("checkbox", { name: TICK });
 const usual = ({ mock }: Orchard) => { mock.project("prj-orchard").agent = { accountId: "acc-codex" }; };
@@ -21,7 +22,9 @@ test("the dock names the right before the tap and brings its tick into view", as
   await reminder(page).click();
   await expect(tick(page)).toBeInViewport({ ratio: 1 });
   await expect(tick(page)).toBeFocused();
+  await expect(page.getByText(MERGE)).toBeVisible();
   await tick(page).uncheck();
+  await expect(page.getByText(MERGE)).toHaveCount(0);
   await expect(reminder(page)).toHaveCount(0);
   await expect(approve(page)).toBeInViewport({ ratio: 1 });
   await approve(page).click();

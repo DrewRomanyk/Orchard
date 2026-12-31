@@ -251,6 +251,7 @@ impl Store {
             .bind(pause)
             .execute(&mut *tx)
             .await?;
+        crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(stopped))
