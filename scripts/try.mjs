@@ -17,12 +17,13 @@
 //
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { take } from "./failed-pages.mjs";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { macBusy, placeFor, request } from "./github/whole.mjs";
 import { logOf, plain } from "./github/logs.mjs";
@@ -111,12 +112,22 @@ async function play() {
   // No test may have the job's token, nor words such as CI, which change what tools do.
   delete env.WHAT; delete env.COMMIT;
   const packages = what.kind === "rust" ? JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { encoding: "utf8", env, maxBuffer: 1 << 28 })).packages : [];
-  const stages = Object.entries(commandsOf(what, packages)), took = {};
+  const stages = commandsOf(what, packages), took = {};
+  // Only a page with a stand-in. Each Playwright command clears its own output before it starts.
+  let results;
+  if (what.kind === "page" && process.env.GITHUB_OUTPUT && process.env.RUNNER_TEMP) {
+    try {
+      results = mkdtempSync(join(process.env.RUNNER_TEMP, "pages-"));
+      stages.play.forEach((command, i) => {
+        command.push(`--output=${join(results, "Browser-test-browser-" + (i + 1) + "-times")}`);
+      });
+    } catch { console.log("Could not prepare a folder for failed page tests."); }
+  }
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}`);
   let ended = { is: "tried" };
-  for (const [stage, commands] of stages) {
+  for (const [stage, commands] of Object.entries(stages)) {
     const from = performance.now(), said = [], outputs = [];
     let code = 0;
     for (const [command, ...args] of commands) {
@@ -143,6 +154,14 @@ async function play() {
       ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
       break;
     }
+  }
+  if (results) {
+    try {
+      const folder = mkdtempSync(join(process.env.RUNNER_TEMP, "failed-"));
+      const { taken, without } = take(results, folder, { isPublic: true });
+      if (taken) appendFileSync(process.env.GITHUB_OUTPUT, `folder=${folder}\n`);
+      if (without) console.log(`Could not keep ${without} files of failed page tests.`);
+    } catch { console.log("Could not keep files of failed page tests."); }
   }
   // Before the word, because the words of a test in it can be an order too.
   console.log(`\n${TRIED}${JSON.stringify({ ...ended, took })}\n::${word}::`);

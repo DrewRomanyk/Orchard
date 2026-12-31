@@ -58,6 +58,13 @@ impl Stage {
         (adapter, launch)
     }
 
+    // The file appears before exec, while ps can still see Perl or the shell.
+    fn running(&self, name: &str, program: &str) -> u32 {
+        let id = self.number(name);
+        wait_for(&format!("{name} becomes {program}"), || is(id, program));
+        id
+    }
+
     fn number(&self, name: &str) -> u32 {
         let file = self.path("work").join(name);
         wait_for("it hides", || file.exists());
@@ -95,7 +102,7 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
         .current_dir(stage.path("work"))
         .status();
     assert!(opens.unwrap().success());
-    let owners = stage.number("owners");
+    let owners = stage.running("owners", "sleep");
     // The system tells a start only to the second.
     sleep(SECOND + SECOND / 10);
     for finishes in [false, true] {
@@ -105,19 +112,26 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
             &hide("marked", "chdir \"/\"", &other()),
             &hide("near", hides_its_mark(), APPLES),
             &hide("away", "chdir \"/\"; %ENV = ()", APPLES),
-            "while [ ! -f group ]; do sleep 0.05; done",
-            if finishes { FINISHED } else { SAYS },
-            if finishes { "" } else { "sleep 60" },
+            SAYS,
+            "while [ ! -f go ]; do sleep 0.05; done",
+            FINISHED,
         ];
         let (adapter, launch) = stage.marked(&script.join("\n"));
         let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
         let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
-        if !finishes {
-            until(&events, "ready");
+        until(&events, "ready");
+        let ids = [
+            stage.running("group", "sleep"),
+            stage.running("marked", "node"),
+            stage.running("near", "sleep"),
+            stage.running("away", "sleep"),
+        ];
+        if finishes {
+            fs::write(stage.path("work/go"), "").unwrap();
+        } else {
             run.stop(SECOND);
         }
         let (lines, ended) = rest(&events);
-        let ids = ["group", "marked", "near", "away"].map(|name| stage.number(name));
         let alive = ids.map(lives);
         ids[2..].iter().copied().for_each(end);
         assert_eq!(alive, [false, false, true, true], "{finishes}");
@@ -215,7 +229,7 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
         until(&events, "ready");
         for (name, _) in &its {
-            stage.number(name);
+            stage.running(name, "node");
         }
         for (name, at) in &others {
             let begins = Command::new("/bin/sh")
@@ -223,7 +237,7 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
                 .current_dir(stage.path("work"))
                 .status();
             assert!(begins.unwrap().success());
-            stage.number(name);
+            stage.running(name, "node");
         }
         match finishes {
             true => fs::write(stage.path("work/go"), "").unwrap(),
@@ -434,7 +448,10 @@ fn a_host_that_started_again_finds_what_hides_too() {
     ];
     let (_, launch) = stage.marked(&script.join("\n"));
     let mut host = Host::start("run", &launch, &stage.path("record"));
-    let (marked, near) = (stage.number("marked"), stage.number("near"));
+    let (marked, near) = (
+        stage.running("marked", "node"),
+        stage.running("near", "sleep"),
+    );
     host.kill();
     let record = stage.path("record.guard");
     wait_for("the guard ends", || {
@@ -481,7 +498,8 @@ fn what_the_owner_started_from_the_folder_for_temporary_files_lives_on() {
         .args(["-c", &shell.join("\n")])
         .status();
     assert!(opens.unwrap().success());
-    let ids = ["marked", "in", "was", "busy"].map(|name| stage.number(name));
+    let [marked, inside, was] = ["marked", "in", "was"].map(|name| stage.running(name, "node"));
+    let ids = [marked, inside, was, stage.number("busy")];
     let has = |id: u32, variable: &str| {
         let output = Command::new("/bin/ps")
             .args(["-E", "-ww", "-o", "command=", "-p", &id.to_string()])
@@ -529,7 +547,10 @@ fn what_is_left_in_the_session_of_a_dead_guard_is_only_named() {
             text.is_ok_and(|text| text.ends_with('\n'))
         })
     });
-    let (group, agent) = (stage.number("group"), stage.number("agent"));
+    let (group, agent) = (
+        stage.running("group", "sleep"),
+        stage.running("agent", "sleep"),
+    );
     // It stands still, so that it does not notice that the Host died before it dies too.
     let guard = host.recorded.group;
     signal(guard, "-STOP");

@@ -473,7 +473,7 @@ sent! {
         can: Vec<KindAction>,
         /// The newest 50, the newest one first.
         actions: Vec<ArtifactAction>,
-        /// What counts for it now, for each action where the owner did not keep the choice.
+        /// What counts on each linked task, for each action where the owner did not keep the choice.
         rules: Vec<RuleHere>,
         /// The fields of its kind with the owner's words for this place.
         kind_fields: Vec<KindField>,
@@ -487,6 +487,8 @@ sent! {
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
+        /// Only these whole values of `data` may open outside. The rest stays text.
+        data_links: Vec<String>,
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
@@ -761,6 +763,7 @@ sent! {
 
     struct RuleHere {
         project_id: Id,
+        task_id: Id,
         /// `ActionRule.number`, and 0 for one that stands in what is different for the owner.
         number: i64,
         action: String,

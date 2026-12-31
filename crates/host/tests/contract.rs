@@ -772,6 +772,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
         summary: new_one.clone(),
+        data_links: None,
         panel: None,
         began_again_at: None,
         place_before: None,
@@ -1109,6 +1110,7 @@ fn the_host_reads_what_the_client_sends() {
         assert_eq!(&keys(&body), all, "{name}");
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
+            "RenameProject" => reads::<RenameProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),

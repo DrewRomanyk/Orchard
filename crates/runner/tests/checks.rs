@@ -627,16 +627,16 @@ fn a_check_that_nobody_waits_for_any_more_never_starts() {
     std::fs::create_dir(&closed).unwrap();
     let rules = "(version 1)(allow default)(deny signal)(allow signal (target same-sandbox))\
         (deny file-read* (subpath (param \"CLOSED\")))";
-    // By then the shell that started it is gone, and what stopped it counts like a signal.
-    let later = "{ sleep 0.5; exec /usr/bin/sandbox-exec -p \"$1\" -D \"CLOSED=$2\" \"$3\" inside \
-        \"$2\" /usr/bin/touch \"$4\"; } > \"$5\" 2>&1 &";
+    // Only the orphan can tell us how the inner half ended. Its parent is gone.
+    let later = r#"/usr/bin/sandbox-exec -p "$1" -D "CLOSED=$2" "$3" orphan "$6" inside "$2" /usr/bin/touch "$4" > "$5" 2>&1 &"#;
     let log = root.join("log");
+    let done = root.join("done");
     let status = Command::new("/bin/sh")
         .args(["-c", later, "sh", rules])
-        .args([&closed, &leash().program, &marker, &log])
+        .args([&closed, &leash().program, &marker, &log, &done])
         .status();
     assert!(status.unwrap().success());
-    std::thread::sleep(Duration::from_secs(3));
+    wait_for("the orphan returns from the check", || done.exists());
     let left = std::fs::read_to_string(&log).unwrap();
     assert_eq!((left.as_str(), marker.exists()), ("", false));
 }
