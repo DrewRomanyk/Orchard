@@ -1601,7 +1601,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("replace", said == Replaced::Refused(NO)).await?;
     assert_eq!(store.to_continue("home").await?, []);
     assert_eq!(store.to_look("home", 0).await?, []);
-    let said = store.continue_awaited(&run, order).await?;
+    let said = store.continue_awaited(&run, order, None).await?;
     check("continue_awaited", said.unwrap_err() == NO).await?;
     let about = About {
         role: "Another",

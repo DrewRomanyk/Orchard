@@ -16,12 +16,12 @@ use tokio::time::Instant;
 
 use super::{
     Orchard, Reply, SPACE,
-    asks::For,
     disk_room::Taken,
     fault,
     first::StartedBy,
     lock,
     owner::{outdated, pause_shown, refused, starts_shown},
+    resolve_start::{Bound, When},
     runs::now,
     show,
 };
@@ -49,20 +49,34 @@ fn passed(coming: Moments, found: Moments, until: i64) -> (Vec<String>, Moments)
     (tasks.into_iter().collect(), rest)
 }
 
-fn model_check(one: &ToStart) -> For {
-    use orchard_core::beforehand::Moment;
-    if !one.exact_models {
-        For::Start
-    } else if one.answers {
-        For::Approved(Moment::Answer)
-    } else if one.again {
-        For::Approved(Moment::Retry)
-    } else {
-        For::Approved(Moment::Start)
-    }
-}
-
 impl Orchard {
+    async fn as_approved(&self, one: &ToStart, account: &AccountView, resume: bool) -> Reply<()> {
+        use orchard_core::beforehand::Moment;
+        let moment = if one.answers {
+            Moment::Answer
+        } else if one.again {
+            Moment::Retry
+        } else {
+            Moment::Start
+        };
+        let at = if !one.exact_models {
+            When::Legacy(moment)
+        } else if resume {
+            When::Resume(moment)
+        } else {
+            When::Approved(moment)
+        };
+        let bound = Bound {
+            phase: &one.phase,
+            account,
+            asks: &one.asks,
+            person: one.signed_in.as_deref(),
+            limited: one.limited,
+            same: false,
+        };
+        self.resolve_bound(bound, at).await.map(|_| ())
+    }
+
     pub(super) async fn start_what_is_approved(self) {
         let mut closing = self.closing.subscribe();
         let (mut since, mut coming) = (now(), vec![]);
@@ -177,7 +191,6 @@ impl Orchard {
             return Err(Refusal::new(Problem::Blocked, needs.says()));
         }
         let account = self.account(&one.account).await?;
-        may_use(one, &account)?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
         // Before the tool, so that it is not asked for nothing again and again.
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
@@ -188,12 +201,11 @@ impl Orchard {
             return self.follow_one(one, &account, room).await;
         }
         // Before the tool, so that it is not asked for nothing again and again.
-        self.is_known_to_have(&account, &one.asks).await?;
         self.is_not_known_to_be_kept(&account).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
         let looked = self.leaves_the_rest(&account).await?;
-        self.can_ask(&account, &one.asks, model_check(one)).await?;
+        self.as_approved(one, &account, false).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -234,7 +246,6 @@ impl Orchard {
 
     /// The same for a phase that had a worker. It goes on from its save, on what the owner chose.
     async fn follow_one(&self, one: &ToStart, account: &AccountView, room: Taken) -> Reply<()> {
-        self.is_known_to_have(account, &one.asks).await?;
         if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
@@ -252,7 +263,7 @@ impl Orchard {
             false => self.leaves_the_rest(account).await?,
         };
         fault::point("may go on");
-        self.can_ask(account, &one.asks, model_check(one)).await?;
+        self.as_approved(one, account, false).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -332,11 +343,9 @@ impl Orchard {
         may_spend(&account)?;
         let project = self.task_view(&one.task).await?.summary.project;
         let room = self.disk_for_start(&project).await?;
-        self.is_known_to_have(&account, &one.asks).await?;
         self.is_not_known_to_be_kept(&account).await?;
-        self.ask_before_start(&one.account).await?;
+        self.after_news(one, &account, false).await?;
         let looked = self.leaves_the_rest(&account).await?;
-        self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         let account = self.account(&one.account).await?;
         let view = self.task_view(&one.task).await?;
@@ -354,7 +363,11 @@ impl Orchard {
             generation: one.generation,
         };
         let who = self.tools.who(&account.id);
-        let handed = match self.store.continue_awaited(&old, order).await? {
+        let handed = match self
+            .store
+            .continue_awaited(&old, order, who.as_deref())
+            .await?
+        {
             Ok(handed) => handed,
             // It goes on once these are over, or somebody else was faster. Nothing is wrong.
             Err(store::Refusal::Outdated)
@@ -375,65 +388,49 @@ impl Orchard {
         Ok(())
     }
 
-    /// Why this does not start as soon as the owner lets it, from what is known already and in the order
-    /// of the start itself. Nobody is asked.
     pub(super) async fn why_not_right_then(
         &self,
         one: &ToStart,
         account: &AccountView,
     ) -> Reply<Option<String>> {
-        if let Err(why) = may_use(one, account) {
-            return Ok(Some(why.message));
+        let result = async {
+            self.ask_before_start(&one.account).await?;
+            self.as_approved(one, account, true).await?;
+            if !one.answers {
+                self.leaves_the_rest(account).await?;
+            }
+            Ok::<_, Refusal>(())
         }
-        let why = self.why_no_agent(account, &one.asks, false).await?;
-        match why.or_else(|| self.why_not_as_approved(one, account)) {
-            None if !one.answers => self.known_to_be_kept(account).await,
-            why => Ok(why),
-        }
+        .await;
+        Ok(result.err().map(|why| why.message))
     }
 
-    /// The same about the account and its tool alone. `counts` is false if it starts however little of the
-    /// limit is left.
-    pub(super) async fn why_no_agent(
+    pub(super) async fn after_news(
         &self,
+        one: &ToContinue,
         account: &AccountView,
-        asks: &store::Asks,
-        counts: bool,
-    ) -> Reply<Option<String>> {
-        let why = match self.is_known_to_have(account, asks).await {
-            Ok(()) => self.tools.why_not_start(&account.id),
-            Err(why) => Some(why.message),
+        preview: bool,
+    ) -> Reply<()> {
+        use orchard_core::beforehand::Moment;
+        self.ask_before_start(&one.account).await?;
+        let bound = Bound {
+            phase: &one.phase,
+            account,
+            asks: &one.asks,
+            person: one.signed_in.as_deref(),
+            limited: one.limited,
+            same: false,
         };
-        match why {
-            None if counts => self.known_to_be_kept(account).await,
-            why => Ok(why),
+        let at = if preview {
+            When::Resume(Moment::Start)
+        } else {
+            When::Approved(Moment::Start)
+        };
+        self.resolve_bound(bound, at).await?;
+        if preview {
+            self.leaves_the_rest(account).await?;
         }
-    }
-
-    /// The store ends an approval at the start if it was for somebody else, or for other settings of
-    /// an account that is paid by use. This says so before.
-    pub(super) fn why_not_as_approved(
-        &self,
-        one: &ToStart,
-        account: &AccountView,
-    ) -> Option<String> {
-        let now = self.tools.who(&account.id);
-        if one.signed_in == now {
-            return None;
-        }
-        let name = &account.name;
-        if one.signed_in.is_none() {
-            return Some(format!(
-                "Orchard does not know whom {name} worked for then, so it asks you again."
-            ));
-        }
-        Some(match account.by_use {
-            Some(_) => format!("{name} was changed since you approved this, so it asks you again."),
-            None => format!(
-                "Another person is signed in to {name} than when you approved this, so it asks you \
-                 again."
-            ),
-        })
+        Ok(())
     }
 
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
@@ -548,19 +545,6 @@ impl Orchard {
             tries: 0,
             checks_accept: None,
         })
-    }
-}
-
-/// What keeps an account from starting this, as far as the store knows.
-pub(super) fn may_use(one: &ToStart, account: &AccountView) -> Reply<()> {
-    if one.limited {
-        let why = format!("{} has reached its limit for now.", account.name);
-        return Err(Refusal::new(Problem::Blocked, why));
-    }
-    match account.budget {
-        // One run that the owner asked for, as with a tap on Continue.
-        Budget::NotSet if one.answers => Ok(()),
-        _ => may_spend(account),
     }
 }
 

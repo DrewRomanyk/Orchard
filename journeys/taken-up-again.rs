@@ -111,7 +111,7 @@ impl Waits {
     async fn rests(&self, store: &Store, why: &str) -> Result<()> {
         host_looks(store).await?;
         assert_eq!(store.to_continue("home").await?, []);
-        let went = store.continue_awaited(&self.run, order()).await?;
+        let went = store.continue_awaited(&self.run, order(), None).await?;
         assert_eq!(went.unwrap_err(), Refusal::Outdated);
         let wait = store.news_waits("home", Some(&self.task)).await?.remove(0);
         assert_eq!(wait.why.as_deref(), Some(why));
@@ -258,7 +258,10 @@ async fn an_agent_that_the_owner_started_since_may_wait_and_go_on() -> Result<()
     assert_eq!(ready, BTreeSet::from([other.task, waits.task.clone()]));
 
     // It goes on. That its news came stays true, whatever happens to the task afterwards.
-    store.continue_awaited(&waits.run, order()).await?.unwrap();
+    store
+        .continue_awaited(&waits.run, order(), None)
+        .await?
+        .unwrap();
     desk.drop(&waits.task).await?;
     desk.take_up(&waits.task).await?;
     let came = sqlx::query_scalar::<_, bool>("SELECT by_news FROM news_waits WHERE phase=?");
@@ -658,7 +661,7 @@ async fn what_an_ended_wait_missed_starts_no_other_agent() -> Result<()> {
         later.is_shown(store).await?;
         host_looks(store).await?;
         assert_eq!(store.to_continue("home").await?, []);
-        let went = store.continue_awaited(&next.worker, order()).await?;
+        let went = store.continue_awaited(&next.worker, order(), None).await?;
         assert_eq!(went.unwrap_err(), Refusal::Outdated);
     }
     Ok(())
@@ -1205,7 +1208,7 @@ async fn cancelled_with_backlog(event: &'static str) -> Result<()> {
     );
     assert_eq!(host_looks(store).await?, [a.phase]);
     let resumed = store
-        .continue_awaited(&next.worker, order())
+        .continue_awaited(&next.worker, order(), None)
         .await?
         .unwrap();
     let both = store.lease(&resumed.worker, order().policy).await?.unwrap();

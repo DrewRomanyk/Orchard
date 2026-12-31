@@ -690,7 +690,7 @@ async fn a_step_that_is_on_again_starts_no_agent_and_loses_no_news() -> Result<(
             }
             host_looks().await?;
             assert_eq!(store.to_continue("home").await?, []);
-            let went = store.continue_awaited(&run, order()).await?;
+            let went = store.continue_awaited(&run, order(), None).await?;
             assert_eq!(went.unwrap_err(), Refusal::Outdated);
             let wait = store.news_waits("home", Some(&task)).await?.remove(0);
             let why = "You approved the brief without this phase meanwhile.";

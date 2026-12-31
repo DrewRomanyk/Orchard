@@ -10,9 +10,7 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
-use orchard_core::{
-    Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
-};
+use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -1193,14 +1191,20 @@ impl OwnerDesk for Orchard {
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks, true).await?;
+                let why = self
+                    .after_news(&one, &account, true)
+                    .await
+                    .err()
+                    .map(|why| why.message);
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
                 let why = self
-                    .why_no_agent(&account, &one.asks, counts_the_rest(one.step))
-                    .await?;
+                    .after_reset(&one, &account, true)
+                    .await
+                    .err()
+                    .map(|why| why.message);
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1212,6 +1216,7 @@ impl OwnerDesk for Orchard {
                     false => why,
                 };
                 let then = store::ToContinue {
+                    signed_in: one.known.onto,
                     task: one.task,
                     phase: one.phase,
                     generation: one.generation,
@@ -1269,7 +1274,11 @@ impl OwnerDesk for Orchard {
         let continues = continues.await?;
         let later = continues.is_some();
         for one in continues.unwrap_or_default() {
-            let why = self.why_no_agent(&account, &one.asks, true).await?;
+            let why = self
+                .after_news(&one, &account, true)
+                .await
+                .err()
+                .map(|why| why.message);
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;

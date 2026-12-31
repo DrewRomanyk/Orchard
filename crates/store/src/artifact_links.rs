@@ -204,6 +204,7 @@ pub struct GivenNews {
 /// A phase that may go on by itself, because the news came that its agent waited for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToContinue {
+    pub signed_in: Option<String>,
     pub task: String,
     pub phase: String,
     /// The one that waited.
@@ -675,16 +676,21 @@ impl Store {
         &self,
         old: &Worker,
         order: Order<'_>,
+        person: Option<&str>,
     ) -> Result<std::result::Result<Handed, Refusal>> {
         let (space, phase) = (&*old.space, &*old.phase);
         let mut tx = self.write().await?;
         let waited: Option<String> = sqlx::query_scalar(
             "SELECT r.account FROM news_waits w JOIN runs r USING(space,phase,generation)
-            WHERE space=? AND phase=? AND generation=? AND w.by_news=1",
+            WHERE space=? AND phase=? AND generation=? AND w.by_news=1
+              AND r.signed_in IS ? AND r.asked_model IS ? AND r.asked_effort IS ?",
         )
         .bind(space)
         .bind(phase)
         .bind(old.generation)
+        .bind(person)
+        .bind(&order.asks.model)
+        .bind(&order.asks.effort)
         .fetch_optional(&mut *tx)
         .await?;
         if waited.as_deref() != Some(order.account) {
@@ -866,7 +872,7 @@ struct Came {
 
 async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> {
     let rows = sqlx::query(
-        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort,
+        "SELECT p.task, w.phase, w.generation, r.account, r.signed_in, r.asked_model, r.asked_effort,
             (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) AS paused
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
@@ -892,6 +898,7 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
             continue;
         }
         let asks = Asks::from(row)?;
+        let signed_in: Option<String> = row.try_get("signed_in")?;
         let one = ToContinue {
             paused: paused.is_some(),
             away: status != Some(Status::Continue),
@@ -899,7 +906,8 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
             task: row.try_get("task")?,
             phase,
             generation: row.try_get("generation")?,
-            limited: limited.holds(&account, None, asks.model.as_deref()),
+            limited: limited.holds(&account, signed_in.as_deref(), asks.model.as_deref()),
+            signed_in,
             account,
             asks,
         };

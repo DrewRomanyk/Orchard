@@ -1,7 +1,9 @@
 //! A prediction and a launch use the same facts. Once a choice is approved, the
 //! task and project defaults are deliberately outside the lookup.
-use super::{asks, beforehand::spending, show};
-use crate::types::{Account, AccountKind, Agent, Asks, Billed, Budget, OfferedModel};
+use super::{Orchard, Reply, asks, beforehand::spending, blocking, show};
+use crate::types::{
+    Account, AccountKind, Agent, Asks, Billed, Budget, OfferedModel, Problem, Refusal,
+};
 use orchard_core::beforehand::{Decision, Model, Moment, Payer, decide};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,7 +12,7 @@ pub(super) enum When {
     Tap,
     Approved(Moment),
     Resume(Moment),
-    Legacy,
+    Legacy(Moment),
 }
 
 #[derive(Default)]
@@ -134,9 +136,9 @@ pub(super) fn resolve_start(
         usual.ok_or_else(choose)?
     };
     let moment = match at {
-        When::Approved(m) | When::Resume(m) => m,
+        When::Approved(m) | When::Resume(m) | When::Legacy(m) => m,
         When::Propose => Moment::Approve,
-        When::Tap | When::Legacy => Moment::Start,
+        When::Tap => Moment::Start,
     };
     let mut payer = available(account);
     if payer == Payer::Same
@@ -181,7 +183,7 @@ pub(super) fn resolve_start(
         .map_or(Model::Known, |m| model_state(account, list, m));
     let model = match (at, model) {
         (When::Tap, _) => Model::Known,
-        (When::Legacy, Model::Alias | Model::Unreadable) => Model::Legacy,
+        (When::Legacy(_), Model::Alias | Model::Unreadable) => Model::Legacy,
         _ => model,
     };
     let decision = decide(moment, payer, model);
@@ -230,6 +232,74 @@ pub(super) fn resolve_start(
         may_spend,
         wait,
     })
+}
+
+/// The step as approved. Neither a project edit nor another choice for the task
+/// may supply anything here.
+pub(super) struct Bound<'a> {
+    pub phase: &'a str,
+    pub account: &'a orchard_store::AccountView,
+    pub asks: &'a orchard_store::Asks,
+    pub person: Option<&'a str>,
+    pub limited: bool,
+    pub same: bool,
+}
+
+impl Orchard {
+    /// Call outside the owner's turn. The tool may need a fresh look even for a prediction.
+    pub(super) async fn resolve_bound(&self, bound: Bound<'_>, at: When) -> Reply<Resolved> {
+        let (view, position) = self.phase_in_task(bound.phase).await?;
+        let name = &view.summary.phases[position].name;
+        let id = &bound.account.id;
+        let agent = Agent {
+            account_id: id.clone(),
+            asks: asks::shown(bound.asks),
+        };
+        let current = self.tools.show(bound.account, &[]);
+        let list = if *bound.asks == orchard_store::Asks::NOTHING {
+            vec![]
+        } else {
+            let orchard = self.clone();
+            let account = current.clone();
+            let asks = bound.asks.clone();
+            blocking(move || {
+                orchard
+                    .tools
+                    .models_for_a_start(&account.id, |models| {
+                        if let Some(model) = &asks.model
+                            && model_state(&account, models, model) != Model::Known
+                        {
+                            return Some(model.clone());
+                        }
+                        asks::misfit(models, &asks)
+                    })
+                    .models
+            })
+            .await?
+        };
+        let held = Step {
+            name,
+            own: Some(&agent),
+            payer: Some(bound.person),
+            limited: bound.limited,
+            same: bound.same,
+            ..Step::default()
+        };
+        let decision = resolve_start(held, at, &[(current, list)]).map_err(|wait| {
+            Refusal::new(
+                if matches!(wait.model, Some(Model::Missing | Model::Alias)) {
+                    Problem::Blocked
+                } else {
+                    Problem::Busy
+                },
+                wait.why,
+            )
+        })?;
+        if let Some(why) = &decision.wait {
+            return Err(Refusal::new(Problem::Busy, why.clone()));
+        }
+        Ok(decision)
+    }
 }
 
 #[cfg(test)]

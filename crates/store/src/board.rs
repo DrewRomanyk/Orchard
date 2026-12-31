@@ -795,7 +795,7 @@ impl<'a> Look<'a> {
                     None => "Orchard does not send it back by itself any more",
                 };
                 let mut says = format!("{what}, because {}.", why.words());
-                if !one.agents.is_empty()
+                if (why == Ended::Account || !one.agents.is_empty())
                     && let Some(lost) = &one.lost
                     && let Some(step) = one.phases.iter().chain(&one.begun).find(|s| &s.id == lost)
                     && matches!(why, Ended::Account | Ended::SignedIn | Ended::Budget)

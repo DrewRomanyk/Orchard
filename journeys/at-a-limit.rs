@@ -1933,7 +1933,10 @@ async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
     let next = if manual {
         done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?)
     } else if news {
-        desk.store.continue_awaited(&second, there).await?.unwrap()
+        desk.store
+            .continue_awaited(&second, there, Some("drew"))
+            .await?
+            .unwrap()
     } else {
         desk.store
             .start_approved("home", &second.phase, "base", there, Some("drew"))
@@ -2531,7 +2534,10 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     heavy_recovers(&desk, "codex").await?;
     let ready = desk.store.to_continue("home").await?;
-    let start = desk.store.continue_awaited(&run.worker, order()).await?;
+    let start = desk
+        .store
+        .continue_awaited(&run.worker, order(), Some("team"))
+        .await?;
     assert_eq!(
         (ready.len(), start),
         (0, Err(Refusal::Handoff(Blocked::Denied)))
@@ -2541,7 +2547,7 @@ async fn news_waits_for_its_own_model_to_work() -> Result<()> {
     assert_eq!(desk.store.to_continue("home").await?.len(), 1);
     assert!(
         desk.store
-            .continue_awaited(&run.worker, order())
+            .continue_awaited(&run.worker, order(), Some("team"))
             .await?
             .is_ok()
     );
