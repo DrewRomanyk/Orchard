@@ -2484,3 +2484,66 @@ fn sending_a_draft_back_still_opposes_the_same_files_until_superseded() {
         assert_eq!(desk.merges(), usize::from(superseded));
     }
 }
+
+#[test]
+fn leaving_out_the_rest_after_taking_work_back_names_the_merge_of_the_same_files() {
+    for held in [false, true] {
+        let (desk, host, project) = begun(|place| {
+            show_pull_request(place);
+            Orchard::start(place)
+        });
+        let task = drafts(&host, &project, "Alarms");
+        merges_by_itself(&host, &project);
+        let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+        let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+        host.accept(&task, "Implement", true);
+        let file = desk.place.scripts().join("implement.txt");
+        let script = fs::read_to_string(&file).unwrap();
+        fs::write(&file, script.replace("append notes.txt x", "")).unwrap();
+        let all = host.task(&task);
+        let one = phase(&all, "Implement").clone();
+        host.tap(&format!("/api/phases/{}/reopen", text(&one["id"])), &json!({
+            "resultId": one["result"]["id"], "publication": one["result"]["publication"], "undoes": [], "closes": [], "saves": [], "note": "Check again.",
+        }));
+        host.resume(&task, "Implement");
+        host.until_status(&task, "Implement", "result");
+        host.until(&task, "Implement", checks_ended);
+        at_github(&desk, |one| one["draft"] = false.into());
+        let page = host.tap(&format!("{at}/look"), &json!({}));
+        host.tap(
+            &format!("{at}/after-draft"),
+            &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+        );
+        host.accept(&task, "Implement", true);
+
+        let now = host.tap(&format!("{at}/look"), &json!({}));
+        assert!(now["hold"]["takenBack"].is_string(), "{now}");
+        if held {
+            host.tap(&format!("{at}/hold"), &json!({}));
+        }
+        let page = host.task(&task);
+        let path = format!("/api/tasks/{task}/leave-out");
+        let mut leave = json!({"rest":page["rest"],"effects":[]});
+        let effects = &page["afterEnding"]["accept"];
+        if held {
+            assert_eq!(effects, &json!([]));
+        } else {
+            let fact = &effects[0]["fact"];
+            assert_eq!(fact["kind"], "merge", "{}", page["afterEnding"]);
+            assert_eq!(fact["then"][0]["action"], "merge");
+            assert_eq!(host.refused(&path, &leave).0, 409);
+            leave["effects"] = json!([fact]);
+        }
+        assert_eq!(desk.merges(), 0);
+        host.tap(&path, &leave);
+        let after = host.tap(&format!("{at}/look"), &json!({}));
+        assert!(after["hold"]["takenBack"].is_null(), "{after}");
+        if !held {
+            until("leaving out the rest frees the announced merge", || {
+                desk.merges() == 1
+            });
+        }
+        host.stop();
+        assert_eq!(desk.merges(), usize::from(!held));
+    }
+}

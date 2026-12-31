@@ -3358,3 +3358,91 @@ async fn previewing_acceptance_after_withdrawal_frees_only_the_same_work() -> Re
     }
     Ok(())
 }
+
+/// Both taps can make a newer result the one on the withdrawn commit.
+/// Compare the preview with the real write in a fresh Store for each case.
+#[tokio::test]
+async fn the_preview_of_both_ways_to_finish_matches_the_rule_after_the_tap() -> Result<()> {
+    for leave_out in [true, false] {
+        for (draft, held, owner) in [
+            (true, false, true),
+            (true, true, true),
+            (false, false, true),
+            (true, false, false),
+        ] {
+            if !owner && !leave_out {
+                continue;
+            }
+            let change = Change::open().await?;
+            let desk = &change.desk;
+            let store = &desk.store;
+            let task = &change.task;
+            change.sent("one").await?;
+            if draft {
+                change.sql("UPDATE sendings SET by_design=1").await?;
+            }
+            desk.take_back(task).await?;
+            let result = if leave_out {
+                change
+                    .sql("UPDATE phases SET read_only=1 WHERE name='Review'")
+                    .await?;
+                let phases = desk.phases(task).await?;
+                let earlier = phases[1].3.as_deref().unwrap();
+                let undoes = orchard_store::Undoes {
+                    publication: 1,
+                    saves: &[(phases[2].0.clone(), 1)],
+                    ..Default::default()
+                };
+                done(store.reopen(tap(), earlier, undoes, "Again").await?);
+                let result = desk.accept(task, 1).await?;
+                if !owner {
+                    accepted_by(&change, &result, "checks").await?;
+                }
+                result
+            } else {
+                let handed = done(desk.start(task, 2).await?);
+                store.lease(&handed.worker, order().policy).await?;
+                desk.propose(&handed).await?
+            };
+            desk.another_change(task).await?;
+            if held {
+                change.hold().await?;
+            }
+            let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+            let preview = store
+                .merge_after_acceptance("home", &there, &change.kind, &result)
+                .await?;
+            assert!(withdrawal(&change).await?.is_some());
+            if leave_out {
+                let rest = store
+                    .task("home", task)
+                    .await?
+                    .unwrap()
+                    .lines
+                    .remove(0)
+                    .rest
+                    .unwrap();
+                done(store.leave_out(tap(), task, &rest).await?);
+            } else {
+                done(desk.decide_files(tap(), &result, "base").await?);
+            }
+            let after = store
+                .rules_here("home", &change.id, &change.kind, 12)
+                .await?
+                .into_iter()
+                .find(|rule| rule.task == *task)
+                .unwrap()
+                .standing
+                .merging;
+            assert_eq!(
+                preview, after,
+                "leave_out={leave_out} draft={draft} held={held} owner={owner}"
+            );
+            assert_eq!(
+                after == Merging::Free,
+                !held && (!leave_out || draft && owner)
+            );
+        }
+    }
+    Ok(())
+}

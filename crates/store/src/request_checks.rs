@@ -24,6 +24,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OfStep {
     pub stands: Stands,
+    pub confirming: bool,
     /// What those that failed said, by name. `None` while Orchard still asks for it.
     why: Option<Vec<(String, String)>>,
     /// The commit, once it is there.
@@ -34,6 +35,7 @@ impl OfStep {
     fn only(stands: Stands) -> Self {
         Self {
             stands,
+            confirming: false,
             why: None,
             there: None,
         }
@@ -420,8 +422,10 @@ async fn now(
             (one.tries == 0 || one.ended.is_some() || nobody_reads).then(Vec::new)
         }
     };
+    let stands = stands(&said, quiet, waited);
     Ok(OfStep {
-        stands: stands(&said, quiet, waited),
+        confirming: stands == Stands::Waits && said == Said::Passed,
+        stands,
         why,
         there,
     })

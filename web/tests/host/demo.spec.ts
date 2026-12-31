@@ -93,7 +93,12 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   // Its design was approved with that tap, so its stand-in begins, and nobody taps again.
   await main.getByRole("link", { name: "Tell the desk who did not come" }).click();
   await expect(main.getByText("Ready to start")).toHaveCount(0);
-  await expect(main.getByText("Result ready", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(main.getByText("Orchard still waits for the checks of the pull request.", { exact: true })).toBeVisible();
+  const draft = main.getByRole("region", { name: "Changes" });
+  await expect(draft.getByRole("listitem").filter({ hasText: /Checks\s*Passed/ })).toBeVisible({ timeout: 30_000 });
+  const asked = main.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText("Orchard looks once more before it goes on.");
+  await expect(main.getByText("Result ready", { exact: true }).first()).toBeVisible({ timeout: 100_000 });
 });
 
 test("a thread gets an answer and becomes a task", async ({ page, start }) => {
