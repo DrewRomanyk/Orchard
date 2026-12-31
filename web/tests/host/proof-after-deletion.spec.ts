@@ -2,6 +2,7 @@
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import type { Task } from "../../src/api/types.ts";
 import { dock, newTask, pick, useRepository } from "../browser/orchard.ts";
 import { expect, QUIET_PLAN, test, toApprove } from "./orchard.ts";
 
@@ -39,6 +40,8 @@ test("after deleting a project both tabs show the new claim with its own picture
   await start();
   const first = await pixels(page, "before");
   expect(reads).toBe(1);
+  const [task] = await orchard.ask<{ id: string }[]>("/api/tasks");
+  await expect.poll(async () => (await orchard.ask<Task>(`/api/tasks/${task!.id}`)).phaseDetails.flatMap(({ checks }) => checks.map(({ state }) => state))).toEqual(["pass"]);
   const taskUrl = page.url();
   await page.goto(`${orchard.url}#/projects`);
   await expect(page.getByRole("region", { name: "What the worker shows" })).toHaveCount(0);
@@ -50,7 +53,6 @@ test("after deleting a project both tabs show the new claim with its own picture
   expect(await pixels(other, "before") === first).toBe(true);
   await other.goto(`${orchard.url}#/projects`);
   const [project] = await orchard.ask<{ id: string }[]>("/api/projects");
-  const [task] = await orchard.ask<{ id: string }[]>("/api/tasks");
   await page.goto(`${orchard.url}#/projects/${project!.id}`);
   await pick(page, "Archive");
   await expect(page.getByRole("region", { name: "Just archived" })).toBeVisible();
