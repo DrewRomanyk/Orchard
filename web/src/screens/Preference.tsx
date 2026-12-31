@@ -105,7 +105,7 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
     const timer = setTimeout(() => remember(undefined), 1800);
     return () => clearTimeout(timer);
   }, [draft, key, edited]);
-  const progress = <span role="status" aria-live="polite" className="ml-2 text-sm font-normal text-muted-foreground empty:ml-0">
+  const progress = <span role="status" aria-live="polite" className="absolute ml-2 text-sm font-normal text-muted-foreground">
     {draft ? busy && online && !invalid ? "Saving…" : "" : edited === key ? "Saved" : ""}
   </span>;
   const status = draft && !received && (invalid || !online || !busy) && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
