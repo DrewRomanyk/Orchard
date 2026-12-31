@@ -538,7 +538,7 @@ test("each phase that starts by itself says with which model, and whose agent go
   await expect(offer.getByText("With this choice a new agent takes over Review from the saved work.")).toBeVisible();
 });
 
-test("a chosen short name counts as what it stands for today, also for the agent that goes on", async ({ page, orchard }) => {
+test("an answer checks the recorded model even when its short name now means another", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [asks] = mock.phase("t-aside-build");
   Object.assign(asks.run!, { accountId: "acc-claude", signedIn: "somebody-1", asks: { model: "opus" }, models: [{ name: "claude-opus-5-5", answered: true }] });
@@ -547,7 +547,17 @@ test("a chosen short name counts as what it stands for today, also for the agent
   mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6", isDefault: true }]);
   await orchard.open("tasks/t-aside?question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
-  await expect(card).toContainText("goes on with Claude Code, Opus 5.6, on your Claude plan.");
+  const recorded = "goes on with Claude Code, Opus 5.5, on your Claude plan.";
+  const missing = "Claude Code does not list Opus 5.5 now. So nothing starts by itself with it.";
+  await expect(card).toContainText(recorded);
+  await expect(card).toContainText(missing);
+  await expect(card).not.toContainText("Opus 5.6");
+
+  mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6", isDefault: true }, { name: "claude-opus-5-5" }]);
+  await page.reload();
+  await expect(card).toContainText(recorded);
+  await expect(card).not.toContainText(missing);
+  await expect(card).not.toContainText("Opus 5.6");
 });
 
 test("the owner chooses the model for what a list of the Lead starts by itself, for each task alone", async ({ page, orchard }) => {
