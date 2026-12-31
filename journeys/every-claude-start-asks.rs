@@ -907,9 +907,22 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
             ["claude-opus-5-6"],
             "{way}"
         );
+        for old in [
+            "TRIGGER drafts_accepted",
+            "TRIGGER drafts_left_out",
+            "TRIGGER drafts_insert",
+            "VIEW link_phases",
+            "VIEW check_states",
+            "VIEW task_results",
+            "VIEW phase_facts",
+            "VIEW unfinished_reviews",
+        ] {
+            place.rows(&format!("DROP {old}"));
+        }
         for (table, columns) in [
+            ("phases", "parallel"),
             ("runs", "approved_by"),
-            ("beforehand", "exact_models lost_phase"),
+            ("beforehand", "exact_models lost_phase review_rounds"),
             (
                 "beforehand_phases",
                 "retired unidentified keep_model agent person model effort",
