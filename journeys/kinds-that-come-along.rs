@@ -92,6 +92,8 @@ fn a_pull_request_from_its_link_to_the_merge() {
         "\"orchard/pull-request\"",
         &json!(KIND).to_string(),
     );
+    // Only the built-in program may ask for the one-time merge comparison.
+    rewrite("kind.json", "\"comparison\": true", "\"comparison\": false");
     let reads = format!(
         "process.getBuiltinModule(\"node:fs\").readFileSync({}, \"utf8\")",
         json!(told)

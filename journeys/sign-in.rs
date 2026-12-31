@@ -1266,6 +1266,7 @@ fn sample_of(answer: &str) -> Value {
             ))
         }
         "Artifact" => json!(samples::artifact()),
+        "MergeReview" => json!(samples::merge_review()),
         "ArtifactAction" => {
             json!(samples::artifact_action(
                 orchard_host::types::ActionState::Did
