@@ -740,7 +740,9 @@ impl Visitor {
                 keep: None,
                 design: None,
             };
-            begun = self.orchard.start(&self.owner, &phase.id, start).await;
+            // Starting and resuming both read the whole task. Their futures and the rest
+            // of the story together exceed a debug worker's stack.
+            begun = Box::pin(self.orchard.start(&self.owner, &phase.id, start)).await;
             match &begun {
                 Err(refusal) if is_for_now(refusal) => sleep(BETWEEN).await,
                 _ => break,
@@ -776,7 +778,7 @@ impl Visitor {
             newer_base: None,
             design: None,
         };
-        self.orchard.resume(&self.owner, &phase.id, resume).await?;
+        Box::pin(self.orchard.resume(&self.owner, &phase.id, resume)).await?;
         Ok(())
     }
 

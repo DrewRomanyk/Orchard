@@ -157,7 +157,7 @@ const FAULTS = [
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
-  ["old-run.json", "checks.mjs", "whole: !silent.length && ", "whole: "],
+  ["old-run.json", "checks.mjs", "!silent.length && ", ""],
   ["waits-for-a-yes.json", "look.mjs", "tip?.oid === pr.headRefOid ? tip.checkSuites : null", "pr.statusCheckRollup ? tip.checkSuites : { nodes: [], pageInfo: { hasNextPage: false } }"],
   ["waits-for-a-yes.json", "checks.mjs", "silent.filter(({ conclusion }) => conclusion)", "silent"],
   ["waits-for-a-yes.json", "checks.mjs", "whole || left.stopped.length ? ", "whole ? "],

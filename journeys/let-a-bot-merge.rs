@@ -164,7 +164,7 @@ fn one_order_after_a_lost_answer(number: u32) {
     fs::write(
         github,
         r#"
-export { signedIn, signIn } from "./demo-github.mjs";
+export { signedIn, signIn, textOf } from "./demo-github.mjs";
 import * as demo from "./demo-github.mjs";
 export async function graphql(...args) {
   const data = await demo.graphql(...args);
