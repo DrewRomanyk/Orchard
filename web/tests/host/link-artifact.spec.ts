@@ -199,6 +199,7 @@ test("an older decision stays in reach but a retried attempt stands only in hist
     put(50, "Switch the flag", "did", "attempt-49");
     put(51, "Set the default", "refused", "attempt-0");
     put(52, "Set the default", "did_not", "attempt-0");
+    put(53, "Set the default", "unsure", "attempt-0");
     db.exec("COMMIT");
   } finally {
     db.close();
@@ -208,6 +209,12 @@ test("an older decision stays in reach but a retried attempt stands only in hist
   const question = page.getByRole("region", { name: /^Did “/ });
   await expect(question).toHaveCount(1);
   await expect(question).toHaveAccessibleName("Did “Set the default” happen?");
+  await expect(question).toContainText("Retry");
+  await expect(question.locator("time")).toBeVisible();
+  await question.getByRole("button", { name: "It did not" }).click();
+  await expect(question).toHaveCount(1);
+  await expect(question).toContainText("First try");
+  await expect(question.locator("time")).toBeVisible();
   await question.getByRole("button", { name: "Try again…" }).click();
   await expect(page.getByText("The previous attempt may have succeeded. Running again could repeat it.")).toBeVisible();
   await page.keyboard.press("Escape");

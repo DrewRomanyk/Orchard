@@ -667,6 +667,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
         ("artifact_actions", "runs", "TEXT"),
+        ("artifact_actions", "settled_by", "TEXT"),
         ("artifact_actions", "rests", "TEXT"),
         (
             "artifact_actions",
@@ -836,6 +837,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // A reading came after these long ago, so the next one says nothing about them.
                 tx.execute(
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
+                )
+                .await?;
+            }
+            if (table, column) == ("artifact_actions", "settled_by") {
+                // An older Host allowed an ordinary tap after a refused retry. Keep the
+                // later success without claiming to know what happened on the first try.
+                tx.execute(
+                    "UPDATE artifact_actions AS x SET settled_by=(
+                        SELECT y.id FROM artifact_actions y
+                        WHERE y.space=x.space AND y.artifact=x.artifact AND y.action=x.action
+                        AND y.state='did' AND (coalesce(y.decided_at,y.at),y.rowid)
+                            > (coalesce(x.decided_at,x.at),x.rowid)
+                        ORDER BY coalesce(y.decided_at,y.at),y.rowid LIMIT 1)
+                    WHERE x.state='unsure'",
                 )
                 .await?;
             }

@@ -742,6 +742,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     entry TEXT,
     made TEXT,
     again_of TEXT,
+    -- Before retries kept the first question open, an ordinary tap could settle it.
+    settled_by TEXT,
     reading INTEGER,
     done INTEGER,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
@@ -767,6 +769,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE INDEX IF NOT EXISTS retries_of_action ON artifact_actions (space, again_of)
+    WHERE again_of IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
     WHERE proposed_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
@@ -1061,13 +1065,18 @@ WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sen
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
--- A retry carries the question while it runs or is unsure. If it did nothing,
--- the earlier attempt can still have succeeded and needs an answer again.
+-- Recovery may rule out an intermediate try after its retry succeeded.
+-- Only when every later try did nothing does the earlier question return.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
-WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id
-    AND y.state IN ('running', 'unsure', 'did', 'asked')))
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS NULL AND NOT EXISTS (
+    WITH RECURSIVE retries(id, state) AS (
+        SELECT id, state FROM artifact_actions WHERE space = x.space AND again_of = x.id
+        UNION
+        SELECT y.id, y.state FROM retries r JOIN artifact_actions y
+            ON y.space = x.space AND y.again_of = r.id
+    )
+    SELECT 1 FROM retries WHERE state IN ('running', 'unsure', 'did', 'asked')))
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
