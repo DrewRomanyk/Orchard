@@ -2316,38 +2316,45 @@ async fn check_shown(desk: &Desk, plan: Order<'_>, phase: String, held: bool) ->
 
 #[tokio::test]
 async fn waiting_and_start_agree_when_the_tools_own_choice_works_again() -> Result<()> {
-    for (known, named, answered_before) in [
-        (true, true, true),
-        (true, true, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, false),
-    ] {
-        let mut desk = desk().await?;
-        let phase = approve_one(&desk, order(), "team").await?;
-        let hit = manual_run(&desk, order()).await?;
-        if answered_before {
-            answered(&desk, &hit, "large").await?;
-        } else if known {
-            large(&desk, &hit.worker).await?;
+    let large_order = Order {
+        asks: &model("large"),
+        ..order()
+    };
+    let small_order = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    for before in [Some(true), Some(false), None] {
+        for after in [Some("large"), Some(SMALL), None] {
+            let mut desk = desk().await?;
+            let phase = approve_one(&desk, order(), "team").await?;
+            let large_phase = approve_one(&desk, large_order, "team").await?;
+            let small_phase = approve_one(&desk, small_order, "team").await?;
+            let hit = manual_run(&desk, order()).await?;
+            match before {
+                Some(true) => answered(&desk, &hit, "large").await?,
+                Some(false) => large(&desk, &hit.worker).await?,
+                None => {}
+            }
+            desk.hits(&hit.worker, desk.soon().await?).await?;
+            desk.restart().await?;
+            for waiting in [&phase, &large_phase, &small_phase] {
+                assert!(listed(&desk, "codex", waiting).await?);
+            }
+            desk.minutes_go_by(1).await?;
+            let retry = manual_run(&desk, order()).await?;
+            if let Some(name) = after {
+                answered(&desk, &retry, name).await?;
+            }
+            desk.finish(&retry).await?;
+            desk.restart().await?;
+            if after == Some("large") {
+                assert!(!is_limited(&desk).await?);
+            }
+            check_shown(&desk, order(), phase, false).await?;
+            check_shown(&desk, large_order, large_phase, after != Some("large")).await?;
+            check_shown(&desk, small_order, small_phase, after != Some(SMALL)).await?;
         }
-        desk.hits(&hit.worker, desk.soon().await?).await?;
-        desk.restart().await?;
-        assert!(listed(&desk, "codex", &phase).await?);
-        desk.minutes_go_by(1).await?;
-        let retry = manual_run(&desk, order()).await?;
-        if named {
-            answered(&desk, &retry, "large").await?;
-        }
-        desk.finish(&retry).await?;
-        desk.restart().await?;
-        assert!(!is_limited(&desk).await?, "known {known}, named {named}");
-        check_shown(&desk, order(), phase, false).await?;
-        let other = Order {
-            asks: &model("other"),
-            ..order()
-        };
-        check_approval(&desk, other, true).await?;
     }
     Ok(())
 }

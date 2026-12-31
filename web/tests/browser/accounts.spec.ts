@@ -249,13 +249,13 @@ test("hiding a reading leaves the warning and the waiting work in place", async 
   const wait = page.getByRole("link", { name: "Alarms — Build" });
   await expect(wait).toHaveAttribute("href", /tasks\/t-logs.*p-build/);
   const hide = page.getByRole("button", { name: "Hide Weekly · Large models" });
-  await expect(page.getByText("89% used", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Weekly 11% left/)).toBeVisible();
   await hide.first().click();
   left.set(account.id, { limits: [other, first] });
   orchard.mock.changed();
   await expect(page.getByText("1 hidden")).toBeVisible();
-  await expect(page.getByText("89% used")).toHaveCount(0);
-  await expect(page.getByText("30% used")).toBeVisible();
+  await expect(page.getByText(/Weekly 11% left/)).toHaveCount(0);
+  await expect(page.getByText(/Weekly 70% left/)).toBeVisible();
   await expect(wait).toBeVisible();
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });

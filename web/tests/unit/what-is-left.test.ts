@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeftOf } from "../../src/api/types.ts";
-import { age, looksAgain, lowest, paceNow, stillLeft } from "../../src/screens/whatIsLeft.ts";
+import { age, amountLeft, looksAgain, lowest, paceNow, stillLeft } from "../../src/screens/whatIsLeft.ts";
 
 const READ = "2026-12-24T21:30:00Z";
 const at = (time: string) => Date.parse(`2026-12-${time}:00Z`);
@@ -56,4 +56,17 @@ test("a reading says how old it is only once it is old", () => {
   for (const new_ of ["24T21:29", "24T21:30", "24T21:31", "24T21:39"]) assert.equal(age(READ, at(new_)), undefined);
   assert.equal(age(READ, at("24T21:40")), "10 minutes ago");
   assert.equal(age(READ, at("24T23:45")), "2 hours ago");
+});
+
+test("the words and the bar show the same remainder without supplying a start decision", () => {
+  const requests = (used: string, total: string) => amountLeft({ used, total, unit: "requests" });
+  assert.deepEqual(amountLeft({ used: "89", total: "100", unit: "%" }), { words: "11% left", share: 11 });
+  assert.deepEqual(requests("0", "100"), { words: "100 of 100 requests left", share: 100 });
+  assert.deepEqual(requests("0.1", "0.3"), { words: "0.2 of 0.3 requests left", share: 66.6666 });
+  assert.deepEqual(requests("1e-3", "0.001"), { words: "0 of 0.001 requests left", share: 0 });
+  assert.deepEqual(requests("1", "9007199254740994").words, "9007199254740993 of 9007199254740994 requests left");
+  assert.deepEqual(requests("0", "0"), { words: "0 of 0 requests left" });
+  assert.deepEqual(amountLeft({ used: "340", unit: "requests" }), { words: "340 requests used · Total Unknown" });
+  assert.deepEqual(amountLeft({ total: "30" }), { words: "Used Unknown · Total 30 · Unit Unknown" });
+  assert.deepEqual(lowest([{ used: "100", total: "100", unit: "%" }]), []);
 });
