@@ -69,7 +69,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const { press, misses, stands } = useMoved(button, who);
   const [missed, miss] = useState<{ why: string; retry: boolean | undefined }>();
   if (missed && missed.retry !== retry) miss(undefined);
-  const explain = (why: string) => refuses(() => flushSync(() => miss({ why, retry })));
+  const explain = (why: string) => refuses(() => flushSync(() => miss({ why: retry ? "The second tap sent nothing." : why, retry })));
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."

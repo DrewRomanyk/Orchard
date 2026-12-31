@@ -191,7 +191,7 @@ for (const [what, meanwhile] of Object.entries({
   });
 }
 
-for (const how of ["tap", "Enter", "double tap"]) test(`a quick retry by ${how} after a lost answer never goes unexplained`, async ({ page, orchard }) => {
+for (const how of ["tap", "Enter", "double tap", "double tap when the first arrived"]) test(`a quick retry by ${how} after a lost answer never goes unexplained`, async ({ page, orchard }) => {
   await orchard.open("threads/h2");
   const words = page.getByRole("textbox", { name: "Write back" });
   const send = button(page, SEND);
@@ -199,18 +199,23 @@ for (const how of ["tap", "Enter", "double tap"]) test(`a quick retry by ${how} 
   await expect(send).toHaveAttribute("aria-disabled", "false");
 
   // Hold the reconnect until the second press. A normal Playwright click waits for it and retries a missed tap.
+  const arrived = how === "double tap when the first arrived";
+  orchard.mock.loseNews = arrived;
   const back = Promise.withResolvers<void>();
   const attempts: unknown[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     if (request.method() === "POST" && request.url().endsWith("/messages")) {
       attempts.push(request.postDataJSON());
-      if (attempts.length === 1) return route.abort();
+      if (attempts.length === 1) {
+        if (arrived) expect((await route.fetch()).ok()).toBe(true);
+        return route.abort();
+      }
     }
     if (attempts.length) await back.promise;
     await route.fallback();
   });
-  const missed = page.getByText("The page had just changed here, so nothing was sent.");
+  const missed = page.getByText("The second tap sent nothing.");
   try {
     await send.click();
     await expect(page.getByText(/^It is not known whether this arrived/)).toBeVisible();
@@ -223,9 +228,24 @@ for (const how of ["tap", "Enter", "double tap"]) test(`a quick retry by ${how} 
       const box = (await send.boundingBox())!;
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     }
-    if (how !== "double tap") await expect(missed).toBeVisible();
+    if (arrived) {
+      expect(orchard.mock.thread("h2").talk.filter((one) => one.text === "Count the rows")).toHaveLength(1);
+      const box = (await send.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 4, { clickCount: 2 });
+    }
+    if (how !== "double tap") {
+      await expect(missed).toBeVisible();
+      await expect(page.getByText(/^It is not known whether this arrived/)).toBeVisible();
+    }
   } finally {
+    orchard.mock.loseNews = false;
     back.resolve();
+  }
+  if (arrived) {
+    await expect(words).toHaveValue("");
+    await expect(missed).toHaveCount(0);
+    expect(attempts).toHaveLength(1);
+    return;
   }
   await expect(send).toHaveAttribute("aria-disabled", "false");
   if (how === "double tap") {
