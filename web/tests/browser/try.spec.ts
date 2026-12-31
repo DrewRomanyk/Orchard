@@ -269,7 +269,7 @@ test("a project that does not say how leads to its settings, and an open questio
   const had = structuredClone(project(orchard).howToTry!);
   delete project(orchard).howToTry;
   await orchard.open("tasks/t-late");
-  await expect(card(page)).toContainText("To open the page of this project as a result changes it, name the program that serves it in the settings of the project.");
+  await expect(card(page)).toContainText("Set the command to preview this change in the settings of the project.");
   await expect(part(page)).toHaveCount(0);
   await audit(page);
   await card(page).getByRole("link", { name: "the settings of the project" }).click();
