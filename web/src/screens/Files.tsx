@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import type { ChangedName, Changes, FileChange, FileKind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Inert, OneName } from "../text/Text.tsx";
+import { useColors, type Parts } from "../text/colors.ts";
+import { ChangedLine, Inert, OneName } from "../text/Text.tsx";
 import { Summary } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
 import { linesOf } from "./pullRequestView.ts";
@@ -49,7 +50,7 @@ export function Files({ changes: { files, more }, closed = false, reviewed = fal
             ? <p className="px-3 pb-2.5">Git takes this file for binary, so its content is not shown here.{reviewed && " The reviewer’s git does show it."}</p>
             : file.patch === undefined
             ? <p className="px-3 pb-2.5 text-muted-foreground">Too large to show here.</p>
-            : marks ? <MarkedPatch text={file.patch} marks={marks.get(file.path)?.lines} /> : <Patch text={file.patch} />}
+            : marks ? <MarkedPatch text={file.patch} path={file.path} marks={marks.get(file.path)?.lines} /> : <Patch text={file.patch} path={file.path} />}
         </details>
       ))}
       {more.length > 0 && <More all={more} />}
@@ -77,40 +78,59 @@ function More({ all }: { all: ChangedName[] }) {
 }
 
 const MOST = 600;
+/** So many lines are drawn as one, and in a long change only near the screen. */
+const TOGETHER = 100;
 
-export function Patch({ text }: { text: string }) {
+/** A patch, or only the lines of one. The ending of `path` says which language it has. */
+export function Patch({ text, path }: { text: string; path: string }) {
   const [all, setAll] = useState(false);
-  const lines = text.replace(/\n$/, "").split("\n");
-  // File headers repeat the name above. They end where the first hunk starts.
-  const from = Math.max(0, lines.findIndex((line) => line.startsWith("@@")));
-  const body = lines.slice(from);
-  const shown = all ? body : body.slice(0, MOST);
+  const lines = useMemo(() => {
+    const lines = text.replace(/\n$/, "").split("\n");
+    // File headers repeat the name above. They end where the first hunk starts.
+    return lines.slice(Math.max(0, lines.findIndex((line) => line.startsWith("@@"))));
+  }, [text]);
+  const { box, parts } = useColors(path, useMemo(() => lines.join("\n"), [lines]));
+  const shown = all ? lines.length : Math.min(MOST, lines.length);
   return (
     <>
-      <div className="border-t border-border py-1.5 font-mono text-xs leading-5">
-        {shown.map((line, i) => {
-          if (line.startsWith("@@")) return <div key={i} className="px-3 text-muted-foreground"><Inert text={line} /></div>;
-          if (line.startsWith("+")) return <ins key={i} className="block bg-done-soft px-3 no-underline"><span className="unseen">Added: </span><Inert text={line} /></ins>;
-          if (line.startsWith("-")) return <del key={i} className="block bg-destructive-soft px-3 no-underline"><span className="unseen">Removed: </span><Inert text={line} /></del>;
-          return <div key={i} className="px-3"><Inert text={line || " "} /></div>;
-        })}
+      <div ref={box} className="border-t border-border py-1.5 font-mono text-xs leading-5">
+        {Array.from({ length: Math.ceil(shown / TOGETHER) }, (_, i) => (
+          <Block key={i} lines={lines} from={i * TOGETHER} parts={parts} colored={Math.max(0, Math.min(parts.length - i * TOGETHER, TOGETHER))} far={shown > MOST} />
+        ))}
       </div>
-      {shown.length < body.length && (
-        <Button variant="outline" className="mx-3 mb-3" onClick={() => setAll(true)}>Show {count(body.length - shown.length, "more line")}</Button>
+      {shown < lines.length && (
+        <Button variant="outline" className="mx-3 mb-3" onClick={() => setAll(true)}>Show {count(lines.length - shown, "more line")}</Button>
       )}
     </>
   );
 }
 
+/** Drawn again only when more of its own lines have colors. */
+const Block = memo(function Block({ lines, from, parts, far }: { lines: string[]; from: number; parts: readonly Parts[]; colored: number; far: boolean }) {
+  return (
+    <div className={far ? "[contain-intrinsic-size:auto_125rem] [content-visibility:auto]" : undefined}>
+      {lines.slice(from, from + TOGETHER).map((line, i) => {
+        if (line.startsWith("@@")) return <div key={i} className="px-3 text-muted-foreground"><Inert text={line} /></div>;
+        const its = <ChangedLine text={line} parts={parts[from + i]} />;
+        if (line.startsWith("+")) return <ins key={i} className="block bg-done-soft px-3 no-underline">{its}</ins>;
+        if (line.startsWith("-")) return <del key={i} className="block bg-destructive-soft px-3 no-underline">{its}</del>;
+        return <div key={i} className="px-3">{its}</div>;
+      })}
+    </div>
+  );
+}, (was, is) => was.lines === is.lines && was.colored === is.colored && was.far === is.far);
+
 /** The same with a number at each line and its `marks`. However long it is, all that is marked is there at once. */
-function MarkedPatch({ text, marks }: { text: string; marks: Marks["lines"] | undefined }) {
+function MarkedPatch({ text, path, marks }: { text: string; path: string; marks: Marks["lines"] | undefined }) {
   const [all, setAll] = useState(false);
-  const lines = linesOf(text);
+  const lines = useMemo(() => linesOf(text), [text]);
+  const signed = useMemo(() => lines.map((line) => "hunk" in line ? line.hunk : (line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ") + line.text), [lines]);
+  const { box, parts } = useColors(path, signed.join("\n"));
   const last = lines.findLastIndex((line) => !("hunk" in line) && line.newNum !== undefined && marks?.has(line.newNum) === true);
   const shown = all ? lines : lines.slice(0, Math.max(MOST, last + 10));
   return (
     <>
-      <div className="border-t border-border py-1.5 font-mono text-xs leading-5">
+      <div ref={box} className="border-t border-border py-1.5 font-mono text-xs leading-5">
         {shown.map((line, i) => {
           if ("hunk" in line) return <div key={i} className="px-3 text-muted-foreground"><Inert text={line.hunk} /></div>;
           const mark = line.newNum === undefined ? undefined : marks?.get(line.newNum);
@@ -120,7 +140,7 @@ function MarkedPatch({ text, marks }: { text: string; marks: Marks["lines"] | un
               <Line className={cn("grid grid-cols-[2.25rem_auto_minmax(0,1fr)] items-center gap-x-1.5 pr-2 no-underline", line.kind === "add" && "bg-done-soft", line.kind === "del" && "bg-destructive-soft", mark?.chosen && "outline-2 -outline-offset-2 outline-primary")}>
                 <span aria-hidden="true" className="text-right text-muted-foreground select-none">{line.newNum ?? line.oldNum}</span>
                 <span className="flex min-w-7 flex-wrap gap-1 empty:min-w-7">{mark?.pins}</span>
-                <span>{line.kind !== "ctx" && <span className="unseen">{line.kind === "add" ? "Added: " : "Removed: "}</span>}<Inert text={`${line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}${line.text}`} /></span>
+                <span><ChangedLine text={signed[i]!} parts={parts[i]} /></span>
               </Line>
               {mark?.under && <div className="grid grid-cols-[minmax(0,1fr)] gap-2 border-y border-border bg-muted p-2 font-sans text-base sm:p-3">{mark.under}</div>}
             </div>

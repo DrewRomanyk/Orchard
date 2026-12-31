@@ -7,6 +7,8 @@ export interface TextDraft {
   /** The revision of this text that it started from. 0 if there was none. */
   after: number;
   text: string;
+  /** The number of the owner's yes to the brief that a design was begun for. */
+  accepted?: number | undefined;
 }
 
 export const textKey = (task: Pick<Task, "id">, at: TextAt): string => `${at} ${task.id}`;
@@ -17,5 +19,5 @@ export const useTextDraft = (task: Pick<Task, "id">, at: TextAt) => useDraft<Tex
 export function useWriting(task: Task, at: TextAt): () => void {
   const [draft, set] = useTextDraft(task, at);
   const { newest } = textAt(task, at);
-  return () => { if (!draft) set({ after: newest?.number ?? 0, text: newest?.text ?? task.designing?.template ?? "" }); };
+  return () => { if (!draft) set({ after: newest?.number ?? 0, text: newest?.text ?? task.designing?.template ?? "", ...(task.designing && at === "design" && { accepted: task.designing.accepted?.number }) }); };
 }

@@ -1,3 +1,6 @@
+// Guards rights, tap, data: a lost answer approves nothing twice
+// Runs with: rights
+// In Orchard: yes
 use orchard_store::{Approval, Outcome, Store};
 use std::collections::HashSet;
 
@@ -199,5 +202,157 @@ async fn other_task_cannot_reuse_receipts_or_reactivate_obsolete_work() -> sqlx:
     assert_eq!(host.pending("home").await?, vec![first, second]);
     host.advance_design("home", "recent", 8).await?;
     assert_eq!(host.pending("home").await?, vec![second]);
+    Ok(())
+}
+
+#[allow(dead_code)]
+mod desk;
+
+use desk::{Desk, done, named, order, tap};
+use orchard_store::{Approve, Order, Refusal, Tap, Tapped};
+
+fn first_design() -> Approve<'static> {
+    Approve {
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        plan: 0,
+        accepted: 0,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        review: None,
+        starts: None,
+        drafts: None,
+        optional: &[],
+        rollouts: &[],
+    }
+}
+
+#[tokio::test]
+async fn the_same_approval_after_reopening_returns_the_receipt_and_starts_nothing()
+-> sqlx::Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.task("One").await?;
+    let request = named("approve");
+    let shown = first_design();
+    let published = done(desk.store.approve(request, &task, shown).await?);
+    assert_eq!(published.number, 1);
+    desk.store.close().await;
+    desk.store = Store::open(&desk.file).await?;
+    let again = desk.store.approve(request, &task, shown).await?;
+    assert_eq!(again, Tapped::Repeat(task.clone()));
+    let other = Approve { plan: 1, ..shown };
+    let conflict = desk.store.approve(request, &task, other).await?;
+    assert_eq!(conflict, Tapped::Refused(Refusal::Conflict));
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM publications),
+        (SELECT count(*) FROM commands WHERE request='approve'), (SELECT count(*) FROM runs)",
+    )
+    .fetch_one(&desk.raw)
+    .await?;
+    assert_eq!(counts, (1, 1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_taps_on_one_snapshot_publish_once() -> sqlx::Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("One").await?;
+    let other = Store::open(&desk.file).await?;
+    let shown = first_design();
+    let answers = tokio::try_join!(
+        desk.store.approve(tap(), &task, shown),
+        other.approve(tap(), &task, shown)
+    )?;
+    use Tapped::{Done, Refused};
+    assert!(
+        matches!(
+            answers,
+            (Done(_), Refused(Refusal::Outdated)) | (Refused(Refusal::Outdated), Done(_))
+        ),
+        "{answers:?}"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM publications")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_invalidates_only_the_snapshot_in_its_own_space() -> sqlx::Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("One").await?;
+    let away = |request| Tap {
+        space: "other",
+        ..named(request)
+    };
+    let project = desk::new_project_in(&desk.store, away("project")).await?;
+    let other = done(
+        desk.new_task_in(away("task"), &project, "One", None)
+            .await?,
+    );
+    let future = Approve {
+        revision: 2,
+        newest: 2,
+        ..first_design()
+    };
+    let request = named("approval");
+    assert_eq!(
+        desk.store.approve(request, &task, future).await?,
+        Tapped::Refused(Refusal::Missing)
+    );
+    assert_eq!(done(desk.store.revise(tap(), &task, "Two", 1).await?), 2);
+    assert_eq!(
+        desk.store.approve(tap(), &task, first_design()).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    done(desk.store.approve(request, &task, future).await?);
+    done(
+        desk.store
+            .approve(away(request.request), &other, first_design())
+            .await?,
+    );
+    for (tap, task, shown) in [
+        (request, task, future),
+        (away(request.request), other, first_design()),
+    ] {
+        assert_eq!(
+            desk.store.approve(tap, &task, shown).await?,
+            Tapped::Repeat(task)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_start_reply_and_a_late_approval_cannot_start_another_worker() -> sqlx::Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("One").await?;
+    let request = named("approval");
+    done(desk.store.approve(request, &task, first_design()).await?);
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let order = Order {
+        pause: desk.sees(&task).await?,
+        ..order()
+    };
+    let start = || {
+        desk.store
+            .start(named("start"), &phase, "base", &[], &[], order)
+    };
+    let worker = done(start().await?);
+    assert_eq!(start().await?, Tapped::Repeat(phase.clone()));
+    desk.finish(&worker).await?;
+    let before = desk.phases(&task).await?;
+    assert_eq!(before[0].2, 1);
+    assert!(before[0].3.is_some());
+    assert_eq!(
+        desk.store.approve(request, &task, first_design()).await?,
+        Tapped::Repeat(task.clone())
+    );
+    assert_eq!(start().await?, Tapped::Repeat(phase.clone()));
+    assert_eq!(desk.phases(&task).await?, before);
     Ok(())
 }

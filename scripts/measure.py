@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Guards nothing
 """Counts what this repository holds: code, comments, tests, words, long functions, repeated blocks, dependencies.
 
     python3 scripts/measure.py            the summary

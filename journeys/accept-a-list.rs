@@ -1,3 +1,6 @@
+// Guards rights, tap, data: one tap accepts exactly the list that was on screen, all or nothing
+// Runs with: rights
+// In Orchard: yes
 //! The Lead proposes a list of new tasks, and the owner accepts exactly that list, without what they
 //! leave out, or nothing. The contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
 
@@ -131,6 +134,7 @@ type Accepted = std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepte
 
 /// What the owner's page shows beside the list, and what they choose.
 struct Screen {
+    drafts: bool,
     leaves: BTreeSet<&'static str>,
     starts: Starts,
     asks: BTreeMap<&'static str, Asks>,
@@ -153,6 +157,7 @@ impl Screen {
         let projects = store.projects("home").await?;
         let its = projects.iter().find(|one| one.id == project);
         Ok(Self {
+            drafts: false,
             leaves: BTreeSet::new(),
             starts: starts(),
             asks: BTreeMap::new(),
@@ -183,6 +188,7 @@ impl Screen {
             signed_in: Some("drew"),
         };
         let accounts = self.starts.values().map(|account| (*account, on));
+        let bound = orchard_core::may_create::Bound::default();
         let accept = Accept {
             tries: 2,
             number,
@@ -195,6 +201,12 @@ impl Screen {
             flags: &self.flags,
             usual: self.usual.as_ref().map(Option::as_ref),
             pause: self.pause,
+            drafts: self.drafts.then_some(orchard_store::DraftRight {
+                bound: &bound,
+                kind: "letter",
+                digest: "files",
+                says: "Open the work as a draft.",
+            }),
             optional,
         };
         store.accept_proposal(tap, accept, &today()).await
@@ -744,6 +756,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         flags: &screen.flags,
         usual: None,
         pause: None,
+        drafts: None,
         optional: &BTreeMap::new(),
     };
     for workflows in [later, BTreeMap::new()] {
@@ -798,7 +811,11 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         wanted_by: None,
     };
     let foreign = done(store.create_initiative(tap(), &elsewhere, aim).await?);
-    store.know_plugin("home", "t3-code", "/a").await?;
+    sqlx::query(
+        "INSERT INTO plugins(space,id,folder,name) VALUES ('home','t3-code','/a','t3-code')",
+    )
+    .execute(&desk.raw)
+    .await?;
     (store.save_account("home", "plugged", "Plugged", AccountKind::Codex)).await?;
     sqlx::query(
         "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
@@ -858,6 +875,8 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
             Unfit::DesignWaits(task(&there)),
         ),
         (starts("nobody", "Implement"), Unfit::NoSuchAccount),
+        // Nothing starts any more where a plugin started the agents.
+        (starts("plugged", "Implement"), Unfit::NoSuchAccount),
         (starts("codex", "Paint"), Unfit::NoSuchPhase("Paint".into())),
         (waits(new("format"), merged), Unfit::Wait(Refused::Itself)),
         (
@@ -896,12 +915,6 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         Unfit::Wait(Refused::Circle(circle)) if circle.len() == 2
     ));
     assert!(store.open_proposals("home").await?.is_empty());
-
-    // Its agent may also run through a plugin. The owner's yes to the list counts there too.
-    let mut plugged = example();
-    starts("plugged", "Implement")(&mut plugged);
-    let through = (store.propose(&lead, "plugged", None, &plugged, &workflows())).await?;
-    assert!(matches!(through, Proposed::Open(_)));
 
     // A list of nothing does not take the place of a good one.
     let good = desk.sends(&lead, "good", &example()).await?;
@@ -1189,6 +1202,39 @@ fn with_a_design() -> BTreeMap<String, Workflow> {
     all
 }
 
+/// The phase in which an agent designs comes before the approved design. So two new tasks cannot wait
+/// for that of each other there, and the Lead hears it before the owner gets the list.
+#[tokio::test]
+async fn two_new_designs_never_wait_for_each_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let both = |is_brief| {
+        let one = |key: &str, other: &str| Line {
+            is_brief,
+            waits: vec![wait(new(other), Point::DesignApproved)],
+            ..line(key, key)
+        };
+        List {
+            tasks: vec![one("format", "button"), one("button", "format")],
+            ..example()
+        }
+    };
+    let (list, workflows) = (both(true), with_a_design());
+    let refused = desk.store.propose(&lead, "c1", None, &list, &workflows);
+    let Proposed::Misfit(refused) = refused.await? else {
+        panic!("it became a list");
+    };
+    assert!(matches!(
+        refused.why,
+        Unfit::Wait(Refused::Circle(circle)) if circle.len() == 2
+    ));
+    // Where nobody designs, the same phase comes after the design of its own task.
+    let (list, workflows) = (both(false), self::workflows());
+    let builds = desk.store.propose(&lead, "c2", None, &list, &workflows);
+    assert!(matches!(builds.await?, Proposed::Open(_)));
+    Ok(())
+}
+
 /// Each line that brings a brief gets the owner's yes to that brief. It lets agents design, and builds
 /// nothing.
 #[tokio::test]
@@ -1225,6 +1271,14 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
             },
             Unfit::NoSuchOptional(Part::Phase, "Launch".into()),
         ),
+        // The owner would be asked twice for the same.
+        (
+            Line {
+                accept: false,
+                ..brief("wrong", "Left as a draft")
+            },
+            Unfit::BeginsWithList,
+        ),
     ];
     for (one, why) in wrong {
         let call = one.title.clone();
@@ -1255,8 +1309,10 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
                 ..brief("format", "Write a month as CSV")
             },
             brief("button", "Export button"),
+            // Nobody can design it yet, so it may stay a draft.
             Line {
                 accept: false,
+                waits: vec![wait(new("format"), Point::Merged)],
                 ..brief("draft", "Export a year")
             },
         ],
@@ -1658,6 +1714,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let shown = TalkShown::default();
@@ -1755,6 +1812,7 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
             thread: Some(UpTo { thread, newest }),
             about: None,
             initiative: None,
+            aim: None,
             draft: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
@@ -1955,6 +2013,16 @@ async fn a_brief_can_be_a_draft_word_for_word_and_is_no_design() -> Result<()> {
         is_brief: true,
         ..taken
     });
+    // Nobody but its tool wrote it, so the Lead may leave it to the owner. Then nothing begins with the list.
+    let mut later = as_brief.clone();
+    later.tasks[0].accept = false;
+    let sent = store.propose(&lead, "later", wish, &later, &workflows);
+    let Proposed::Open(number) = sent.await? else {
+        panic!("not open")
+    };
+    let shown = store.proposal("home", number).await?.unwrap();
+    assert_eq!(shown.may_start(&shown.list.tasks[0], &[]), None);
+
     let sent = store.propose(&lead, "c2", wish, &as_brief, &workflows);
     let Proposed::Open(number) = sent.await? else {
         panic!("not open")
@@ -2133,5 +2201,50 @@ async fn drafts_of_number_65_still_wait_and_can_be_given() -> Result<()> {
     done(lead.await?);
     done(gives(store, &desk.project, draft, TalkShown::default()).await?);
     assert!(store.drafts("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_approved_work_in_a_mixed_list_gets_the_right_to_open_a_draft() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let mut workflows = workflows();
+    let mut design = with_a_design().remove(CHANGE).unwrap();
+    design.snapshot = "{}".into();
+    workflows.insert("unused".into(), design);
+    let list = List {
+        tasks: vec![
+            Line {
+                accept: true,
+                ..line("small", "A short plan")
+            },
+            Line {
+                accept: true,
+                is_brief: true,
+                workflow: "unused".into(),
+                ..line("design", "A brief")
+            },
+            line("later", "For later"),
+        ],
+        ..example()
+    };
+    let proposed = desk
+        .store
+        .propose(&lead, "mixed", None, &list, &workflows)
+        .await?;
+    let Proposed::Open(number) = proposed else {
+        panic!("{proposed:?}")
+    };
+    let mut screen = Screen::of(&desk.store, number).await?;
+    screen.starts = BTreeMap::from([("small", "codex"), ("design", "codex")]);
+    screen.drafts = true;
+    let tasks = done(screen.accept(&desk.store, tap(), number).await?.unwrap());
+    for key in ["small", "design", "later"] {
+        let right = desk.store.draft_right("home", &tasks[key]).await?;
+        assert_eq!(right.is_some(), key == "small", "{key}");
+    }
+    let brief = desk.store.task("home", &tasks["design"]).await?.unwrap();
+    assert!(brief.summary.designing.unwrap().accepted.is_some());
+    assert_eq!(brief.summary.publication, None);
     Ok(())
 }

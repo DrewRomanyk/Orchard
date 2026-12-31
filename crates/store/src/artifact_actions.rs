@@ -1,16 +1,17 @@
 //! What Orchard does to things outside. Each action is saved as running before the program of its kind
 //! starts, so after a crash everybody knows that it may have happened.
 
-use orchard_core::{RunFor, artifact::Values};
+use orchard_core::{RunFor, artifact::Values, needs_person::Action};
 use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    action_rules::{rest_on, rule_by_itself},
+    action_rules::{rest_on, rule_by_itself, what_it_is},
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
+    drafted::{DraftYes, is_overtaken, keep_yes, names_all},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -132,6 +133,10 @@ pub struct NewAction<'a> {
     pub proposal: Option<&'a str>,
     /// One that nobody knows the outcome of, and that the owner tries again all the same.
     pub again_of: Option<&'a str>,
+    /// What the owner read that their rules do here from then on, if it ends a draft.
+    pub names: &'a [String],
+    /// The tasks whose rules those are.
+    pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
 }
 
@@ -195,6 +200,7 @@ pub struct WantedAction<'a> {
     pub artifact: &'a str,
     pub action: &'a str,
     pub input: &'a Values,
+    pub kind: &'a OfKind,
     /// The reading that the agent decided on.
     pub reading: i64,
     pub digest: &'a str,
@@ -352,14 +358,14 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, i64, bool, String)> = sqlx::query_as(
-            "SELECT version, reading, gone, kind FROM artifacts WHERE space=? AND id=?",
+        let found: Option<(String, i64, bool, String, i64)> = sqlx::query_as(
+            "SELECT version, reading, gone, kind, drafted_again FROM artifacts WHERE space=? AND id=?",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, reading, gone, kind)) = found else {
+        let Some((version, reading, gone, kind, again)) = found else {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
@@ -368,6 +374,13 @@ impl Store {
         }
         let over = counts(&mut tx, tap.space, &kind).await?.unwrap_or(0);
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
+            return Ok(Refusal::Outdated.into());
+        }
+        let is_yes = new.kind.ends_draft(new.runs);
+        if is_yes
+            && (is_overtaken(&mut tx, tap.space, new.artifact).await?
+                || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
+        {
             return Ok(Refusal::Outdated.into());
         }
         let open: Vec<(String, Option<i64>)> = sqlx::query_as(
@@ -414,6 +427,7 @@ impl Store {
         }
         let id = match new.proposal {
             Some(draft) => {
+                is_answered(&mut tx, tap.space, draft, now).await?;
                 // What the owner wrote anew is the owner's.
                 let done = sqlx::query(
                     "UPDATE artifact_actions SET state='running', by=iif(input=?1,by,'owner'),
@@ -470,6 +484,17 @@ impl Store {
             }
         };
         rest_on(&mut tx, tap.space, &id, new.kind).await?;
+        if is_yes {
+            let yes = DraftYes {
+                artifact: new.artifact,
+                version: new.version,
+                again,
+                names: new.names,
+                tasks: new.tasks,
+                kind: new.kind,
+            };
+            keep_yes(&mut tx, tap, yes, Some(&id), now).await?;
+        }
         if let Some(outcome) = outcome {
             let here = (tap.space, new.artifact, new.action);
             let rule = rule_by_itself(&mut tx, here, new.kind).await?;
@@ -529,12 +554,13 @@ impl Store {
         if let Some(why) = Touches::Task(&task).refused(&mut tx, space).await? {
             return Ok(Wanted::Refused(why));
         }
-        let (version, reading, gone): (String, i64, bool) =
-            sqlx::query_as("SELECT version, reading, gone FROM artifacts WHERE space=? AND id=?")
-                .bind(space)
-                .bind(new.artifact)
-                .fetch_one(&mut *tx)
-                .await?;
+        let (kind, version, reading, gone): (String, String, i64, bool) = sqlx::query_as(
+            "SELECT kind, version, reading, gone FROM artifacts WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(new.artifact)
+        .fetch_one(&mut *tx)
+        .await?;
         if reading != new.reading || gone {
             return Ok(Wanted::Newer(reading));
         }
@@ -558,11 +584,13 @@ impl Store {
         if open.len() >= MOST_WANTED {
             return Ok(Wanted::TooMany);
         }
+        let does = what_it_is((&kind, new.kind), new.action, new.input).into_iter();
+        let does: Vec<_> = does.map(Action::name).collect();
         let id = new_id(&mut tx, "x").await?;
         sqlx::query(
             "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
-                state,by,proposed_by,task,why,at,reading)
-            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?,?)",
+                state,by,proposed_by,task,why,at,reading,does)
+            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -578,6 +606,7 @@ impl Store {
         .bind(new.why)
         .bind(now)
         .bind(reading)
+        .bind(json(&does))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -624,18 +653,33 @@ impl Store {
         Ok(true)
     }
 
-    /// Those that ran when Orchard ended. From now on they are unsure.
+    /// An interrupted action is uncertain unless Orchard never let its program write.
     pub async fn cut_off_actions(&self, space: &str, says: &str, now: i64) -> Result<usize> {
-        let done = self.change(
-            sqlx::query(
-                "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
-                WHERE space=? AND state='running'",
-            )
-            .bind(says)
-            .bind(now)
-            .bind(space),
-        );
-        Ok(usize::try_from(done.await?.rows_affected()).unwrap_or(usize::MAX))
+        let mut tx = self.write().await?;
+        // Older Hosts filled decided_at even before dispatch. Those moves stay uncertain.
+        let never_sent = sqlx::query(
+            "UPDATE artifact_actions SET state='did_not', ended_at=?,
+                says='Orchard stopped before it allowed this move.'
+            WHERE space=? AND state='running' AND decided_at IS NULL
+            AND EXISTS (SELECT 1 FROM rollout_moves m
+                WHERE m.space=artifact_actions.space AND m.action=artifact_actions.id)",
+        )
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
+        let unsure = sqlx::query(
+            "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
+            WHERE space=? AND state='running'",
+        )
+        .bind(says)
+        .bind(now)
+        .bind(space)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let count = never_sent.rows_affected() + unsure.rows_affected();
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an
@@ -702,6 +746,7 @@ impl Store {
         let Some(artifact) = artifact else {
             return Ok(Refusal::Outdated.into());
         };
+        is_answered(&mut tx, tap.space, id, now).await?;
         count_anew(&mut tx, tap.space, &artifact).await?;
         tap.record(&mut tx, &what, id, None).await?;
         tx.commit().await?;
@@ -716,9 +761,64 @@ impl Store {
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
     /// happened, and requests without an answer or a next try.
     pub async fn open_actions(&self, space: &str) -> Result<Vec<ActionView>> {
-        let open = "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2=''";
+        let open = concat!(
+            "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2='' AND NOT ",
+            asked_twice!()
+        );
         actions(&mut *self.0.acquire().await?, space, open, "").await
     }
+}
+
+/// Whether two rows are the same question of the same rule, `x` and `y`. Each task that came back has one of its own,
+/// because the owner lets rules act for each alone. They see it once and answer it once.
+macro_rules! same_question {
+    () => {
+        "y.space=x.space AND y.artifact=x.artifact AND y.action=x.action AND y.version=x.version
+        AND y.by='rule' AND x.by='rule' AND y.rests=x.rests AND y.input=x.input
+        AND (SELECT t.project FROM tasks t WHERE t.space=y.space AND t.id=y.task)
+            =(SELECT t.project FROM tasks t WHERE t.space=x.space AND t.id=x.task)"
+    };
+}
+
+/// What stands at a question that the owner answered at another task.
+macro_rules! answered_elsewhere {
+    () => {
+        "You answered this already."
+    };
+}
+
+/// Whether another task had this question `x` first, so that it stands there. One that ended for a reason of its own
+/// stands for itself.
+macro_rules! asked_twice {
+    () => {
+        concat!(
+            "EXISTS (SELECT 1 FROM artifact_actions y WHERE y.rowid<x.rowid AND y.task<>x.task
+            AND (x.state='asks' AND y.state='asks' OR x.state='outdated' AND (x.why='",
+            crate::artifact_actions::answered_elsewhere!(),
+            "' OR y.state='asks' OR y.state='outdated' AND y.why=x.why)) AND ",
+            crate::artifact_actions::same_question!(),
+            ")"
+        )
+    };
+}
+pub(crate) use {answered_elsewhere, asked_twice, same_question};
+
+/// The owner answered this question, so nobody has to answer the same one of another task.
+async fn is_answered(tx: &mut SqliteConnection, space: &str, id: &str, now: i64) -> Result<()> {
+    sqlx::query(concat!(
+        "UPDATE artifact_actions SET state='outdated', why='",
+        answered_elsewhere!(),
+        "', ended_at=?3
+        WHERE space=?1 AND state='asks' AND id IN (SELECT y.id FROM artifact_actions x JOIN artifact_actions y ON ",
+        same_question!(),
+        " WHERE x.space=?1 AND x.id=?2 AND x.rests IS NOT NULL AND y.id<>x.id)"
+    ))
+    .bind(space)
+    .bind(id)
+    .bind(now)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The newest one first.
@@ -727,7 +827,8 @@ pub(crate) async fn actions_of(
     space: &str,
     artifact: &str,
 ) -> Result<Vec<ActionView>> {
-    actions(tx, space, "x.artifact=?2", artifact).await
+    let which = concat!("x.artifact=?2 AND NOT ", asked_twice!());
+    actions(tx, space, which, artifact).await
 }
 
 async fn actions(
@@ -775,7 +876,11 @@ pub(crate) async fn done_since(
 }
 
 /// The owner did something here, so what rules allow by themselves is counted anew.
-async fn count_anew(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+pub(crate) async fn count_anew(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<()> {
     sqlx::query("UPDATE artifacts SET in_a_row=0 WHERE space=? AND id=?")
         .bind(space)
         .bind(artifact)

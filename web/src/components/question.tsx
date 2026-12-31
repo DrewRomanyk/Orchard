@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { closed, instead as title } from "../ui/focus.ts";
+import { closed, instead as title, useComesBack } from "../ui/focus.ts";
 import { Button } from "./button.tsx";
 import { Close } from "./icons.tsx";
 import { Popover, PopoverClose, PopoverContent } from "./popover.tsx";
@@ -26,20 +26,23 @@ export function Question({ open, close, instead, className, children }: { open: 
   useEffect(() => {
     if (!open) return undefined;
     let gone = false;
-    const look = () => stand(placeOf(button()));
+    const look = () => { if (!gone) stand(placeOf(button())); };
     void closed().then(() => {
       if (gone) return;
       from.current = document.activeElement;
       look();
     });
-    // A window of another size is a new place for it.
-    window.addEventListener("resize", look);
+    // A window of another size is a new place for it, once a panel has moved too.
+    const later = () => requestAnimationFrame(look);
+    window.addEventListener("resize", later);
     return () => {
       gone = true;
-      window.removeEventListener("resize", look);
+      window.removeEventListener("resize", later);
       stand(undefined);
     };
   }, [open]);
+  // It has no place then, so the popover does not know that it was open.
+  useComesBack(() => { if (open) close(); });
   // It fades out where it stood.
   const last = useRef(place);
   if (place) last.current = place;

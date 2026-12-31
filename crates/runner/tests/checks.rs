@@ -1,3 +1,6 @@
+// Guards room, data: a check gets away from nothing and leaves nothing, also after a crash
+// Runs with: room
+// In Orchard: no, To start a sandbox, and `ps`
 //! One check as the Host runs it: in folders of its own, on a leash, in the sandbox, through
 //! run-checks. Real processes that try to get away.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
@@ -132,24 +135,32 @@ fn said(output: &Output) -> String {
     out.into_owned() + &String::from_utf8_lossy(&output.stderr)
 }
 
-/// Starts a check with one process that got away and waits until the outer half has seen it. Its
-/// parent stays for a second, because the outer half only looks five times a second.
+/// Starts a check with one process that got away, whose parent has gone since. The outer half finds
+/// it by that parent and has to remember it from then on. So the parent stays until that is written
+/// down, however late the look comes.
 fn with_one_away(bench: &Bench, attempt: &Attempt, seconds: u32) -> (Child, String) {
     let (script, away) = escape(seconds, "sleep 60");
-    let script = script.replace(".unref()", ".unref();setTimeout(()=>{},1000)");
+    let script = script.replace(".unref()", ".unref();setTimeout(()=>{},60000)");
     let child = bench.check(attempt, &script).spawn().unwrap();
     wait_for("it gets away", || alive(&away));
-    let id = Command::new("/usr/bin/pgrep")
-        .args(["-f", &format!("^{away}$")])
-        .output();
-    let id = String::from_utf8(id.unwrap().stdout)
-        .unwrap()
-        .trim()
-        .to_owned();
+    let number = |program: &str, args: &[&str]| {
+        let output = Command::new(program).args(args).output().unwrap();
+        let number = String::from_utf8(output.stdout).unwrap();
+        number.trim().parse::<u32>().unwrap()
+    };
+    let id = number("/usr/bin/pgrep", &["-f", &format!("^{away}$")]);
+    let parent = number("/bin/ps", &["-o", "ppid=", "-p", &id.to_string()]);
     let record = attempt.copy().with_file_name("processes");
-    wait_for("the leash writes it down", || {
-        fs::read_to_string(&record).is_ok_and(|text| text.contains(&format!("\"id\":{id},")))
-    });
+    let noted = || {
+        let text = fs::read_to_string(&record).unwrap_or_default();
+        [parent, id].map(|id| text.contains(&format!("\"id\":{id},")))
+    };
+    wait_for("the leash writes both down", || noted() == [true, true]);
+    let ended = Command::new("/bin/kill")
+        .args(["-KILL", &parent.to_string()])
+        .status();
+    assert!(ended.unwrap().success());
+    wait_for("the leash remembers it", || noted() == [false, true]);
     (child, away)
 }
 
@@ -420,6 +431,23 @@ fn a_check_and_everything_below_it_has_limits() {
     assert!(!said.contains("raised"));
 }
 
+/// Otherwise Linux can end Orchard for the memory that a check took.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_and_everything_below_it_end_before_orchard() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    // On one line, because the report has it as JSON.
+    let script = "echo scores $(cat /proc/self/oom_score_adj) \
+        $(sh -c 'cat /proc/self/oom_score_adj') end";
+    let output = bench.check(&attempt, script).output().unwrap();
+    let own = fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    let sooner = (own.trim().parse::<i32>().unwrap() + 500).min(1000);
+    let said = said(&output);
+    let scores = format!("scores {sooner} {sooner} end");
+    assert!(said.contains(&scores), "not {scores}: {said}");
+}
+
 /// A check may signal the inner half, because it is in the same sandbox. Its result then counts
 /// for nothing. This ends exactly that one process from here: a test that tried every process ID
 /// would end every program on this computer if the sandbox ever failed.
@@ -503,11 +531,23 @@ fn checks_at_the_same_time_leave_each_other_alone() {
     let short = Attempt::make(&bench.root).unwrap();
     let mut outsider = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let first = bench
-        .check(&long, "sleep 4; echo survived")
+        .check(
+            &long,
+            r#"touch "$TMPDIR/ready" || exit 1
+               left=80
+               while [ -f "$TMPDIR/ready" ]; do
+                   [ "$left" -gt 0 ] || exit 1
+                   sleep 0.05
+                   left=$((left - 1))
+               done
+               echo survived"#,
+        )
         .spawn()
         .unwrap();
-    sleep(SECOND);
+    let ready = long.scratch().join("ready");
+    wait_for("the long check starts", || ready.exists());
     let output = bench.check(&short, "echo quick").output().unwrap();
+    fs::remove_file(ready).unwrap();
     assert!(
         said(&output).contains(r#""value":"pass""#),
         "{}",
@@ -787,7 +827,10 @@ mod linux {
     /// Also in the moment before the kernel is told to end the check with it.
     #[test]
     fn whenever_the_leash_is_ended_by_force_the_check_goes_with_it() {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
         let bench = Bench::new();
+        let mut errors = Vec::new();
         let mut all = Vec::new();
         for wait in 0..16 {
             let attempt = Attempt::make(&bench.root).unwrap();
@@ -797,10 +840,23 @@ mod linux {
             sleep(Duration::from_millis(u64::from(wait) * 5));
             kill(&child.id().to_string());
             child.wait().unwrap();
+            errors.push(child.stderr.take().unwrap());
             all.push(away);
         }
-        // One that nobody holds would have started by now.
-        sleep(3 * SECOND);
+        // The inner leash inherits standard error. Until it closes, it could still start the check.
+        let end = Instant::now() + 3 * SECOND;
+        for (error, away) in errors.iter().zip(&all) {
+            let mut pipe = [PollFd::new(error, PollFlags::empty())];
+            loop {
+                let left =
+                    Timespec::try_from(end.saturating_duration_since(Instant::now())).unwrap();
+                match poll(&mut pipe, Some(&left)) {
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Ok(1) if pipe[0].revents().contains(PollFlags::HUP) => break,
+                    other => panic!("The check could still start {away}: {other:?}"),
+                }
+            }
+        }
         let left: Vec<_> = all.iter().filter(|away| alive(away)).collect();
         assert!(left.is_empty(), "{left:?}");
     }

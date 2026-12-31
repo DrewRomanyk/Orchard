@@ -1,3 +1,4 @@
+// Guards tap: when a merge is the button that helps next
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createElement } from "react";
@@ -292,7 +293,7 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   const link = (taskId: string) => ({ id: "l1", taskId, role: "Pull request", wants: [], by: "owner" as const, confirmed: true, number: 1 });
   type Fields = { name: string; value: string | number | boolean }[];
   const pr = (fields: Fields, state: "known" | "unknown" = "known") => ({
-    id: "a1", kindId: "orchard/pull-request", kind: "Pull request", title: "PR", state, reading: 1, steps: [], asks: 0, unseen: 0,
+    id: "a1", kindId: "orchard/pull-request", theirs: "cafe/shop#1", kind: "Pull request", title: "PR", state, reading: 1, steps: [], asks: 0, unseen: 0,
     links: [link("t1")],
     fields: fields.map((one) => ({ ...one, title: one.name, type: "text" as const })),
   });
@@ -310,7 +311,7 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);
   assert.equal(onItsWay("t2", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), undefined);
   const flag: ArtifactSummary = {
-    id: "a2", kindId: "orchard/flag-file", kind: "Flag", title: "f", state: "known", reading: 1, steps: [], asks: 0, unseen: 0,
+    id: "a2", kindId: "orchard/flag-file", theirs: "/flags.json#f", kind: "Flag", title: "f", state: "known", reading: 1, steps: [], asks: 0, unseen: 0,
     links: [link("t1")],
     fields: [
       { name: "state", title: "State", type: "text", value: "on" },

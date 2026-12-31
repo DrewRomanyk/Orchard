@@ -31,10 +31,7 @@ const TABLE = [
   [/^docs\/(decisions\/005-join\.md|orchard\.service)$/, { rust: ["orchard-host"] }],
   // A unit test of the page compares its commands with this one.
   [/^docs\/first-tasks\/README\.md$/, { web: true }],
-  [/^contracts\/runner\//, { contracts: true, runners: true, web: true, rust: ["orchard-core", "orchard-runner"] }],
   [/^contracts\//, { contracts: true, web: true, rust: ["orchard-core", "orchard-runner"] }],
-  // Most of a runner's own tests need its product. Its README names them.
-  [/^runners\//, { contracts: true, runners: true }],
   [/^packs\//, { contracts: true, pack: true, rust: ["orchard-packs"] }],
   [/^extensions\/.*\//, { contracts: true, killed: true, rust: ["orchard-packs", "orchard-runner"] }],
   // `check-repo.mjs` looks at every page, and it always runs.
@@ -53,23 +50,25 @@ const TABLE = [
   // The other crates have their own journeys, and the Host has the rest.
   [/^journeys\//, { killed: true, contracts: true, rust: ["orchard-store", "orchard-host"] }],
 
-  [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
-  // The runners' own tests use these too.
-  [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
+  [/^scripts\/(check-contracts\.py(\.lock)?|bundle_rules\.py)$/, { contracts: true }],
+  [/^scripts\/(try|wait)(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
-  [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
+  [/^scripts\/((merge|lane|failed-pages)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|macs-part|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
+  [/^scripts\/trunk\.mjs$/, { join: true, tidy: true }],
+  [/^scripts\/programs\.mjs$/, { join: true }],
   // Its tests always run.
-  [/^scripts\/(check-repo\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
+  [/^scripts\/((check-repo|worker-tests)\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict|guards)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
-  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|scripts\/try-panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
+  [/^web\/playwright\.panel\.config\.ts$/, { join: true, web: true, browser: ["panel", "artifacts"] }],
+  [/^web\/(tests\/panel\/|scripts\/try-panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
   [/^web\/tests\/unit\//, { web: true }],
-  // Nothing in Rust reads how Playwright runs. The Host's settings are made of the others.
-  [/^web\/playwright\.config\.ts$/, { web: true, browser: EVERY_SPEC }],
-  [/^web\/playwright\.host\.config\.ts$/, { web: true, browser: ["host"] }],
+  // Nothing in Rust reads how Playwright runs. The Host's settings are made of the others. `join` has the test of what these record.
+  [/^web\/playwright\.config\.ts$/, { join: true, web: true, browser: EVERY_SPEC }],
+  [/^web\/playwright\.host\.config\.ts$/, { join: true, web: true, browser: ["host"] }],
   // The Host's types and answers, and the packs' list of hidden characters.
   [/^web\/src\/(api|text)\//, { web: true, page: true, browser: EVERY_SPEC }],
   [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],
@@ -82,8 +81,8 @@ export const changedFiles = (folder, since) => [
   ["ls-files", "--others", "--exclude-standard", "-z"],
 ].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
 
-/** What a Mac runs beside the tests with a mark: programs that ask for the system. T3 Code runs on the owner's Mac. */
-export const MACS_PART = { runners: true, join: true, tidy: true };
+/** What a Mac runs beside the tests with a mark: programs that ask for the system. */
+export const MACS_PART = { join: true, tidy: true };
 
 /** Whether a program of tests runs whole for what changed, so that the Mac's part need not repeat it. */
 export const runsAnyway = (need, { crate, target }) =>
@@ -95,7 +94,7 @@ export const runsAnyway = (need, { crate, target }) =>
  * file has to be tried on a Mac, see `on-a-mac.mjs`. `mac` has those files, because only a Mac can do it.
  */
 export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () => false) {
-  const need = { mac: files.filter(file => needsAMac(file)), unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+  const need = { mac: files.filter(file => needsAMac(file)), unknown: [], tests: [], contracts: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
     // Only the programs that it is part of can break.
     const tests = file.startsWith("journeys/") && file.endsWith(".rs") ? testsWith(file) : [];
@@ -117,7 +116,7 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
   }
   if (need.unknown.length > 0) {
     need.mac = [...new Set([...need.mac, ...need.unknown])];
-    need.contracts = need.runners = need.pack = need.callers = need.join = need.tidy = need.web = need.page = need.killed = true;
+    need.contracts = need.pack = need.callers = need.join = need.tidy = need.web = need.page = need.killed = true;
     need.kinds = new Set(EVERY_KIND);
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
@@ -146,11 +145,9 @@ const REACHED = [
   [/^Rust: lint$/, need => need.rust.length + need.tests.length > 0],
   [/^Contracts$/, need => need.contracts],
   [/^Kind: (.+)$/, (need, name) => need.kinds.includes(name)],
-  // They read the contracts too.
-  [/^(T3 Code|Omnigent) plugin: /, need => need.runners || need.contracts],
   [/^Skill pack$/, need => need.pack],
   [/^Script: (callers|tidy)$/, (need, name) => need[name]],
-  [/^Script: merge$/, need => need.join],
+  [/^Script: (merge|try)$/, need => need.join],
   [/^Web$/, need => need.web],
   // These start the real Host.
   [/^Browser: test:host/, need => need.browser.includes("host") || need.rust.includes("orchard-host")],

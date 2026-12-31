@@ -32,6 +32,12 @@ pub enum Refusal {
     NoteNeeded,
     /// An agent has these words, so they can no longer be changed or taken back.
     AlreadyGiven,
+    /// The agent that the owner wants to interrupt could not go on: its account is at its limit.
+    AtLimit,
+    /// Or somebody else is signed in there than when it started, or nobody knows who.
+    SomebodyElse,
+    /// Or it has nothing yet that it could go on with, see [`orchard_core::same_agent`].
+    NothingToGoOn,
     /// A thread is never empty.
     ThreadBegins,
     /// Nobody knows whether the same action happened before. The owner has to say so first, or to try
@@ -56,6 +62,8 @@ pub enum Refusal {
     PhaseBlocked(Blocker),
     /// This revision is a brief, and an agent of this task designs first.
     NoDesign,
+    /// Its workflow has a review, and none of this design is complete. The owner can say that they want none.
+    NotReviewed,
     Answer(question::Refused),
     Handoff(handoff::Blocked),
     /// A check failed, is missing or still runs, and the owner did not accept that.
@@ -104,8 +112,11 @@ pub enum Refusal {
         /// It has it now.
         now: bool,
     },
-    /// Half of a pull request is outside already. This is the title of its task.
-    HalfSent(String),
+    /// Everything still in the way at the instant the owner tried to archive.
+    ArchiveBlocked {
+        half_sent: Vec<crate::UnfinishedRequest>,
+        flags: Vec<crate::WatchedFlag>,
+    },
 }
 
 impl From<Held> for Refusal {
@@ -114,6 +125,16 @@ impl From<Held> for Refusal {
             Held::AtWork(link) => Self::AtWork(link),
             Held::Unknown => Self::PartsUnknown,
             Held::Sending => Self::BeingSent,
+        }
+    }
+}
+
+impl<T> Tapped<T> {
+    pub(crate) fn map<U>(self, into: impl FnOnce(T) -> U) -> Tapped<U> {
+        match self {
+            Self::Done(done) => Tapped::Done(into(done)),
+            Self::Repeat(about) => Tapped::Repeat(about),
+            Self::Refused(why) => Tapped::Refused(why),
         }
     }
 }

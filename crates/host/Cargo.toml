@@ -93,6 +93,10 @@ name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 
 [[test]]
+name = "every-claude-start-asks"
+path = "../../journeys/every-claude-start-asks.rs"
+
+[[test]]
 name = "start-a-thread"
 path = "../../journeys/start-a-thread.rs"
 
@@ -129,24 +133,20 @@ name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
 
 [[test]]
+name = "steer-an-agent"
+path = "../../journeys/steer-an-agent.rs"
+
+[[test]]
+name = "interrupt-and-go-on"
+path = "../../journeys/interrupt-and-go-on.rs"
+
+[[test]]
 name = "kinds-that-come-along"
 path = "../../journeys/kinds-that-come-along.rs"
 
 [[test]]
-name = "plugin-runs"
-path = "../../journeys/plugin-runs.rs"
-
-[[test]]
-name = "run-through-a-plugin"
-path = "../../journeys/run-through-a-plugin.rs"
-
-[[test]]
-name = "run-in-a-room"
-path = "../../journeys/run-in-a-room.rs"
-
-[[test]]
-name = "real-omnigent"
-path = "../../journeys/real-omnigent.rs"
+name = "left-by-a-plugin"
+path = "../../journeys/left-by-a-plugin.rs"
 
 [[test]]
 name = "killed-host"
@@ -175,6 +175,14 @@ path = "../../journeys/build-on-others.rs"
 [[test]]
 name = "open-as-an-artifact"
 path = "../../journeys/open-as-an-artifact.rs"
+
+[[test]]
+name = "draft-from-a-design"
+path = "../../journeys/draft-from-a-design.rs"
+
+[[test]]
+name = "review-loop"
+path = "../../journeys/review-loop.rs"
 
 [[test]]
 name = "merged-is-live"

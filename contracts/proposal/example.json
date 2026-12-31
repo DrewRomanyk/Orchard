@@ -8,7 +8,7 @@
       "workflow": "engineering/small-change",
       "waits": [],
       "design": {
-        "text": "## Outcome\n\nA month becomes one CSV file.\n\n## Acceptance\n\n- A spreadsheet opens it, with one line for each day.\n",
+        "text": "## Outcome\n\nA month becomes one CSV file.\n\n## Approach\n\nWrite the rows in date order with the CSV writer.\n\n## Scope\n\nThe month export only.\n\n## Acceptance\n\n- A spreadsheet opens it, with one line for each day.\n",
         "accept": true
       },
       "starts": { "account": "claude", "phases": ["Implement", "Verify", "Review"] }
@@ -20,7 +20,7 @@
       "workflow": "engineering/small-change",
       "waits": [{ "onNew": "format", "why": "It calls the code that writes the file." }],
       "design": {
-        "text": "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n- The file has the month on screen.\n",
+        "text": "## Outcome\n\nOne button exports the month on screen.\n\n## Approach\n\nCall the month export from a button.\n\n## Scope\n\nThe month view only.\n\n## Acceptance\n\n- The file has the month on screen.\n",
         "accept": false
       }
     }

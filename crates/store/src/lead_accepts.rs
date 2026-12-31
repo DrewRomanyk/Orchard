@@ -8,6 +8,7 @@ use orchard_core::{
     delivery::RESULT,
     document::Mentions,
     lead::MINUTES,
+    needs_person::Action,
     phase::Status,
     review::{Scope, Word},
     touched::Touched,
@@ -21,6 +22,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
+    needs_person::{About, held},
     results::{Decided, Proposal},
     reviews::is_of_pull_request,
     tries::goes_back,
@@ -87,6 +89,7 @@ pub(crate) enum Which<'a> {
     /// With a Lead that works on this account, in any project.
     OnAccount(&'a str),
     OfTask(&'a str),
+    OfPhase(&'a str),
     /// With this Lead or with any, and due by this second.
     Due(Option<&'a str>, i64),
     One(&'a str),
@@ -119,6 +122,7 @@ pub(crate) async fn to_owner(
             Some(id),
             i64::MAX,
         ),
+        Which::OfPhase(id) => ("asks=?3 AND taken=0", Some(id), i64::MAX),
         Which::Due(id, until) => ("lead=coalesce(?3,lead)", id, until),
         Which::One(id) => ("result=?3", Some(id), i64::MAX),
     };
@@ -133,6 +137,44 @@ pub(crate) async fn to_owner(
     .execute(tx)
     .await?;
     Ok(given.rows_affected())
+}
+
+/// The owner has these results of a task, although their setting would offer them to the Lead once their checks
+/// have ended.
+pub(crate) async fn not_offered(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    why: &str,
+) -> Result<()> {
+    let results: Vec<(String, String)> = sqlx::query_as(
+        "SELECT r.id, r.phase FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN counting_settings c ON c.space=p.space AND c.task=p.task
+        JOIN who_accepts w ON w.space=p.space AND w.project=p.project AND w.number=c.number
+        WHERE r.space=?1 AND p.task=?2 AND r.at>w.set_at AND r.decision IS NULL AND r.superseded=0
+        AND NOT EXISTS (SELECT 1 FROM result_offers o WHERE o.space=r.space AND o.result=r.id)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (result, phase) in results {
+        let Some(setting) = for_lead(tx, space, &phase).await? else {
+            continue;
+        };
+        sqlx::query(
+            "INSERT INTO result_offers(space,result,setting,touched,checks,deadline,owner_because)
+            VALUES (?,?,?,?,'[]',unixepoch(),?)",
+        )
+        .bind(space)
+        .bind(result)
+        .bind(setting.number)
+        .bind(kept(&Touched::default()))
+        .bind(why)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
 
 fn kept(touched: &Touched) -> String {
@@ -370,6 +412,7 @@ impl Store {
             by: &account,
             note: "",
             despite_checks: false,
+            only_accept: false,
             role: "lead",
             permission: "setting",
             setting: Some(seen.setting.number),
@@ -599,6 +642,10 @@ async fn why_owner(
     offered: &Offered,
     account: &str,
 ) -> Result<Option<String>> {
+    // Whatever the setting allows and however good it is.
+    if let Some(held) = held(tx, space, Action::Accept, About::Phase(&found.phase)).await? {
+        return Ok(Some(held.says()));
+    }
     let same_checks = ran(tx, space, &found.phase, &found.files).await? == offered.checks;
     let checks = required_checks(tx, space, &found.phase, &found.files).await?;
     let checks = match &checks[..] {

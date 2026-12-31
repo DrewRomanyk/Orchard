@@ -21,6 +21,8 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       ...(mode === "mock" && command === "serve" ? [(await import("./mock/vite.ts")).mock()] : []),
     ],
     esbuild: { jsx: "automatic" },
+    // What colors code loads each language only when it needs it.
+    worker: { format: "es" },
     build: {
       target: "es2022", modulePreload: false, assetsInlineLimit: 0,
       // It comes from this computer, so one file is as good as several.

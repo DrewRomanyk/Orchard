@@ -1,3 +1,4 @@
+// Guards tap: an answer of the Lead is corrected knowingly
 import { audit, expect, test } from "./orchard.ts";
 
 // What a walk through the first part of version 6 found in the pages: words that said too little, or twice.

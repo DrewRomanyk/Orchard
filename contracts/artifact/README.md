@@ -33,7 +33,9 @@ switch-file/
 | `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
+| `draft` | Optional: `{"field":"draft","ever":"was_draft","again":"drafts_again","ends":"make_ready"}`. One of these can be [a draft](#drafts). `field` is a `yes_no` that is true for a draft, `ever` one that is true for everything that was a draft at any time, `again` a `number` that says how often it was made one again, and `ends` the action that makes it none any more. |
 | `measures` | Optional, `true`. Each one is a number that its source kept, and the kind can say [how it was over a time](#a-number-over-a-time). |
+| `logs` | Optional, `true`. Each one is a log that its source kept, and the kind can hand over [its text of a time](#a-log-of-a-time). |
 | `share` | Optional. How the kind gives something [to a share of the people](#a-share-of-the-people), and to nobody. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
@@ -74,6 +76,7 @@ For a rule, Orchard checks again and saves the operation and decision time toget
 - With `parts`, an artifact of a `look` can have `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most. The `reading` then has [`parts`](#the-parts-of-a-reading): what is known about exactly those.
 - With `contains`, an artifact of a `look` can have `contains`: `["9c1d…"]`, 16 at most. The `reading` then has [`contains`](#whether-it-contains-a-change): an answer for each of them.
 - With `measures`, an artifact of a `look` can have `measure`: `{"from":"2026-12-25T08:00:00Z","until":"2026-12-26T08:00:00Z"}`. The `reading` then can have [`measured`](#a-number-over-a-time).
+- With `logs`, an artifact of a `look` can have `logs`: `{"from":"2026-12-25T08:00:00Z","until":"2026-12-26T08:00:00Z","most":200000}`. The `reading` then can have [`logs`](#a-log-of-a-time).
 - With `later` at an action, `did` can have `"asked":true`. The change itself [comes later](#an-action-whose-outcome-comes-later) then.
 
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
@@ -94,6 +97,7 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 ```
 
 - **`version`** names the state that an action and an approval are about, such as the head commit. If it changes, a waiting question of an action is out of date. Take it from this artifact and from what it refers to, and not from its neighbours. If two switches in a file share a version, each change of one refuses the owner's tap on the other. While your program writes, it still has to protect the whole file. A version that is shared all the same misleads nobody: a question is out of date too early, and [no rule](#who-may-trigger-it) acts because of it.
+- **`changedAt`** is when the source itself last changed the artifact, such as `updatedAt` of a pull request. Give it in each answer or in none, and never fill it with the time of your look. It has to go up with each change of `version`, also with one that brings an earlier version back. Orchard compares it to the millisecond. With it Orchard knows [an old answer](#an-old-answer).
 - **`entries` are the newest ones, 200 at most.** If there are older ones, say `"more": true`. So a busy artifact never gets too large to read. If none of them is one that Orchard knows, some may be missing in between, and the page and the agent read that.
 - **Entries have no gap.** Nothing that is newer than the oldest one may be missing. If you have to leave some out, leave out the oldest.
 - **If the source has no reliable order,** such as remarks that people write anywhere in a file, nobody can say which ones are the oldest. Then leave out none: with more than 200, say `unknown` and why. `more` would hide a new one.
@@ -106,6 +110,24 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 - **If the first look says `gone`,** such as a file that was moved right after `find`, the artifact stays linked. Its ID stands in place of the title, the task hears `gone`, and no action can happen. Once it can be read, that is its first reading.
 
 **Each artifact stands for itself.** An answer that does not fit makes only that one unknown. If the whole program fails, Orchard asks about each one alone. Looks at one artifact come one after the other, so an older reading never replaces a newer one.
+
+### An old answer
+
+A source with several copies of its data can answer with an older state after a newer one. The checks that passed for the commit before would then look like those of the new one.
+
+| `changedAt` | What Orchard does |
+|---|---|
+| **Earlier than before** | It refuses the whole answer. The last reading stays, nothing is news, no wait ends and nothing is done by itself until the next right answer. The page says why. |
+| **The same time with another version, or none after there was one** | Nobody can say which one is newer, so it refuses the answer in the same way. |
+| Later than before | It is a new state, also if somebody pushed an earlier commit again. |
+| The same time and the same version | It is the state now. **Nobody notices an older state here,** such as checks that passed before they were started again, if the source does not move its time with them. |
+| Never given | Each answer is the state now, and an old one is news like any other. It can end a wait. |
+
+**After an hour with nothing better,** Orchard takes the state as a first reading, which wakes nobody. The source may have lost its time or set its clock back. A wait on the artifact ends first with “could not be read for an hour”. Neither that reading nor a return from it lets a rule act that still had to ask after a task came back.
+
+**An old answer never says how a [request](#an-action-whose-outcome-comes-later) went.** While a request is unanswered or its failure is unsettled, Orchard keeps the last trusted reading even after the hour. Any pending retry ends then. The owner sees the failure once under “Needs you” and can say what happened or dismiss it. A fresh answer can still prove what happened.
+
+**So give `changedAt` if a field is `perVersion` and the source has it.**
 
 **Orchard sees what is different between two looks, and nothing in between.** If a switch goes off and on again within a minute, nobody hears of it. If that matters, make it an entry, because those stay.
 
@@ -172,6 +194,16 @@ An entry that is about an older version than the present one does not end a wait
 - Each step stands for itself, and an earlier one can still be open. **Once the last one is reached, all are:** nobody waits for the checks of what is merged.
 - `shows` names a field whose value stands with the step.
 
+## Drafts
+
+**No rule of the owner acts at a draft,** whoever opened it. With `draft` the artifact type says how Orchard can tell.
+
+- **Say all three in each reading: what it is, whether it ever was one, and how often it became one again.** Take the last two from the history that the place itself keeps, and ask for the count of the whole. If you see only a part of a list, or do not know, say `null`. Never say 0 or `false` for what you do not know.
+- **What is missing counts as unknown, and no rule acts then either.** The same goes for a number that is smaller than one that was read before, and for a number without `ever`.
+- Once it is no draft any more, rules act there only after the owner's yes to exactly that version. If it becomes a draft again, that yes is over. Orchard also remembers drafts itself, but only as a second line. The action in `ends` is such a yes if the owner taps it, and it names what will happen by itself from then on. If somebody else ends the draft, or the version is another one later, the owner says yes on the page.
+- So no rule can do what `ends` names, and nobody but the owner does it. It has the field in its [`sets`](#actions). An artifact type with `draft` cannot have [`share`](#a-share-of-the-people), because a schedule moves that by itself.
+- **At the address of a pull request, an artifact type without `draft` lets no rule act at all.** Nobody could say there whether it is a draft. The owner can still do everything by a tap.
+
 ## Whether it contains a change
 
 Merged is not live. Some artifacts carry the changes of others: a deployment, a release, a package, an image. Whoever waits for a change to be there needs an answer about **this** change, and no field can give it, because a field says one thing for everybody. So Orchard names the changes, and the kind answers for each.
@@ -207,6 +239,20 @@ A field says how a number is now. Whoever rests something on it needs to know ho
 - **Leave `measured` out if you do not know it for sure.** That is unknown and never good.
 - Whether a number is good is no matter of the kind. It never hears of a limit.
 - Orchard keeps none of it with the reading. A look without `measure` has no `measured`.
+
+## A log of a time
+
+An agent can read a log before more people get something. It sees what no number says. So Orchard names a time, and the kind hands over what the log has of it.
+
+```json
+"logs": { "text": "2026-12-25T08:01:00Z menu: price missing for item 7\n", "whole": true }
+```
+
+- **`whole` says that nothing of that time is missing,** neither at its source nor because the text was longer than `most` bytes. If you do not know it for sure, it is `false`. Orchard then takes it for "cannot tell" and lets nobody go on because of it.
+- **If it is too long, cut it and say `false`.** A longer text makes the whole answer unknown.
+- **No other text quotes the log,** neither a `reason` nor what the program writes to its error output. Orchard keeps those, and only `logs.text` is never stored.
+- **Leave `logs` out if nothing is known of that time.** An empty text that is whole says that the log had nothing to say.
+- Strangers can have written any line of it. It goes to nobody but the agent that was asked to read it, and Orchard stores none of it. The answer of that agent is kept, and it can quote a line although it is told not to.
 
 ## A share of the people
 
@@ -739,6 +785,6 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
 - An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against what its looks have read and what is not known to be gone.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
-- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`. With `measures` it needs `measured` once, and once a time of which it knows nothing, without it.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`. With `measures` it needs `measured` once, and once a time of which it knows nothing, without it. With `logs` it needs a whole log, one that is not whole, and once a time of which it knows nothing, without it.
 
 A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

@@ -1,3 +1,6 @@
+// Guards room: what the sandbox stops on every system
+// Runs with: room
+// In Orchard: no, To start a sandbox. macOS allows none inside another, and ours on Linux neither.
 //! What the check sandbox really stops, on every system. What only one of them has is marked, and
 //! more attacks on the one of Linux are in `sandbox_linux.rs`.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox is another one")]
@@ -18,7 +21,10 @@ use std::{
     net::{Shutdown, TcpListener},
 };
 
-use common::room::{Room, wrapped};
+use common::{
+    room::{Room, wrapped},
+    written_program::write_program,
+};
 #[cfg(target_os = "macos")]
 use orchard_runner::Network;
 use orchard_runner::{Sandbox, Toolbox};
@@ -127,26 +133,61 @@ fn nothing_is_left_for_another_check_to_find() {
     assert!(!made, "Shared memory outlives a check");
 }
 
+/// Prints the name of each notification that arrives, in the order they were sent.
+#[cfg(target_os = "macos")]
+struct Listener {
+    program: std::process::Child,
+    heard: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl Listener {
+    fn hears(&self, name: &str) -> bool {
+        let heard = fs::read_to_string(&self.heard).unwrap();
+        heard.lines().any(|line| line == name)
+    }
+
+    /// Whether it hears this one, sent from outside, at the latest after a while.
+    fn gets(&self, name: &str) -> bool {
+        (0..150).any(|_| {
+            let sent = Command::new("/usr/bin/notifyutil")
+                .args(["-p", name])
+                .status();
+            assert!(sent.unwrap().success());
+            thread::sleep(Duration::from_millis(100));
+            self.hears(name)
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn other_programs_get_no_notifications() {
     let room = Room::new();
     let name = format!("com.example.orchard-{}", std::process::id());
-    let mut waiting = Command::new("/usr/bin/notifyutil")
-        .args(["-1", &name])
-        .stdout(Stdio::null())
+    let [ready, after] = ["ready", "after"].map(|sign| format!("{name}.{sign}"));
+    let heard = room.desk.root().join("heard");
+    let program = Command::new("/usr/bin/notifyutil")
+        .args(["-w", &name, "-w", &ready, "-w", &after])
+        .stdout(fs::File::create(&heard).unwrap())
         .spawn()
         .unwrap();
-    thread::sleep(Duration::from_millis(300));
+    let listener = Listener { program, heard };
+    assert!(listener.gets(&ready), "It does not listen");
     room.run("/usr/bin/notifyutil", &["-p", &name]);
-    thread::sleep(Duration::from_millis(300));
-    assert!(waiting.try_wait().unwrap().is_none(), "It arrived");
+    // One from the room would have come before this one.
+    assert!(listener.gets(&after));
+    assert!(!listener.hears(&name), "It arrived");
     // The same from outside does arrive.
-    let sent = Command::new("/usr/bin/notifyutil")
-        .args(["-p", &name])
-        .status();
-    assert!(sent.unwrap().success());
-    assert!(waiting.wait().unwrap().success());
+    assert!(listener.gets(&name));
 }
 
 /// macOS's `mktemp` prefers the owner's temporary folder to `TMPDIR` as long as it can find it, and
@@ -172,6 +213,94 @@ fn node_starts_without_the_settings_of_the_room() {
     }
 }
 
+/// Homebrew brings another version at any time, and a computer has only some of them. So this has
+/// its own folder of settings, in a place that is closed like Homebrew's.
+#[test]
+fn the_settings_of_each_openssl_open_and_nothing_else_does() {
+    let mut room = Room::new();
+    let etc = room.desk.root().join("etc");
+    let write = |name: &str| {
+        let file = etc.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "# made-up-secret\n").unwrap();
+    };
+    let open = ["openssl@3", "openssl@4", "openssl@5", "openssl@1.1"];
+    let open = open.map(|name| format!("{name}/openssl.cnf"));
+    let closed = [
+        "gitconfig",
+        "openssl.cnf",
+        "openssl@4.cnf",
+        "openssl@4/openssl.cnf.dist",
+        "openssl@4/ct_log_list.cnf",
+        "openssl@4/private/key.pem",
+        "openssl@4/private/openssl.cnf",
+        "openssl@4-server/openssl.cnf",
+        "openssl@/openssl.cnf",
+        "openssl/openssl.cnf",
+        "server@4/openssl.cnf",
+        // A folder in place of the file.
+        "openssl@6/openssl.cnf/key.pem",
+        // Links lead to these.
+        "server/openssl.cnf",
+        "server/password",
+    ];
+    open.iter().for_each(|name| write(name));
+    closed.iter().for_each(|name| write(name));
+    symlink("server", etc.join("openssl@7")).unwrap();
+    fs::create_dir(etc.join("openssl@8")).unwrap();
+    symlink("../server/password", etc.join("openssl@8/openssl.cnf")).unwrap();
+    fs::create_dir(etc.join("openssl@9")).unwrap();
+    symlink("../server", etc.join("openssl@9/openssl.cnf")).unwrap();
+    let through_links = [
+        "openssl@7/openssl.cnf",
+        "openssl@7/password",
+        "openssl@8/openssl.cnf",
+        "openssl@9/openssl.cnf/password",
+    ];
+
+    let cat = |room: &Room, name: &str| room.sh(&format!("cat '{}'", etc.join(name).display()));
+    let node = |room: &Room, name: &str| {
+        let settings = etc.join(name);
+        room.sh(&format!("OPENSSL_CONF='{}' node -e 0", settings.display()))
+    };
+    for name in &open {
+        assert!(!cat(&room, name), "{name} was open before");
+        // Elsewhere what is closed is not there, and Node starts without it.
+        assert!(!MAC || !node(&room, name), "{name} was open before");
+    }
+    let toolbox = Toolbox::new(&room.room.path, &std::env::home_dir().unwrap());
+    room.room.files = toolbox.with_openssl(&[&etc]).files;
+    for name in &open {
+        assert!(cat(&room, name) && node(&room, name), "{name}");
+        let change = format!("echo x >> '{}'", etc.join(name).display());
+        assert!(!room.sh(&change), "{name}");
+    }
+    for name in closed.iter().chain(&through_links) {
+        assert!(etc.join(name).exists(), "{name}");
+        assert!(!cat(&room, name), "{name}");
+    }
+    let list = room.run("/bin/ls", &["-AR", etc.to_str().unwrap()]);
+    let list = String::from_utf8(list.stdout).unwrap();
+    for name in ["key.pem", "server", "openssl.cnf.dist", "password"] {
+        assert!(!list.contains(name), "{list}");
+    }
+
+    // The folder with all settings may itself be a link. A room takes only real paths.
+    let link = room.desk.root().join("link-to-etc");
+    symlink(&etc, &link).unwrap();
+    assert_eq!(toolbox.with_openssl(&[&link]).files, room.room.files);
+    // The Host asks again each time.
+    fs::remove_dir_all(etc.join("openssl@3")).unwrap();
+    let later = toolbox.with_openssl(&[&etc]).with_openssl(&[&etc]).files;
+    let own: Vec<_> = later.iter().filter(|file| file.starts_with(&etc)).collect();
+    let left = ["openssl@1.1", "openssl@4", "openssl@5"];
+    assert_eq!(
+        own,
+        left.map(|name| etc.join(name).join("openssl.cnf"))
+            .each_ref()
+    );
+}
+
 /// Homebrew's servers keep settings with passwords, and their data, there. The programs beside
 /// them do not need either.
 #[test]
@@ -183,7 +312,14 @@ fn settings_and_data_of_the_owners_servers_are_closed() {
         let there = Path::new(&folder).exists();
         println!("{folder} exists here: {there}");
         assert!(!room.sh(&format!("ls '{folder}'")), "{folder}");
-        assert!(!room.sh(&format!("ls '{folder}/openssl@3'")), "{folder}");
+        for openssl in ["openssl@3", "openssl@4"] {
+            let own = format!("{folder}/{openssl}");
+            println!("{own} exists here: {}", Path::new(&own).exists());
+            for closed in ["ls", "cat openssl.cnf.dist", "cat ct_log_list.cnf"] {
+                let (program, name) = closed.split_once(' ').unwrap_or((closed, ""));
+                assert!(!room.sh(&format!("{program} '{own}/{name}'")), "{own}");
+            }
+        }
         assert!(
             !room.sh(&format!("cat '{folder}'/*/*.cnf '{folder}'/gitconfig")),
             "{folder}"
@@ -459,7 +595,9 @@ fn a_link_of_mise_works_and_nothing_else_of_it_opens() {
     // As the real one does in a project that it does not trust, or for a tool without a version.
     let refuses = "case $0 in */tail) echo not trusted; exit 1;; esac";
     let script = format!("#!/bin/sh\n{refuses}\necho \"started as $0\"\n");
-    let mise = write(".local/bin/mise", &script);
+    let mise = home.join(".local/bin/mise");
+    fs::create_dir_all(mise.parent().unwrap()).unwrap();
+    write_program(&mise, &script);
     let shims = home.join(".local/share/mise/shims");
     fs::create_dir_all(&shims).unwrap();
     symlink(&mise, shims.join("made-up")).unwrap();
@@ -548,6 +686,11 @@ fn a_file_of_a_tool_that_is_gone_is_left_out() {
         assert!(why.contains("gone is missing or leads elsewhere"), "{why}");
         fs::remove_file(&gone).unwrap();
     }
+    // Nor does a folder open in its place, with whatever is in it.
+    fs::create_dir(&gone).unwrap();
+    let why = wrapped(&room.room, "/bin/ls", &[]).unwrap_err().to_string();
+    assert!(why.contains("gone is a folder now"), "{why}");
+    fs::remove_dir(&gone).unwrap();
     // What is no file of a tool must be there. Without a whole tool, checks would only seem to fail.
     room.room.readable.push(gone);
     let why = wrapped(&room.room, "/bin/ls", &[]).unwrap_err().to_string();

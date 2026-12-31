@@ -1,3 +1,6 @@
+// Guards tap, data: each moment is told once, and a draft whose reason is over takes no yes
+// Runs with: none
+// In Orchard: yes
 //! A kind hears what happens to a task of something that it knows, and what it proposes waits for the
 //! owner as long as its reason counts. The kind and the workers are stand-ins.
 
@@ -278,6 +281,8 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
         operation: "one",
         proposal: Some(&draft.id),
         again_of: None,
+        names: &[],
+        tasks: &[],
         retry_of: None,
     };
     let said = desk.store.begin_action(tap(), yes, 7).await?;

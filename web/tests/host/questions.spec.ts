@@ -1,3 +1,4 @@
+// Guards tap, data: one tap answers what was on screen, and each question once
 import type { Page } from "@playwright/test";
 import { audit, dock, needsYou } from "../browser/orchard.ts";
 import { expect, test, toApprove, type Orchard } from "./orchard.ts";
@@ -43,7 +44,12 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
   await needsYou(page, 1);
   const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" });
   await expect(row).toContainText("3 questions: Which clock counts?");
-  await expect(row.getByRole("button"), "one button for all of them stands beside the task").toHaveCount(0);
+  const buttons = row.getByRole("button");
+  if (test.info().project.name === "phone") {
+    await expect(buttons).toHaveCount(1);
+    await expect(buttons).toHaveAccessibleName("More about Quiet hours");
+    await expect(buttons).toHaveAttribute("aria-haspopup", "menu");
+  } else await expect(buttons, "one button for all of them stands beside the task").toHaveCount(0);
   await page.goto(task);
 
   await card(page, "Which clock counts?").getByRole("radio", { name: /^The phone's/ }).check();

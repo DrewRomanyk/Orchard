@@ -1,3 +1,6 @@
+// Guards rights, tap, data: how often a run may start again by itself
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! What fails goes back. The owner says once how often Orchard may try again. A check that failed, or an
 //! agent that ended without a result, then starts the next run by itself, and each try stays to be read.
 //! Everything else that ends a run, and everything that ends the yes, starts nothing. What a crash beside
@@ -253,10 +256,8 @@ fn a_failed_check_goes_back_until_it_passes() {
 #[test]
 fn the_next_agent_reads_what_failed_and_that_no_person_said_it() {
     let (world, orchard) = world();
-    runs(
-        &world.place,
-        &[hands_in("one"), "call get_brief {}\nhang\n".into()],
-    );
+    // The test asks for the brief itself, and only who asks first gets what is new.
+    runs(&world.place, &[hands_in("one"), "hang\n".into()]);
     let task = begun(&orchard, &world, 2);
     let task = orchard.until(&task, "Implement", |phase| {
         phase["run"]["generation"] == 2 && phase["status"] == "working"
@@ -606,7 +607,7 @@ fn a_yes_with_tries_can_be_taken_back_after_its_last_start() {
         }
         // What the account may spend ends it too, because a try would spend it.
         let budget = |now: &str, was: &str| {
-            let set = json!({ "budget": now, "was": was });
+            let set = json!({ "budget": now, "was": was, "later": true });
             orchard.tap("/api/accounts/stand-in/budget", &set);
         };
         budget("not_set", "no_limit");
@@ -755,7 +756,7 @@ fn a_yes_that_ended_while_its_phase_was_accepted_stays_ended() {
     orchard.until_status(id, "Implement", "result");
     let done = orchard.accept(id, "Implement", false);
     for (now, was) in [("not_set", "no_limit"), ("no_limit", "not_set")] {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     }
     let reopened = opens_again(&orchard, &done);

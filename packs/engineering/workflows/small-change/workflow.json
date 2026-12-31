@@ -1,7 +1,7 @@
 {
   "version": "0.2.0",
   "name": "Small change",
-  "description": "Add or change one behavior that you can describe completely yourself. No agent designs it first. Use Build a change when something is still open, and Fix a bug when something is broken.",
+  "description": "Approve a short plan and start building. Use Build a change when something is still open, and Fix a bug when something is broken.",
   "phases": [
     {
       "name": "Build",

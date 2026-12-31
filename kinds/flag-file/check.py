@@ -1,3 +1,4 @@
+# Guards rights, data: a flag is written only to the file that was read, whole or not at all
 """Run the recorded protocol, then exercise filesystem behavior cases cannot express."""
 import json
 import os

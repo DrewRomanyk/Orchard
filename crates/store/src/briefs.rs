@@ -21,11 +21,13 @@ use crate::{
     workers::is_active,
 };
 
-/// The button that accepts a brief, with everything that was on screen beside it.
+/// The owner's tap that lets agents design from a brief, with everything that was on screen beside it.
 #[derive(Clone, Copy, Debug)]
 pub struct AcceptBrief<'a> {
     /// Always the newest brief. To go back to an older one, the owner writes it again.
     pub revision: i64,
+    /// What the owner wrote in its place. The same tap saves it, and agents design from that.
+    pub text: Option<&'a str>,
     /// The newest revision, which can be a design that this throws away.
     pub newest: i64,
     /// The newest yes to a brief of this task, or 0.
@@ -61,8 +63,9 @@ pub enum Designed {
 }
 
 impl Store {
-    /// Accept a brief, so that agents can design. It stops every one that worked from the brief before
-    /// it and closes their questions. It approves nothing, see [`Store::approve`].
+    /// The owner's yes to a brief, so that agents can design. It stops every one that worked from the
+    /// brief before it and closes their questions. It approves nothing, see [`Store::approve`]. New words
+    /// are saved with it or not at all.
     pub async fn accept_brief(
         &self,
         tap: Tap<'_>,
@@ -77,7 +80,10 @@ impl Store {
             ("brief", task, shown.revision, shown.newest),
             (shown.accepted, shown.plan),
             (&closes, &stops, &undoes),
-        )) + &told(shown.starts);
+        )) + &told(shown.starts)
+            + &shown
+                .text
+                .map_or_else(String::new, |text| json(&("text", text)));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -113,8 +119,16 @@ impl Store {
         {
             return Ok(Refusal::Outdated.into());
         }
+        let revision = match shown.text {
+            None => shown.revision,
+            Some(text) => {
+                let next = shown.newest + 1;
+                add_revision(&mut tx, space, tap.owner, task, next, text).await?;
+                next
+            }
+        };
         let number = shown.accepted + 1;
-        accept(&mut tx, tap, task, number, shown.revision).await?;
+        accept(&mut tx, tap, task, number, revision).await?;
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
             WHERE space=? AND task=? AND state='open'",
@@ -131,7 +145,7 @@ impl Store {
             let change = HostEvent {
                 artifact: task,
                 kind: DESIGN,
-                revision: &format!("r{}", shown.revision),
+                revision: &format!("r{revision}"),
                 value: &number.to_string(),
                 author: tap.owner,
                 ..HostEvent::default()
@@ -197,14 +211,13 @@ impl Store {
         .bind(text)
         .fetch_one(&mut *tx)
         .await?;
-        // Its answer can have been lost, and then it does not know that number. With other advice it is
-        // another proposal, and the owner could be reading this one.
+        // Its answer can have been lost, and then it does not know that number. With other advice, or
+        // another word about a finding, it is another proposal, and the owner could be reading this one.
         if is_same
             && (after == newest || after == newest - 1)
             && optional::is_advised(&mut tx, space, &task, advice).await?
+            && has_said(&mut tx, (space, &task), newest, answered).await?
         {
-            answer(&mut tx, (space, &task), With::Design(newest), answered).await?;
-            tx.commit().await?;
             return Ok(Designed::Already(newest));
         }
         if after != newest {
@@ -455,6 +468,135 @@ pub(crate) async fn reviews(
         });
     }
     Ok(all)
+}
+
+/// The review that says the most about this design, by its result: its own, or else the newest one before
+/// it for the same brief. The page shows this one.
+pub(crate) async fn review_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    revision: i64,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT r.id FROM design_reviews v
+        JOIN results r ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
+        JOIN design_versions d ON d.space=v.space AND d.task=v.task AND d.revision=v.revision
+        JOIN design_versions n ON n.space=d.space AND n.task=d.task AND n.accepted=d.accepted
+        WHERE v.space=?1 AND v.task=?2 AND n.revision=?3 AND d.revision<=n.revision
+        ORDER BY v.revision DESC, v.rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_optional(tx)
+    .await
+}
+
+/// Whether this is the newest design, with this review of it, see [`review_for`].
+pub(crate) async fn sees_reviewed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    (revision, review): (i64, Option<&str>),
+) -> Result<bool> {
+    let newest: Option<i64> =
+        sqlx::query_scalar("SELECT max(revision) FROM design_versions WHERE space=? AND task=?")
+            .bind(space)
+            .bind(task)
+            .fetch_one(&mut *tx)
+            .await?;
+    let known = review_for(tx, space, task, revision).await?;
+    Ok(newest == Some(revision) && known.as_deref() == review)
+}
+
+/// The workflow of this task has a review of its design. If none is complete, see [`review_for`], only the
+/// owner's own word lets an approval do without. Once a design was approved nobody reviews any more.
+pub(crate) async fn is_reviewed_first(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM phases WHERE space=?1 AND task=?2 AND designs=1 AND review=1)
+        AND NOT EXISTS (SELECT 1 FROM publications WHERE space=?1 AND task=?2)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
+}
+
+/// The Orchard before this one left the step of a review done, whatever was written since.
+pub(crate) async fn open_older_reviews(tx: &mut SqliteConnection) -> Result<()> {
+    let tasks: Vec<(String, String)> =
+        sqlx::query_as("SELECT DISTINCT space, task FROM design_reviews")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (space, task) in tasks {
+        open_reviews(&mut *tx, &space, &task).await?;
+    }
+    Ok(())
+}
+
+/// A review is over only for the version that it read. Once there is a newer one, its step is open
+/// again, and the owner can ask for another one or approve without it.
+pub(crate) async fn open_reviews(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    let over: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.id FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+        JOIN design_reviews v ON v.space=r.space AND v.phase=r.phase AND v.generation=r.generation
+        WHERE p.space=?1 AND p.task=?2 AND r.superseded=0
+        AND v.revision<(SELECT max(d.revision) FROM design_versions d
+            WHERE d.space=p.space AND d.task=p.task)
+        AND NOT EXISTS (SELECT 1 FROM publications b WHERE b.space=p.space AND b.task=p.task)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for phase in over {
+        starts_anew(&mut *tx, space, &phase).await?;
+    }
+    Ok(())
+}
+
+/// Whether exactly these stand with this version already, word for word.
+async fn has_said(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    revision: i64,
+    answered: &[FindingAnswer],
+) -> Result<bool> {
+    let many: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM finding_answers WHERE space=? AND task=? AND revision=?",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(many) != Ok(answered.len()) {
+        return Ok(false);
+    }
+    for one in answered {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM finding_answers WHERE space=? AND task=? AND revision=?
+                AND review=? AND finding=? AND repaired=? AND why=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(revision)
+        .bind(&one.review)
+        .bind(one.finding)
+        .bind(one.became.repaired())
+        .bind(&one.why)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether an agent designs in this task before anything is built.

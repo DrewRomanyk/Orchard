@@ -53,7 +53,7 @@ export function IdentityPart({ project }: { project: Project }) {
             ))}
           </div>
         </fieldset>
-        <Field label="Or any emoji" hint="It takes the place of the icon.">
+        <Field label="Or any emoji">
           {(ids) => <input {...ids} className="w-24!" value={now.emoji ?? ""} spellCheck={false} autoComplete="off" onChange={(e) => typeEmoji(e.target.value)} />}
         </Field>
         <fieldset className="grid min-w-0 gap-1.5">
@@ -70,7 +70,6 @@ export function IdentityPart({ project }: { project: Project }) {
             <input type="color" value={isColor(now.color) ? now.color : "#52606d"} onChange={(e) => edit({ ...now, color: e.target.value.toLowerCase() })} className="size-9! min-h-0! cursor-pointer rounded-md border border-input bg-background p-1!" />
             <span>Your own color{own && <span className="text-muted-foreground">, {now.color}</span>}</span>
           </label>
-          <p className="text-sm text-muted-foreground">Orchard draws a color darker or lighter where it could not be seen otherwise. It says nothing about the state of anything.</p>
         </fieldset>
         <Field label="Key" hint={<>2 to 4 letters or digits. Every task is called by it, such as {now.key || "RGW"}-14. An old key still finds its tasks.{earlierKeys.length > 0 && ` This project also had ${earlierKeys.join(", ")}.`}</>}>
           {(ids) => <input {...ids} className="w-24! font-mono uppercase" value={now.key} spellCheck={false} autoComplete="off" autoCapitalize="characters" onChange={(e) => edit({ ...now, key: asKey(e.target.value) })} />}

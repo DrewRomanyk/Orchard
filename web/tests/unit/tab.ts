@@ -14,6 +14,12 @@ export function tab(): Tab {
   return made;
 }
 
+/** What another tab says when the owner signed out there. */
+export const ended = (left = "token", demo = false, began = 1): MessageEvent => ({ data: { left, began, demo } }) as MessageEvent;
+
+/** All that a page has in a test, also none. One that is left out keeps its page, and so the whole run, alive for ever. */
+const KEYS = [undefined, "token", "another", "newer", "own"];
+
 afterEach(() => {
-  for (const { onmessage } of tabs.splice(0)) onmessage?.({ data: "ended" } as MessageEvent);
+  for (const { onmessage } of tabs.splice(0)) for (const left of KEYS) onmessage?.({ data: { ...ended().data as object, left } } as MessageEvent);
 });

@@ -1,8 +1,13 @@
+import { PROGRAMS, wrongPrograms } from "./programs.mjs";
+import { SOURCE, wrongDecisions } from "./strict.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { dataOf, wrongNumber } from "./data-number.mjs";
+import { wrongUntried } from "./github/mac.mjs";
+import { filesOf, wrongGuards } from "./guards.mjs";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
@@ -100,35 +105,12 @@ function checkDocs() {
   }
 }
 
-// No plugin can import from another, because the owner agrees to the files of one folder. So a part
-// that two need is a copy between two marks, and it has to stay one.
-function checkCopies() {
-  const list = ["ls-files", "--cached", "--others", "--exclude-standard", "runners/*.mjs"];
-  for (const path of execFileSync("git", list, { encoding: "utf8" }).split("\n").filter(p => p && existsSync(p))) {
-    const [, ...parts] = read(path).split(/^\/\/ The same as /m);
-    for (const part of parts) {
-      const [, from, copy] = /^(\S+), from here\n([\s\S]+?)^\/\/ to here$/m.exec(part) ?? [];
-      assert(copy, path + " has a copy without its two marks");
-      const first = posix.join(posix.dirname(path), from);
-      assert(read(first).includes(copy), `${path} no longer has the same as ${first}. Repair both.`);
-    }
-  }
-}
-
-// Inside Orchard only a part of the tests can run. The owner reads there which ones, so every
-// one of them has to be named, as run or as left out.
 function checkInside() {
-  const page = "docs/first-tasks/README.md";
-  const text = read(page);
-  const commands = checksOnPage(page).join("\n");
-  const run = new Set([...commands.matchAll(/--test ([\w-]+)/g)].map(m => m[1]));
-  const left = new Set([...text.matchAll(/^\| `([\w-]+)` \|/gm)].map(m => m[1]));
-  const tests = packages.flatMap(p => p.targets)
-    .filter(t => t.kind.includes("test")).map(t => t.name).sort();
-  const wrong = tests.filter(name => run.has(name) === left.has(name));
-  assert.deepEqual(wrong, [], page + " has to name each of these once, as run or as left out");
-  assert.deepEqual([...run, ...left].sort(), tests, page + " names a test that does not exist");
-  assert(text.includes(`, ${left.size} files left out |`), `${page} leaves out ${left.size} files`);
+  const command = "node scripts/worker-tests.mjs";
+  assert.equal(checksOnPage("docs/first-tasks/README.md").filter(line => line === command).length, 1, command);
+  assert.deepEqual(wrongPrograms(process.cwd(), packages, PROGRAMS), []);
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "crates/*/src/*"], { encoding: "utf8" });
+  assert.deepEqual(files.split("\0").filter(file => SOURCE.test(file) && existsSync(file)).flatMap(file => wrongDecisions(file, read(file))), []);
 }
 
 // The commands in the table that the owner copies into the project.
@@ -156,7 +138,7 @@ function checkChoice() {
   const all = Object.keys(uses).sort();
   const some = (...names) => names.map(name => "orchard-" + name);
   assert.ok(["host", "task", "work"].every(name => EVERY_SPEC.includes(name)));
-  assert.ok(["jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
+  assert.ok(["flag-file", "jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
   for (const [files, rust, others, specs, kinds = []] of [
     [[], [], []],
     [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
@@ -174,22 +156,20 @@ function checkChoice() {
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["scripts/merge.test.mjs"], [], ["join"], []],
     [["scripts/tidy.test.mjs"], [], ["tidy"], []],
-    [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
-    [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket"]],
     [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket", "pull-request"]],
-    [["kinds/flag-file/main.mjs", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC],
+    [["kinds/flag-file/main.py", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["flag-file"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "tidy", "web"].filter(name => need[name]), others, files.join());
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
@@ -204,7 +184,7 @@ function checkChoice() {
   assert.deepEqual(journeys("journeys/older_store.rs").rust, some("host", "store"));
   assert.deepEqual(journeys("journeys/from-41.sql").rust, some("host", "store"));
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.
-  for (const file of execFileSync("git", ["ls-files", "crates", "journeys"], { encoding: "utf8" }).split("\n")) {
+  for (const file of execFileSync("git", ["ls-files", "-z", "crates", "journeys"], { encoding: "utf8" }).split("\0")) {
     if (!file.endsWith(".rs") || !existsSync(file)) continue;
     const target = (p) => p.targets.find(t => resolve(t.src_path) === resolve(file));
     const owner = packages.find(target);
@@ -221,7 +201,7 @@ function checkChoice() {
   }
   // A page that code reads in another way has tests too. Without them its change would be green without a single one.
   const pages = [];
-  for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
+  for (const file of execFileSync("git", ["ls-files", "-z", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\0").filter(file => file && existsSync(file))) {
     for (const [, page] of read(file).matchAll(/\.\.\/(docs\/[\w./-]+)["'`]/g)) {
       if (!existsSync(page)) continue;
       pages.push(page);
@@ -234,16 +214,20 @@ function checkChoice() {
 // A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
 function checkMarks() {
   const root = process.cwd();
-  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
-    .split("\n").filter(file => file.endsWith(".rs") && existsSync(file));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
+    .split("\0").filter(file => file.endsWith(".rs") && existsSync(file));
   assert.deepEqual(wrongMarks(root, packages, files), [], "scripts/on-a-mac.mjs says how a test is marked for a Mac");
   assert(markedPrograms(root, packages).length > 0 && taggedRuns(root).length > 0, "Nothing is marked for a Mac");
   // Whoever changes these has to try it on a Mac.
   const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
-  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
-    "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
+  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/try-a-result.rs",
+    "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
   assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
   assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
+}
+
+function checkGuards() {
+  assert.deepEqual(wrongGuards(process.cwd(), filesOf(process.cwd())), [], "scripts/guards.mjs says how a file of tests names what it guards");
 }
 
 // Whatever changed has to be seen, or the choice above is about too little.
@@ -271,26 +255,18 @@ function checkChanged() {
   }
 }
 
-/** What is wrong with the number of the data, next to how it was at some commits. */
-function wrongNumber(now, ...others) {
-  const numberOf = text => /^pub const VERSION: i64 = (\d+);/m.exec(text)?.[1], bare = text => text.replaceAll(/^\s*--.*$/gm, "").replaceAll(/\s+/g, " ").trim();
-  if (!/^pub const VERSION: i64 = \d+; \/\/ \S.*$/m.test(now.lib)) return "Behind the number of the data stands which change took it, so that Git finds two that took the same: pub const VERSION: i64 = 70; // Name of the change";
-  const same = others.find(one => numberOf(one.lib) === numberOf(now.lib) && bare(one.sql) !== bare(now.sql));
-  return same && `schema.sql or host.sql differ from ${same.at}, which has the number ${numberOf(now.lib)} too. Take the next free one, with the name of the change behind it.`;
-}
 function checkNumber() {
   const lib = (number, name = " // A change") => `x\npub const VERSION: i64 = ${number};${name}\n`, before = { at: "next", lib: lib(4, ""), sql: "-- Why\nCREATE TABLE a (b);\n" };
   for (const [now, is] of [
     [{ lib: lib(4), sql: before.sql }, undefined], [{ lib: lib(4), sql: "-- Another reason\n\nCREATE TABLE a (b);" }, undefined], [{ lib: lib(5), sql: "CREATE TABLE a (b, c);" }, undefined],
     [{ lib: lib(5, ""), sql: before.sql }, /^Behind the number/], [{ lib: lib(4), sql: "CREATE TABLE a (b, c);" }, /^schema\.sql or host\.sql differ from next, which has the number 4 too/],
   ]) is ? assert.match(wrongNumber(now, before) ?? "", is) : assert.equal(wrongNumber(now, before), is);
-  const files = ["lib.rs", "schema.sql", "host.sql"].map(name => `crates/store/src/${name}`), of = read => ({ lib: read(files[0]), sql: read(files[1]) + read(files[2]) });
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   let others = [];
   try {
-    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
+    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...dataOf(file => git("show", `${commit}:${file}`)) }));
   } catch { /* A copy inside of Orchard knows no trunk. */ }
-  assert.equal(wrongNumber(of(read), ...others), undefined);
+  assert.equal(wrongNumber(dataOf(read), ...others), undefined);
 }
 
 checkSkills();
@@ -298,9 +274,10 @@ checkNumber();
 checkChoice();
 checkChanged();
 checkMarks();
+checkGuards();
+assert.deepEqual(wrongUntried(read), [], "scripts/github/mac.mjs says which tests may leave something out on GitHub's Macs, by their names and this reason");
 checkCommands();
 checkBoundaries();
 checkDocs();
-checkCopies();
 checkInside();
 console.log("Workspace boundaries, context shims and local documentation links checked");

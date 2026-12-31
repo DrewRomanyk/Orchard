@@ -5,7 +5,7 @@ use std::path::Path;
 
 use orchard_packs::{Bundle, Invalid, Loaded, Pack, Part, load_bundles, load_places, visible};
 
-use super::{Orchard, attached};
+use super::Orchard;
 use crate::types::{self, BundlePart, Bundles, FolderKind, PartKind, Refused};
 
 impl Orchard {
@@ -23,7 +23,6 @@ impl Orchard {
         let shown = |folder: &Path| visible(&folder.to_string_lossy());
         let packs = alone.refused.iter().map(|refused| ("pack", refused));
         let refused = bundles.refused.iter().map(|refused| ("bundle", refused));
-        attached::tell(&self.attached, &self.refused_plugins, shown);
         for (what, refused) in packs.chain(refused) {
             eprintln!(
                 "The {what} in {} was left out. {}",
@@ -55,7 +54,6 @@ fn word(part: Part) -> &'static str {
         Part::Extension => "extension",
         Part::Kind => "kind",
         Part::Connector => "connector",
-        Part::Runner => "runner",
     }
 }
 
@@ -77,7 +75,6 @@ pub fn shown(packs: Vec<Invalid>, bundles: Loaded<Bundle>) -> Bundles {
                     Part::Extension => PartKind::Extension,
                     Part::Kind => PartKind::Kind,
                     Part::Connector => PartKind::Connector,
-                    Part::Runner => PartKind::Runner,
                 },
                 name: later.name,
                 description: later.description,

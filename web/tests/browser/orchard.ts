@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route, type TestInfo } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -10,6 +10,8 @@ export { expect };
 export interface Orchard {
   mock: Mock;
   url: string;
+  /** Use before opening the page. Chrome retries a lost answer on a reused connection by itself. */
+  oneRequestPerConnection: () => void;
   /** Signs in and opens an address such as `tasks/t-late`. */
   open: (address?: string) => Promise<void>;
   /**
@@ -23,7 +25,8 @@ export interface Orchard {
 export const test = base.extend<{ orchard: Orchard }>({
   orchard: async ({ page, reuseContext }, use) => {
     const mock = new Mock();
-    await strictly(page, reuseContext, mock, undefined, (url) => use({
+    await strictly(page, reuseContext, mock, undefined, (url, server) => use({
+      oneRequestPerConnection: () => { server.maxRequestsPerSocket = 1; },
       mock, url, sent: () => mock.posts.filter(({ path }) => !path.endsWith("/seen")),
       open: async (address = "") => {
         await page.goto(`${url}#code=${mock.code}`);
@@ -33,6 +36,21 @@ export const test = base.extend<{ orchard: Orchard }>({
     }));
   },
 });
+
+/** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
+export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  const handle = mock.handle.bind(mock);
+  mock.handle = async (req, res) => {
+    if (req.method === method && req.url === path) {
+      arrived.resolve();
+      await answer.promise;
+    }
+    return handle(req, res);
+  };
+  return { asked: arrived.promise, release: answer.resolve };
+}
 
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
@@ -46,8 +64,28 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
-/** What a button says that took no tap because the page had just moved it. */
-export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
+/** The button beside the owner's words. While an agent works, it is named after what it does with them. */
+export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
+/** Sends what is written in another way than the usual one, out of the menu. */
+export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  // The menu closes with a tap that came too soon, so nobody could try the same one again.
+  await rested(part.getByRole("button", { name: SEND }));
+  await part.getByRole("button", { name: "Other ways to send" }).click();
+  const page = "mouse" in part ? part : part.page();
+  await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
+}
+
+/** What the owner chose in the settings, before the page is opened. */
+export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
+  page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
+
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+
+/** What it says if the page changed nothing, and nobody can tell what the owner meant. */
+export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
+/** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
+export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -63,25 +101,177 @@ export const rested = (button: Locator): Promise<void> => button.evaluate((el, m
   look();
 }), 4000);
 
+/** Puts a finger down there, on a desktop the mouse, and returns what lifts it again. A tap of Playwright leaves no time between the two. */
+export async function presses(page: Page, { x, y }: { x: number; y: number }): Promise<() => Promise<void>> {
+  if (test.info().project.name !== "phone") {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return () => page.mouse.up();
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+/**
+ * A tap that goes down there, and that the browser gives to this one beside it. Safari says so only with the click, and tells the page that
+ * the finger went down on the box around both. Chrome gives this one the whole tap, so here the page is told what Safari tells it.
+ */
+export async function tapsBeside(page: Page, at: { x: number; y: number }, one: Locator, meanwhile: () => unknown = () => {}): Promise<void> {
+  const tells = (el: Element, kind: string, { x, y }: { x: number; y: number }) =>
+    el.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y, detail: kind === "click" ? 1 : 0 }));
+  await page.evaluate(`window.tells = ${tells}`);
+  const says = (kind: string) => page.evaluate(({ kind, x, y }) => {
+    (window as unknown as { tells: typeof tells }).tells(document.elementFromPoint(x, y)!, kind, { x, y });
+  }, { kind, ...at });
+  await says("pointerdown");
+  await meanwhile();
+  await says("pointerup");
+  await one.evaluate((el, at) => { (window as unknown as { tells: typeof tells }).tells(el, "click", at); }, at);
+}
+
+/**
+ * A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late.
+ * Every other one takes ten times as long, or the half second in which a button takes no tap could be over before a test taps.
+ */
+export async function slowly(page: Page): Promise<void> {
+  await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await page.evaluate(() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === undefined ? 1000 : ms * 10)) as typeof window.setTimeout;
+  });
+}
+
+const sample = () => new Promise<void>((done) => setTimeout(done, 500));
+
+/** Ask Chrome separately, because even counting elements stopped answering in #358. */
+async function chromeTime(page: Page): Promise<string> {
+  const session = await page.context().browser()!.newBrowserCDPSession();
+  try {
+    const read = async () => (await session.send("SystemInfo.getProcessInfo")).processInfo;
+    const before = await read(), start = performance.now();
+    await sample();
+    const after = await read();
+    const used = after.flatMap(({ id, type, cpuTime }) => {
+      const was = before.find((p) => p.id === id);
+      return was ? [`${type} ${Math.round(1000 * (cpuTime - was.cpuTime))}`] : [];
+    });
+    return `CPU ms over ${Math.round(performance.now() - start)} ms: ${used.join(", ")}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** Only positions in the built page. The profile can also hold addresses and words from outside. */
+async function busyScript(page: Page): Promise<string> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Profiler.enable");
+    await session.send("Profiler.start");
+    await sample();
+    const { profile: { nodes, samples } } = await session.send("Profiler.stop");
+    const hot = nodes.filter(({ hitCount, callFrame }) => hitCount && /\/assets\/index-[\w-]+\.js$/.test(callFrame.url))
+      .sort((a, b) => b.hitCount! - a.hitCount!).slice(0, 3);
+    const places = hot.map(({ hitCount, callFrame: { lineNumber, columnNumber } }) => `${hitCount} at ${lineNumber + 1}:${columnNumber + 1}`);
+    return `${samples?.length} samples, busiest in the build: ${places.join(", ") || "none"}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** The test can end in cleanup, so write what we know even if none of these calls ever returns. */
+function slowInput(page: Page, at: string, { file, line, project, repeatEachIndex }: TestInfo): void {
+  const where = `${basename(file)}:${line} [${project.name}] repeat ${repeatEachIndex}`;
+  console.warn(`${where} still waiting after 5 s at ${at}`);
+  const late = new Promise<string>((done) => setTimeout(() => done("no reply"), 1500));
+  const ask = (answer: Promise<string>) => Promise.race([answer.catch(() => "failed"), late]);
+  void Promise.all([
+    ask(page.evaluate(() => {
+      const el = document.activeElement;
+      const focus = el instanceof HTMLIFrameElement ? "frame" : el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? "field" : "elsewhere";
+      return `${document.visibilityState}, focus: ${focus}, frames: ${document.querySelectorAll("iframe").length}`;
+    })),
+    ask(page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => done("drawn"))))),
+    ask(chromeTime(page)),
+    ask(busyScript(page)),
+  ]).then(([state, frame, chrome, script]) => console.warn(`${where} page: ${state}, frame: ${frame}, Chrome: ${chrome}, JS: ${script}`));
+}
+
+/** The log is public. Name only the operation, never the key or the text. */
+function watchKey<Owner, Args extends unknown[]>(name: string, send: (this: Owner, ...args: Args) => Promise<void>, page: (owner: Owner) => Page) {
+  return async function (this: Owner, ...args: Args) {
+    const info = test.info();
+    const watch = setTimeout(() => slowInput(page(this), name, info), 5000);
+    try {
+      await send.apply(this, args);
+    } finally {
+      clearTimeout(watch);
+    }
+  };
+}
+
+const watched = new WeakSet<Page>();
+function watchKeyboard(page: Page) {
+  if (watched.has(page)) return;
+  watched.add(page);
+  const { keyboard } = page;
+  const { press } = keyboard;
+  // The watch goes around it, because counting what the page says can hang as well.
+  keyboard.press = (key, options) => pressed(page, key, () => press.call(keyboard, key, options));
+  for (const kind of ["type", "press", "down", "up", "insertText"] as const)
+    keyboard[kind] = watchKey("keyboard." + kind, keyboard[kind], () => page);
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
- * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
+ * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not. Enter in the owner's
+ * words and a key on a button send by the same rule, so whoever reads that it came too soon presses it again as well.
  */
 export function tapsLikeAPerson(page: Page): void {
+  watchKeyboard(page);
+  page.context().on("page", watchKeyboard);
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
+  const { press } = its;
+  its.press = function (this: Locator, key, options) { return pressed(this.page(), key, () => press.call(this, key, options)); };
+  for (const kind of ["press", "pressSequentially"] as const)
+    its[kind] = watchKey("locator." + kind, its[kind], (locator: Locator) => locator.page());
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just moved.*, so nothing was sent\.$/).count();
-      const before = await told();
-      await tap.call(this, options);
-      while (await told() > before) {
-        await rested(this);
-        await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
+      let at = "count before " + kind;
+      const info = test.info();
+      const watch = setTimeout(() => slowInput(this.page(), at, info), 5000);
+      try {
+        const before = await told();
+        at = kind;
+        await tap.call(this, options);
+        at = "count after " + kind;
+        while (await told() > before) {
+          at = "waiting for the button to stand still";
+          await rested(this);
+          at = "another " + kind;
+          await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+          at = "count after " + kind;
+        }
+      } finally {
+        clearTimeout(watch);
       }
     };
+  }
+}
+
+async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
+  // Another key can close the page or take it elsewhere, so nothing is asked after it.
+  if (!/(Enter|Space| )$/.test(key)) return press();
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
+  const before = await told.count();
+  await press();
+  while (await told.count() > before) {
+    await expect(page.locator("[data-slot=words], .act").filter({ has: told }).locator("[data-moved]")).toHaveCount(0);
+    await press();
   }
 }
 
@@ -91,6 +281,10 @@ export function tapsLikeAPerson(page: Page): void {
  * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
  * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
  * last two, and throws the page away after any of the others, or if the history does not go.
+ *
+ * It also throws it away after a second tab, open or closed. To clear the storage, Playwright goes to the address of the test
+ * before, where public/sw.js answers that Orchard is gone, with a page that loads again after 5 s. After one tab Chrome clears
+ * in 30 ms, but after two it can take seconds. Then that page breaks it off, and the next test fails before it begins.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -101,6 +295,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   };
   const reset = context.newCDPSession.bind(context);
   for (const name of ["grantPermissions", "newCDPSession"] as const) marks(context, name, () => { isMarked = true; });
+  context.on("page", () => { isMarked = true; });
   marks(keyboard, "down", (key) => down.add(key));
   marks(keyboard, "up", (key) => down.delete(key));
   marks(mouse, "down", () => down.add("mouse"));
@@ -133,7 +328,7 @@ export const MOST = 10;
 const played: string[] = [];
 
 /** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */
-async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
+async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string, server: import("node:http").Server) => Promise<void>): Promise<void> {
   const info = test.info(), before = again ? [...played] : [];
   played.push(info.titlePath.join(" › "));
   const { url, server } = await serve(mock, dist);
@@ -148,7 +343,7 @@ async function strictly(page: Page, again: boolean, mock: Mock, dist: string | u
     // A picture that the page has fetched already.
     if (!request.url().replace(/^blob:/, "").startsWith(url)) wrong.push(`Asked for ${request.url()}`);
   });
-  await use(url);
+  await use(url, server);
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
   await leave?.();
@@ -220,6 +415,35 @@ export async function reads(page: Page, path: string, change: () => void): Promi
 }
 
 /**
+ * Opens this address, where `there` shows, and from then on the accounts wait for `late`. Home asks for them too, and a page is connected only once
+ * all that it asked for is here. So this lets them through until then, and makes the page forget them somewhere else.
+ *
+ * The route is there before the page is. While Chrome begins to hold requests back, it seems that one can still go past, and
+ * Playwright then never tells of its answer: `reads` would wait for ever.
+ */
+export async function withoutAccounts(page: Page, orchard: Orchard, address: string, there: Locator, late: Promise<void>): Promise<void> {
+  let holds = false;
+  const onTheWay = new Set<Request>();
+  page.on("request", (one) => { if (one.url().endsWith("/api/accounts")) onTheWay.add(one); });
+  for (const end of ["requestfinished", "requestfailed"] as const) page.on(end as "requestfinished", (one) => { onTheWay.delete(one); });
+  await page.route("**/api/accounts", async (route) => { if (holds) await late; await route.continue(); });
+  await orchard.open(address);
+  await expect(there).toBeVisible();
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings/appearance`);
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
+  // After this that has really left the page, so nothing asks for the accounts any more.
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  // Those that it asked for before still arrive. With the next news the page forgets them, but not while they are on their way.
+  await expect.poll(() => onTheWay.size).toBe(0);
+  holds = true;
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  const asked = page.waitForRequest("**/api/accounts");
+  await page.goto(`${orchard.url}#/${address}`);
+  await asked;
+}
+
+/**
  * Taps a row of an open menu. `click()` of Playwright can scroll the page before it taps, and then the menu moves away
  * between the press and the release, so that the tap is lost. The mouse alone scrolls nothing.
  */
@@ -245,6 +469,12 @@ export async function pickProject(page: Page, name: string): Promise<void> {
   await projectChoice(page).click();
   await tapRow(page.getByRole("menuitemradio", { name, exact: true }));
   await expect(projectChoice(page)).toHaveAccessibleName(`Project: ${name}`);
+}
+
+/** Open the local checkout picker on the new project form. */
+export async function useRepository(page: Page): Promise<void> {
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByRole("button", { name: "Use a local Git repository" }).click();
 }
 
 /** The last row of that menu. The project is made only by the tap that sends the words for it. */
@@ -318,7 +548,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {
@@ -525,3 +755,16 @@ export async function audit(page: Page): Promise<void> {
   });
   expect(found).toEqual([]);
 }
+
+/** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
+export const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
+
+/** Closes the open menu, and does this as soon as it begins to fade out. */
+export const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
+  const fades = () => document.querySelector("[role=menu][data-closed]");
+  const now = () => { look.disconnect(); ${act}; done(); };
+  const look = new MutationObserver(() => { if (fades()) now(); });
+  look.observe(document, { subtree: true, childList: true, attributes: true });
+  ${ESCAPE};
+  if (fades()) now();
+})`);

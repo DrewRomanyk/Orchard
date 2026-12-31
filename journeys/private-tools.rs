@@ -1,3 +1,6 @@
+// Guards rights, data: what began with a private folder stays when that is gone, and nobody else gets it
+// Runs with: accounts
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Somebody keeps their own way of working in a private folder and attaches it to an unchanged
 //! Orchard. The folder can break or go away. What they began with it stays.
 
@@ -153,6 +156,53 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     let told = host.log_text(phase(&done, SECOND));
     assert!(told.contains("The certificate ran out."), "{told}");
     assert!(!place.path("a-program-ran").exists());
+}
+
+#[test]
+fn a_workflow_says_how_many_open_tasks_keep_which_text_of_it() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let make = |title: &str| {
+        let new = json!({ "title": title, "outcome": "At night nothing rings.", "workflow": "own/ship",
+            "fingerprint": host.fingerprint("own/ship"), "design": "## Outcome\n\nQuiet." });
+        host.tap(&format!("/api/projects/{project}/tasks"), &new)
+    };
+    let uses = || host.get("/api/workflow-uses");
+    let says = |tasks: i64, earlier: i64| json!([{ "workflow": "own/ship", "tasks": tasks, "earlier": earlier }]);
+    assert_eq!(uses(), json!([]));
+    make("Quiet hours");
+    let bells = make("Quiet bells");
+    assert_eq!(uses(), says(2, 0));
+
+    // What is over does not count.
+    host.tap(
+        &format!("/api/tasks/{}/drop", text(&bells["id"])),
+        &dropping(&bells),
+    );
+    assert_eq!(uses(), says(1, 0));
+
+    // The one from before keeps its text.
+    let file = place.path("packs/own/workflows/ship/workflow.json");
+    let other = fs::read_to_string(&file).unwrap();
+    let other = other.replace("Do Implement.", "Do it well.");
+    fs::write(&file, other).unwrap();
+    assert_eq!(uses(), says(1, 1));
+    make("Quiet doors");
+    assert_eq!(uses(), says(2, 1));
+
+    // Nobody gets a new one from a pack that is gone.
+    fs::remove_dir_all(place.path("packs/own")).unwrap();
+    assert_eq!(uses(), says(2, 2));
+
+    // Nothing of an archived project is open.
+    let archive = format!("/api/projects/{project}/archive");
+    let card = host.get(&archive);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    host.tap(&archive, &seen);
+    assert_eq!(uses(), json!([]));
 }
 
 #[test]

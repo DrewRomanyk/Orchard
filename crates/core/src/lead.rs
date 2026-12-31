@@ -22,6 +22,8 @@ pub enum LastRun {
 pub enum Skip {
     /// The question is from no task that goes on meanwhile.
     Paused,
+    /// The owner said that a person always starts agents there.
+    NeedsPerson,
     /// On this project or this account, or the plan does not allow it.
     NotAllowed,
     Denied,
@@ -39,6 +41,10 @@ pub enum Skip {
     Unproven,
     /// The tool's list no longer has the chosen model or effort.
     NotOffered,
+    /// Less is left on its account than the owner keeps, see [`crate::limit::Rest`].
+    KeepsRest,
+    /// Twice, what its tool said was too old once everything else was ready.
+    TooSlow,
     /// It comes from a review of somebody's own copy. A text in there could speak through it to a
     /// Lead that nothing holds back.
     Strangers,
@@ -48,6 +54,7 @@ impl Skip {
     pub fn words(self) -> &'static str {
         match self {
             Self::Paused => "The project is paused.",
+            Self::NeedsPerson => "You chose that starting an agent always needs a person here.",
             Self::NotAllowed => "The Lead may not start by itself on this account.",
             Self::Denied => "The Lead's account cannot be used now.",
             Self::NotTheirRun => "It comes from a run that you did not start.",
@@ -67,6 +74,14 @@ impl Skip {
             }
             Self::NotOffered => {
                 "The Lead's tool does not list the model or the effort that you chose for it."
+            }
+            Self::KeepsRest => {
+                "Less is left on the Lead's account than you keep for yourself, or its tool did not \
+                 say how much. So the Lead did not start by itself."
+            }
+            Self::TooSlow => {
+                "What the tool said about the Lead's account was out of date twice, each time before \
+                 the Lead was ready. So the Lead did not start by itself."
             }
             Self::Strangers => {
                 "It comes from the review of somebody else's copy, so no Lead reads it."
@@ -91,6 +106,8 @@ pub fn may_take(
 ) -> Result<(), Skip> {
     if pace == Pace::Paused {
         Err(Skip::Paused)
+    } else if pace == Pace::NeedsPerson {
+        Err(Skip::NeedsPerson)
     } else if policy == Disposition::Block {
         Err(Skip::Denied)
     } else if !allowed_by_owner || policy == Disposition::Inbox {
@@ -110,8 +127,6 @@ pub fn may_take(
 pub enum OnlyByTap {
     /// The terms of its plan do not allow it. Only another account helps.
     Plan,
-    /// A program of others starts its agent. Only another account helps.
-    Plugin,
     Spent,
     NoBudget,
     /// The owner did not allow that work on this account starts by itself.
@@ -127,7 +142,6 @@ pub fn only_by_tap(allowed_by_owner: bool, policy: RoutePolicy) -> Option<OnlyBy
     let taken = may_take(allowed_by_owner, answer, LastRun::Never, false, Pace::Runs);
     taken.err()?;
     Some(match policy.route {
-        ExecutionRoute::Plugin => OnlyByTap::Plugin,
         ExecutionRoute::PersonalSubscription(plan) if !plan.may_start_itself() => OnlyByTap::Plan,
         _ if policy.budget == Budget::Spent => OnlyByTap::Spent,
         _ if policy.budget == Budget::NotSet => OnlyByTap::NoBudget,
@@ -176,6 +190,8 @@ mod tests {
                 let take = |owner, policy| may_take(owner, policy, last, limit, Pace::Runs);
                 let paused = may_take(true, Allowed, last, limit, Pace::Paused);
                 assert_eq!(paused, Err(Skip::Paused), "{last:?}");
+                let kept = may_take(true, Allowed, last, limit, Pace::NeedsPerson);
+                assert_eq!(kept, Err(Skip::NeedsPerson), "{last:?}");
                 assert_eq!(take(false, Allowed), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Inbox), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Block), Err(Skip::Denied));
@@ -195,7 +211,6 @@ mod tests {
             (plan(Subscription::ChatGpt), None),
             (plan(Subscription::Google), None),
             (plan(Subscription::Claude), Some(OnlyByTap::Plan)),
-            (ExecutionRoute::Plugin, Some(OnlyByTap::Plugin)),
         ] {
             for budget in [Budget::NotSet, Budget::NoLimit, Budget::Left, Budget::Spent] {
                 for (balanced, allowed) in
@@ -216,7 +231,7 @@ mod tests {
                         assert!(!named.contains(&why), "{policy:?} {named:?}");
                         named.push(why);
                         match why {
-                            OnlyByTap::Plan | OnlyByTap::Plugin => break,
+                            OnlyByTap::Plan => break,
                             OnlyByTap::Spent | OnlyByTap::NoBudget => {
                                 policy.budget = Budget::NoLimit;
                             }

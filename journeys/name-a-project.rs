@@ -1,3 +1,6 @@
+// Guards tap, data: a name never leads to another task, and changes only from the one on screen
+// Runs with: none
+// In Orchard: yes
 //! A project gets an icon, a color and a key, and each of its tasks a number. A name such as `RGW-14` never
 //! leads to another task, whatever changes later. Over real connections to one SQLite file.
 
@@ -173,7 +176,7 @@ async fn an_old_name_finds_its_task_and_never_another_one() -> Result<()> {
     assert_eq!(no, Tapped::Refused(Refusal::ProjectArchived));
 
     // Once it is deleted, its names lead nowhere and nobody gets them.
-    let gone = store.delete_project(tap(), &desk.project, pause, "Pears", 0, &[]);
+    let gone = store.delete_project(tap(), &desk.project, pause, "Pears", 0, Default::default());
     done(gone.await?);
     for key in ["ORC", "BEL"] {
         assert_eq!(find(key, 1).await?, None, "{key}");

@@ -1,15 +1,12 @@
 # Starts the checks on the owner's computer. docs/decisions/005-join.md says why this may do so little:
 # no action from elsewhere, no secret, and nothing that somebody else wrote is ever a part of a command.
 name: Linux
-# Every change merges into `main`, see scripts/trunk.mjs. It was `next` until the repository before this one ended, and its last state
-# was checked there with this file, so this still names `next` too. The first whole run is the one on `main` here. Where `next` is gone, its line fetches
-# nothing. All of it can go from here once this one has begun.
 on:
   pull_request:
-    branches: [next, main]
+    branches: [main]
     types: [opened, reopened, synchronize, labeled]
   push:
-    branches: [next, main]
+    branches: [main]
 # The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read
@@ -23,11 +20,27 @@ concurrency:
   group: ${{ github.event_name == 'push' && github.ref_name || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 jobs:
+  legacy:
+    if: github.event_name == 'push' || github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.rules.outputs.enabled }}
+    steps:
+      - id: rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          queue=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq 'any(.[]; .type == "merge_queue")')
+          if [ "$queue" = false ]; then echo enabled=yes >> "$GITHUB_OUTPUT"; fi
   check:
+    needs: legacy
     # THE OTHER SIDE OF THE SWITCH in github.yml. Once the repository is public, that one checks pull requests on computers of GitHub, and
     # none reaches the owner's. GitHub counts this job as good then, because it was skipped. Nobody may go by that: only the status counts,
     # which a skipped job does not write. While the repository is private none is skipped, and each writes it.
-    if: github.event_name == 'push' || github.event.repository.private
+    if: needs.legacy.outputs.enabled == 'yes' && (github.event_name == 'push' || github.event.repository.private)
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'Not checked, because it comes from a fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
     # The whole of main needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
     # can change at any time, see runner.sh. What comes from a fork gets a computer of GitHub, which only says that nothing is checked. A fork can change
@@ -43,6 +56,7 @@ jobs:
       KIND: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
     steps:
       - name: Say what happens
+        id: announced
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -58,6 +72,7 @@ jobs:
           esac
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
       - name: Fetch exactly this commit
+        id: fetch
         if: env.KIND == 'check'
         timeout-minutes: 10
         env:
@@ -66,7 +81,7 @@ jobs:
           [ -d .git ] || git init --quiet
           rm -f .git/*.lock
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin '+refs/heads/next*:refs/remotes/origin/next*' +refs/heads/main:refs/remotes/origin/main "$SHA"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$SHA"
           git checkout --quiet --force --detach "$SHA"
           git clean -ffdxq -e /target -e /web/node_modules
           [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge main into the branch."; exit 1; }
@@ -76,10 +91,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/checks.mjs run
       - name: Result
-        if: always() && env.KIND == 'check'
+        # If the hook could not even start, nothing may run, including this step.
+        if: always() && steps.announced.outcome == 'success' && env.KIND == 'check'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$(git rev-parse HEAD)" = "$SHA" ] && [ -f scripts/github/checks.mjs ]; then exec mise exec -- node scripts/github/checks.mjs say; fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: this commit was not there to check. The log says why.'
           exit 1
+      # Behind the result, so that nothing here can delay, lose or change it. Without this commit an earlier one can still stand here, and
+      # nothing of that may run.
+      - name: Pictures and traces of failed page tests
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: exec mise exec -- node scripts/github/checks.mjs kept

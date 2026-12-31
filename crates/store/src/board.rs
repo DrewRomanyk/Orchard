@@ -14,7 +14,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView},
+    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView, note_rests},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -627,6 +627,12 @@ impl Board {
         self.places.get(task).map(|at| &self.tasks[*at])
     }
 
+    /// How many of its first phases design.
+    pub fn designs(&self, task: &str) -> u32 {
+        let phases = self.find(task).into_iter().flat_map(|known| &known.phases);
+        phases.map(|phase| u32::from(phase.designs)).sum()
+    }
+
     /// The tasks that wait for this one, also those that are finished.
     fn waiting_for<'a>(&'a self, task: &str) -> impl Iterator<Item = &'a Known> + use<'a> {
         let places = self.waiting.get(task).into_iter().flatten();
@@ -1061,7 +1067,8 @@ pub(crate) async fn settle(
         .execute(&mut *tx)
         .await?;
     }
-    Ok(())
+    // Any of these can bring a phase its turn.
+    note_rests(tx, space).await
 }
 
 /// Save one piece of news, with the tasks that it is about.

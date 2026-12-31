@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeReview, Check, Finding, Phase, PhaseResult, ResultDecision, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -11,27 +11,30 @@ import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { both, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { textAt } from "../ui/design.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
+import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
 import { BeforeSending, Counted, OutsideDesign, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged, NO_BRANCHES, olderOf, steeredChanged } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { titleOfGaps, wentOnSince } from "./findings.ts";
+import { useGoesOut } from "./Note.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
-import { CheckSign, checksFor, ended, ToMade, WaitsForCheck } from "./Shown.tsx";
+import { CheckSign, checksFor, checksOn, ended, signOf, ToMade, WaitsForCheck } from "./Shown.tsx";
 import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 /** What a phase made, for the owner to decide: what it says, what shows it, what changed, and what follows a yes. */
 export function Result({ result, phase, view, bar = true }: {
@@ -41,6 +44,7 @@ export function Result({ result, phase, view, bar = true }: {
 }) {
   const { task } = view;
   const checks = checksFor(result.commit, phase);
+  const on = checksOn(result.commit, phase);
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const open = !result.decision;
@@ -93,7 +97,7 @@ export function Result({ result, phase, view, bar = true }: {
       <div>
         <MadeRows phase={phase} commit={result.commit} view={view} waits={open} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
-          {checks.length === 0 && <p>This task has no checks, so nothing but the worker’s word supports this result.</p>}
+          {on?.all.length === 0 && <p>{on.then ? "This task had no checks then, so nothing but the worker’s word supported this result." : "This task has no checks, so nothing but the worker’s word supports this result."}</p>}
           {task.stage !== "dropped" && <WaitsForCheck phase={phase} commit={result.commit} project={view.project} />}
           {open && view.projectUnread && <Unread />}
           {open && olderOf(task, view.project) && <p>The project has other checks now. This task keeps those from its first approval, and you can compare them under Checks.</p>}
@@ -116,11 +120,13 @@ export function ChangesRow({ phase, commit, view }: { phase: Phase; commit: stri
 /** What changed and what Orchard ran on it, each in one line. */
 /** `waits`: somebody decides about it now, so what failed stands out. Orchard handles the rest by itself. */
 export function MadeRows({ phase, commit, view, waits = false }: { phase: Phase; commit: string; view: TaskView; waits?: boolean }) {
-  const checks = checksFor(commit, phase);
+  const on = checksOn(commit, phase);
+  const state = worst(on?.all ?? []);
+  const then = on?.then && (on.then.kind === "accepted" ? "When accepted: " : "When sent back: ");
   return (
     <ul className={ROWS}>
       <li><ChangesRow phase={phase} commit={commit} view={view} /></li>
-      <li><ToMade what="checks" phase={phase} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={worst(checks)} />} title="Checks" end={<span className={waits && worst(checks) === "fail" ? "text-destructive" : undefined}><Inert text={checksSay(checks)} /></span>} /></ToMade></li>
+      <li><ToMade what="checks" phase={phase} of={commit} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={signOf(state, on?.then)} />} title="Checks" end={<span className={waits && state === "fail" ? "text-destructive" : undefined}>{then}<Inert text={on ? checksSay(on.all) : "Not known any more"} /></span>} /></ToMade></li>
     </ul>
   );
 }
@@ -169,11 +175,11 @@ function WithLead({ result, phase, task }: { result: PhaseResult; phase: Phase; 
 }
 
 /** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. While `returning`, those for the worker stand in the field. */
-function WhyYours({ offer, returning }: { offer: PhaseResult["offer"]; returning: boolean }) {
+function WhyYours({ offer, kept, returning }: { offer: PhaseResult["offer"]; kept: Task["kept"]; returning: boolean }) {
   if (!offer?.because) return null;
   return (
     <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
-      <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
+      <p><b>Why you have this, and not the Lead:</b> <Why text={offer.because} kept={kept} /></p>
       {offer.note && <Said lead="asks" by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
       {offer.repair && !returning && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
     </div>
@@ -187,7 +193,7 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
       {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={3} /></Said>}
-      {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
+      {d.checks && <ChecksThen then={d.checks} now={checksOn(result.commit, phase)?.all ?? []} />}
       {/* Until the next worker takes it, the note stands with whatever else that one gets first. */}
       {d.note && !(task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note)) && <Said by={d.kind === "accepted" ? "What you tested yourself" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={3} /></Said>}
       {repair && d.note !== repair && <Said by="What the Lead would have asked the worker to change"><Doc text={repair} top={3} /></Said>}
@@ -221,6 +227,11 @@ export function Tested({ phase, result, reads, close }: { phase: Phase; result: 
   );
 }
 
+/** Of the words that send a result back. */
+export const backKey = (phase: Phase) => `back ${phase.id}`;
+/** Has the ID of a result while the owner is on their way to it with such words, from the thread of its worker. */
+export const asksKey = (phase: Phase) => `asks ${phase.id}`;
+
 type Way = "open" | "draft" | "only";
 
 /**
@@ -233,8 +244,15 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const commands = commandsOf(view);
   const [returning, setReturning] = useState<string>();
   const back = returning === result.id;
-  const key = `back ${phase.id}`;
+  const [asks, asked] = useDraft<string>(asksKey(phase));
+  useEffect(() => {
+    if (asks === undefined) return;
+    if (asks === result.id) setReturning(asks);
+    asked(undefined);
+  }, [asks, asked, result.id]);
+  const key = backKey(phase);
   const [words, set] = useWords(key, result.id);
+  const { goes, over } = useGoesOut(key, phase);
   // The Lead's words are for this result only, so they are no draft. What the owner makes of them is one.
   const repair = result.offer?.repair ?? "";
   const [edited, setEdited] = useState<string>();
@@ -242,17 +260,23 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const [tested, setTested, forgetTested] = useTested(phase, result);
   const own = tested.text.trim();
   // Only after the last one is there something to send.
-  const last = isLast(task, phase) && isSent(task) && project?.upstream !== undefined && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
+  const draft = task.pullRequest;
+  // The draft has exactly this already, or gets it now, so the yes sends nothing.
+  const there = draft?.beforeYes === true && draft.work === result.commit && (draft.state === "sending" || draft.state === "opened" && draft.stands === "open" && !draft.changed);
+  const last = !there && isLast(task, phase) && isSent(task) && project?.upstream !== undefined && task.phaseDetails.every((one) => one.id === phase.id || isFinished(one));
   const one = useProposal(task, project, { accepting: result.id, on: last, tested: own });
   // After a no to a pull request nothing proposes one, until the owner chooses it again.
   const [chose, choose] = useState<{ about: string; only: boolean }>();
-  const only = chose?.about === result.id ? chose.only : task.saidNo !== undefined;
+  const only = chose?.about === result.id ? chose.only : last && task.saidNo !== undefined;
   const sends = last && !only && !one.refusal;
   // Where that ends, the page is at another step already.
   const change = useChange("task");
   const { run } = phase;
   const account = view.accounts?.find((a) => a.id === run?.accountId);
-  const follows = goesOn(run?.generation ?? 0, phase, account, view.accounts !== undefined && project !== undefined);
+  // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
+  const loaded = view.accounts !== undefined && project !== undefined;
+  const follows = goesOn(run?.generation ?? 0, phase, account, loaded);
+  const who = useWhoGoesOn(back ? { task, phase, project } : undefined, follows, account);
   const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings, outside: result.outside, scope: result.review?.scope },
@@ -272,13 +296,16 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const all = both(about, sending);
   const shown = sends ? all : about;
   type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
-  const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) =>
+  const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) => {
+    if (body.decision === "send_back") goes(body.note!);
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision === "accept") forgetTested(); }, next: () => view.open() });
+    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); else over(); }, refused: over, next: () => view.open() });
+  };
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
     const goes = sends && isReady(one) && was.sends ? one.body(was as Was & Read) : undefined;
-    send(was, { decision: "accept", ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
+    const decision = only ? "only_accept" : "accept";
+    send(was, { decision, ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
       goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
   const leave = () => { yes.leave(); setReturning(undefined); focusOn(`r-${phase.id}`); };
@@ -308,7 +335,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
         </>
       )}>
         {goBack}
-        <Act look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={(was) =>
+        <Act who={who} look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={(was) =>
           send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && continuing(was)) },
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
       </Decide>
@@ -334,7 +361,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next}>
+      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next} above={there && <p className="text-sm text-muted-foreground">The draft on GitHub has this work already. Accepting sends nothing.</p>}>
         {!plain && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={plain} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
@@ -351,7 +378,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
       {says && (
         <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <h3 id={id} className="sr-only">Before you decide</h3>
-          <WhyYours offer={result.offer} returning={back} />
+          <WhyYours kept={view.task.kept} offer={result.offer} returning={back} />
           {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
           {sendsBack && <><BeforeSending review={sendsBack} view={view} /><p><Button variant="link" className="h-auto px-0 touch:min-h-touch" onClick={() => setReturning(result.id)}>Send the review back to its reviewer</Button></p></>}
           {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} project={project} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}

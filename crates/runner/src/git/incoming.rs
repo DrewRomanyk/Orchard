@@ -784,8 +784,7 @@ mod tests {
             let gh = "#!/bin/sh\ncd \"${0%/*}\"\necho \"$*\" >> asked\n\
                       n=$(wc -l < asked | tr -d ' ')\n[ -e \"answer-$n\" ] || n=last\n\
                       cat \"answer-$n\"\n";
-            fs::write(at("gh"), gh).unwrap();
-            fs::set_permissions(at("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+            crate::written_program::write_program(&at("gh"), gh);
             let mut there = Self {
                 copy: Project::open(&at("copy")).unwrap(),
                 gh: SignIn {
@@ -878,6 +877,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
     #[test]
     fn a_strangers_pull_request_comes_here_at_exactly_its_commit() {
         let there = There::new();
@@ -1174,6 +1174,7 @@ mod tests {
     }
 
     /// Before anybody can ask how large it is, git has to unpack it.
+    #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
     #[test]
     fn one_endless_commit_does_not_fill_the_memory_while_it_arrives() {
         let there = There::new();

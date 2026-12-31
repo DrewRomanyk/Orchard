@@ -120,7 +120,7 @@ function Step({ text, step: { does, given, got, edits = [], plan } }: { text: st
         {edits.map(({ path, was, now }, i) => (
           <div key={i} className="overflow-clip rounded-md border border-border">
             <p className="px-3 py-1.5 font-mono text-xs"><OneName text={path} /></p>
-            {(was ?? now) !== undefined && <Patch text={patchOf(was, now)} />}
+            {(was ?? now) !== undefined && <Patch text={patchOf(was, now)} path={path} />}
           </div>
         ))}
         {got !== undefined && <Printed text={got} />}

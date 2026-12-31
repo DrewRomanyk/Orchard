@@ -4,7 +4,7 @@ import type { Mock } from "./server.ts";
 
 // What a workflow leaves to the owner. The workflows of the story have nothing optional, so a test or a picture asks for it.
 
-const step = (name: string, partOf: string, readOnly: boolean, more: Partial<T.WorkflowPhase> = {}): T.WorkflowPhase =>
+export const step = (name: string, partOf: string, readOnly: boolean, more: Partial<T.WorkflowPhase> = {}): T.WorkflowPhase =>
   ({ name, partOf, readOnly, purpose: `${name}, as the approved design says.`, proof: "The report names what it rests on.", skills: [], ...more });
 
 const STEPS = [step("Build", "Build", false), step("Review", "Build", true, { review: true }), step("Switch it on", "Rollout", false, { optional: true }), step("Log check", "Rollout", true, { optional: true })];
@@ -57,15 +57,15 @@ export class Parts {
 }
 
 /** The first workflow of the story gets an optional phase with an optional step in it, and so does a task whose design waits. */
-export function optional(mock: Mock): T.Task {
+export function optional(mock: Mock, steps = STEPS, parts = PARTS): T.Task {
   const flow = mock.world.packs[0]!.workflows[0]!;
-  flow.phases = structuredClone(STEPS);
-  flow.optional = PARTS.map(({ advice: _, ...one }) => one);
-  mock.parts.of.set(flow.id, PARTS);
+  flow.phases = structuredClone(steps);
+  flow.optional = parts.map(({ advice: _, ...one }) => one);
+  mock.parts.of.set(flow.id, parts);
   const task = mock.task("t-guide");
   const [first] = task.phaseDetails;
-  task.phaseDetails = STEPS.map(({ skills: _, optional: __, accept: ___, ...one }, i) => ({ ...structuredClone(first!), id: `t-guide-${i}`, ...one, blockedBy: i ? `${STEPS[i - 1]!.name} has to be accepted first.` : "The brief is not approved yet." }));
-  mock.parts.give(task, PARTS);
+  task.phaseDetails = steps.map(({ skills: _, optional: __, accept: ___, ...one }, i) => ({ ...structuredClone(first!), id: `t-guide-${i}`, ...one, blockedBy: i ? `${steps[i - 1]!.name} has to be accepted first.` : "The brief is not approved yet." }));
+  mock.parts.give(task, parts);
   mock.changed([task.id]);
   return task;
 }

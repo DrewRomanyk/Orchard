@@ -10,8 +10,8 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        Condition as OfCore, How as HowOfCore, OF_CHANGES, OF_REQUESTS, Reach, Test, Titled, Type,
-        Value, Values, condition_says,
+        Condition as OfCore, Drafted, How as HowOfCore, OF_CHANGES, OF_REQUESTS, Reach, Test,
+        Titled, Type, Value, Values, condition_says,
     },
     effective::{Effective, Layer, Override, Place, Resolved, Where, resolve, same_as},
 };
@@ -234,6 +234,33 @@ impl Known {
         Some(format!("That works only if {only_if}."))
     }
 
+    /// Whether it is or was a draft, so that the owner's rules rest there.
+    pub fn drafted(&self, there: &ArtifactView) -> Drafted {
+        let nothing = Values::new();
+        let fields = match there.gone || there.why.is_some() {
+            true => &nothing,
+            false => &there.fields,
+        };
+        Drafted::of(self.kind.draft.as_ref(), fields, there.draft)
+    }
+
+    /// The owner's yes to what is there is still to come, and that one names what acts. So no yes before
+    /// it has to, such as one to a link. Once it is given, whatever comes after it names that itself. Where its kind is silent about drafts, nothing acts at all.
+    pub fn names_later(&self, there: &ArtifactView) -> bool {
+        if there.draft.given {
+            return false;
+        }
+        match self.drafted(there) {
+            Drafted::Still | Drafted::Unapproved | Drafted::Untold => true,
+            Drafted::No | Drafted::Unknown => there.draft.was,
+        }
+    }
+
+    /// It ends a draft, so only the owner's own tap does it: from then on their rules act there.
+    pub fn is_yes_after_draft(&self, action: &Effective) -> bool {
+        (self.kind.draft.as_ref()).is_some_and(|draft| draft.ends == action.runs)
+    }
+
     /// As it is for this artifact.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
         self.of_kind_in(self.place(there))
@@ -257,11 +284,7 @@ impl Known {
             });
             let act = CanAct {
                 digest: self.shown(&one),
-                fixed: one
-                    .fixed
-                    .iter()
-                    .map(|(input, _)| input.name.clone())
-                    .collect(),
+                fixed: said_by_owner(&one),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
                     holds: one.stands_in_for.is_some() || one.tells_asked,
@@ -286,11 +309,13 @@ impl Known {
                 .map(|one| one.field.clone())
                 .collect(),
             events: events.collect(),
+            draft: self.kind.draft.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
             acts: acts.collect(),
             settings: here.settings,
+            share: self.kind.share.clone(),
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }
@@ -428,7 +453,15 @@ impl AllKinds {
 const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
                       another one than you would want here.";
 
-/// Each folder in here that says that it is a kind.
+/// The inputs that nobody else says, because the owner fixed them.
+pub(super) fn said_by_owner(action: &Effective) -> Values {
+    let fixed = action.fixed.iter();
+    fixed
+        .map(|(input, value)| (input.name.clone(), value.clone()))
+        .collect()
+}
+
+/// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();
@@ -633,6 +666,8 @@ impl Orchard {
         did(agreed.await?)?;
         self.changed();
         self.look_soon.notify_one();
+        self.asks_anew_soon().await?;
+        self.create_soon();
         self.show_kinds().await
     }
 
@@ -688,6 +723,7 @@ fn show(
             .map(|one| KindFinds {
                 says: one.says.clone(),
                 example: one.example.clone(),
+                starts: one.starts.clone(),
             })
             .collect(),
         fields: shown_fields(known.fields_in(Place::Everywhere)),
@@ -776,6 +812,7 @@ fn action(known: &Known, action: Effective) -> KindAction {
         name: name.clone(),
         value: scalar(value),
     };
+    let only_you = known.is_yes_after_draft(&action).then_some(true);
     KindAction {
         input: input.collect(),
         shown: known.shown(&action),
@@ -798,7 +835,8 @@ fn action(known: &Known, action: Effective) -> KindAction {
         stands_in_for: action.stands_in_for.as_ref().and_then(title_of),
         unprotected: action.unprotected,
         unsure: action.may_differ.then(|| UNSURE.into()),
-        rests: action.rests,
+        rests: action.rests.clone(),
+        only_you,
         name: action.name,
         title: action.title,
         says: action.says,

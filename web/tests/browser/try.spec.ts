@@ -1,3 +1,4 @@
+// Guards tap, leaves, data: a tap at a tried page decides nothing about its result, and a lost answer is still one tap
 import type { Page } from "@playwright/test";
 import type { Preview } from "../../src/api/types.ts";
 import { DECIDED } from "../../mock/previews.ts";
@@ -60,11 +61,12 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
 
-  mock.slow = 1500;
+  const pendingChange = mock.holdChange();
   await stop(page).click();
+  await pendingChange.asked;
   // Before anybody answers, the owner is done with it.
   await expect(link(page)).toHaveCount(0, { timeout: 1000 });
-  mock.slow = 0;
+  pendingChange.release();
   await expect(part(page)).toContainText("It is being stopped.");
   await expect(stop(page)).toHaveCount(0);
   await expect(go(page)).toHaveCount(0);
@@ -168,6 +170,7 @@ test("a decided or replaced result has no link any more, and only one that waits
   await expect(go(page)).toHaveText("Try it");
   await part(page).getByRole("button", { name: "I read what changed" }).click();
   await go(page).click();
+  await expect(stop(page)).toBeVisible();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
 
@@ -286,6 +289,7 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   mock.phase("t-late-build")[0].checks.forEach((check) => { check.state = "pass"; });
   await orchard.open("tasks/t-late");
   await go(page).click();
+  await expect(stop(page)).toBeVisible();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
   // Also while a picture that one of these taps opened covers the page.
@@ -353,6 +357,7 @@ test("the page takes the link away before the Host has noticed that nobody waits
   await orchard.open("tasks/t-late?phase=t-late-build");
   const [phase] = mock.phase("t-late-build");
   await go(page).click();
+  await expect(stop(page)).toBeVisible();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
   const first = phase.result!;

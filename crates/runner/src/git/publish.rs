@@ -1,7 +1,10 @@
 //! Every step first looks whether an earlier try did it, so it can be asked for again after any
 //! stop. See decision 014.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -298,6 +301,10 @@ impl Project {
         }
         // So that it stays here, however long sending it takes.
         let keep = format!("refs/orchard/sent/{commit}");
+        // Two taps in the same second make the same commit. Git lets a second one wait only 100 ms for
+        // a name that is being written, and then says that it failed. One Host has this copy alone.
+        static KEEPING: Mutex<()> = Mutex::new(());
+        let _keeping = KEEPING.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = self.git().args(["update-ref", &keep, commit.as_str()]);
         kept.run(b"")?;
         Ok(commit)
@@ -307,7 +314,8 @@ impl Project {
     /// one came. If there is none yet, write down that the branch arrived and then call
     /// [`Project::ask_for`]. After a stop, a second one could be opened otherwise. `may_push` is asked
     /// after every look at the place and right before something leaves, because the looks can have taken
-    /// minutes. If it says why not, nothing leaves.
+    /// minutes. If it says why not, nothing leaves. Only whether the pull request still takes a later commit
+    /// is asked once more after it.
     pub fn bring(
         &self,
         one: &Request,
@@ -359,6 +367,13 @@ impl Project {
             return Err(Half { got, why });
         }
         (one.still_takes(onto, &now)).map_err(|error| half(got, error))?;
+        // `may_push` can take minutes, and in that time somebody can end the draft.
+        let may_push = || {
+            may_push()?;
+            let now = one.asked(onto).map_err(|error| error.to_string())?;
+            let takes = one.still_takes(onto, &now);
+            takes.map_err(|error| error.to_string())
+        };
         (self.push(one, &mut got, may_push)).map_err(|error| half(got, error))?;
         Ok(None)
     }
@@ -687,6 +702,13 @@ impl Request {
                 "Pull request #{number} at {repository} is for {} now, and not for {}.",
                 plain(now.base.as_bytes(), 200),
                 self.place.branch
+            ));
+        }
+        // Only work that nobody accepted yet goes onto one as a draft. Somebody may merge this one now.
+        if self.draft && !now.opened.draft {
+            return refused(format!(
+                "Pull request #{number} at {repository} is no draft any more, and nobody accepted this \
+                 commit yet."
             ));
         }
         Ok(())

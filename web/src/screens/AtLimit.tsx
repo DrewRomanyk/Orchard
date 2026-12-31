@@ -10,10 +10,11 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { AgentWords, NextAgent, NotListed, Paid } from "./AgentLine.tsx";
+import { AgentWords, NextAgent, NotListed } from "./AgentLine.tsx";
 import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { ExtraAccess, Paid } from "./Paid.tsx";
 
 const NAME = "When its limit is reached";
 const ASKS = "Waits until the reset, then asks you";
@@ -99,7 +100,8 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
       {next && step !== "ask" && (
         <p id={consent} className="note">
           {taps ? <>Orchard starts nothing there by itself. It asks you to go on with <AgentWords account={next} of={nextAs(known?.asks)} />.</>
-            : <>With this you let Orchard start the next run without asking you, {step === "reset" ? <>after the reset, with the same model<Paid account={account} /></> : <>at once, with <AgentWords account={next} of={nextAs(known?.asks)} /></>}.</>}
+            : <>With this you let Orchard start the next run without asking you, {step === "reset" ? <>after the reset, with the same model on <Inert text={account.name} /><Paid account={account} /></> : <>at once, with <AgentWords account={next} of={nextAs(known?.asks)} /></>}.</>}
+          <ExtraAccess account={next} />
           {" "}It counts for runs on tasks that reach the limit from now on.
           {step !== "reset" && (taps ? " If Orchard cannot tell when the limit resets, or if the next agent reaches a limit too, it asks you without proposing this backup."
             : " Orchard still asks you if it cannot tell when the limit resets, or if the next agent reaches a limit too.")}
@@ -136,7 +138,7 @@ const isSilent = ({ kind, byUse }: Account) => kind === "antigravity" && byUse =
 export function NextAfterLimit({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {
   const after = phase.afterLimit!;
   const account = accounts && byId(accounts, after.accountId);
-  return account ? <NextAgent brief account={account} asks={after.asks} goesOn={after.step === "reset" ? lastOfAgent(task, phase) : undefined} /> : <Inert text={after.accountId} />;
+  return account ? <NextAgent account={account} asks={after.asks} goesOn={after.step === "reset" ? lastOfAgent(task, phase) : undefined} /> : <Inert text={after.accountId} />;
 }
 
 /** In one line: what happens next with a phase whose run ended at a limit, and when. */

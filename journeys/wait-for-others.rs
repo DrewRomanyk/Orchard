@@ -1,3 +1,6 @@
+// Guards rights, tap, data: a wait never lets a step start too early, and what was approved starts once
+// Runs with: slow data, start
+// In Orchard: yes
 //! What a step waits for is kept, said once, and never lets it start too early. Each case runs over
 //! real connections to one SQLite file. The repository, the flag service and workers are stand-ins.
 
@@ -2605,6 +2608,32 @@ async fn with_older_phases(
     one.close().await
 }
 
+#[tokio::test]
+async fn rebuilding_phases_cannot_break_a_reference_that_was_valid_before() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.ready("Designed").await?;
+    let (version, _, mut made) = whole(&desk.file).await?;
+    let reference = "FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),";
+    made.insert("phases".into(), made["phases"].replace(reference, ""));
+    with_older_phases(&desk.file, &made, version - 1).await?;
+    let lost = sqlx::query("UPDATE phases SET task='gone' WHERE task IS NOT NULL")
+        .execute(&desk.raw)
+        .await?;
+    assert!(lost.rows_affected() > 0);
+    let broken: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_foreign_key_check")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(broken, 0);
+    let before = whole(&desk.file).await?;
+    let error = Store::open(&desk.file).await.err().unwrap().to_string();
+    assert!(
+        error.contains("in `phases` would lose what it refers to in `tasks`"),
+        "{error}"
+    );
+    assert_eq!(whole(&desk.file).await?, before);
+    Ok(())
+}
+
 /// Not a case of its own. The next one runs it as a program that dies in the middle.
 #[tokio::test]
 #[ignore = "the next case runs it"]
@@ -3107,23 +3136,30 @@ async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() ->
     Ok(())
 }
 
-/// The owner's yes counts there as on any other account.
+/// Orchard starts agents only by itself, and the yes was for the agents of a plugin. An older Orchard can still
+/// have left one.
 #[tokio::test]
-async fn what_the_owner_approved_starts_through_a_plugin() -> Result<()> {
+async fn nothing_starts_on_an_account_of_a_plugin() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
-    store.know_plugin("home", "t3-code", "/a").await?;
-    sqlx::query(
-        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
-        VALUES ('home','codex','t3-code','codex-abc','chatgpt_plan','own_logins','')",
+    let (task, other) = (desk.ready("Alarms").await?, desk.ready("Bells").await?);
+    done(desk.by_itself(&task, &[0]).await?);
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    sqlx::raw_sql(
+        "INSERT INTO plugins(space,id,folder,name) VALUES ('home','t3-code','/a','t3-code');
+        INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+        VALUES ('home','codex','t3-code','codex-abc','chatgpt_plan','own_logins','');",
     )
     .execute(&desk.raw)
     .await?;
-    let task = desk.ready("Alarms").await?;
-    assert!(store.to_start("home").await?.is_empty(), "nobody said so");
-    done(desk.by_itself(&task, &[0]).await?);
-    assert_eq!(desk.start_approved().await?.len(), 1);
-    assert!(store.to_start("home").await?.is_empty(), "once");
+    let denied = Refusal::Handoff(Blocked::Denied);
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let itself = store.start_approved("home", &phase, "base", order(), Some("drew"));
+    assert_eq!(itself.await?.unwrap_err(), denied);
+    assert_eq!(desk.start(&other, 0).await?, Tapped::Refused(denied));
+    for task in [&task, &other] {
+        assert_eq!(desk.phases(task).await?[0].2, 0, "no worker");
+    }
     Ok(())
 }
 

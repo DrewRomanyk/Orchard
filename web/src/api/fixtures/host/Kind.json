@@ -55,6 +55,7 @@
           "part": "roll-out"
         },
         "name": "set_percent",
+        "onlyYou": true,
         "possibleIf": [
           {
             "field": "test",
@@ -135,7 +136,10 @@
     "finds": [
       {
         "example": "/home/kim/shop/new-menu.switch.json",
-        "says": "The full path of its file"
+        "says": "The full path of its file",
+        "starts": [
+          "/"
+        ]
       }
     ],
     "folder": "/Users/drew/kinds/switch-file",
@@ -201,6 +205,7 @@
             "part": "roll-out"
           },
           "name": "set_percent",
+          "onlyYou": true,
           "possibleIf": [
             {
               "field": "test",
@@ -281,7 +286,10 @@
       "finds": [
         {
           "example": "/home/kim/shop/new-menu.switch.json",
-          "says": "The full path of its file"
+          "says": "The full path of its file",
+          "starts": [
+            "/"
+          ]
         }
       ],
       "folder": "/Users/drew/kinds/switch-file",
@@ -467,6 +475,7 @@
           "part": "roll-out"
         },
         "name": "set_percent",
+        "onlyYou": true,
         "possibleIf": [
           {
             "field": "test",
@@ -545,7 +554,10 @@
     "finds": [
       {
         "example": "/home/kim/shop/new-menu.switch.json",
-        "says": "The full path of its file"
+        "says": "The full path of its file",
+        "starts": [
+          "/"
+        ]
       }
     ],
     "folder": "/Users/drew/kinds/switch-file",
