@@ -183,6 +183,14 @@ const sideOf = one => one.side ?? (isOfPages(one) ? pagesOn : othersOn);
 const freeFor = one => [othersOn, pagesOn].find(side => steps.every(other =>
   isOfNone(other) ? !(running.has(other) && other.side === side) : sideOf(other) !== side || other.last && !one.last || other.is && !running.has(other)));
 const reports = join(target_directory, "check");
+/** Whether something lies in a folder. One that nobody can read has nothing to show, and no reason to end the check. */
+const hasSome = (folder) => {
+  try {
+    return readdirSync(folder).length > 0;
+  } catch {
+    return false;
+  }
+};
 /** A short name stays as it is. A long one ends with a number of its own, so that two that begin alike stay apart. */
 const fileOf = (name) => {
   const plain = name.replaceAll(/[^\w-]+/g, "-");
@@ -334,7 +342,7 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
+if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/failed-pages.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
 else leftOut.push("The tests of scripts/merge.mjs, lane.mjs and github");
 if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
 if (withMac) {
@@ -630,7 +638,7 @@ function look(one, report, took) {
     return;
   }
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
-  if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage) };
+  if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage), skipped: ran.filter(item => item.skipped).map(keyOfPage) };
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
   if (one.is === "pass") keepTimes({ pages: Object.fromEntries(timed.map(test => [keyOfPage(test), test.seconds])), ...(flags.quick && { steps: { [keptAs(one)]: folderOf(one) ? Math.max(0, took - work) : took } }) });
@@ -712,6 +720,9 @@ function run(one) {
     if (one.is === "FAIL") one.tests = failedTests(said);
     if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
     else if (one.is === "FAIL") console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
+    // On a computer of GitHub's nobody gets there, and parts.mjs says where they are.
+    const left = `web/test-results/${fileOf(one.name)}`;
+    if (one.is === "FAIL" && one.isPlaywright && !part && hasSome(join(cwd, left))) console.log(`What Playwright kept of the failed tests is in ${left}, until the next check.`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
@@ -763,7 +774,10 @@ function judge(one, isGood, file, said) {
 function readReport(one, file) {
   if (!existsSync(file)) return undefined;
   const said = JSON.parse(readFileSync(file, "utf8"));
-  if (!one.isPlaywright) return said;
+  return one.isPlaywright ? pageResults(said) : said;
+}
+
+function pageResults(said) {
   const files = {}, tests = [];
   let isCut = false;
   const look = (suite, above) => {
@@ -802,8 +816,9 @@ function short(one, said) {
 }
 
 let stopped, isToldOfRepeats = false;
-function signal(name) {
-  for (const { child } of running) {
+function signal(name, jobs = running) {
+  for (const { child } of jobs) {
+    if (!child.pid) continue;
     try {
       process.kill(-child.pid, name);
     } catch (error) {
@@ -911,7 +926,13 @@ async function tryAgain(failures, hold) {
     if (left() < 1) test.why = "no time was left to run it again";
     else await tryOne(test, one, left());
     // By itself it passes also if one before it in its file leaves something behind.
-    if (!stopped && one.isPlaywright && test.tries && test.tries.passed === test.tries.of && !hold(test)) await tryFile(test, one, Math.max(1, left()));
+    if (stopped || !one.isPlaywright || !test.tries || test.tries.passed !== test.tries.of) continue;
+    // A whole Linux check stays red either way, but only a clean replay can support a chance verdict.
+    if (flags.browser && !flags.joint || !hold(test)) {
+      const limit = left();
+      if (limit < 1) Object.assign(test.tries, { isFileWrong: true, why: "No time was left to run its whole file" });
+      else await tryFile(test, one, limit);
+    }
   }
 }
 
@@ -935,12 +956,12 @@ async function again(one, command, report, limit) {
   const its = { child };
   running.add(its);
   for (const out of [child.stdout, child.stderr]) out.on("data", part => output.push(part));
-  let isLate = false, highest = 0;
+  let isLate = false, highest = 0, force;
   const looks = setInterval(() => highest = Math.max(highest, loadavg()[0]), 1000);
   const late = setTimeout(() => {
     isLate = true;
-    signal("SIGTERM");
-    setTimeout(() => signal("SIGKILL"), 5000).unref();
+    signal("SIGTERM", [its]);
+    force = setTimeout(() => signal("SIGKILL", [its]), 5000).unref();
   }, limit * 1000);
   const code = await new Promise((done) => {
     child.on("error", error => done(error.message));
@@ -949,9 +970,10 @@ async function again(one, command, report, limit) {
     child.on("exit", code => setTimeout(() => done(code), 5000).unref());
   });
   clearTimeout(late);
+  clearTimeout(force);
   clearInterval(looks);
   // What it left behind would be a load for the next one.
-  if (child.pid) signal("SIGKILL");
+  signal("SIGKILL", [its]);
   running.delete(its);
   return { code, isLate, highest, said: Buffer.concat(output).toString() };
 }
@@ -990,12 +1012,29 @@ function passedAgain(one, test, file, times = 1) {
     if (!its || !said.isWhole || said.isCut || its.ran > times) return 0;
     return Math.max(0, its.ran - its.wrong);
   }
-  if (said.errors.length > 0) return 0;
-  const look = (suite, above) => [
-    ...(suite.specs ?? []).filter(({ title, file }) => keyOf({ file: relative(cwd, resolve(said.config.rootDir, file)), name: [...above, title].join(" › ") }) === keyOf(test)).flatMap(one => one.tests),
-    ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),
-  ];
-  return said.suites.flatMap(suite => look(suite, [])).filter(({ projectName, status }) => projectName === test.project && status === "expected").length;
+  if (said?.errors?.length !== 0 || !Array.isArray(said.suites)) return 0;
+  try {
+    const ran = testsInReport(cwd, said);
+    const wanted = keyOfPage({ ...test, titles: test.title });
+    const passed = ran.filter(item => keyOfPage(item) === wanted && item.seconds !== undefined).length;
+    if (times === 1) {
+      // The original report of a divided run can lack tests of this file that another worker got.
+      const all = one.whole?.map(item => item.test) ?? testsInReport(cwd, JSON.parse(readFileSync(reportOf(one.name), "utf8")));
+      const expected = all.filter(item => item.file === test.file && item.project === test.project).map(keyOfPage).sort();
+      const names = ran.map(keyOfPage).sort();
+      if (passed !== 1 || names.length !== expected.length || names.some((name, i) => name !== expected[i])) return 0;
+      if (ran.some(item => item.seconds === undefined && !item.skipped)) return 0;
+      // A test can decide to skip on this screen at run time. Only its first worker can confirm that, not --list.
+      const skipped = ran.filter(item => item.skipped).map(keyOfPage);
+      if (skipped.length) {
+        if (one.whole) (one.share.skippedInReplay ??= []).push(...skipped);
+        else if (skipped.some(key => !all.some(item => item.skipped && keyOfPage(item) === key))) return 0;
+      }
+    }
+    return passed;
+  } catch {
+    return 0;
+  }
 }
 
 /** The steps in which more failed than tests that could run again. */
@@ -1062,7 +1101,11 @@ if (flags.plan) {
     const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
     return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
   })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? secondsOfStep(one.name) : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
+  const planned = everyStep.map(name => {
+    const step = steps.find(one => one.name === name);
+    return { name, kind: kindOf(name), seconds: secondsOf(step), isRepeat: Boolean(step.last) };
+  });
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, division, guarded, testless, steps: planned }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();

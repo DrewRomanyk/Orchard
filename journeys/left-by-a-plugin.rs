@@ -1,4 +1,6 @@
 // Guards room, rights, data: a run that a plugin left keeps its place until the owner looked for its agent
+// Runs with: start, data
+// In Orchard: no, A local port
 //! Until version 76 a plugin could start agents in another product. Orchard cannot ask any more whether such
 //! an agent works on, so it never takes one for ended. The owner is told where to look, and only their
 //! word about exactly this run lets another agent begin. No Orchard starts such a run any more, so each

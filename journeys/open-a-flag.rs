@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a flag opens only by its approved schedule, each step once
+// Runs with: any
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, with Node and Python
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
 //! another one has its number, and a small kind says what runs. The test turns the clock.
 
@@ -70,6 +72,46 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
         shop.moves(),
         ["10.0 did", "100.0 did", "0.0 did", "10.0 did", "0.0 did"]
     );
+    host.stop();
+}
+
+#[test]
+fn requests_from_before_the_step_cannot_open_the_flag_further() {
+    use orchard_core::moment::moment;
+
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let since = shop.place.rows("SELECT CAST(since AS TEXT) FROM rollouts");
+    let start: i64 = since[0].parse().unwrap();
+    let mut lines = String::new();
+    for minute in 0..=DAY / MINUTE + 1 {
+        let time = moment(start - MINUTE / 2 + minute * MINUTE);
+        let (value, count) = if minute == 1 {
+            ("0.01", 500)
+        } else {
+            ("null", 0)
+        };
+        lines.push_str(&format!(
+            r#"{{"time":"{time}","value":{value},"count":{count}}}"#
+        ));
+        lines.push('\n');
+    }
+    fs::write(shop.path("errors.jsonl"), lines).unwrap();
+    shop.waits(DAY + MINUTE);
+    let after = until_seen(&host, &task, |one| {
+        one["moves"].as_array().unwrap().len() > 1
+            || text(&one["now"]).contains("unknown for a part")
+    });
+    assert_eq!(after["moves"].as_array().unwrap().len(), 1, "{after}");
+    assert_eq!(shop.flag(), (true, 10));
+    shop.passes(DAY + HOUR, 0.01);
+    until_share(&shop, &host, &task, 100);
     host.stop();
 }
 

@@ -44,13 +44,25 @@ function between(all, from, until, apart) {
   if (!values.length) return { emptyUntil: new Date(inside.at(-1).at).toISOString() };
   let begins = inside.length - 1;
   while (begins > 0 && inside[begins].at - inside[begins - 1].at <= apart) begins--;
-  const before = all[all.indexOf(inside[begins]) - 1];
+  const first = all.indexOf(inside[0]);
+  const before = all[first + begins - 1];
   // The line before tells since when the first one here is about.
   const known = before && inside[begins].at - before.at <= apart ? Math.max(before.at, from) : inside[begins].at;
   let [highest, lowest, samples] = [-Infinity, Infinity, 0];
   for (const value of values) [highest, lowest] = [Math.max(highest, value), Math.min(lowest, value)];
-  for (const { count } of inside) samples += count;
-  return { highest, lowest, samples, from: new Date(known).toISOString(), until: new Date(inside.at(-1).at).toISOString() };
+  // A line that straddles the start can still turn the flag off. Only a whole interval
+  // can supply traffic or show that the step went well.
+  let start = 0;
+  if (all[first - 1]?.at !== from) {
+    while (inside[start]?.at === inside[0].at) start++;
+  }
+  let hasValue = false;
+  for (let i = start; i < inside.length; i++) {
+    samples += inside[i].count;
+    if (inside[i].value !== null) hasValue = true;
+  }
+  const since = hasValue ? known : inside.at(-1).at;
+  return { highest, lowest, samples, from: new Date(since).toISOString(), until: new Date(inside.at(-1).at).toISOString() };
 }
 
 async function look({ id, settings, measure }) {
