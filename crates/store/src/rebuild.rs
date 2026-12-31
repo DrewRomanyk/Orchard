@@ -65,7 +65,18 @@ pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
     if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         return Ok(());
     }
-    anew(tx, "evidence_files", &[]).await
+    anew(tx, "evidence_files", &[]).await?;
+    // An open page may still have pictures whose numbers the old table forgot on deletion.
+    let moved = tx
+        .execute(
+            "UPDATE sqlite_sequence SET seq=seq+(1<<40)
+             WHERE name='evidence_files' AND seq+(1<<40)+1 < (1<<53)",
+        )
+        .await?;
+    if moved.rows_affected() != 1 {
+        return Err(not_moved("no safe number for the next picture"));
+    }
+    Ok(())
 }
 
 /// `schema.sql` and `host.sql` make again whatever is in `old`.

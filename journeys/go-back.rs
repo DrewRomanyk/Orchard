@@ -882,6 +882,8 @@ finish
             .unwrap()
     };
     let id = add(&orchard, "Places");
+    let deleted = add(&orchard, "Yesterday");
+    assert!(deleted > id);
     let url = format!("/api/evidence/{id}");
     assert_eq!(orchard.bytes(&url).1, image.as_slice());
     orchard.stop();
@@ -897,6 +899,7 @@ finish
     place.rows(&old);
     place.rows("INSERT INTO evidence_files SELECT * FROM saved_files");
     place.rows("DROP TABLE saved_files");
+    place.rows(&format!("DELETE FROM evidence_files WHERE id={deleted}"));
     let older = make_older(&place);
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{older}")].into());
@@ -906,6 +909,8 @@ finish
     place.rows("DELETE FROM evidence_files");
     let next = add(&orchard, "More places");
     assert!(next > id, "{id} was used again");
+    assert!(next > deleted, "{deleted} was used again");
+    assert!((1 << 40..1 << 53).contains(&next));
     orchard.stop();
 
     went_back(&place, &[], &format!("{older}\n"));
