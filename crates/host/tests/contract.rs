@@ -561,6 +561,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ],
     );
     let usual = ProposalStarts {
+        agents: None,
         suggested_models: None,
         phases: suggested.phases.clone(),
         account_id: None,

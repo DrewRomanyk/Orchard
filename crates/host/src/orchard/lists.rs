@@ -423,6 +423,16 @@ impl<'a> Names<'a> {
                 None
             };
             Some(ProposalStarts {
+                agents: became.and_then(|d| d.agents.get(&line.key)).map(|choices| {
+                    choices
+                        .iter()
+                        .map(|(step, agent)| types::PlannedAgent {
+                            phase_id: step.clone(),
+                            account_id: agent.account.clone(),
+                            asks: super::asks::shown(&agent.asks),
+                        })
+                        .collect()
+                }),
                 suggested_models,
                 account_id: account.cloned(),
                 phases,

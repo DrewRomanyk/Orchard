@@ -21,7 +21,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, every, lastToChange, list as both, stillTemplate } from "../ui/words.ts";
 import { WithChips } from "./Chip.tsx";
-import { AgentWords, BeforeStart, MayGo, NotListed } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, MayGo, NextAgent, NotListed } from "./AgentLine.tsx";
 import { sentAsks, type Takes, takesChanged, useAllTakes } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, suggestedChanged, terms } from "./facts.ts";
@@ -167,10 +167,10 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const change = useChange();
   const shows = (line: ProposalLine) => folds[at(line.key)] ?? (open && line.approves && !without.has(line.key));
   const fold = (line: ProposalLine, yes: boolean) => setFolds((was) => ({ ...was, [at(line.key)]: yes }));
-  const whoDoes = (line: ProposalLine, starter: Starter, takes: Takes | undefined): Doer | undefined => {
+  const whoDoes = (line: ProposalLine, starter: Starter, takes: Takes | undefined, mixed: boolean): Doer | undefined => {
     const account = accounts?.find(({ id }) => id === (open ? later ? undefined : starter?.accountId : line.starts?.accountId));
     // Of a decided list only the account is kept. Each task says which model its agents have.
-    return account && { account, asks: open ? takes?.asks : undefined, ...(!open && { any: true }) };
+    return account && { account, mixed, asks: open ? takes?.asks : undefined, ...(!open && { any: true }) };
   };
   const toggle = (line: ProposalLine) => {
     const next = left.includes(line.key) ? left.filter((one) => one !== line.key) : [...left, line.key];
@@ -195,10 +195,16 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {lines.map((line, i) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
-            agent={whoDoes(line, starters[i], takes[i])} left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
+            agent={whoDoes(line, starters[i], takes[i], Boolean(open ? plans[i]!.agents.length : line.starts?.agents?.length))} left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
             starts={<>
               {open && line.approves && line.optional && <Switches word="brief" of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
-              {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
+              {list.state === "accepted" && line.starts?.accountId !== undefined && !line.starts.agents && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
+              {list.state === "accepted" && line.starts?.agents && line.starts.phases.map((step) => {
+                const choice = line.starts!.agents!.find((one) => one.phaseId === step);
+                const id = choice?.accountId ?? line.starts!.accountId!;
+                const account = accounts?.find((a) => a.id === id);
+                return <p key={step}><Inert text={step} /> · {choice && account ? <NextAgent account={account} asks={choice.asks} goesOn={undefined} /> : <Inert text={accountName(accounts, id)} />}</p>;
+              })}
               {open && <Starting line={line} accounts={accounts} usual={usual} from={project.agent ? "Project default" : worked ? "As last time" : "Orchard suggests this"} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ ...mine, agents: { ...chosen, [line.key]: next } })} />}
               {open && !later && starters[i] !== null && <StepAgents of={plans[i]!} accounts={accounts} usual={starters[i] ?? undefined} whyNot={whyNotItself} />}
             </>}>
@@ -535,8 +541,8 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   });
   const untouched = [...briefs, ...approved].filter((line) => line.untouched);
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
-  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, why }) => {
-    const held = why !== undefined && (line.starts?.suggestedModels?.length || !begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
+  const stuck = later || !accounts ? undefined : wants.flatMap(({ line, agent, agents, why }) => {
+    const held = why !== undefined && (agents.length || !begins.length || accounts.some((a) => a.id === agent?.accountId && a.asking)) ? why : undefined;
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
@@ -569,6 +575,10 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
             {ways.map((some) => (
               <p key={some[0]!.line.key}>{ways.length > 1 ? <Titles of={some.map(({ line }) => line)} /> : left.length > 0 && tasks.length === 1 ? <Titles of={tasks} /> : share(mine.length, tasks.length)} {some.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords exact account={account} of={{ next: true, ...(some[0]!.agent.asks && { asks: some[0]!.agent.asks }) }} /></p>
             ))}
+            {mine.flatMap(({ line, agents }) => agents.map(({ phaseId, takes }) => {
+              const on = accounts?.find((a) => a.id === takes.accountId);
+              return on && <p key={JSON.stringify([line.key, phaseId])}>{tasks.length > 1 && <><Inert text={line.title} /> · </>}<Inert text={phaseId} /> · <NextAgent account={on} asks={takes.asks} goesOn={undefined} /></p>;
+            }))}
             {mine.some(({ takes }) => takes.asks?.model !== undefined) && <MayGo name={account.name} />}
             <BeforeStart alone account={account} />
           </div>

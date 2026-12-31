@@ -2470,6 +2470,8 @@ sent! {
         phases: Vec<String>,
         ;
         suggested_models: Vec<SuggestedModel>,
+        /// Once accepted, the owner's exceptions. Here phaseId is the step name, as in the tap.
+        agents: Vec<PlannedAgent>,
         /// The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
         /// project. Once the list is accepted, the one that the owner took.
         account_id: Id,

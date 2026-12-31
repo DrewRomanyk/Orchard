@@ -954,7 +954,8 @@ export class Mock {
       }
       const phase = this.#nextByItself(task);
       if (!phase) return [];
-      const { accountId, number, at, asks } = task.startsItself!;
+      const { number, at, agents } = task.startsItself!;
+      const { accountId, asks } = agents?.find((one) => one.phaseId === phase.id) ?? task.startsItself!;
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
@@ -2470,12 +2471,12 @@ export class Mock {
       const named = line.starts?.accountId === undefined ? undefined : line.starts.phases;
       const starts = task.phaseDetails.filter(({ name }) => named?.includes(name) ?? true);
       const phaseIds = starts.map(({ id }) => id);
-      if (start && line.starts) line.starts = { accountId: start.accountId, phases: starts.map(({ name }) => name) };
+      if (start && line.starts) line.starts = { accountId: start.accountId, ...(start.agents && { agents: start.agents }), phases: starts.map(({ name }) => name) };
       else delete line.starts;
       if (line.approves) {
         this.#approve(task, {
           requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [], ...(optional && { optional }),
-          ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom, ...(tap.tries !== undefined && { tries: tap.tries }) } }),
+          ...(start && { startsItself: { accountId: start.accountId, ...(start.agents && { agents: start.agents.map((a) => ({ ...a, phaseId: found(starts.find((p) => p.name === a.phaseId)).id })) }), phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom, ...(tap.tries !== undefined && { tries: tap.tries }) } }),
         });
         this.#allowDrafts(task, tap.drafts);
       }
@@ -2686,7 +2687,7 @@ export class Mock {
     if (!starts) return;
     starts.phaseIds = starts.phaseIds.filter((one) => one !== phase.id);
     if (!starts.phaseIds.length) delete task.startsItself;
-    else if (starts.holds && starts.accountId !== id) this.#endStarts(task, "a phase started on another account");
+    else if (starts.holds && (starts.agents?.find((a) => a.phaseId === phase.id) ?? starts).accountId !== id) this.#endStarts(task, "a phase started on another account");
   }
 
   /** What was on screen beside a yes that lets something start later. */
@@ -2698,7 +2699,7 @@ export class Mock {
     if (paused?.number !== pause || (paused && task.pace !== pace) || phases.some(({ phaseId, generation }) => ran(phaseId) !== generation)) throw outdated("This has changed since the page showed it. Look at it again.");
   }
 
-  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0 }: T.ByItself): void {
+  #startsItself(task: T.Task, { accountId, agents, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0 }: T.ByItself): void {
     this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), startsFrom });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
@@ -2710,7 +2711,11 @@ export class Mock {
     if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.status === "done")) throw outdated("One of these phases is accepted.");
     this.#keepAgent(task.projectId, keep, accountId, asks);
     const number = known.number + 1;
-    task.startsItself = { number, accountId, phaseIds, ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
+    for (const agent of agents ?? []) {
+      this.#samePerson(agent.accountId, agent.signedIn);
+      this.#canAskAlone(this.#account(agent.accountId), agent.asks);
+    }
+    task.startsItself = { number, accountId, phaseIds, ...(agents && { agents }), ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
     task.startsBefore = { number, holds: true };
     task.pace++;
     this.#later(2, () => this.startApproved(task));
@@ -2780,8 +2785,8 @@ export class Mock {
     }
     const [starts, phase] = [task.startsItself, this.#nextByItself(task)];
     if (!starts || !phase || this.#held(task)) return;
-    const account = this.#account(starts.accountId);
-    const { asks } = starts;
+    const { accountId, asks } = starts.agents?.find((a) => a.phaseId === phase.id) ?? starts;
+    const account = this.#account(accountId);
     const stuck = this.#cannotStart(account, asks);
     if (stuck) starts.stuck = stuck;
     else {
@@ -2805,10 +2810,10 @@ export class Mock {
     const after = before && before.status !== "done" ? before.name : undefined;
     const list = this.#listed(task);
     const holds = holding(list, place + 1, (on, until) => task.plan.waits[list.findIndex((w) => w.on === on && w.until === until)]!.reads);
-    const { name, budget, runsAs } = this.#account(starts.accountId);
+    const { name, budget, runsAs } = this.#account((starts.agents?.find((a) => a.phaseId === first!.id) ?? starts).accountId);
     const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
     const held = this.#held(task) ? " But the project is paused. Nothing starts before it goes on." : "";
-    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
+    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, starts.agents ? [] : later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
   }
 
   #unblock(task: T.Task): void {

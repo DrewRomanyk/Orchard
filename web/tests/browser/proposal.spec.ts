@@ -600,3 +600,41 @@ test("the yes to several briefs names each task and lets an agent only design", 
   await expect.poll(() => lists(orchard).length).toBe(1);
   expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-claude" }, { key: "kept", accountId: "acc-codex" }] });
 });
+
+test("one signed-in account offers the workflow model and the tap keeps it only on Review", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard);
+  const [first] = mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Review", model: "sonnet" }];
+  mock.offers.set("acc-claude", [{ name: "sonnet", standsFor: "claude-sonnet-5-6" }]);
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
+  await orchard.open(AT);
+  await expect(page.getByRole("button", { name: /^Agent for Review:/ })).toContainText("Sonnet");
+  await expect(decide(page)).toContainText(/Review ·\s+Claude Code, Sonnet/);
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard)[0]!.body["starts"]).toEqual([
+    expect.objectContaining({ accountId: "acc-codex", agents: [{ phaseId: "Review", accountId: "acc-claude", signedIn: "somebody-1", asks: { model: "claude-sonnet-5-6" } }] }),
+    expect.not.objectContaining({ agents: expect.anything() }),
+  ]);
+  await expect(line(page, "Write a month as CSV")).toContainText(/Review ·\s+Claude Code, Sonnet/);
+});
+
+test("an ambiguous model and a lost Lead suggestion each wait for the owner's choice", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard);
+  const [first, second] = mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Review", model: "sonnet" }];
+  second!.starts!.suggestedModels = [{ step: "Review", accountId: "gone", model: "missing-model" }];
+  const claude = mock.world.accounts.find(({ id }) => id === "acc-claude")!;
+  mock.world.accounts.push({ ...claude, id: "another", name: "Other plan" });
+  for (const id of ["acc-claude", "another"]) mock.offers.set(id, [{ name: "sonnet", standsFor: "claude-sonnet-5-6" }]);
+  await orchard.open(AT);
+  await expect(page.getByText("sonnet · Choose an account.")).toBeVisible();
+  await expect(page.getByText("missing-model · Choose an account.")).toBeVisible();
+  await expect(accept(page)).toHaveAccessibleDescription(/Choose an available agent for each step/);
+  for (const name of [first!.title, second!.title]) await line(page, name).getByRole("button", { name: "Use task agent" }).click();
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(JSON.stringify(lists(orchard)[0]!.body)).not.toContain("agents");
+});

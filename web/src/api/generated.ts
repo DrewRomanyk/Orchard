@@ -4011,6 +4011,8 @@ export type ProposalStarts = {
    */
   phases: Array<string>,
   suggestedModels?: Array<SuggestedModel>,
+  /** Once accepted, the owner's exceptions. Here phaseId is the step name, as in the tap. */
+  agents?: Array<PlannedAgent>,
   /**
    * The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
    * project. Once the list is accepted, the one that the owner took.
@@ -6693,7 +6695,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ProjectIdentity: { icon: "ProjectIcon" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched", optional: "Optional" },
-  ProposalStarts: { suggestedModels: "SuggestedModel" },
+  ProposalStarts: { suggestedModels: "SuggestedModel", agents: "PlannedAgent" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWait: { until: "Point" },
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },

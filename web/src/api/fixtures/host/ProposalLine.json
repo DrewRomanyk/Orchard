@@ -72,6 +72,12 @@
     "priority": "urgent",
     "starts": {
       "accountId": "claude",
+      "agents": [
+        {
+          "accountId": "codex",
+          "phaseId": "Implement"
+        }
+      ],
       "phases": [
         "Implement"
       ],

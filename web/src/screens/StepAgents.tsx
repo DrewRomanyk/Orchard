@@ -11,6 +11,7 @@ import { useDraft, useReads } from "../ui/use.ts";
 import { BeforeStart, NotListed } from "./AgentLine.tsx";
 import { takesChanged, useAllTakes, type Takes } from "./Asks.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { hasLimits } from "./whatIsLeft.ts";
 import { PaidBy } from "./Paid.tsx";
 
 interface Group { id: string; ids: Id[]; names: string[]; label: string }
@@ -43,7 +44,7 @@ function conversations(steps: Step[]) {
 export function changedSteps(was: PickedStep[], now: PickedStep[]) {
   for (const { phaseId, takes, proposed } of now) {
     const before = was.find((one) => one.phaseId === phaseId);
-    if (before && proposed && before.takes.accountId !== takes.accountId) return "the proposed account for a step";
+    if (before?.takes.accountId && proposed && before.takes.accountId !== takes.accountId) return "the proposed account for a step";
     const why = takesChanged(before?.takes, takes);
     if (why) return why;
   }
@@ -51,15 +52,15 @@ export function changedSteps(was: PickedStep[], now: PickedStep[]) {
 }
 
 export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
-  const needed = plans.some((p) => p.suggestions?.length);
-  const available = needed ? accounts?.filter((a) => !a.plugin && a.available && a.signedIn !== undefined) ?? [] : [];
+  const needed = plans.some((p) => p.suggestions?.some((s) => s.accountId === undefined));
+  const available = needed ? accounts?.filter((a) => hasLimits(a) && !a.plugin && (a.available || a.limit !== undefined) && (a.signedIn !== undefined || a.runsAs !== undefined)) ?? [] : [];
   const offers = useReads(available.map(({ id }) => paths.read.models(id)));
   const propose = (one: SuggestedModel, usual: Agent | undefined): Agent => {
     const asks = { model: one.model };
     if (one.accountId !== undefined) return { accountId: one.accountId, asks };
     const offering = available.filter((_, i) => listed(one.model, offers[i]?.value?.models));
     const preferred = offering.find((a) => a.id === usual?.accountId);
-    const only = offering.length === 1 && offers.every((list) => list.value) && !accounts?.some((a) => a.asking);
+    const only = offering.length === 1 && offering[0]!.signedIn !== undefined && offers.every((list) => list.value) && !accounts?.some((a) => a.asking);
     return { accountId: preferred?.id ?? (only ? offering[0]!.id : ""), asks };
   };
   const rows = plans.map(({ steps, previous, suggestions, usual, draft, set }) => conversations(steps).map((group) => {
@@ -68,7 +69,7 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
     const one = suggested?.find((a) => a.accountId !== undefined) ?? suggested?.[0];
     const saved = old ? { accountId: old.accountId, ...(old.asks && { asks: old.asks }) } : one && propose(one, usual);
     const proposed = draft?.[group.id] === undefined;
-    const choice = proposed ? saved : draft?.[group.id];
+    const choice = proposed ? same(saved, usual) ? null : saved : draft?.[group.id];
     const pick = (agent: Agent | null) => set({ ...draft, [group.id]: same(agent, usual) ? null : agent });
     return { ...group, choice, pick, proposed };
   }));

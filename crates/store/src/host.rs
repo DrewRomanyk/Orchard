@@ -268,15 +268,17 @@ impl Store {
             end_with_account(&mut tx, space, account, OTHER_SETTINGS).await?;
             crate::beforehand::lost_account(&mut tx, space, account).await?;
         }
-        for forget in [
+        sqlx::query(
             "UPDATE accounts SET balanced=0, by_use=NULL, budget='not_set', choice=choice+1
             WHERE space=?1 AND (by_use IS NOT NULL OR substr(id,1,length(?2))=?2)
                 AND id NOT IN (SELECT value FROM json_each(?3))
                 AND (by_use IS NOT NULL OR balanced OR budget<>'not_set')",
-        ] {
-            let forget = sqlx::query(forget).bind(space).bind(prefix).bind(&known);
-            forget.execute(&mut *tx).await?;
-        }
+        )
+        .bind(space)
+        .bind(prefix)
+        .bind(&known)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await
     }
 

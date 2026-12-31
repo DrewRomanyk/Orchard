@@ -436,6 +436,18 @@ impl Orchard {
         Err(Refusal::new(Problem::Outdated, why))
     }
 
+    pub(super) async fn can_ask_steps(
+        &self,
+        tap: Tap<'_>,
+        steps: Option<&[crate::types::StepAgent]>,
+    ) -> Reply<()> {
+        for step in steps.unwrap_or_default() {
+            let asks = super::asks::asked(step.asks.as_ref());
+            self.can_ask_later(tap, &step.account_id, &asks).await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn step_agents(
         &self,
         tap: Tap<'_>,
@@ -444,7 +456,6 @@ impl Orchard {
         let mut agents = Vec::new();
         for step in steps.unwrap_or_default() {
             let asks = super::asks::asked(step.asks.as_ref());
-            self.can_ask_later(tap, &step.account_id, &asks).await?;
             let checked = self
                 .by_itself(tap, &step.account_id, &step.signed_in, &asks)
                 .await?;

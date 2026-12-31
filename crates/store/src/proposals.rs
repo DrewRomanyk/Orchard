@@ -355,6 +355,8 @@ pub struct Decision {
     pub at: String,
     /// The account of each line that starts by itself.
     pub starts: BTreeMap<String, String>,
+    /// Exceptions on the first approval, by line and step name.
+    pub agents: BTreeMap<String, BTreeMap<String, Agent>>,
     /// The task that each line became. One of an accepted list that is not here was left out.
     pub tasks: BTreeMap<String, String>,
     /// What the same tap chose for the optional parts of each line.
@@ -958,13 +960,39 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
                     .bind(number)
                     .fetch_all(&mut *tx)
                     .await?;
+            let starts: BTreeMap<String, String> = from_json(&starts)?;
+            let mut agents = BTreeMap::<_, BTreeMap<_, _>>::new();
+            if !starts.is_empty() {
+                // A line in starts got its first approval in the same transaction, even if it
+                // has since been withdrawn. A later choice belongs only on the task.
+                type Named = (String, String, String, Option<String>, Option<String>);
+                let choices: Vec<Named> = sqlx::query_as(
+                    "SELECT t.line,p.name,s.agent,s.model,s.effort FROM proposal_tasks t
+                     JOIN beforehand_phases s ON s.space=t.space AND s.number=(
+                       SELECT min(b.number) FROM beforehand b WHERE b.space=t.space AND b.task=t.task)
+                     JOIN phases p ON p.space=t.space AND p.id=s.phase
+                     WHERE t.space=? AND t.number=? AND s.agent IS NOT NULL",
+                ).bind(space).bind(number).fetch_all(&mut *tx).await?;
+                for (line, name, account, model, effort) in choices {
+                    if starts.contains_key(&line) {
+                        agents.entry(line).or_default().insert(
+                            name,
+                            Agent {
+                                account,
+                                asks: Asks { model, effort },
+                            },
+                        );
+                    }
+                }
+            }
             Some(Decision {
+                agents,
                 accepted,
                 decided_by,
                 permission,
                 who,
                 at,
-                starts: from_json(&starts)?,
+                starts,
                 tasks: tasks.into_iter().collect(),
                 optional: optional::of_list(tx, space, number).await?,
             })

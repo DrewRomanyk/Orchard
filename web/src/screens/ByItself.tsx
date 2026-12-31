@@ -126,7 +126,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const [tries, setTries] = useState(task.startsItself?.agents ? task.startsItself.tries : MOST);
   const phaseIds = phases.flatMap(({ id }) => (not.includes(id) ? [] : [id]));
   const begins = first && task.phaseDetails.find(({ id }) => id === phaseIds[0]);
-  const known = useUsual(view, whyNotItself, first);
+  const known = useUsual(view, whyNotItself, task.startsItself?.agents ? undefined : first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
   const steps = useStepAgents(task, phaseIds, agent.agent, view.accounts);
   const chosen: Chosen = { agents: steps.agents, accountId: agent.accountId, phaseIds, tries };
@@ -204,7 +204,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
         <Facts rows={[
           ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
           // Only the stand-in has no model.
-          ...(now.asks || accounts?.some((one) => one.id === next.accountId && one.kind !== "stand_in")
+          ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
             ? [["Model", <><InWords asks={now.asks ?? {}} name={accountName(accounts, now.accountId)} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
           [task.phaseDetails.some(({ id, designs }) => designs && now.phaseIds.includes(id)) ? "Sent" : "Approved", <>by you, <When at={now.at} /></>],
         ]} />

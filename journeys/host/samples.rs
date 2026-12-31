@@ -2483,6 +2483,11 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         flag: full.then(|| s("new-export")),
         priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
+            agents: Some(vec![PlannedAgent {
+                phase_id: s("Implement"),
+                account_id: s("codex"),
+                asks: None,
+            }]),
             suggested_models: Some(vec![suggested_model()]),
             phases: vec![s("Implement")],
             account_id: Some(s("claude")),
