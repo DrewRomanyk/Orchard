@@ -878,13 +878,14 @@ pub(crate) async fn limits(
         bool,
         bool,
         String,
-        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(concat!(
         crate::limits::recoveries!(),
         ", holds AS (SELECT h.*,
             -- A fallback keeps its own model hold even when an ordinary run clears the account display.
-            NOT recovered AND NOT (h.lighter AND json_array_length(h.hit_models)=1 AND EXISTS (SELECT 1 FROM worked w
+            EXISTS (SELECT value FROM json_each(iif(h.own,'[null]',h.hit_models))
+                EXCEPT SELECT value FROM json_each(h.free))
+            AND NOT (h.lighter AND json_array_length(h.hit_models)=1 AND EXISTS (SELECT 1 FROM worked w
                 WHERE w.account=h.account AND w.person IS h.person AND NOT w.lighter
                 AND w.started_at>h.ended_at AND (h.person IS NOT NULL OR h.account NOT IN plans))) AS shown
             FROM recovery h),
@@ -895,7 +896,7 @@ pub(crate) async fn limits(
             FROM holds h)
         SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',coalesce(named,until_at),'unixepoch'),
             coalesce(named,until_at), guessed AND named IS NULL,
-            shown AND named IS NULL, proven, CASE WHEN recovered THEN hit_models END
+            shown AND named IS NULL, free
         FROM timed WHERE unixepoch()-?2<min(until_at,coalesce(named,until_at))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until_at, ended_at"
@@ -907,11 +908,8 @@ pub(crate) async fn limits(
     Ok(Limits(
         rows.into_iter()
             .map(
-                |(account, person, said, until, until_at, guessed, shown, proven, recovered)| {
-                    let mut free: Vec<Option<String>> = from_json(&proven)?;
-                    if let Some(names) = recovered {
-                        free.extend(from_json::<Vec<Option<String>>>(&names)?);
-                    }
+                |(account, person, said, until, until_at, guessed, shown, free)| {
+                    let free = from_json(&free)?;
                     let limit = AtLimit {
                         said,
                         until,
