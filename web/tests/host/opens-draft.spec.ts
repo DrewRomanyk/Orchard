@@ -1,7 +1,7 @@
 // Guards rights, tap: a design is approved without a draft where nobody can open one
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { useRepository, dock, newTask, startLater } from "../browser/orchard.ts";
+import { dock, newTask, startLater, useRepository } from "../browser/orchard.ts";
 import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
 /** What opens and pushes it is tried in `journeys/draft-from-a-design.rs`, with a stand-in for GitHub. */

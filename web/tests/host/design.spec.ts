@@ -127,7 +127,10 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   await page.getByRole("button", { name: "Send it back" }).click();
   await expect(page.getByRole("heading", { name: "You sent v1 back" })).toBeVisible();
   expect(taps(orchard, "/reopen").map(({ body }) => (body as { note: string }).note)).toEqual(["Repair findings 1 and 2 of the review of v1.\n\nChildren sleep at nine."]);
-  await button(page, "Continue with Stand-in").click();
+  const resume = button(page, "Continue with Stand-in");
+  await expect(resume).toBeEnabled();
+  expect(taps(orchard, "/continue")).toEqual([]);
+  await resume.click();
 
   await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText("Changed since the review. The review of v1: 3 findings, 1 open, 1 not followed and 1 repaired, as its agent says.");
