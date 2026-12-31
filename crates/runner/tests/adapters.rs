@@ -2546,6 +2546,14 @@ fn a_tool_says_whether_its_answer_is_definite() {
     let (none, empty) = ("echo 'No MCP servers configured.'", "echo '[]'");
     assert_eq!(setup(none, empty, "echo gemini"), None);
     assert_eq!(setup(none, empty, "echo gemini-3-pro"), None);
+    assert_eq!(
+        setup(none, empty, "echo Gemini; echo Please sign in >&2"),
+        passing("Antigravity could not list its models")
+    );
+    assert_eq!(
+        setup(none, empty, "echo Gemini; echo Please sign in"),
+        passing("Antigravity could not list its models")
+    );
     let slow = setup(none, empty, "echo timed out >&2; exit 1");
     assert_eq!(slow, passing("Antigravity could not list its models"));
     assert_eq!(

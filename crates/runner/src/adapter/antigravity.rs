@@ -469,16 +469,21 @@ fn signed_out(program: &Path) -> Option<WhyNot> {
         )),
         Some(a)
             if a.success
-                && a.out.lines().any(|line| {
-                    let line = line.trim().to_ascii_lowercase();
-                    line == "gemini"
-                        || line
-                            .strip_prefix("gemini")
-                            .and_then(|rest| rest.strip_prefix([' ', '-']))
-                            .is_some_and(|version| {
-                                version.starts_with(|ch: char| ch.is_ascii_digit())
-                            })
-                }) =>
+                && a.err.trim().is_empty()
+                && !a.out.trim().is_empty()
+                && a.out
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .all(|line| {
+                        let line = line.trim().to_ascii_lowercase();
+                        line == "gemini"
+                            || line
+                                .strip_prefix("gemini")
+                                .and_then(|rest| rest.strip_prefix([' ', '-']))
+                                .is_some_and(|version| {
+                                    version.starts_with(|ch: char| ch.is_ascii_digit())
+                                })
+                    }) =>
         {
             None
         }
