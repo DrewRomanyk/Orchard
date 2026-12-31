@@ -42,6 +42,15 @@ test("each kind gets its own commands, in which a name is one word and no patter
   assert.deepEqual(play({ tests: ["scripts/a.test.mjs", "scripts/b.test.mjs x"] }).map(one => one.slice(3)), [["scripts/a.test.mjs"], ["--test-name-pattern=x", "scripts/b.test.mjs"]]);
 });
 
+test("a whole page file and named cases in others each keep their own selection", () => {
+  for (const folder of ["browser", "host"]) {
+    const file = name => `web/tests/${folder}/${name}.spec.ts`;
+    const play = commandsOf(readWhat({ tests: [file("a"), file("b") + " send", file("c") + " read", file("a") + " tap"], project: "phone", times: 3 })).play;
+    const command = (name, ...grep) => ["pnpm", "--dir", "web", "test:" + folder, file(name).slice(4), ...grep, "--project=phone", "--repeat-each=3", "--reporter=list"];
+    assert.deepEqual(play, [command("a"), command("b", "--grep=send"), command("c", "--grep=read")]);
+  }
+});
+
 test("whatever was asked for and met no test is named", () => {
   const unmet = (tests, text, command = []) => unmetOf(readWhat({ tests }), [{ command, text }]);
   const page = "  \x1b[32m✓\x1b[39m   1 [phone] › tests/browser/ask.spec.ts:40:1 › a group › a new task (3.1s)\n  -   2 [phone] › tests/browser/ask.spec.ts:64:1 › what is written stays\n";
@@ -692,6 +701,22 @@ function played(what, env = {}) {
   const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, ...env } });
   return { stdout, status, end: endOf(stdout) };
 }
+test("one build serves a mixed page selection and each command contributes its own results", () => {
+  program("pnpm", `#!/bin/sh
+case "$3" in
+  install) exit 0 ;;
+  built) echo "page built"; exit 0 ;;
+  test:browser) [ "$ORCHARD_PAGE_IS_BUILT" = 1 ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+echo "  ✓  1 [phone] › $4:40:1 › send"
+echo "  3 passed (1s)"`);
+  const { stdout, end } = played({ tests: ["web/tests/browser/a.spec.ts", "web/tests/browser/b.spec.ts send"], times: 3, project: "phone" },
+    { PATH: join(root, "bin") + delimiter + process.env.PATH, ORCHARD_PAGE_IS_BUILT: "" });
+  assert.equal(stdout.match(/^page built$/gm)?.length, 1);
+  assert.deepEqual([end.code, end.passed, end.unmet], [0, 6, []], stdout);
+});
+
 test("a test gets no token and no order from outside, and its own words give the runner none", () => {
   writeFileSync(join(repo, "scripts/a.test.mjs"), `import { test } from "node:test";
 test("tells", () => {

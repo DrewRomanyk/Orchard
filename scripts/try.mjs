@@ -66,9 +66,7 @@ export function readWhat({ tests, times = 1, project, ...others }) {
 const inPattern = (text) => text.replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 /** The commands of a try, each as a list and never as one text for a shell. `packages` is what Cargo says of the workspace. */
 export function commandsOf({ kind, tests, times, project }, packages = []) {
-  const files = [...new Set(tests.map(one => one.file))], names = tests.map(one => one.name).filter(Boolean), node = process.execPath;
-  // A file that stands there without a name is meant whole.
-  const isPart = tests.every(one => one.name);
+  const files = [...new Set(tests.map(one => one.file))], node = process.execPath;
   if (kind === "script") return { install: [], build: [], play: files.flatMap((file) => {
     const its = tests.filter(one => one.file === file);
     return Array(times).fill([node, "--test", "--test-reporter=tap", ...(its.every(one => one.name) ? its.map(one => `--test-name-pattern=${inPattern(one.name)}`) : []), file]);
@@ -82,8 +80,15 @@ export function commandsOf({ kind, tests, times, project }, packages = []) {
     return { install: [], build: [["cargo", "test", "--no-run", "--locked", ...chosen, "--all-features"]],
       play: [[node, "scripts/rust-tests.mjs", "--limit", "600", "--times", String(times), ...tests.flatMap(one => ["--only", one.name ? `${one.file} ${one.name}` : one.file]), "--", ...chosen, "--all-features"]] };
   }
-  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build: kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [],
-    play: [["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...files.map(file => file.slice("web/".length)), ...(isPart ? [`--grep=${names.map(inPattern).join("|")}`] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]] };
+  // Playwright applies one grep to every file on its command line.
+  const groups = Map.groupBy(files, file => {
+    const names = tests.filter(one => one.file === file).map(one => one.name);
+    return names.every(Boolean) ? names.map(inPattern).join("|") : "";
+  });
+  const build = kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [];
+  if (groups.size > 1) build.push(["pnpm", "--dir", "web", "built"]);
+  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build,
+    play: [...groups].map(([grep, some]) => ["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...some.map(file => file.slice("web/".length)), ...(grep ? ["--grep=" + grep] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]) };
 }
 
 /**
@@ -125,6 +130,7 @@ async function play() {
       }) || code;
       outputs.push({ command: [command, ...args], text: Buffer.concat(said.slice(before)).toString() });
       if (stage !== "play" && code !== 0) break;
+      if (stage === "build" && command === "pnpm") env.ORCHARD_PAGE_IS_BUILT = "1";
     }
     took[stage] = Math.round((performance.now() - from) / 1000);
     const text = Buffer.concat(said).toString();
