@@ -374,6 +374,18 @@ impl World {
             .await
     }
 
+    async fn permit_merge(&self, id: &str) -> Result<()> {
+        let store = &self.desk.store;
+        let action = store.action("home", id).await?.unwrap();
+        let operation = action.operation.as_deref().unwrap();
+        assert!(
+            store
+                .may_still_merge("home", id, operation, &self.kind, None)
+                .await?
+        );
+        Ok(())
+    }
+
     async fn links_a_second_task(&self) -> Result<()> {
         let task = self.desk.ready("Another menu").await?;
         let mut new = outside::letter("one", &task);
@@ -819,12 +831,32 @@ async fn a_run_from_before_counts_for_nothing_and_a_newer_one_decides() -> Resul
 /// B17: a stop at each point, as far as the store knows of it.
 #[tokio::test]
 async fn a_crash_never_makes_a_second_ask_for_one_try() -> Result<()> {
-    // Before its program answered. Nobody knows more, so the owner decides.
+    // Before final permission nothing left. The next attempt is still the first.
     let world = World::by_itself().await?;
     let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
         panic!("it is ready");
     };
     let store = &world.desk.store;
+    store.cut_off_actions("home", "It was cut off.", 2).await?;
+    let cancelled = store.action("home", &id).await?.unwrap();
+    assert_eq!(cancelled.state, ActionState::Refused);
+    assert!(cancelled.request.is_none());
+    assert!(world.needs_owner().await?.is_empty());
+    assert!(world.asks(MERGE).await?.is_some());
+    let tried = world
+        .all()
+        .await?
+        .into_iter()
+        .filter(|one| one.request.is_some());
+    assert_eq!(tried.count(), 1);
+
+    // After final permission, before its program answered. The owner decides.
+    let world = World::by_itself().await?;
+    let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+        panic!("it is ready");
+    };
+    let store = &world.desk.store;
+    world.permit_merge(&id).await?;
     store.cut_off_actions("home", "It was cut off.", 2).await?;
     world.wait(1000);
     assert_eq!(world.holds(MERGE).await?, NotNow::Unsure);
@@ -840,6 +872,7 @@ async fn a_crash_never_makes_a_second_ask_for_one_try() -> Result<()> {
     let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
         panic!("its next try is due");
     };
+    world.permit_merge(&id).await?;
     store.cut_off_actions("home", "It was cut off.", 2).await?;
     // The source knows that nothing was asked, so that is a try that failed.
     world.ends(&id, ActionState::DidNot).await?;
@@ -1114,6 +1147,7 @@ async fn nobody_says_how_it_went_while_it_is_on_its_way() -> Result<()> {
             panic!("it is ready");
         };
         let store = &world.desk.store;
+        world.permit_merge(&id).await?;
         store.cut_off_actions("home", "It was cut off.", 2).await?;
         done(store.settle_action(tap(), &id, happened, 5).await?);
         let one = store.action("home", &id).await?.unwrap();
