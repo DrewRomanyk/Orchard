@@ -1662,6 +1662,8 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
+        reports_limits: (kind == AccountKind::StandIn).then_some(true),
+        waiting_at_limit: None,
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),
             guessed: false,
@@ -1715,10 +1717,27 @@ pub fn favorite() -> Favorite {
     }
 }
 
+pub fn limit_wait() -> LimitWait {
+    LimitWait {
+        task_id: s("task"),
+        phase_id: s("build"),
+        title: s("Add receipts"),
+        step: s("Build"),
+        model: Some(s("large")),
+        why: None,
+        until: Some(s("2026-12-27T09:30:00Z")),
+    }
+}
+
 pub fn what_is_left() -> WhatIsLeft {
     let limit = |name: &str, left, resets: Option<&str>| LeftOf {
-        name: s(name),
-        left,
+        key: Some(s(name)),
+        name: Some(s(name)),
+        left: Some(left),
+        used_up: Some(left == 0),
+        used: Some((100u8 - left).to_string()),
+        total: Some(s("100")),
+        unit: Some(s("%")),
         of: Some(s("Gemini Models")),
         resets: resets.map(s),
         pace: resets.map(|_| Pace {

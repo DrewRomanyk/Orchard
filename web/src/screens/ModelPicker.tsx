@@ -362,7 +362,7 @@ function Left({ share }: { share: Share }): ReactNode {
     case "by_use": return "Paid by use";
     case "asking": return "Asking…";
     case "unknown": return <>Nobody knows<span className="sr-only"> what is left</span></>;
-    case "left": return <><Bar left={share.left} />{share.left}% left{share.of !== undefined && <> of <Inert text={share.of} /></>}</>;
+    case "left": return <><Bar left={share.left} />{share.fraction ? "<1" : share.left}% left{share.of !== undefined && <> of <Inert text={share.of} /></>}</>;
     case "used_up": return <span className="font-semibold text-destructive">Used up{share.until !== undefined && <> until {share.probably && "about "}<When at={share.until} /></>}</span>;
   }
 }

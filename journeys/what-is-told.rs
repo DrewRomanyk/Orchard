@@ -5480,13 +5480,20 @@ esac
     assert!(began.elapsed() < Duration::from_secs(5));
 
     let limit = json!({ "window": "weekly", "remaining_fraction": 0.11 });
-    let groups = json!([{ "name": "Gemini Models", "buckets": [limit] }]);
+    let empty = json!({ "window": "5h", "remaining_fraction": 0.0 });
+    let fraction = json!({ "name": "Last half", "remaining_fraction": 0.005 });
+    let groups = json!([{ "name": "Gemini Models", "buckets": [limit, empty, fraction] }]);
     let command = json!({ "name": "usage", "data": { "groups": groups } });
     let answer = json!({ "status": "SUCCESS", "command": command }).to_string();
     fs::write(home.join("new"), answer).unwrap();
     fs::rename(home.join("new"), home.join("answer")).unwrap();
     until("it was read", &|| left()["reading"] == false);
-    assert_eq!(left()["limits"][0]["left"], 11);
+    let shown = left()["limits"].clone();
+    for (index, (percent, used_up)) in [(11, false), (0, true), (0, false)].into_iter().enumerate()
+    {
+        assert_eq!(shown[index]["left"], percent, "{shown}");
+        assert_eq!(shown[index]["usedUp"], used_up, "{shown}");
+    }
     assert_eq!(readings().len(), 1);
 
     // Somebody else can be signed in by now, so nothing of it counts any more.
