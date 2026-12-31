@@ -403,10 +403,7 @@ impl Orchard {
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
                 let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
-                let rests = self
-                    .store
-                    .asks_before_opening(SPACE, &view.summary.id)
-                    .await?;
+                let rests = self.store.asks_before_opening(SPACE, &wish.line).await?;
                 let kept = self.store.kept_at_task(SPACE, &view.summary.id).await?;
                 let mut kept = kept.iter();
                 let is_kept = kept.any(|one| matches!(one.action, Action::Push | Action::Open));

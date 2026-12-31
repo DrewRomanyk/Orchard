@@ -526,17 +526,18 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
 }
 
 impl Store {
-    /// Whether the right to open asks first at the next result of this task, so no page promises that it opens by itself.
-    pub async fn asks_before_opening(&self, space: &str, task: &str) -> Result<bool> {
+    /// Whether the right to open asks first at the next result of this change, so no page promises that it opens by itself.
+    pub async fn asks_before_opening(&self, space: &str, line: &str) -> Result<bool> {
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM resting_rules WHERE space=?1 AND task=?2)
+            "SELECT EXISTS (SELECT 1 FROM resting_rules r JOIN lines l ON l.space=r.space AND l.task=r.task
+                    WHERE l.space=?1 AND l.id=?2)
                 OR EXISTS (SELECT 1 FROM still_resting s JOIN tasks t ON t.space=s.space AND t.id=s.task
                     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
                         AND a.ended_at IS NULL AND a.number<=s.rules
-                    WHERE s.space=?1 AND s.task=?2 AND s.artifact='' AND s.asked<>'[]')",
+                    WHERE s.space=?1 AND s.line=?2 AND s.artifact='' AND s.asked<>'[]')",
         )
         .bind(space)
-        .bind(task)
+        .bind(line)
         .fetch_one(&self.0)
         .await
     }

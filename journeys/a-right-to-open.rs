@@ -520,7 +520,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     );
     assert_eq!(store.resting_rules("home", at).await?, []);
     assert_eq!(office.due(&task).await?.as_ref(), Some(&rests));
-    assert!(!store.asks_before_opening("home", &task).await?);
+    assert!(!store.asks_before_opening("home", &of.line).await?);
 
     let asks = (HOW, because.says());
     assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
@@ -532,7 +532,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         rest.then,
         [(wish.id.clone(), Would::Open { still_asks: false })]
     );
-    assert!(store.asks_before_opening("home", &task).await?);
+    assert!(store.asks_before_opening("home", &of.line).await?);
     // Their page showed something else.
     let said = store.let_rules_act(tap(), at, &[before]).await?;
     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
@@ -576,10 +576,10 @@ async fn a_page_says_that_the_right_asks_only_while_it_does() -> Result<()> {
     let of = office.due(&task).await?.expect("a question");
     let asks = (HOW, CameBack::TakenUp.says());
     assert!(store.wait_for_owner("home", &of, None, asks, 5).await?);
-    assert!(store.asks_before_opening("home", &task).await?);
+    assert!(store.asks_before_opening("home", &of.line).await?);
     for who in [Who::Lead, Who::ByItself] {
         office.allow(who).await?;
-        let asks = store.asks_before_opening("home", &task).await?;
+        let asks = store.asks_before_opening("home", &of.line).await?;
         assert!(!asks, "a new right goes by itself: {who:?}");
     }
     Ok(())
@@ -1534,7 +1534,10 @@ async fn letting_rules_act_only_opens_the_changes_that_were_shown() -> Result<()
     done(store.let_rules_act(yes, at, &shown).await?);
     office.desk.restart().await?;
     let store = &office.desk.store;
-    done(store.let_rules_act(yes, at, &shown).await?);
+    assert_eq!(
+        store.let_rules_act(yes, at, &shown).await?,
+        Tapped::Repeat(task.clone())
+    );
     let after = store.to_create("home").await?;
     assert_eq!(after.len(), 2);
     for one in &after {
@@ -1542,6 +1545,8 @@ async fn letting_rules_act_only_opens_the_changes_that_were_shown() -> Result<()
     }
     assert!(store.wait_for_owner("home", &due[1], None, asks, 6).await?);
     assert_eq!(store.resting_rules("home", at).await?[0].then.len(), 1);
+    assert!(!store.asks_before_opening("home", &due[0].line).await?);
+    assert!(store.asks_before_opening("home", &due[1].line).await?);
     office.desk.lets_rules_act(&task).await?;
     let all = store.to_create("home").await?;
     assert_eq!(all.len(), 2);
