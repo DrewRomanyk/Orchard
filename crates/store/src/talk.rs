@@ -195,6 +195,24 @@ impl Talk {
         })
     }
 
+    async fn reply(
+        self,
+        tx: &mut SqliteConnection,
+        worker: &Worker,
+        call: &str,
+    ) -> Result<Option<i64>> {
+        let table = self.table();
+        sqlx::query_scalar(&format!(
+            "SELECT seq FROM {table} WHERE space=? AND phase=? AND generation=? AND call=?",
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(call)
+        .fetch_optional(tx)
+        .await
+    }
+
     pub(crate) fn table(self) -> &'static str {
         match self {
             Self::Lead => "lead_messages",
@@ -572,6 +590,19 @@ impl Store {
         Ok(Tapped::Done((handed, stopped)))
     }
 
+    /// A reply already committed by this run, even when it cannot write a new one yet.
+    pub async fn prior_reply(&self, worker: &Worker, call: &str) -> Result<Option<i64>> {
+        let mut tx = self.write().await?;
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(None);
+        }
+        Talk::of(&mut tx, worker)
+            .await?
+            .reply(&mut tx, worker, call)
+            .await
+    }
+
     /// The Lead answers the owner. That settles the message with the number `answers` and those
     /// before it, as far as this run got them from [`Store::talk_for_lead`]. A later one may never
     /// have reached the Lead, even if Orchard sent it. It is a word and nothing more: it approves,
@@ -595,16 +626,7 @@ impl Store {
         }
         let talk = Talk::of(&mut tx, lead).await?;
         let table = talk.table();
-        let before: Option<i64> = sqlx::query_scalar(&format!(
-            "SELECT seq FROM {table} WHERE space=? AND phase=? AND generation=? AND call=?",
-        ))
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .bind(call)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(before) = before {
+        if let Some(before) = talk.reply(&mut tx, lead, call).await? {
             return Ok(Said::Kept(before));
         }
         let (asked, wrote): (bool, i64) = sqlx::query_as(&format!(

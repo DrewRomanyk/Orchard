@@ -2,7 +2,8 @@ import { eventReader } from "./events.ts";
 import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
-import type { Command, LogLine, Refusal, Session } from "./types.ts";
+import { read } from "./paths.ts";
+import type { Command, LogLine, Project, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
 export type Read<T> = string & { readonly answer?: T };
@@ -342,7 +343,7 @@ export class Host {
     return one.mark === undefined && other.mark === undefined ? undefined : one.mark === other.mark;
   }
 
-  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) || resultWords(key) ? this.#answers : undefined);
+  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) || key.startsWith("preference ") || resultWords(key) ? this.#answers : undefined);
 
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
@@ -372,6 +373,8 @@ export class Host {
   hasDrafts(): boolean {
     const whose = this.#whose;
     return [...this.#drafts.keys()].some((key) => {
+      // A preference survives reload in this tab, but closing the tab would lose the edit.
+      if (key.startsWith("preference ")) return true;
       const [words, kept] = [wordsOf(key), this.#keptAt(key)];
       // Without words it does not matter for which project they are.
       return key !== WISH_IN && (resultWords(key) || !whose || !kept?.holds(whose, words, this.#parts(words)));
@@ -839,6 +842,7 @@ export class Host {
           if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after && !same(entry.loaded, next)) this.#news++;
           entry.loaded = next;
           entry.after = after;
+          if (path === read.projects && next.value) void this.#forgetDeleted(next.value as Project[]);
           this.#tell();
         } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
@@ -849,6 +853,32 @@ export class Host {
     } catch {
       if (life === this.#life && line === this.#line) this.#lost();
       return false;
+    }
+  }
+
+  // An archived project can come back. A failed or superseded read must not erase any drafts.
+  async #forgetDeleted(projects: Project[]): Promise<void> {
+    const missing = [...this.#drafts.keys()].flatMap((key) => {
+      if (!key.startsWith("preference ")) return [];
+      const id = key.slice("preference ".length, key.lastIndexOf(" "));
+      return projects.some((one) => one.id === id) ? [] : [{ key, id }];
+    });
+    if (!missing.length) return;
+    const archived = await this.#read(read.archived, this.#line.signal).catch(() => undefined);
+    if (!archived || archived === "signed_out" || this.peek(read.projects).value !== projects) return;
+    const all = archived.value;
+    if (!Array.isArray(all)) return;
+    const gone = missing.filter(({ id }) => !all.some((one) => one.id === id));
+    if (!gone.length) return;
+    // A project brought back between the two reads could be absent from both.
+    const again = await this.#read(read.projects, this.#line.signal).catch(() => undefined);
+    if (!again || again === "signed_out" || this.peek(read.projects).value !== projects) return;
+    const active = again.value;
+    if (!Array.isArray(active)) return;
+    for (const { key, id } of gone) {
+      if (active.some((one) => one.id === id)) continue;
+      this.forget(key);
+      this.setDraft(key, undefined);
     }
   }
 

@@ -29,7 +29,7 @@ function Steps({ steps, flag, still }: { steps: RolloutStep[]; flag: string; sti
       {steps.map(({ share, lasts, is }, i) => (
         <li key={i} aria-current={is === "now" ? "step" : undefined} className="min-w-12 flex-1">
           <span aria-hidden="true" className={cn("mb-1 block h-1.25 rounded-full forced-colors:border", is === "over" ? "bg-done" : is === "now" ? (still ? "bg-input" : "bg-working") : "bg-border")} />
-          <span className={cn("block wrap-anywhere", is === "now" ? "font-semibold text-foreground" : "text-muted-foreground")}>{share}</span>
+          <span className={cn("block wrap-anywhere", is === "now" ? "font-semibold text-foreground" : "text-muted-foreground")}>{is === "over" && <Check className="mr-0.5 inline size-3 text-done" />}{share}</span>
           <span className="block wrap-anywhere text-muted-foreground">{lasts}</span>
           {is && <span className="sr-only">{is === "over" ? ", over" : is === "now" ? ", now" : ", not reached"}</span>}
         </li>
@@ -40,9 +40,14 @@ function Steps({ steps, flag, still }: { steps: RolloutStep[]; flag: string; sti
 
 const NUMBER: Record<NumberIs, string> = { good: "Good", between: "Not good", crossed: "Limit crossed", unknown: "Not known" };
 
-const SAID: Record<RolloutDoes, string> = {
-  pause: "Paused", go_on: "It goes on", yes: "It goes on", off: "Orchard turned it off, or says why not", leave: "You move this flag yourself now",
+const SAID: Record<Exclude<RolloutDoes, "off">, string> = {
+  pause: "Paused", go_on: "It goes on", yes: "It goes on", leave: "You move this flag yourself now",
 };
+
+function answer(what: RolloutDoes, id: string) {
+  if (what !== "off") return SAID[what];
+  return (task: Task) => task.rollouts.find((one) => one.id === id)?.now ?? "Orchard did not say whether the flag is off.";
+}
 
 /** Whether Orchard has nothing to do with the flag any more, so only the flag itself says how far it is. */
 export const isOver = ({ state }: Rollout) => state === "replaced" || state === "left" || state === "over";
@@ -55,11 +60,13 @@ export function MovedFlag({ task, of, accounts, chosen, open, to }: { task: Task
   const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused, logs, nextAt } = of;
   const heading = flagHeading(id);
   const change = useChange();
+  const taking = useChange();
+  const moving = { change, off: taking.busy && "Wait until Orchard answers about taking over.", hush: true };
   // Stopping counts whatever changed on screen since.
   const stops = useShown({ id }, { id: "which flag this is" });
-  const does = (what: RolloutDoes) => ({ id: which, ...was }: { id: string; shown?: string }) => void change.send<Task, MoveRollout>(paths.rollout(which), { does: what, ...was }, { say: SAID[what], shows: paths.read.task(task.id), focus: heading });
+  const does = (what: RolloutDoes) => ({ id: which, ...was }: { id: string; shown?: string }) => void (what === "leave" ? taking : change).send<Task, MoveRollout>(paths.rollout(which), { does: what, ...was }, { say: answer(what, which), shows: paths.read.task(task.id), focus: heading });
   const gone = isOver(of);
-  const leaves = <Rests key={String(paused)} of={of} change={change} onAct={does("leave")}>Move it myself</Rests>;
+  const leaves = <Rests key={String(paused)} of={of} change={taking} off={change.busy && "Wait until Orchard answers about the flag."} hush onAct={does("leave")}>Move it myself</Rests>;
   const over = state === "done" || gone;
   return (
     <section aria-labelledby={heading} className={CARD}>
@@ -85,9 +92,9 @@ export function MovedFlag({ task, of, accounts, chosen, open, to }: { task: Task
       {notEnough && !over && <NotEnough why={notEnough} />}
       {(can.includes("pause") || can.includes("go_on") || can.includes("off")) && (
         <div className="flex flex-wrap items-start gap-2">
-          {can.includes("go_on") && <Rests of={of} look="first" change={change} onAct={does("go_on")}>Go on</Rests>}
-          {can.includes("pause") && <Act change={change} shown={stops} onAct={does("pause")}>Pause</Act>}
-          {can.includes("off") && <Act look="stop" change={change} shown={stops} second={can.includes("go_on") || can.includes("pause")} onAct={does("off")}>Turn off for everyone</Act>}
+          {can.includes("go_on") && <Rests of={of} look="first" {...moving} onAct={does("go_on")}>Go on</Rests>}
+          {can.includes("pause") && <Act {...moving} shown={stops} onAct={does("pause")}>Pause</Act>}
+          {can.includes("off") && <Act look="stop" {...moving} shown={stops} second={can.includes("go_on") || can.includes("pause")} onAct={does("off")}>Turn off for everyone</Act>}
         </div>
       )}
       {isUnwatched(of) && <div><p>{STAYS}</p>{leaves}</div>}
@@ -129,7 +136,7 @@ export function ResolveFlag({ taskId, of, focus }: { taskId: string; of: Pick<Ro
   const taking = useFlagShown(of.id, of.shown);
   const stops = useShown({ id: of.id }, { id: "which flag this is" });
   const does = (what: "off" | "leave") => ({ id, ...was }: { id: string; shown?: string }) =>
-    void change.send<Task, MoveRollout>(paths.rollout(id), { does: what, ...was }, { say: SAID[what], shows: paths.read.task(taskId), focus });
+    void change.send<Task, MoveRollout>(paths.rollout(id), { does: what, ...was }, { say: answer(what, id), shows: paths.read.task(taskId), focus });
   const leave = of.can.includes("leave");
   if (!leave && !of.can.includes("off")) return <Place id={change.place} />;
   return (
@@ -177,14 +184,13 @@ export function Plans({ task, plans, readers, decided = false }: { task: Task; p
   return plans.map((plan, i) => <PlanOf key={plan.flag} plan={plan}>{plan.logs && !decided && plan.missing.length === 0 && <ReadsBefore task={task} flag={plan.flag} logs={plan.logs} agent={readers.agents[i]} takes={readers.takes[i]} of={readers} />}</PlanOf>);
 }
 
-function PlanOf({ plan: { flag, steps, says, missing, cleanUp, notEnough }, children }: { plan: RolloutPlan; children: ReactNode }) {
+function PlanOf({ plan: { flag, steps, says, missing, cleanUp }, children }: { plan: RolloutPlan; children: ReactNode }) {
   const heading = useId();
   return (
     <div role="group" aria-labelledby={heading} className={CARD}>
       <h3 id={heading} className="font-semibold wrap-anywhere">Rollout of <Inert text={flag} /></h3>
       <Steps steps={steps} flag={flag} still />
       <p><Inert text={says} /></p>
-      {notEnough && <NotEnough why={notEnough} />}
       <p className="text-sm text-muted-foreground">Cleaning up: <Inert text={cleanUp} /></p>
       {missing.length > 0 && (
         <div className="note">
