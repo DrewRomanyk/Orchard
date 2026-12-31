@@ -1309,3 +1309,16 @@ test("a pending name belongs to its project and cannot save hidden work", async 
   await toGroup(page, "Work");
   await expect(page.getByLabel("Command of check 1")).toHaveValue("false");
 });
+
+test("a refused preference remains editable and retry sends only the name", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  await page.route("**/api/projects/*/name", (route) => route.fulfill({ status: 422, json: { error: "invalid", message: "Choose another name." } }), { times: 1 });
+  await name.fill("Rejected");
+  await expect(page.getByText("Choose another name.")).toBeVisible();
+  await expect(name).toHaveValue("Rejected");
+  expect(project(orchard).name).toBe("Orchard");
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of Rejected");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/name"]);
+});

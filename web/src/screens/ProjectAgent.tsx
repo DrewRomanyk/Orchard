@@ -9,7 +9,6 @@ import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { PaidBy } from "./Paid.tsx";
 
-
 /** Who does new work in a project, so that nobody chooses at every start. It permits nothing. */
 export function ProjectAgentPart({ project }: { project: Project }) {
   const accounts = useAccounts().value;
@@ -17,7 +16,7 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const choice = usePreference<Agent | null>(project, "agent", {
     path: "agent", read: (one) => one.agent ?? null,
     body: (agent, was) => ({ ...(agent && { agent }), ...(was && { was }) }),
-    describe: (one) => one ? [one.accountId, one.asks?.model, one.asks?.effort].filter(Boolean).join(" · ") : "Ask me each time",
+    describe: (one) => one ? [accounts?.find((account) => account.id === one.accountId)?.name ?? one.accountId, one.asks?.model, one.asks?.effort].filter(Boolean).join(" · ") : "Ask me each time",
   });
   // A setting without a model stays one until the owner takes a line: at each start they see which one it is then.
   const next = choice.value ?? undefined;

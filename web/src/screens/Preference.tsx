@@ -38,7 +38,8 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
   const invalid = spec.invalid?.(value);
   const busy = draft && pending.has(draft);
   const received = draft && !busy && !invalid && same(clean(value), saved);
-  const conflict = draft && !busy && !received && !same(saved, draft.was);
+  const reconciled = draft?.sent && !busy && same(saved, draft.sent.value);
+  const conflict = draft && !busy && !received && !reconciled && !same(saved, draft.was);
   useEffect(() => {
     if (received) {
       host.dropDraft(key, draft);
@@ -78,7 +79,7 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       } else if (latest !== sending && (confirmed || outcome.kind === "refused")) {
         schedule({ was, value: latest.value }, delay);
       } else {
-        set({ was, value: latest.value, error: outcome.kind === "refused" ? outcome.refusal.message : "Could not confirm the change." });
+        set({ was, value: latest.value, ...(outcome.kind === "unknown" && { sent }), error: outcome.kind === "refused" ? outcome.refusal.message : "Could not confirm the change." });
       }
     }, delay);
   }
@@ -93,7 +94,7 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       host.forget(key);
       set(undefined);
     } else {
-      schedule({ was: current ? current.was : saved, value: next }, delay);
+      schedule({ was: current && !reconciled ? current.was : saved, value: next }, delay);
     }
   }
 
@@ -105,7 +106,7 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       <Button size="sm" variant="outline" onClick={() => edit(saved)}>Use saved</Button>
     </> : <>
       <Inert text={draft.error ?? "Not saved."} />
-      <Button size="sm" variant="outline" onClick={() => schedule({ was: draft.was, value }, 0)}>Retry</Button>
+      <Button size="sm" variant="outline" onClick={() => schedule({ was: reconciled ? saved : draft.was, value }, 0)}>Retry</Button>
     </>}
   </div>;
   return { value, edit, status, written: !!draft && !received };
