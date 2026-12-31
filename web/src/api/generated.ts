@@ -3904,6 +3904,7 @@ export type PlanLogs = {
 export type PlannedAgent = {
   phaseId: string,
   accountId: string,
+  same?: boolean,
   asks?: Asks,
 };
 
@@ -5664,6 +5665,8 @@ export type StepAgent = {
 /** The choice the Host resolved, before a short model name became a full one. */
 export type StepChoice = {
   phaseId: string,
+  stepName?: string,
+  projectId?: string,
   source: string,
   accountId: string,
   model?: string,

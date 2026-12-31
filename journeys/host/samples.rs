@@ -2369,7 +2369,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
             "StepChoice",
-            json!({"phaseId":"p","source":"owner","accountId":"a","model":"m","effort":"high"}),
+            json!({"phaseId":"p","stepName":"Build","projectId":"prj","source":"owner","accountId":"a","model":"m","effort":"high"}),
         ),
         (
             "StepAgent",
@@ -2596,6 +2596,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
             agents: Some(vec![PlannedAgent {
+                same: None,
                 phase_id: s("Implement"),
                 account_id: s("codex"),
                 asks: None,
@@ -2932,6 +2933,7 @@ pub fn full_task() -> Task {
         starts_itself: Some(StartsItself {
             upcoming: Some(vec![step_plan()]),
             agents: Some(vec![PlannedAgent {
+                same: Some(true),
                 phase_id: s("p-1"),
                 account_id: s("codex"),
                 asks: Some(asks()),

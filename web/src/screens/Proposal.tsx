@@ -149,18 +149,22 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const plans = usePlans(lines.map((line, i) => ({
     steps: line.workflow.phases.filter((p) => line.starts?.phases.includes(p.name)).map((p) => ({ ...p, id: p.name })),
     suggestions: open ? line.starts?.suggestedModels : undefined, usual: starters[i] ?? undefined,
+    ...(!Object.hasOwn(chosen, line.key) && !line.starts?.accountId && project.agent && { projectId: project.id }),
     draft: mine?.steps?.[line.key], set: (next) => setMine({ ...mine, steps: { ...mine?.steps, [line.key]: next } }),
-  })), accounts);
+  })));
   const all = lines.flatMap((line, i): Wanted[] => {
-    const agent = starters[i];
-    if (!open || !line.starts || agent === null) return [];
+    const starter = starters[i];
+    if (!open || !line.starts || starter === null) return [];
+    const { agents, all: resolved } = plans[i]!;
+    const assigned = line.starts.phases.length === agents.length && agents.every((step) => step.plan && !step.plan.blocked)
+      ? agents[0]?.takes : undefined;
+    const agent = starter ?? assigned;
     const account = accounts?.find((a) => a.id === agent?.accountId);
     const why = !accounts ? undefined : agent === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
-    const { agents, all: resolved } = plans[i]!;
     const inherited = resolved.find((one) => !one.exception)?.takes;
     const waiting = resolved.find(({ takes }) => takes.needsFullName);
     const blocked = agents.some(({ takes, missing, plan }) => plan?.blocked || missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
-    return [{ line, resolved, agents, agent, takes: inherited ?? takes[i], phases: line.starts.phases, why: waiting ? waiting.plan?.blocked ?? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : inherited || !resolved.length ? why : undefined, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
+    return [{ line, resolved, agents, agent, takes: inherited ?? takes[i] ?? assigned, phases: line.starts.phases, why: waiting ? waiting.plan?.blocked ?? WAIT_FOR_NAME : blocked ? "Choose an available agent for each step." : inherited || !assigned ? why : undefined, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
   });
   const wants = all.filter(({ line }) => !without.has(line.key));
   const known = accounts !== undefined && (sure || later || !wants.some((one) => one.from === "usual"));

@@ -694,6 +694,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 one.agents
                     .iter()
                     .map(|(phase, a)| PlannedAgent {
+                        same: one.same_models.contains(phase).then_some(true),
                         phase_id: phase.clone(),
                         account_id: a.account.clone(),
                         asks: asks::shown(&a.asks),

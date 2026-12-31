@@ -29,7 +29,15 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   await review.click();
   const picker = page.getByRole("dialog", { name: "Agent for Review" });
   await picker.getByRole("searchbox").fill("sonnet");
+  const predicted = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/step-plan" && url.searchParams.get("stepName") === "Review"
+      && url.searchParams.get("accountId") === "claude" && /sonnet/i.test(url.searchParams.get("model") ?? "");
+  });
   await picker.getByRole("button", { name: /Sonnet/i }).first().click();
+  const decision = await (await predicted).json();
+  expect(decision.blocked).toBeUndefined();
+  expect(decision.asks.model).toMatch(/sonnet/i);
   await expect(picker).toHaveCount(0);
   await expect(review).toContainText(/Sonnet/i);
   const submit = dock(page).getByRole("button", { name: "Approve and start", exact: true });
@@ -40,7 +48,9 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   expect(response.ok(), await response.text()).toBe(true);
   const task = await response.json();
   const step = task.phaseDetails.find((one: { name: string }) => one.name === "Review");
-  expect(task.startsItself.agents).toEqual([expect.objectContaining({ phaseId: step.id, accountId: "claude", asks: expect.objectContaining({ model: expect.stringMatching(/sonnet/i) }) })]);
+  expect(decision.accountId).toBe("claude");
+  expect(decision.phaseId).toBe(step.id);
+  expect(task.startsItself.agents).toEqual([expect.objectContaining({ phaseId: step.id, accountId: decision.accountId, asks: decision.asks })]);
   await page.reload();
   const plan = page.getByRole("list", { name: "The way of this task" });
   await expect(plan).toContainText(/Review.*Sonnet.*on your Claude plan/i);

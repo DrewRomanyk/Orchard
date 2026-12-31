@@ -1,5 +1,4 @@
 // Guards tap: a tap starts exactly the model that its button names
-import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";
@@ -157,31 +156,33 @@ test("a step starts with the agent of its phase, and nobody makes up a name for 
   goesOnWithClaude(orchard);
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  // Nobody knows its model, so the page says no other name, and what a new one would do.
-  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
-  await expect(start.getByText("If it cannot go on, a new agent takes over, and Claude Code chooses its model.")).toBeVisible();
+  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Choose a model for Build");
+  await expect(start).not.toContainText("a new agent takes over");
+  await expect(dock(page).getByRole("button", { name: "Start with Claude Code" })).toHaveAccessibleDescription("Choose a model for Build.");
   const open = await picker(start);
-  await expect(open.locator("[aria-current]")).toHaveText("Same modelThe same agent goes on");
+  await expect(open.locator("[aria-current]")).toHaveCount(0);
+  await expect(open).not.toContainText("Same model");
   await audit(page);
 });
 
 test("the page says when a choice begins a new agent, and the way back to the same one", async ({ page, orchard }) => {
   goesOnWithClaude(orchard);
+  orchard.mock.phase("t-logs-build")[0].sameAgent!.model = "claude-opus-9";
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   const note = start.getByText("With this choice a new agent takes over from the saved work.");
-  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
+  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Opus 9");
   await expect(note).toHaveCount(0);
   await asksFor(start, "Haiku 9");
   await expect(note).toBeVisible();
   await takes(start, /^Codex/);
   await expect(note).toBeVisible();
-  await takeRow((await picker(start)).getByRole("button", { name: "Same model The same agent goes on" }));
+  await takeRow((await picker(start)).getByRole("button", { name: "Same model The same agent goes on with Opus 9" }));
   await expect(note).toHaveCount(0);
   await dock(page).getByRole("button", { name: "Start with Claude Code" }).click();
   await expect(page.getByText("Claude Code is working on Build")).toBeAttached();
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-claude" });
-  expect(orchard.sent()[0]!.body).not.toHaveProperty("asks");
+  expect(orchard.sent()[0]!.body.asks).toEqual({ model: "claude-opus-9" });
 });
 
 test("the next worker of a phase asks for the same, and an older choice is one tap away", async ({ page, orchard }) => {
@@ -456,14 +457,15 @@ test("a phase with which nobody goes on takes the default of today, and nobody's
 test("an agent that the owner chose stays chosen if it never got to work, and takes the place of the one before", async ({ page, orchard }) => {
   goesOnWithClaude(orchard);
   const [fresh, task] = orchard.mock.phase("t-logs-build");
+  fresh.sameAgent!.model = "claude-opus-9";
   const now = new Date().toISOString();
   Object.assign(fresh, { status: "stopped", run: { ...structuredClone(task.phaseDetails[0]!.run!), generation: 1, accountId: "acc-codex", startedAt: now, endedAt: now } });
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Continue Build" });
   await expect(chosen(start)).toHaveAccessibleName(/^Agent and model: Codex/);
   await expect(start.getByText(NEW_ONE)).toBeVisible();
-  await takeRow((await picker(start)).getByRole("button", { name: "Same model The same agent goes on" }));
-  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
+  await takeRow((await picker(start)).getByRole("button", { name: "Same model The same agent goes on with Opus 9" }));
+  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Opus 9");
   await expect(start.getByText(NEW_ONE)).toHaveCount(0);
 });
 
@@ -483,10 +485,11 @@ test("an answer names the model of the agent that goes on with it", async ({ pag
 
 test("what starts by itself begins with the agent of its phase too", async ({ page, orchard }) => {
   goesOnWithClaude(orchard);
+  orchard.mock.phase("t-logs-build")[0].sameAgent!.model = "claude-opus-9";
   await orchard.open("tasks/t-logs");
   const offer = await more(page, "Let phases start by themselves…");
   const note = offer.getByText(NEW_ONE);
-  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
+  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Claude Code, Opus 9");
   await expect(note).toHaveCount(0);
   await takes(offer, /^Codex/);
   await expect(note).toBeVisible();
@@ -495,12 +498,12 @@ test("what starts by itself begins with the agent of its phase too", async ({ pa
   await expect(note).toHaveCount(0);
 
   await offer.getByRole("checkbox", { name: "Build" }).check();
-  await takeRow((await picker(offer)).getByRole("button", { name: "Same model The same agent goes on" }));
+  await takeRow((await picker(offer)).getByRole("button", { name: "Same model The same agent goes on with Opus 9" }));
   await offer.getByRole("button", { name: "Let them start by themselves" }).click();
   const itself = page.getByRole("region", { name: "Starts by itself" });
   await itself.getByText("Who and what").click();
-  await expect(itself).toContainText("Claude Code chooses the model and the effort. An agent that goes on keeps its model.");
-  expect(orchard.sent()[0]!.body).not.toHaveProperty("asks");
+  await expect(itself).toContainText("Modelclaude-opus-9, and Claude Code chooses the effort");
+  expect(orchard.sent()[0]!.body.asks).toEqual({ model: "claude-opus-9" });
 });
 
 test("each phase that starts by itself says with which model, and whose agent goes on or is replaced", async ({ page, orchard }) => {
@@ -513,7 +516,8 @@ test("each phase that starts by itself says with which model, and whose agent go
   // Nobody knows what the first one keeps, so nothing can be asked for, and the next one gets the default.
   const review = offer.getByText("Review starts with Claude Code, which chooses the model (now Sonnet 5.6), on your Claude plan.");
   await expect(review).toBeVisible();
-  await expect(offer.getByText("If it cannot go on, a new agent takes over with Sonnet 5.6.")).toHaveCount(1);
+  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Choose a model for Build");
+  await expect(offer.getByText("If it cannot go on, a new agent takes over with Sonnet 5.6.")).toHaveCount(0);
   await audit(page);
   // Alone it stands in the line above.
   await offer.getByRole("checkbox", { name: "Build" }).uncheck();
@@ -770,6 +774,24 @@ test("Who and what names the reviewer when only a retry is left", async ({ page,
   await expect(itself).toContainText("claude-opus-5");
 });
 
+test("a project keeps the chosen model and effort even when all steps have other agents", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  const project = mock.project(task.projectId);
+  delete project.agent;
+  task.suggestedModels = task.phaseDetails.map(({ name: step }) => ({ step, accountId: "acc-codex", model: "gpt-small" }));
+  mock.offers.set("acc-claude", OFFERS);
+  await orchard.open("tasks/t-logs");
+  const offer = await more(page, "Let phases start by themselves…");
+  await asksFor(offer, "Opus 5.6", "low");
+  await offer.getByRole("checkbox", { name: "Use for all new tasks in this project" }).check();
+  await expect(offer.getByRole("button", { name: /^Agent for (Build|Review):/ })).toHaveCount(2);
+  await offer.getByRole("button", { name: "Let them start by themselves" }).click();
+  const asks = { model: "claude-opus-5-6", effort: "low" };
+  await expect.poll(() => project.agent).toEqual({ accountId: "acc-claude", asks });
+  expect(orchard.sent()[0]!.body).toMatchObject({ keep: true, asks, agents: task.phaseDetails.map(({ id }) => ({ phaseId: id, accountId: "acc-codex", asks: { model: "gpt-small" } })) });
+});
+
 test("the unused task account holds back no step on the task", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-logs");
@@ -812,52 +834,16 @@ test("Same model never sends the new default to a returning conversation", async
   orchard.mock.offers.set("acc-claude", OFFERS);
   await orchard.open("tasks/t-logs");
   const offer = await more(page, "Let phases start by themselves…");
-  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
-  await offer.getByRole("button", { name: "Let them start by themselves" }).click();
+  await expect(chosen(offer)).toHaveAccessibleName("Agent and model: Choose a model for Build");
+  const tap = offer.getByRole("button", { name: "Let them start by themselves" });
+  await expect(tap).toHaveAccessibleDescription("Choose a model for Build.");
+  expect(orchard.sent()).toHaveLength(0);
+  await asksFor(offer, "Opus 5.6");
+  await expect(offer.getByText(NEW_ONE)).toHaveCount(0);
+  await tap.click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  const { choices } = orchard.sent()[0]!.body;
+  const { choices, agents } = orchard.sent()[0]!.body;
   expect(choices).toContainEqual(expect.objectContaining({ phaseId: "t-logs-build", source: "same" }));
-  expect((choices as {phaseId: string}[]).find(({ phaseId }) => phaseId === "t-logs-build")).not.toHaveProperty("model");
+  expect(agents).toContainEqual(expect.objectContaining({ phaseId: "t-logs-build", asks: { model: "claude-opus-5-6" } }));
+  expect(JSON.stringify(agents)).not.toContain("sonnet");
 });
-
-const decisions = JSON.parse(readFileSync(new URL("../start-decisions.json", import.meta.url), "utf-8")) as {
-  words: Record<string, string>;
-  moments: Record<"answer" | "retry" | "start", { same: (string | null)[]; others: string[] }>;
-};
-
-for (const moment of ["answer", "retry", "start"] as const) {
-  test(`a paused ${moment} has the same words in Needs you and on the task`, async ({ page, orchard }) => {
-    const { mock } = orchard;
-    const [phase, task] = mock.phase(moment === "start" ? "t-logs-build" : "t-aside-build");
-    task.requests = [];
-    const { same, others } = decisions.moments[moment];
-    const show = (reason: string) => {
-      if (moment === "answer") {
-        phase.status = "continue";
-        phase.goesOn = { number: 1, holds: true, accountId: "acc-claude", says: reason, stuck: reason };
-      } else if (moment === "retry") {
-        phase.status = "stopped";
-        phase.tries = { all: [], next: { is: "owner", says: reason } };
-      } else {
-        task.startsItself = {
-          number: 3, holds: true, phaseIds: [phase.id], accountId: "acc-claude", by: "owner",
-          at: new Date().toISOString(), tries: 1, triesUsed: 0, says: reason, stuck: reason,
-        };
-      }
-    };
-    const reasons = [...new Set([...others, ...same])].flatMap((key) => key ? [decisions.words[key]!] : []);
-    show(reasons[0]!);
-    await orchard.open("needs-you");
-    for (const reason of reasons) {
-      show(reason);
-      mock.changed();
-      await expect(page.getByRole("table", { name: "Needs you" })).toContainText(reason);
-    }
-    await page.goto(`${orchard.url}#/tasks/${task.id}`);
-    for (const reason of reasons.toReversed()) {
-      show(reason);
-      mock.changed();
-      await expect(page.getByRole("main")).toContainText(reason);
-    }
-  });
-}

@@ -288,6 +288,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![
             json(&planned),
             json(&PlannedAgent {
+                same: None,
                 asks: None,
                 ..planned
             }),

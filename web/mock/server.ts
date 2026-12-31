@@ -1181,7 +1181,7 @@ export class Mock {
 
   /** What each account's tool offers. One without a list does not say. */
   #stepPlan(query: URLSearchParams): T.StepPlan {
-    const { phaseId, source, accountId, model, effort } = Object.fromEntries(query) as unknown as T.StepChoice;
+    const { phaseId, stepName, source, accountId, model, effort } = Object.fromEntries(query) as unknown as T.StepChoice;
     const listed = (a: T.Account) => this.offers.get(a.id) ?? [];
     const match = (a: T.Account) => listed(a).find((one) => model === undefined ? one.isDefault : one.name === model || one.standsFor === model);
     const can = (a: T.Account) => (a.available || a.limit) && !a.plugin && (a.signedIn !== undefined || a.runsAs);
@@ -1189,7 +1189,8 @@ export class Mock {
     const selected = source === "workflow" ? choices.find((a) => a.id === accountId)
       ?? (choices.length === 1 && choices[0]?.signedIn && !this.world.accounts.some((a) => a.asking) ? choices[0] : undefined)
       : this.world.accounts.find((a) => a.id === accountId);
-    const item = source === "same" ? undefined : selected && match(selected);
+    if (source === "same" && !model) return { phaseId, source, accountId, maySpend: false, needsFullName: true, blocked: `Choose a model for ${stepName ?? phaseId}.` };
+    const item = selected && match(selected);
     const exact = item?.standsFor ?? item?.name ?? model;
     const unreadable = selected && model && this.offers.has(selected.id) && !listed(selected).length && (selected.kind === "codex" || selected.kind === "claude");
     return { phaseId, source, accountId: selected?.id ?? (source === "workflow" ? "" : accountId),
@@ -2746,7 +2747,7 @@ export class Mock {
   /** Whose steps the checks may accept. This stand-in only says so. The tests against the real Host have the rest. */
   #checksAccept = new Set<string>();
 
-  #startsItself(task: T.Task, { accountId, agents, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0, checksAccept = false }: T.ByItself): void {
+  #startsItself(task: T.Task, { accountId, agents, choices, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0, checksAccept = false }: T.ByItself): void {
     this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), startsFrom });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
@@ -2762,7 +2763,7 @@ export class Mock {
       this.#samePerson(agent.accountId, agent.signedIn);
       this.#canAskAlone(this.#account(agent.accountId), agent.asks);
     }
-    task.startsItself = { number, accountId, phaseIds, ...(agents && { agents }), ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
+    task.startsItself = { number, accountId, phaseIds, ...(agents && { agents: agents.map((a) => choices?.some((c) => c.phaseId === a.phaseId && c.source === "same") ? { ...a, same: true } : a) }), ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
     this.#checksAccept[checksAccept ? "add" : "delete"](task.id);
     task.startsBefore = { number, holds: true };
     task.pace++;

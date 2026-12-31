@@ -8,7 +8,7 @@ import { same } from "../ui/shown.ts";
 import * as paths from "../api/paths.ts";
 import { useDraft, useReads } from "../ui/use.ts";
 import { BeforeStart, NotListed } from "./AgentLine.tsx";
-import { WAIT_FOR_NAME, takesChanged, useAllTakes, type Takes } from "./Asks.tsx";
+import { WAIT_FOR_NAME, takesChanged, type Takes } from "./Asks.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { PaidBy } from "./Paid.tsx";
 
@@ -18,6 +18,7 @@ export interface PickedStep { phaseId: Id; takes: Takes; requested: Agent; missi
 export type Choices = Record<string, Agent | null>;
 
 interface Plan {
+  projectId?: Id | undefined;
   sameModel?: Id | undefined;
   steps: Step[];
   usual: Agent | undefined;
@@ -53,24 +54,27 @@ export function changedSteps(was: PickedStep[], now: PickedStep[]) {
   return undefined;
 }
 
-export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
-  const rows = plans.map(({ steps, previous, suggestions, usual, draft, set, sameModel }) => conversations(steps).map((group) => {
+export function usePlans(plans: Plan[]) {
+  const rows = plans.map(({ steps, previous, suggestions, usual, draft, set, sameModel, projectId }) => conversations(steps).map((group) => {
     const old = previous?.find((one) => group.ids.includes(one.phaseId));
     const suggested = suggestions?.filter((one) => group.names.includes(one.step));
     const one = suggested?.find((a) => a.accountId !== undefined) ?? suggested?.[0];
     const proposed = draft?.[group.id] === undefined;
+    const draftChoice = draft?.[group.id];
+    const keep = sameModel && group.ids.includes(sameModel);
+    const source = draftChoice ? "owner"
+      : proposed && old ? old.same ? "same" : "previous"
+      : proposed && one ? one.accountId ? "lead" : "workflow"
+      : keep ? "same" : projectId ? "project" : "task";
     const saved = old ? { accountId: old.accountId, ...(old.asks && { asks: old.asks }) }
-      : one && { accountId: one.accountId ?? usual?.accountId ?? "", asks: { model: one.model } };
-    const source = !one && !old && sameModel && group.ids.includes(sameModel) && !draft?.[group.id] ? "same" : !proposed ? "owner" : old ? "previous" : !one ? "task" : one.accountId ? "lead" : "workflow";
-    const raw = (proposed ? saved : draft?.[group.id]) ?? usual;
+      : one && { accountId: one.accountId ?? (projectId ? "" : usual?.accountId ?? ""), asks: { model: one.model } };
+    const raw = (proposed ? old?.same && !old.asks?.model && usual?.asks?.model ? usual : saved : draftChoice) ?? usual;
     const pick = (agent: Agent | null) => set({ ...draft, [group.id]: same(agent, usual) ? null : agent });
-    return { ...group, raw, source, usual, pick };
+    return { ...group, raw, source, usual, pick, projectId };
   }));
-  const flat = rows.flat();
-  const named = useAllTakes(flat.map((row) => row.source === "workflow" || row.source === "same" ? undefined : row.raw), accounts);
-  const inputs = flat.map(({ ids, source, raw }, i) => ({
-    phaseId: ids[0]!, source, accountId: raw?.accountId ?? "", ...raw?.asks,
-    ...(source !== "workflow" && raw?.asks?.model && named[i]?.listed && named[i]?.asks),
+  const inputs = rows.flat().map(({ ids, label, source, raw, projectId }) => ({
+    phaseId: ids[0]!, stepName: label, source, accountId: raw?.accountId ?? "", ...raw?.asks,
+    ...(projectId && (source === "workflow" || source === "project") && { projectId }),
   }));
   const answers = useReads(inputs.map(paths.read.stepPlan));
   let index = 0;
@@ -79,15 +83,14 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
     const shown = groups.map((row) => {
       const { raw, ids, usual, source } = row;
       const i = index++, input = inputs[i]!, plan = answers[i]?.value;
-      const local = named[i];
       const agent = plan ? { accountId: plan.accountId, ...(plan.asks && { asks: plan.asks }) } : raw;
-      const exception = source !== "task" && (source === "workflow" || !same(raw, usual)) && !same(agent, usual);
+      const exception = source !== "task" && source !== "project" && source !== "same" && (source === "workflow" || !same(raw, usual)) && !same(agent, usual);
       const choice = exception ? agent : null;
       if (agent && raw) {
-        const pending = !plan || plan.needsFullName || local?.needsFullName;
-        const takes = { ...local, ...agent, ...(!plan && local?.listed && local.asks && { asks: local.asks }), ...(pending && { needsFullName: true as const }) };
+        const pending = !plan || plan.needsFullName;
+        const takes = { ...agent, ...(raw.asks?.model && { by: raw.asks.model }), ...(plan?.asks?.model && !plan.blocked && { listed: true as const }), ...(pending && { needsFullName: true as const }) };
         for (const phaseId of ids) {
-          all.push({ phaseId, takes, requested: raw, missing: Boolean(plan?.missing), input: { ...input, phaseId, ...(source !== "workflow" && takes.asks) }, ...(plan && { plan: { ...plan, phaseId } }), exception });
+          all.push({ phaseId, takes, requested: raw, missing: Boolean(plan?.missing), input: { ...input, phaseId }, ...(plan && { plan: { ...plan, phaseId } }), exception });
         }
       }
       return { ...row, choice };
@@ -96,12 +99,12 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
   });
 }
 
-export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, accounts: Account[] | undefined, sameModel?: Id) {
+export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, projectId?: Id, sameModel?: Id) {
   const [draft, set] = useDraft<Choices>(`steps ${task.id}`);
   const steps = everyStep(task).filter(({ id }) => ids.includes(id));
   const prior = task.startsItself;
   const suggestions = task.suggestedModels?.filter((one) => !steps.some((step) => step.name === one.step && prior?.phaseIds.includes(step.id)));
-  return usePlans([{ steps, sameModel, usual, suggestions, previous: prior?.agents, draft, set }], accounts)[0]!;
+  return usePlans([{ steps, projectId, sameModel, usual, suggestions, previous: prior?.agents, draft, set }])[0]!;
 }
 
 export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {

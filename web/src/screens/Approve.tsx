@@ -185,7 +185,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const button = (
     <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
-      const itself = starting(was, chosen);
+      const itself = starting(was, chosen, keeps);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
     }}>{begins ? designing && !again ? <span>Approve {without ? "without a review" : "the design"} and start <Inert text={first?.partOf ?? first?.name ?? "work"} /></span> : <span>Approve and start{agent && !chosen.agents.length && <> with <Inert text={agent.name} /></>}</span>
       : starts ? without ? "Approve without a review, start later" : "Approve, start later" : `Approve ${name}${without ? " without a review" : again ? " again" : ""}`}</Act>

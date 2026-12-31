@@ -93,7 +93,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const button = edit && later ? edit.only : (
     <Act look="go" change={change} shown={shown} about={isUntouched && "untouched"} off={off || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
       if (!begins) return send(was);
-      const itself = starting(was, chosen);
+      const itself = starting(was, chosen, keeps);
       if (itself) send(was, { ...itself, ...(keeps && { keep: true }) });
     }}>{ways[begins ? "now" : "later"]}</Act>
   );

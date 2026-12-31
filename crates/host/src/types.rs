@@ -1372,6 +1372,7 @@ sent! {
         phase_id: Id,
         account_id: Id,
         ;
+        same: bool,
         asks: Asks,
     }
 

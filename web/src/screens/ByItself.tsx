@@ -94,7 +94,7 @@ export const startingNames = (chosen: Chosen, picked: boolean) => ({
 });
 
 /** What the tap sends, from what was read. */
-export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen): ByItself | undefined {
+export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen, keep: boolean): ByItself | undefined {
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined || !was.from) return undefined;
@@ -104,7 +104,7 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen):
     return on ? [{ phaseId, ...chosenAccount(on), ...sentAsks(takes) }] : [];
   });
   if (agents.length !== overrides.length) return undefined;
-  return { choices: was.agents.map((one) => one.input), ...(agents.length > 0 && { agents }), ...chosenAccount(account), ...sentAsks(was.agents.find((one) => !one.exception && one.input.source !== "same")?.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries, ...(chosen.checksAccept && { checksAccept: true, checksShown: was.checkCommands! }) };
+  return { choices: was.agents.map((one) => one.input), ...(agents.length > 0 && { agents }), ...chosenAccount(account), ...sentAsks(keep ? was.takes : was.agents.find((one) => !one.exception && one.input.source !== "same")?.takes), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries, ...(chosen.checksAccept && { checksAccept: true, checksShown: was.checkCommands! }) };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
@@ -146,7 +146,9 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const starts = phases.filter(({ id }) => phaseIds.includes(id)).map(({ name }) => name);
   const checks = decisions(task, pending.map(({ name }) => name), starts, commands);
   const can = checks.some((step) => step.byChecks);
-  const steps = useStepAgents(task, phaseIds, agent.agent, view.accounts, agent.keepsUnknown ? begins?.id : undefined);
+  const fromProject = !agent.picked && !task.startsItself && !task.phaseDetails.some((p) => p.run) && view.project?.agent;
+  const same = agent.goesOn && !agent.goesOn.asks?.model && !agent.goesOn.model && agent.goesOn.accountId === agent.accountId;
+  const steps = useStepAgents(task, phaseIds, agent.agent, fromProject ? task.projectId : undefined, same ? begins?.id : undefined);
   const inherited = steps.all.find((one) => !one.exception)?.takes;
   const chosen: Chosen = { needsFullName: Boolean(inherited?.needsFullName), agents: steps.agents, all: steps.all, accountId: agent.accountId, phaseIds, tries, checksAccept: can && accepts };
   const shown = inherited && !agent.keepsUnknown ? { ...agent, takes: inherited } : agent;
@@ -286,7 +288,7 @@ export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "p
       <Plan task={task} as="h2" />
       {projectUnread && <Unread />}
       <Act look="go" change={change} shown={shown} off={whyNotStarting(project, chosen, accounts)} onAct={(was) => {
-        const starts = starting(was, chosen);
+        const starts = starting(was, chosen, keeps);
         if (!starts || !was.design) return;
         void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, ...(keeps && { keep: true }), publication: was.design.number, newest: was.newest, plan: was.plan }, {
           say: (now) => (now.startsItself?.says ?? "It has started.") + receipt(was.accounts?.find(({ id }) => id === chosen.accountId)?.name ?? ""), shows: paths.read.task(task.id), sent: [draft, `steps ${task.id}`], focus: "itself",

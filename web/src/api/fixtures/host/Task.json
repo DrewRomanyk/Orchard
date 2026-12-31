@@ -1548,7 +1548,8 @@
             "effort": "high",
             "model": "big"
           },
-          "phaseId": "p-1"
+          "phaseId": "p-1",
+          "same": true
         }
       ],
       "asks": {

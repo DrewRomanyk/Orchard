@@ -437,6 +437,7 @@ impl<'a> Names<'a> {
                     choices
                         .iter()
                         .map(|(step, agent)| types::PlannedAgent {
+                            same: None,
                             phase_id: step.clone(),
                             account_id: agent.account.clone(),
                             asks: super::asks::shown(&agent.asks),
