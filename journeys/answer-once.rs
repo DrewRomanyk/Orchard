@@ -2312,7 +2312,9 @@ async fn an_edit_names_what_it_touches_and_what_approving_it_closes() -> Result<
 
 /// A database that answers at once lets nothing pause, so nothing could be cut. Here each write
 /// counts for a while first.
-async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
+async fn slow_team() -> Result<Team> {
+    let team = Team::open().await?;
+    let raw = &team.raw;
     let tables = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'";
     for table in sqlx::query_scalar::<_, String>(tables)
         .fetch_all(raw)
@@ -2327,7 +2329,7 @@ async fn writes_take_a_moment(raw: &sqlx::SqlitePool) -> Result<()> {
             sqlx::raw_sql(&slow).execute(raw).await?;
         }
     }
-    Ok(())
+    Ok(team)
 }
 
 /// Cut each operation after every pause it makes, then repeat it as the client or worker would.
@@ -2337,9 +2339,12 @@ async fn cuts(
     work: impl AsyncFn(&Team, &Store, &str, Option<&Worker>, &str) -> Result<bool>,
     count: &'static str,
 ) -> Result<()> {
-    let team = Team::open().await?;
-    writes_take_a_moment(&team.raw).await?;
-    for pauses in 0..400 {
+    let mut team = slow_team().await?;
+    for pauses in 0usize..400 {
+        // Reading the board of all earlier tasks can add pauses faster than we advance the cut.
+        if pauses > 0 && pauses.is_multiple_of(20) {
+            team = slow_team().await?;
+        }
         let (phase, worker, about) = prepare(&team).await?;
         let rows = async || {
             sqlx::query_scalar::<_, i64>(count)
