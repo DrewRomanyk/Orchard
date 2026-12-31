@@ -50,10 +50,13 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   }
   orchard.script("lead", `call take_messages {}\ncall reply_to_owner {"answers": 3, "text": "Yes, it is."}\ncall finish {"note": "Said so"}\nfinish\n`);
   await page.getByRole("button", { name: "Start fresh", exact: true }).click();
-  await page.waitForTimeout(6500);
+  orchard.slow = 6500;
+  page.on("response", response => {
+    if (response.url().endsWith("/lead/refresh")) console.log("Refresh", response.request().postDataJSON().working, response.status());
+  });
   await page.getByRole("dialog", { name: "Start fresh with a new Lead?" }).getByRole("button", { name: "Start fresh", exact: true }).click();
-  console.log("Refresh writes", orchard.sent().filter(one => one.path.endsWith("/refresh")).length, "dialog", await page.getByRole("dialog").allTextContents());
   await expect(lead.getByRole("group", { name: "A new Lead began" })).toBeVisible();
+  orchard.slow = 0;
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
   await page.getByRole("button", { name: SEND }).click();
