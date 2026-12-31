@@ -323,6 +323,7 @@ pub struct Offer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
+    pub receipt: Option<String>,
     pub accepted: bool,
     pub by: String,
     pub at: String,
@@ -699,6 +700,7 @@ pub enum Returned {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageView {
+    pub receipt: Option<String>,
     /// The delivery's ID.
     pub id: i64,
     /// One of the kinds in `orchard_core::delivery`.
@@ -1738,7 +1740,7 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first,
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first, d.receipt,
         0 AS has_it FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
@@ -2005,6 +2007,7 @@ impl ResultView {
     fn from(row: &SqliteRow) -> Result<Self> {
         let decision = match row.try_get::<Option<&str>, _>("decision")? {
             Some(decision) => Some(Decision {
+                receipt: row.try_get("receipt")?,
                 accepted: decision == "accepted",
                 by: row.try_get("decided_by")?,
                 at: row.try_get("decided_at")?,
@@ -2160,6 +2163,10 @@ async fn phase_summaries(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
+        CASE WHEN r.decision='sent_back' THEN (
+            SELECT m.receipt FROM deliveries m JOIN events e USING(space,seq)
+            WHERE m.space=r.space AND m.phase=r.phase AND e.kind='note' AND e.connection IS NULL
+                AND e.key=r.id LIMIT 1) END AS receipt,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
@@ -2791,6 +2798,7 @@ impl MessageView {
                 None => None,
             },
             first: row.try_get("first")?,
+            receipt: row.try_get("receipt")?,
             has_it: row.try_get("has_it")?,
         })
     }

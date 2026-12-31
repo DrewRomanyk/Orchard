@@ -19,7 +19,7 @@ import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
 import { AskLead, LeadButton, LeadField } from "./Ask.tsx";
-import { WISH } from "./ToLead.tsx";
+import { useBegunIn, WISH } from "./ToLead.tsx";
 import { PauseArea, usePausing } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";
 import { Page, WorkView } from "./WorkView.tsx";
@@ -69,7 +69,8 @@ function Whole({ project, work }: { project: Project; work: Work }) {
 
 /** An empty project has one question. */
 function First({ project }: { project: Project }) {
-  const { set } = useWritten(`lead ${project.id}`);
+  const { text, set, key, told } = useWritten(`lead ${project.id}`);
+  const begun = useBegunIn(key);
   const open = useLeadOpen(project.id);
   const { unseenChecks } = project;
   return (
@@ -78,7 +79,7 @@ function First({ project }: { project: Project }) {
       {open ? <p className="text-center text-muted-foreground">Write it to the Lead beside this page.</p> : (
         <>
           <LeadField project={project} label="Describe it" />
-          <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>
+          {!text && !told && !begun && <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>}
         </>
       )}
       {/* A check that cannot pass there otherwise shows only after a worker has finished. */}

@@ -491,6 +491,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
     -- wrote that down.
     given TEXT,
+    receipt TEXT,
     -- The delivery whose place this one took, because the owner gave a note other words. Always the
     -- first of them.
     first INTEGER,
@@ -2479,6 +2480,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -2627,6 +2629,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),

@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } fr
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
-import { THREAD_TASK, DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { THREAD_TASK, DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, received, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { beside, giveBack, hasLines, letGo, original, sentAway, startOf, tappedOf, toldOf } from "../talk/sent.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { nextAs } from "../talk/models.ts";
@@ -189,7 +189,7 @@ function useArrival(key: string, next: Goes["next"]): boolean {
     ? one.repo === fresh.folder && one.base === (fresh.checkout?.base ?? "main") && (!fresh.checkout || one.git === fresh.checkout.git)
     : one.id === projectId));
   const said = useRead(found && paths.read.leadTalk(found.id));
-  const arrived = tapped && !sending && found && said.value?.findLast((one) => one.from === "owner" && one.n > tapped.newest && isWhatWasSent(one, tapped.body));
+  const arrived = tapped && !sending && found && said.value?.findLast((one) => one.from === "owner" && one.n > tapped.newest && isWhatWasSent(one, { ...tapped.body, requestId: tapped.requestId }));
   const to = arrived ? found!.id : undefined;
   const made = arrived ? madeFor(arrived) : undefined;
   useEffect(() => {
@@ -227,7 +227,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     else if (told.requestId === undefined) free();
   }, [host, key, told, known, said]);
   if (!told) return undefined;
-  const { requestId, prompt: _, ...sent } = told;
+  const { requestId, receipt: _receipt, prompt: _, ...sent } = told;
   return {
     change: { ...change, busy },
     undo: () => { host.forget(at); free(); },
@@ -235,7 +235,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
       host.recall(at, sent, requestId);
       void change.send<LeadMessage[], WriteToLead>(to, sent, {
         say: "Your words are with the project", at, again: true, refused: free, done,
-        next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
+        next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && received(one, told)))),
       });
     },
   };
