@@ -1573,7 +1573,7 @@ fn two_tasks_in_one_project_show_their_own_choices_until_the_ticket_is_stopped()
     desk.host
         .tap("/api/artifacts", &desk.to_link_to(&task, "menu", true));
     let finish = can(&ticket, "finish").unwrap();
-    for (id, who) in [(&desk.task, "worker"), (&task, "lead")] {
+    for (id, who) in [(&desk.task, "worker"), (&task, "by_itself")] {
         desk.host.tap(
             &desk.rules(""),
             &desk.rule(finish, who, json!({"taskId": id})),
@@ -1581,7 +1581,7 @@ fn two_tasks_in_one_project_show_their_own_choices_until_the_ticket_is_stopped()
     }
     let pending = desk.look(&ticket);
     let rules = pending["rules"].as_array().unwrap();
-    for (id, who) in [(&desk.task, "worker"), (&task, "lead")] {
+    for (id, who) in [(&desk.task, "worker"), (&task, "by_itself")] {
         assert!(
             rules
                 .iter()
