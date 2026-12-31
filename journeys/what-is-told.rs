@@ -1816,6 +1816,15 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
+        "endsYes" => json!(true),
+        "acceptUnder" => json!(99),
+        "checksShown" => return vec![json!([{ "name": "Another", "command": ["true"] }])],
+        "choices" => {
+            return vec![json!([{ "phaseId": "p99", "accountId": STAND_IN, "source": "task" }])];
+        }
+        "agents" => {
+            return vec![json!([{ "phaseId": "p99", "accountId": STAND_IN, "signedIn": STAND_IN }])];
+        }
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -2155,6 +2164,9 @@ impl Taps<'_> {
             };
             for wrong in all {
                 let mut old = body.clone();
+                if field == "checksShown" {
+                    old["checksAccept"] = true.into();
+                }
                 match &wrong {
                     Value::Null => _ = old.as_object_mut().unwrap().remove(&field),
                     wrong => old[&field] = wrong.clone(),
