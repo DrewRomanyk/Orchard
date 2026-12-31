@@ -3425,6 +3425,7 @@ pub fn artifact() -> Artifact {
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),
+            task_id: s("t-1"),
             number: 1,
             action: s("set_percent"),
             who: WhoMay::ByItself,

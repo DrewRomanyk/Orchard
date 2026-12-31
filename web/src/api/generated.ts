@@ -582,7 +582,7 @@ export type Artifact = {
   can: Array<KindAction>,
   /** The newest 50, the newest one first. */
   actions: Array<ArtifactAction>,
-  /** What counts for it now, for each action where the owner did not keep the choice. */
+  /** What counts on each linked task, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
   /** The fields of its kind with the owner's words for this place. */
   kindFields: Array<KindField>,
@@ -4642,6 +4642,7 @@ export type RuleEverywhere = {
 
 export type RuleHere = {
   projectId: string,
+  taskId: string,
   /** `ActionRule.number`, and 0 for one that stands in what is different for the owner. */
   number: number,
   action: string,
