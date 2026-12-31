@@ -196,9 +196,9 @@ macro_rules! limit_facts {
                     iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
                         limited_until, unixepoch(ended_at)+3600) AS until_at,
                     limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed,
-                    CASE WHEN asked_model IS NULL THEN (SELECT json_group_array(DISTINCT m.model)
+                    (SELECT json_group_array(DISTINCT m.model)
                         FROM run_models m WHERE m.space=n.space AND m.phase=n.phase
-                        AND m.generation=n.generation) END AS models
+                        AND m.generation=n.generation AND (n.asked_model IS NULL OR m.answered)) AS models
                 FROM runs n WHERE space=?1 AND limited_until IS NOT NULL
                 UNION ALL
                 SELECT rowid, account, NULL, asked_model, at, 'Usage limit reached.', signed_in, lighter, until_at, guessed, models
@@ -206,14 +206,13 @@ macro_rules! limit_facts {
             worked AS (
                 SELECT account, phase, asked_model, started_at,
                     CASE WHEN account IN plans THEN signed_in END AS person,
-                    EXISTS (SELECT 1 FROM limit_choices c WHERE c.space=n.space AND c.account=n.account
-                        AND c.step='lighter' AND c.model=n.asked_model
-                        AND (n.account NOT IN plans OR c.person IS n.signed_in))
-                    AS lighter FROM runs n WHERE space=?1 AND ending IN ('asked','finished')
+                    (SELECT json_group_array(DISTINCT m.model) FROM run_models m WHERE m.space=n.space
+                        AND m.phase=n.phase AND m.generation=n.generation AND m.answered) AS models,
+                    ", crate::limits::on_lighter!(), " AS lighter FROM runs n WHERE space=?1 AND ending IN ('asked','finished')
                 -- A Lead that did not start never used the account.
                 AND n.reason IS NOT 'not_started'
                 UNION ALL
-                SELECT account, NULL, asked_model, at, signed_in, lighter
+                SELECT account, NULL, asked_model, at, signed_in, models, lighter
                 FROM plan_limits WHERE space=?1 AND until_at IS NULL) "
         )
     };
@@ -225,13 +224,35 @@ pub(crate) use limit_facts;
 macro_rules! needed {
     () => {
         concat!(
-            limit_facts!(),
+            crate::limits::limit_facts!(),
             ", needed AS (SELECT * FROM hits h WHERE h.until_at>unixepoch()-?2
                 OR NOT h.guessed AND EXISTS (SELECT 1 FROM hits g WHERE g.account=h.account
                     AND g.person IS h.person AND g.guessed AND g.until_at>unixepoch()-?2 AND unixepoch(g.ended_at)<h.until_at)) "
         )
     };
 }
+
+pub(crate) use needed;
+
+// NULL in either list means the tool's own choice. A named request and the model
+// that answered it both count. A Claude hit with no identity has no safe match.
+macro_rules! recoveries {
+    () => {
+        concat!(
+            crate::limits::needed!(),
+            ", tried AS MATERIALIZED (SELECT h.*,
+                json_insert(coalesce(h.models,'[]'),'$[#]',h.asked_model) AS hit_models,
+                (SELECT json_group_array(DISTINCT m.value)
+                    FROM worked w, json_each(json_insert(coalesce(w.models,'[]'),'$[#]',w.asked_model)) m
+                    WHERE w.account=h.account AND w.person IS h.person AND w.started_at>h.ended_at
+                    AND (h.person IS NOT NULL OR h.account NOT IN plans)) AS proven
+                FROM needed h),
+            recovery AS (SELECT t.*, EXISTS (SELECT 1 FROM json_each(t.hit_models) m
+                JOIN json_each(t.proven) p ON p.value IS m.value) AS recovered FROM tried t) "
+        )
+    };
+}
+pub(crate) use recoveries;
 
 pub(crate) async fn expire(tx: &mut SqliteConnection) -> Result<()> {
     let spaces: Vec<String> = sqlx::query_scalar("SELECT DISTINCT space FROM plan_limits")
@@ -262,12 +283,10 @@ pub(crate) async fn keep(tx: &mut SqliteConnection, space: &str, ids: &str) -> R
         SELECT ?1, account, asked_model, models, ended_at, until_at, guessed, lighter, person
         FROM needed WHERE phase IN own
         UNION ALL
-        SELECT ?1, w.account, w.asked_model, NULL, max(w.started_at), NULL, 0, w.lighter, w.person
+        SELECT ?1, w.account, w.asked_model, w.models, max(w.started_at), NULL, 0, w.lighter, w.person
         FROM worked w WHERE w.phase IN own AND EXISTS (SELECT 1 FROM needed h
-            WHERE h.account=w.account AND h.person IS w.person AND h.ended_at<w.started_at
-            AND (NOT w.lighter OR h.asked_model IS w.asked_model
-                OR h.asked_model IS NULL AND w.asked_model IN (SELECT value FROM json_each(h.models))))
-        GROUP BY w.account, w.person, w.asked_model, w.lighter"
+            WHERE h.account=w.account AND h.person IS w.person AND h.ended_at<w.started_at)
+        GROUP BY w.account, w.person, w.models, w.asked_model, w.lighter"
     ))
     .bind(space)
     .bind(SETTLES)
@@ -913,16 +932,13 @@ async fn busy_model(
     more: i64,
 ) -> Result<Option<(i64, bool)>> {
     let until: Option<(i64, bool)> = sqlx::query_as(concat!(
-        limit_facts!(),
-        "SELECT until_at, guessed FROM hits r WHERE account=?2 AND (?4 IS NULL OR r.person IS NULL OR r.person=?4)
-        -- What the tool took by itself can be the same model.
-        AND (asked_model IS ?3 OR asked_model IS NULL AND ?3 IN (SELECT value FROM json_each(r.models)))
-        AND NOT EXISTS (SELECT 1 FROM worked n WHERE n.account=?2 AND n.asked_model IS ?3
-            AND n.person IS r.person AND (r.person IS NOT NULL OR r.account NOT IN plans)
-            AND n.started_at>r.ended_at)
+        recoveries!(),
+        "SELECT until_at, guessed FROM recovery r WHERE account=?3 AND (?5 IS NULL OR r.person IS NULL OR r.person=?5)
+        AND NOT recovered AND EXISTS (SELECT 1 FROM json_each(r.hit_models) WHERE value IS ?4)
         ORDER BY until_at DESC, guessed LIMIT 1"
     ))
     .bind(space)
+    .bind(more)
     .bind(account)
     .bind(model)
     .bind(person)
