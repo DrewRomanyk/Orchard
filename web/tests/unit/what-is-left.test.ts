@@ -61,6 +61,14 @@ test("a reading says how old it is only once it is old", () => {
 test("the words and the bar show the same remainder without supplying a start decision", () => {
   const requests = (used: string, total: string) => amountLeft({ used, total, unit: "requests" });
   assert.deepEqual(amountLeft({ used: "89", total: "100", unit: "%" }), { words: "11% left", share: 11 });
+  for (const [used, total, share] of [["5", "20", 75], ["0.3", "1", 70], ["200", "500", 60], ["22", "20", 0]] as const) {
+    assert.deepEqual(amountLeft({ used, total, unit: "%" }), { words: `${share}% left`, share });
+  }
+  assert.deepEqual(requests("120", "100"), { words: "0 of 100 requests left", share: 0 });
+  for (const unknown of ["-1", "1.7e308", "1e-309", "1e1000", "9".repeat(301)]) {
+    assert.deepEqual(requests(unknown, "100"), { words: "Used Unknown · Total 100 · Unit requests" });
+    assert.deepEqual(requests("2", unknown), { words: "2 requests used · Total Unknown" });
+  }
   assert.deepEqual(requests("0", "100"), { words: "100 of 100 requests left", share: 100 });
   assert.deepEqual(requests("0.1", "0.3"), { words: "0.2 of 0.3 requests left", share: 66.6666 });
   assert.deepEqual(requests("1e-3", "0.001"), { words: "0 of 0.001 requests left", share: 0 });

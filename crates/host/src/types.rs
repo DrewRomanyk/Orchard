@@ -1750,7 +1750,7 @@ sent! {
         /// When the limit resets that its last run ended at. Until then Orchard does not ask the owner
         /// to go on, but they can.
         asks_at: String,
-        /// Present if that limit has reset since, and only the owner lets it go on.
+        /// Present if the limit no longer holds this step and only the owner lets it go on.
         limit_is_over: bool,
         /// Absent if Orchard never sent it back and does not consider that now.
         tries: Tries,
@@ -2700,6 +2700,9 @@ sent! {
         phase_id: Id,
         title: String,
         step: String,
+        ;
+        model: String,
+        why: String,
         until: String,
     }
 

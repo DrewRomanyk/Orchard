@@ -18,6 +18,7 @@ export function useAccounts(): Loaded<Account[]> {
   const ends = accounts.value?.flatMap(({ limit, waitingAtLimit = [] }) => limit ? [limit, ...waitingAtLimit] : waitingAtLimit) ?? [];
   const now = Date.now();
   const next = ends.reduce<number | undefined>((first, { until }) => {
+    if (until === undefined) return first;
     const at = Date.parse(until);
     return at > now && (first === undefined || at < first) ? at : first;
   }, undefined);
@@ -42,6 +43,9 @@ export function Limit({ account, work }: { account: Account; work?: boolean }) {
       <b>Waiting</b>
       <ul>{account.waitingAtLimit.map((one) => <li key={one.phaseId}>
         <a className="link" href={href(["tasks", one.taskId], { phase: one.phaseId })}><Inert text={one.title} /> — <Inert text={one.step} /></a>
+        {one.model && <> · <Inert text={one.model} /></>}
+        {one.why && <> · <Inert text={one.why} /></>}
+        {one.until && <> · until <When at={one.until} /></>}
       </li>)}</ul>
     </div> : null}
   </>;

@@ -5,14 +5,14 @@ import { expect, test } from "./orchard.ts";
 
 test("readings show what is known and hiding them stays in this browser", async ({ page, orchard, browser }) => {
   writeFileSync(join(orchard.dir, "scripts", "left"), JSON.stringify([
-    { key: "weekly", name: "Weekly", of: "Large models", used: 89, total: 100, unit: "%" },
+    { key: "weekly", name: "Weekly", of: "Large models", used: 5, total: 20, unit: "%" },
     { key: "calls", name: "Daily", of: "All models", used: 0, total: 100, unit: "requests", resets: 4102444800 },
     { key: "used", name: "Monthly", of: "All models", used: 340, unit: "requests" },
     { key: "unknown" },
   ]));
   await orchard.open("accounts");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
-  const words = "Weekly · Large models · 11% left";
+  const words = "Weekly · Large models · 75% left";
   await expect(row).toContainText(words);
   await expect(row).toContainText("Daily · All models · 100 of 100 requests left · Starts again");
   await expect(row).toContainText("Unknown · Unknown · Used Unknown · Total Unknown · Unit Unknown");
@@ -24,7 +24,7 @@ test("readings show what is known and hiding them stays in this browser", async 
   })).toBe(true);
   await expect(row).toContainText("340 requests used · Total Unknown");
   await expect(row.getByRole("meter")).toHaveCount(2);
-  await expect(row.getByRole("meter", { name: "Weekly · Large models" })).toHaveAttribute("aria-valuenow", "11");
+  await expect(row.getByRole("meter", { name: "Weekly · Large models" })).toHaveAttribute("aria-valuenow", "75");
   await expect(row.getByRole("meter", { name: "Daily · All models" })).toHaveAttribute("aria-valuenow", "100");
   const tab = await page.context().newPage();
   await tab.goto(page.url());

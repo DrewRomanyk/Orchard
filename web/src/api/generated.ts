@@ -3011,7 +3011,9 @@ export type LimitWait = {
   phaseId: string,
   title: string,
   step: string,
-  until: string,
+  model?: string,
+  why?: string,
+  until?: string,
 };
 
 /**
@@ -3735,7 +3737,7 @@ export type Phase = {
    * to go on, but they can.
    */
   asksAt?: string,
-  /** Present if that limit has reset since, and only the owner lets it go on. */
+  /** Present if the limit no longer holds this step and only the owner lets it go on. */
   limitIsOver?: boolean,
   /** Absent if Orchard never sent it back and does not consider that now. */
   tries?: Tries,

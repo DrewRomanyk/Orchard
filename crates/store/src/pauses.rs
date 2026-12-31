@@ -284,7 +284,7 @@ async fn only_paused(
     space: &str,
     project: &str,
 ) -> Result<Vec<ToStart>> {
-    let mut all = ready(tx, space, Some(project)).await?;
+    let mut all = ready(tx, space, Some(project), None).await?;
     all.retain(|one| one.needs.is_none());
     Ok(all)
 }

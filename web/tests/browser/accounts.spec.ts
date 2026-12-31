@@ -240,7 +240,11 @@ test("an account shows which models its tool offers, and nobody asks before that
 test("hiding a reading leaves the warning and the waiting work in place", async ({ page, orchard }) => {
   const { left, world } = orchard.mock;
   const account = world.accounts.find(({ id }) => id === "acc-codex")!;
-  account.waitingAtLimit = [{ taskId: "t-logs", phaseId: "p-build", title: "Alarms", step: "Build", until: ago(-3600) }];
+  delete account.limit;
+  account.waitingAtLimit = [
+    { taskId: "t-logs", phaseId: "p-build", title: "Alarms", step: "Build", model: "Large", until: ago(-3600) },
+    { taskId: "t-logs", phaseId: "p-read", title: "Alarms", step: "Read", why: "5% left, you keep 10%" },
+  ];
   const weekly = { name: "Weekly", of: "Large models", total: "100", unit: "%" };
   const first = { ...weekly, key: "one", left: 11, used: "89" };
   const other = { ...weekly, key: "two", left: 70, used: "30" };
@@ -248,6 +252,8 @@ test("hiding a reading leaves the warning and the waiting work in place", async 
   await orchard.open("accounts");
   const wait = page.getByRole("link", { name: "Alarms — Build" });
   await expect(wait).toHaveAttribute("href", /tasks\/t-logs.*p-build/);
+  await expect(wait.locator("..")).toContainText("Alarms — Build · Large · until ");
+  await expect(page.getByRole("link", { name: "Alarms — Read" }).locator("..")).toHaveText("Alarms — Read · 5% left, you keep 10%");
   const hide = page.getByRole("button", { name: "Hide Weekly · Large models" });
   await expect(page.getByText(/Weekly 11% left/)).toBeVisible();
   await hide.first().click();

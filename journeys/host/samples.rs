@@ -1707,7 +1707,9 @@ pub fn limit_wait() -> LimitWait {
         phase_id: s("build"),
         title: s("Add receipts"),
         step: s("Build"),
-        until: s("2026-12-27T09:30:00Z"),
+        model: Some(s("large")),
+        why: None,
+        until: Some(s("2026-12-27T09:30:00Z")),
     }
 }
 

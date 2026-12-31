@@ -630,7 +630,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         pace: None,
     };
     add("LeftOf", vec![json(&alone), json(&resets), json(&unknown)]);
-    add("LimitWait", vec![json(&limit_wait())]);
+    let reserve = LimitWait {
+        model: None,
+        until: None,
+        why: Some("5% left, you keep 10%".into()),
+        ..limit_wait()
+    };
+    add("LimitWait", vec![json(&limit_wait()), json(&reserve)]);
     let over = what_is_left().limits[0].pace.clone();
     add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);

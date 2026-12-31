@@ -167,6 +167,37 @@ fn waiting_names_just_the_steps_the_limit_holds_across_a_restart() {
     }
 }
 
+#[test]
+fn a_success_on_the_model_asks_the_owner_before_the_old_reset() {
+    let (place, orchard, project) = world();
+    let task = limited(&orchard, &project, "Alarms");
+    let waits = || account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    let until = implement(&orchard, &task)["asksAt"].clone();
+    assert!(until.is_string());
+    assert_eq!(waits()[0]["until"], until);
+    assert_eq!(row(&orchard, &task)["section"], "waiting");
+
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let other = new_task(&orchard, &project, "Chimes");
+    orchard.start_phase(&other, "Implement");
+    orchard.until_status(&other, "Implement", "result");
+    let phase = implement(&orchard, &task);
+    assert!(waits().is_null());
+    assert_eq!(phase.get("asksAt"), None);
+    assert_eq!(phase["limitIsOver"], true);
+    let item = row(&orchard, &task);
+    assert_eq!(item["section"], "needs_you");
+    assert_eq!(
+        item["detail"],
+        "The limit of Stand-in no longer applies. Continue when you want."
+    );
+    assert_eq!(ran(&orchard, &task), 1);
+    orchard.stop();
+}
+
 /// Also for every account from before the owner could choose.
 #[test]
 fn without_a_choice_the_owner_is_asked() {
@@ -234,7 +265,7 @@ fn an_open_page_hears_when_it_is_asked() {
     assert!(lines.any(hears), "nobody said that {task} changed");
     let asks = row(&orchard, &task);
     assert_eq!(asks["section"], "needs_you");
-    let says = "The limit of Stand-in has reset. Continue when you want.";
+    let says = "The limit of Stand-in no longer applies. Continue when you want.";
     assert_eq!(asks["detail"], says);
     assert_eq!(implement(&orchard, &task).get("asksAt"), None);
     orchard.stop();
@@ -945,6 +976,10 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     let says = "Stand-in has 19% of its limit \u{201c}Weekly\u{201d} left, and you keep 20%. It resets at ";
     assert!(why.starts_with(says), "{why}");
     assert!(why.ends_with("You can still start it yourself."), "{why}");
+    let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waiting[0]["taskId"], task);
+    assert_eq!(waiting[0]["why"], "19% left, you keep 20%");
+    assert!(waiting[0]["until"].is_string());
     stays_with(&orchard, &project, &task, 0);
     // The owner's own tap asks nobody.
     let other = new_task(&orchard, &project, "Bells");
@@ -982,6 +1017,9 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     until("nobody knows", || {
         stuck(&orchard, &task).starts_with("Orchard cannot tell how much")
     });
+    let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waiting[0]["why"], "Amount left unknown, you keep 20%");
+    assert!(waiting[0]["until"].is_null());
     stays_with(&orchard, &project, &task, 0);
 
     has_left(&place, 20);
@@ -1012,6 +1050,10 @@ fn after_a_reset_it_waits_for_the_rest_but_a_lighter_model_does_not() {
     });
     let why = text(&phase(&shown, "Implement")["afterLimit"]["stuck"]).to_owned();
     assert!(why.starts_with("Stand-in has 5% of its limit"), "{why}");
+    let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
+    assert_eq!(waiting[0]["taskId"], task);
+    assert_eq!(waiting[0]["why"], "5% left, you keep 10%");
+    assert!(waiting[0]["until"].is_string());
     stays_with(&orchard, &project, &task, 1);
     has_left(&place, 100);
     new_task(&orchard, &project, "Wakes it");

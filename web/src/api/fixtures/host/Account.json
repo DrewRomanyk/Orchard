@@ -50,6 +50,7 @@
     "starts": "ask",
     "waitingAtLimit": [
       {
+        "model": "large",
         "phaseId": "build",
         "step": "Build",
         "taskId": "task",

@@ -2139,8 +2139,8 @@ async fn another_organization_neither_inherits_nor_clears_the_limit() -> Result<
     desk.restart().await?;
     let own = approve_one(&desk, plan, "personal").await?;
     assert!(
-        !listed(&desk, "claude", &own).await?,
-        "a different plan is signed in"
+        listed(&desk, "claude", &own).await?,
+        "the approval still waits for its own plan"
     );
     let started = desk
         .store
@@ -2272,12 +2272,121 @@ async fn manual_run(desk: &Desk, plan: Order<'_>) -> Result<Handed> {
     Ok(run)
 }
 
+#[tokio::test]
+async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> {
+    use orchard_store::WaitingFor::Until;
+
+    let mut wrong = vec![];
+    for (case, offset) in [
+        ("approval", Some(0)),
+        ("news", Some(0)),
+        ("approval needs a person", None),
+        ("news needs a person", None),
+        ("paused", None),
+        ("archived", None),
+        ("dropped", None),
+        ("finished", None),
+        ("another person", None),
+        ("longer limit", Some(900)),
+        ("last minute", Some(60)),
+        ("goes on now", None),
+    ] {
+        let desk = desk().await?;
+        let goes_on = matches!(case, "last minute" | "goes on now");
+        if goes_on {
+            done(desk.choose(Some(reset())).await?);
+        }
+        let who = if goes_on { "drew" } else { "team" };
+        let target = if case.starts_with("approval") {
+            Some(approve_one(&desk, order(), who).await?)
+        } else if case.starts_with("news") {
+            let run = manual_run(&desk, order()).await?;
+            news_arrives(&desk, &run.worker).await?;
+            Some(run.worker.phase)
+        } else {
+            None
+        };
+        let task = desk.ready("Alarms").await?;
+        let worker = desk.starts_as(&task, who).await?;
+        let phase = target.unwrap_or(worker.phase.clone());
+        let until = desk.soon().await?;
+        desk.hits(&worker, until).await?;
+        let until = match case {
+            "last minute" | "goes on now" => {
+                let ago = if case == "last minute" { 5 } else { 120 };
+                let at = desk.soon().await? - 1800 - ago;
+                desk.by_hand(&format!(
+                    "UPDATE runs SET limited_until={at},
+                    ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')"
+                ))
+                .await?;
+                at
+            }
+            "longer limit" => {
+                let other = manual_run(&desk, order()).await?;
+                desk.hits(&other.worker, until + 900).await?;
+                until
+            }
+            _ => until,
+        };
+        match case {
+            "approval needs a person" | "news needs a person" => {
+                done(
+                    desk.store
+                        .always_needs_person(tap(), NeedsAt::Space, Action::Start)
+                        .await?,
+                );
+            }
+            "paused" | "archived" => {
+                desk.by_hand(
+                    "INSERT INTO pauses(space,project,at,by)
+                    SELECT space,id,1,'Kim' FROM projects",
+                )
+                .await?;
+                if case == "archived" {
+                    desk.by_hand("INSERT INTO pause_words(pause,space,task,goes_on)
+                        SELECT p.number,t.space,t.id,1 FROM pauses p JOIN tasks t ON t.project=p.project").await?;
+                    desk.by_hand("INSERT INTO archives(pause) SELECT number FROM pauses")
+                        .await?;
+                }
+            }
+            "dropped" => {
+                desk.drop(&task).await?;
+            }
+            "finished" => {
+                desk.by_hand("UPDATE plans SET done=1").await?;
+            }
+            _ => {}
+        }
+        let current = if case == "another person" { "Kim" } else { who };
+        let (_, waits) = desk
+            .store
+            .accounts_with_waits("home", |_| Some(current.into()), |_| None)
+            .await?;
+        let rows = waits.by_account.get("codex").into_iter().flatten();
+        let found: Vec<_> = rows
+            .filter(|row| row.phase == phase)
+            .map(|row| row.why.clone())
+            .collect();
+        let expected: Vec<_> = offset
+            .into_iter()
+            .map(|delta| Until(until + delta))
+            .collect();
+        if found != expected {
+            wrong.push((case, found, expected));
+        }
+    }
+    assert!(wrong.is_empty(), "case, listed, expected: {wrong:?}");
+    Ok(())
+}
+
 async fn listed(desk: &Desk, account: &str, phase: &str) -> Result<bool> {
     let (_, waits) = desk
         .store
-        .accounts_with_waits("home", |_| Some("team".into()), |_, _, _, _| None)
+        .accounts_with_waits("home", |_| Some("team".into()), |_| None)
         .await?;
     Ok(waits
+        .by_account
         .get(account)
         .is_some_and(|rows| rows.iter().any(|row| row.phase == phase)))
 }

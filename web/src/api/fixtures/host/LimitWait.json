@@ -1,9 +1,17 @@
 [
   {
+    "model": "large",
     "phaseId": "build",
     "step": "Build",
     "taskId": "task",
     "title": "Add receipts",
     "until": "2026-12-27T09:30:00Z"
+  },
+  {
+    "phaseId": "build",
+    "step": "Build",
+    "taskId": "task",
+    "title": "Add receipts",
+    "why": "5% left, you keep 10%"
   }
 ]

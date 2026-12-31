@@ -54,9 +54,12 @@ export function lowest(limits: LeftOf[]) {
  * make 0.3 minus 0.1 look smaller than 0.2. The Host sends finite JSON numbers as text. */
 function decimal(text: string) {
   const parts = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
-  if (!parts || Math.abs(Number(parts[3] ?? 0)) > 324) return undefined;
+  if (!parts || text.length > 32) return undefined;
   const fraction = parts[2] ?? "";
-  return { digits: BigInt(parts[1]! + fraction), places: fraction.length - Number(parts[3] ?? 0) };
+  const places = fraction.length - Number(parts[3] ?? 0);
+  // Bound the expanded amount before computing powers or printing hundreds of digits.
+  if (places > 30 || parts[1]!.length + fraction.length - places > 30) return undefined;
+  return { digits: BigInt(parts[1]! + fraction), places };
 }
 
 export function amountLeft({ used, total, unit }: LeftOf): { words: string; share?: number } {
@@ -71,10 +74,12 @@ export function amountLeft({ used, total, unit }: LeftOf): { words: string; shar
   const scaled = (one: typeof part) => one.digits * 10n ** BigInt(places - one.places);
   const out = scaled(part), all = scaled(whole);
   const rest = all > out ? all - out : 0n;
+  const share = all ? Number(rest * 1000000n / all) / 10000 : undefined;
+  if (unit === "%") return share === undefined ? { words: "Unknown" } : { words: `${share}% left`, share };
   const digits = String(rest).padStart(places + 1, "0");
   const left = places ? `${digits.slice(0, -places)}.${digits.slice(-places)}`.replace(/\.?0+$/, "") : digits;
-  const words = unit === "%" ? `${left}% left` : `${left} of ${total}${units} left`;
-  return all ? { words, share: Number(rest * 1000000n / all) / 10000 } : { words };
+  const words = `${left} of ${total}${units} left`;
+  return share === undefined ? { words } : { words, share };
 }
 
 /** The pace says something about the moment of the reading. So an old one has none, and neither has one that is from later than now. */
