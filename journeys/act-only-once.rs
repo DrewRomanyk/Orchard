@@ -146,7 +146,7 @@ impl Post {
 
     /// The owner taps at what was on screen at this reading.
     async fn taps(&self, reading: i64, draft: Option<&str>) -> Result<Tapped<String>> {
-        self.taps_for(SEND, reading, draft).await
+        self.taps_for(SEND, reading, draft, None).await
     }
 
     async fn taps_for(
@@ -154,6 +154,7 @@ impl Post {
         action: &str,
         reading: i64,
         draft: Option<&str>,
+        again_of: Option<&str>,
     ) -> Result<Tapped<String>> {
         let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
         let new = NewAction {
@@ -169,7 +170,7 @@ impl Post {
             words: &words(),
             operation: &outside::request(),
             proposal: draft,
-            again_of: None,
+            again_of,
             names: &[],
             tasks: &[],
             retry_of: None,
@@ -673,7 +674,7 @@ async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     // Nobody saw a reading that does not exist yet.
     let ahead = post.taps(post.reading().await? + 1, None).await?;
     assert_eq!(ahead, Tapped::Refused(Refusal::Outdated));
-    let other = post.taps_for("print", screen, None).await?;
+    let other = post.taps_for("print", screen, None, None).await?;
     post.ends(&done(other), ActionState::Did).await?;
 
     // Who looked again does it a second time on purpose. One that did nothing is no reason to look.
@@ -2174,11 +2175,23 @@ struct Reached {
 struct Expected {
     /// The one that runs or that nobody is sure about, and whether it runs.
     open: Option<(String, bool)>,
+    /// Earlier unsure attempts, newest last. A refusal brings the previous question back.
+    earlier: Vec<String>,
     ended: Vec<String>,
     /// The reading that the last one made.
     done: i64,
     times: i64,
     in_a_row: i64,
+}
+
+impl Expected {
+    fn finish(&mut self, id: String, happened: bool) {
+        self.ended.push(id);
+        if happened {
+            self.earlier.clear();
+        }
+        self.open = self.earlier.pop().map(|previous| (previous, false));
+    }
 }
 
 async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
@@ -2233,8 +2246,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                     world.times += 1;
                     world.done = reading + 1;
                 }
-                world.ended.push(open);
-                world.open = None;
+                world.finish(open, happened);
             }
             (Some((open, runs)), 6..=18) if *runs || chosen > 11 => {
                 let open = open.clone();
@@ -2252,8 +2264,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                     world.times += 1;
                     world.done = reading + 1;
                 }
-                world.ended.push(open);
-                world.open = None;
+                world.finish(open, state == ActionState::Did);
             }
             (Some(_), 5..=11) | (None, 3..=5) => {
                 // The owner taps at a screen that can be old, and taps again if no answer came.
@@ -2302,6 +2313,9 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         panic!("{said:?}")
                     };
                     reached.again += usize::from(again_of.is_some());
+                    if let Some(previous) = again_of {
+                        world.earlier.push(previous.to_owned());
+                    }
                     world.open = Some((new, true));
                     world.in_a_row = 0;
                 }
@@ -3310,5 +3324,284 @@ async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<(
     post.desk.drop(&post.task).await?;
     post.desk.take_up(&post.task).await?;
     assert_eq!(heard().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fifty_newer_declines_leave_the_older_decision_on_the_artifact() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let id = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&id, ActionState::Unsure).await?;
+    for _ in 0..50 {
+        let draft = post.wants(&worker).await?;
+        done(store.decline_action(tap(), &draft, 2).await?);
+    }
+    assert_eq!(store.open_actions("home").await?[0].id, id);
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert!(
+        page.actions.iter().any(|one| one.id == id),
+        "Home asks about {id} but the action is missing"
+    );
+    assert_eq!(page.actions.len(), 51);
+    assert_eq!(page.actions.last().unwrap().id, id);
+    done(store.settle_action(tap(), &id, true, 3).await?);
+    assert!(store.open_actions("home").await?.is_empty());
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert_eq!(page.actions.len(), 50);
+    assert!(page.actions.iter().all(|one| one.id != id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_leaves_the_earlier_attempt_only_in_history() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let first = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&first, ActionState::Unsure).await?;
+    let reading = post.reading().await?;
+    assert_eq!(
+        post.taps(reading, None).await?,
+        Tapped::Refused(Refusal::StillUnsure)
+    );
+    let next = done(post.taps_for(SEND, reading, None, Some(&first)).await?);
+    post.ends(&next, ActionState::Did).await?;
+    assert!(store.open_actions("home").await?.is_empty());
+    assert_eq!(
+        store.settle_action(tap(), &first, false, 3).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert_eq!(page.actions.len(), 2);
+    assert_eq!(page.actions[0].id, next);
+    assert_eq!(page.actions[1].id, first);
+    assert_eq!(page.actions[1].state, ActionState::Unsure);
+    assert!(page.actions[1].tried_again);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_that_did_nothing_keeps_the_first_question_after_restart() -> Result<()> {
+    for end in [
+        ActionState::Refused,
+        ActionState::DidNot,
+        ActionState::Unsure,
+        ActionState::Did,
+    ] {
+        let mut post = Post::open().await?;
+        let first = done(post.taps(post.reading().await?, None).await?);
+        post.ends(&first, ActionState::Unsure).await?;
+        let reading = post.reading().await?;
+        let retry = done(post.taps_for(SEND, reading, None, Some(&first)).await?);
+        post.ends(&retry, end).await?;
+        post.desk.restart().await?;
+        let store = &post.desk.store;
+        let asks = store.open_actions("home").await?;
+        let actions = store
+            .artifact("home", &post.ids.artifact)
+            .await?
+            .unwrap()
+            .actions;
+        assert_eq!(actions[0].id, retry);
+        assert_eq!(actions[1].id, first);
+        assert_eq!(
+            actions[1].tried_again,
+            matches!(end, ActionState::Unsure | ActionState::Did)
+        );
+        if end == ActionState::Did {
+            assert!(asks.is_empty());
+            assert_eq!(
+                store.settle_action(tap(), &first, false, 4).await?,
+                Tapped::Refused(Refusal::Outdated)
+            );
+            continue;
+        }
+        assert_eq!(asks.len(), 1, "{end:?}");
+        assert_eq!(
+            post.taps(post.reading().await?, None).await?,
+            Tapped::Refused(Refusal::StillUnsure)
+        );
+        if end == ActionState::Unsure {
+            assert_eq!(asks[0].id, retry);
+            assert_eq!(
+                store.settle_action(tap(), &first, true, 3).await?,
+                Tapped::Refused(Refusal::Outdated)
+            );
+            done(store.settle_action(tap(), &retry, false, 4).await?);
+        }
+        let asks = store.open_actions("home").await?;
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].id, first);
+        assert!(!asks[0].tried_again);
+        done(store.settle_action(tap(), &first, true, 5).await?);
+        assert!(store.open_actions("home").await?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_store_brings_back_the_question_after_a_refused_retry() -> Result<()> {
+    let mut post = Post::open().await?;
+    let first = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&first, ActionState::Unsure).await?;
+    let reading = post.reading().await?;
+    let again = done(post.taps_for(SEND, reading, None, Some(&first)).await?);
+    post.ends(&again, ActionState::Refused).await?;
+    before_retry_questions(&post).await?;
+    assert!(post.desk.store.open_actions("home").await?.is_empty());
+    post.desk.restart().await?;
+    let open = post.desk.store.open_actions("home").await?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, first);
+    Ok(())
+}
+
+async fn before_retry_questions(post: &Post) -> Result<()> {
+    sqlx::raw_sql(
+        "DROP VIEW open_actions;
+        CREATE VIEW open_actions AS
+        SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
+        WHERE x.state='unsure' AND NOT EXISTS (
+            SELECT 1 FROM artifact_actions y WHERE y.space=x.space AND y.again_of=x.id);
+        DROP INDEX retries_of_action;
+        ALTER TABLE artifact_actions DROP COLUMN settled_by;
+        PRAGMA user_version=83;",
+    )
+    .execute(&post.desk.raw)
+    .await?;
+    Ok(())
+}
+
+async fn an_older_action_after_a_refused_retry(post: &Post) -> Result<(String, String)> {
+    let first = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&first, ActionState::Unsure).await?;
+    let retry = done(
+        post.taps_for(SEND, post.reading().await?, None, Some(&first))
+            .await?,
+    );
+    post.ends(&retry, ActionState::Refused).await?;
+    let next = done(post.taps(post.reading().await?, None).await?);
+    Ok((first, next))
+}
+
+#[tokio::test]
+async fn an_older_question_stays_when_the_next_letter_has_different_input() -> Result<()> {
+    for state in [ActionState::Did, ActionState::Asked] {
+        let mut post = Post::open().await?;
+        before_retry_questions(&post).await?;
+        let (first, next) = an_older_action_after_a_refused_retry(&post).await?;
+        sqlx::query("UPDATE artifact_actions SET input=json_set(input,'$.pages',2) WHERE id=?")
+            .bind(&next)
+            .execute(&post.desk.raw)
+            .await?;
+        post.ends(&next, state).await?;
+        post.desk.restart().await?;
+        let open = post.desk.store.open_actions("home").await?;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, first);
+        assert_eq!(
+            post.taps(post.reading().await?, None).await?,
+            Tapped::Refused(Refusal::StillUnsure)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_request_for_the_same_letter_covers_an_older_question() -> Result<()> {
+    let mut post = Post::open().await?;
+    before_retry_questions(&post).await?;
+    let (first, next) = an_older_action_after_a_refused_retry(&post).await?;
+    post.ends(&next, ActionState::Asked).await?;
+    post.desk.restart().await?;
+    let store = &post.desk.store;
+    assert!(store.open_actions("home").await?.is_empty());
+    assert!(store.action("home", &first).await?.unwrap().tried_again);
+    done(post.taps(post.reading().await?, None).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_questions_with_later_successes_stay_out_of_home() -> Result<()> {
+    let mut post = Post::open().await?;
+    before_retry_questions(&post).await?;
+    let mut lost = vec![];
+    for _ in 0..6 {
+        let (first, plain) = an_older_action_after_a_refused_retry(&post).await?;
+        post.ends(&plain, ActionState::Did).await?;
+        lost.push(first);
+    }
+    post.desk.restart().await?;
+    let store = &post.desk.store;
+    assert!(store.open_actions("home").await?.is_empty());
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    for id in lost {
+        let old = page.actions.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(old.state, ActionState::Unsure);
+        assert!(old.tried_again);
+    }
+    let next = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&next, ActionState::Unsure).await?;
+    post.desk.restart().await?;
+    let open = post.desk.store.open_actions("home").await?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, next);
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_answers_in_the_middle_do_not_hide_a_later_success() -> Result<()> {
+    for (length, order) in [(3, &[1][..]), (4, &[2, 1]), (4, &[1, 2])] {
+        let mut post = Post::open().await?;
+        let mut tries: Vec<String> = vec![];
+        for _ in 0..length {
+            let reading = post.reading().await?;
+            let previous = tries.last().map(String::as_str);
+            let next = done(post.taps_for(SEND, reading, None, previous).await?);
+            post.ends(&next, ActionState::Unsure).await?;
+            tries.push(next);
+        }
+        post.ends(tries.last().unwrap(), ActionState::Did).await?;
+        for &at in order {
+            post.desk.restart().await?;
+            post.ends(&tries[at], ActionState::DidNot).await?;
+            let store = &post.desk.store;
+            assert!(
+                store.open_actions("home").await?.is_empty(),
+                "{length} tries, late answer {at}"
+            );
+            let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+            assert!(page.actions.last().unwrap().tried_again);
+            assert_eq!(
+                store.settle_action(tap(), &tries[0], false, 5).await?,
+                Tapped::Refused(Refusal::Outdated)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_last_remaining_question_in_a_chain_is_open() -> Result<()> {
+    let mut post = Post::open().await?;
+    let first = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&first, ActionState::Unsure).await?;
+    let reading = post.reading().await?;
+    let middle = done(post.taps_for(SEND, reading, None, Some(&first)).await?);
+    post.ends(&middle, ActionState::Unsure).await?;
+    let last = done(post.taps_for(SEND, reading, None, Some(&middle)).await?);
+    post.ends(&middle, ActionState::DidNot).await?;
+    assert!(post.desk.store.open_actions("home").await?.is_empty());
+    post.ends(&last, ActionState::Unsure).await?;
+    post.desk.restart().await?;
+    let store = &post.desk.store;
+    let open = store.open_actions("home").await?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, last);
+    done(store.settle_action(tap(), &last, false, 5).await?);
+    let open = store.open_actions("home").await?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, first);
     Ok(())
 }
