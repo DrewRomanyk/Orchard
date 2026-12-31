@@ -294,56 +294,41 @@ impl Project {
         Ok((left_out, all.collect()))
     }
 
-    /// Follow names in the committed files, without opening the checkout or following a
-    /// filesystem link. Each blob is read once per name and the whole walk has a size and a count limit.
-    pub fn referenced_names(
+    /// Only the named blobs in this commit. No checkout or link target is opened.
+    /// None means that the comparison needs the owner.
+    pub fn check_text(
         &self,
         commit: &Commit,
-        mut pending: Vec<String>,
-        mut names: impl FnMut(&str, &str) -> HashSet<String>,
-    ) -> Result<(HashSet<String>, bool)> {
+        wanted: impl Fn(&str, &dyn Fn(&str) -> bool) -> bool,
+    ) -> Result<Option<String>> {
         let entries = self.entries(commit)?;
-        let mut by_name = HashMap::<String, Vec<&Entry>>::new();
-        for (path, entry) in &entries {
-            let Some(name) = path
-                .rsplit(|b| *b == b'/')
-                .next()
-                .and_then(|name| std::str::from_utf8(name).ok())
-            else {
-                return failed("A file name cannot be read");
-            };
-            by_name.entry(name.to_lowercase()).or_default().push(entry);
-        }
+        let exists = |path: &str| entries.contains_key(path.as_bytes());
         let mut room = COUNTED;
-        let mut read = HashSet::new();
-        let mut all = HashSet::new();
-        while let Some(name) = pending.pop() {
-            for entry in by_name.remove(&name).unwrap_or_default() {
-                if !entry.mode.starts_with("100") {
-                    return Ok((all, true));
-                }
-                if !read.insert((&entry.id, name.clone())) {
-                    continue;
-                }
-                if room < entry.size || read.len() > 64 {
-                    return Ok((all, true));
-                }
-                room -= entry.size;
-                let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
-                let Ok(text) = String::from_utf8(bytes) else {
-                    return Ok((all, true));
-                };
-                if text.contains('\0') {
-                    return Ok((all, true));
-                }
-                for next in names(&name, &text) {
-                    if all.insert(next.clone()) {
-                        pending.push(next);
-                    }
-                }
+        let mut text = String::new();
+        let mut read = 0;
+        for (path, entry) in &entries {
+            let Ok(path) = std::str::from_utf8(path) else {
+                return Ok(None);
+            };
+            if !wanted(path, &exists) {
+                continue;
             }
+            read += 1;
+            if !entry.mode.starts_with("100") || read > 64 || entry.size > room {
+                return Ok(None);
+            }
+            room -= entry.size;
+            let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
+            let Ok(one) = std::str::from_utf8(&bytes) else {
+                return Ok(None);
+            };
+            if one.contains('\0') {
+                return Ok(None);
+            }
+            text.push_str(one);
+            text.push('\n');
         }
-        Ok((all, false))
+        Ok(Some(text))
     }
 
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.

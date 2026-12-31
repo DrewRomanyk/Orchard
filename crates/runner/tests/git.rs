@@ -4639,16 +4639,14 @@ fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there()
         git(&desk.owner, &["commit", "-qm", "add"]);
         let at = desk.project.fetch_base(&desk.owner, "main").unwrap();
         for (from, to) in [(&desk.base, &at), (&at, &desk.base)] {
-            assert_eq!(desk.project.changes(from, to).unwrap().links, [path]);
+            assert_eq!(desk.project.changes(from, to).unwrap().special, [path]);
         }
         let name = path.rsplit('/').next().unwrap();
-        let (_, stopped) = desk
+        let text = desk
             .project
-            .referenced_names(&at, vec![name.into()], |_, _| {
-                panic!("a link is never opened")
-            })
+            .check_text(&at, |file, _| file.ends_with(name))
             .unwrap();
-        assert!(stopped);
+        assert!(text.is_none());
         let (before, after) = if link {
             fs::remove_file(desk.owner.join(path)).unwrap();
             symlink("another", desk.owner.join(path)).unwrap();
@@ -4665,9 +4663,43 @@ fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there()
         git(&desk.owner, &["commit", "-qm", "change"]);
         let now = desk.project.fetch_base(&desk.owner, "main").unwrap();
         assert_eq!(
-            desk.project.changes(&at, &now).unwrap().links,
+            desk.project.changes(&at, &now).unwrap().special,
             [path],
             "{before} {after}"
         );
+    }
+}
+
+#[test]
+fn an_executable_on_either_side_and_text_at_the_result_commit() {
+    let desk = Desk::new();
+    let path = "example.py";
+    fs::write(desk.owner.join(path), "first").unwrap();
+    git(&desk.owner, &["add", "--chmod=+x", path]);
+    git(&desk.owner, &["commit", "-qm", "first"]);
+    let first = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    fs::write(desk.owner.join(path), "second").unwrap();
+    git(&desk.owner, &["add", "--chmod=+x", path]);
+    git(&desk.owner, &["commit", "-qm", "second"]);
+    let second = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    git(&desk.owner, &["update-index", "--chmod=-x", path]);
+    git(&desk.owner, &["commit", "-qm", "ordinary"]);
+    let ordinary = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    for (from, to) in [
+        (&desk.base, &first),
+        (&first, &second),
+        (&second, &ordinary),
+        (&ordinary, &second),
+        (&second, &desk.base),
+    ] {
+        assert_eq!(desk.project.changes(from, to).unwrap().special, [path]);
+    }
+    for (at, word) in [(&first, "first"), (&second, "second")] {
+        let text = desk
+            .project
+            .check_text(at, |file, exists| exists(path) && file == path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(text.trim(), word);
     }
 }
