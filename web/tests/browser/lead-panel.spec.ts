@@ -678,10 +678,10 @@ test("the right to start by itself never goes along to another account, and none
   mock.project("prj-orchard").lead!.startsItself = true;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await takes(page, "Claude Code");
-  await expect(asks(page)).toContainText("A worker’s question does not start this Lead.");
+  await expect(asks(page)).toContainText("Only you can start this Lead.");
   await asks(page).getByRole("button", { name: "Cancel" }).click();
   await takes(page, "Stand-in");
-  await expect(asks(page)).toContainText("A worker’s question does not start this Lead before you allow that in the settings.");
+  await expect(asks(page)).toContainText("Only you can start this Lead until you allow automatic starts in the settings.");
   await expect(asks(page).getByRole("link", { name: "the settings" })).toHaveAttribute("href", "#/projects/prj-orchard/settings/lead");
   await expect(asks(page).getByRole("checkbox")).toHaveCount(0);
   await asks(page).getByRole("button", { name: "Change the Lead" }).click();
