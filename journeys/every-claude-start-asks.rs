@@ -91,7 +91,7 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/runs::launch", Helps),
     ("host/orchard/beforehand::start_what_is_approved", Helps),
     ("host/orchard/demo/story::ask_lead", Demo),
-    ("host/orchard/demo/story::bring", Demo),
+    ("host/orchard/demo/story::play_phases", Demo),
     ("host/orchard/demo/story::go_on", Demo),
     ("host/orchard/demo/story::start", Demo),
     ("host/orchard/demo/story::talk", Demo),
