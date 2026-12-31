@@ -32,14 +32,22 @@ import type { TaskView } from "./Task.tsx";
 
 export { reviewBy } from "./findings.ts";
 
-function Reviewers({ review, view: { task, accounts } }: { review: ChangeReview; view: TaskView }) {
-  const all = members(task, review);
+export function WaitingReviewers({ phase, view }: { phase: Phase; view: TaskView }) {
+  const { task } = view;
+  const group = task.optional?.find((item) => item.reviewGroup && item.on && item.name === phase.name)?.reviewGroup;
+  if (!group || phase.status === "blocked" || phase.status === "left_out") return null;
+  const ids = task.phaseDetails.filter((step) => step.partOf === group).map((step) => step.id);
+  if (ids[0] !== phase.id || task.changeReviews?.some((one) => one.reviewerIds?.includes(phase.id))) return null;
+  return <Reviewers ids={ids} all={[]} view={view} />;
+}
+
+function Reviewers({ ids, all, view: { task, accounts } }: { ids: string[]; all: ChangeReview[]; view: TaskView }) {
   return <ul aria-label="Reviewers" className="grid list-none gap-2">
-    {review.reviewerIds!.map((id) => {
+    {ids.map((id) => {
       const phase = task.phaseDetails.find((step) => step.id === id);
       const result = all.find((one) => one.phaseId === id);
       const run = phase?.run;
-      const status = phase?.status === "working" ? "Working" : !result || run && result.generation !== run.generation ? "Missing" : result.word === "clear" ? "Clear" : "Findings";
+      const status = phase?.status === "working" ? "Working" : !result || phase?.status === "stopped" || run && result.generation !== run.generation ? "Missing" : result.word === "clear" ? "Clear" : "Findings";
       const model = run && modelWord(run);
       return <li key={id} className="flex flex-wrap items-baseline justify-between gap-x-3">
         <b><Inert text={phase?.name ?? id} /> · {status}</b>
@@ -138,7 +146,7 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
         </div>
         {has && <Segmented aria-label="Where the findings stand" options={REVIEW_VIEWS} value={as} onValueChange={showReviews} />}
       </div>
-      {review.reviewerIds ? <Reviewers review={review} view={view} /> : <ReviewSays review={review} commit={review.commit} phase={phase} accounts={accounts} />}
+      {review.reviewerIds ? <Reviewers ids={review.reviewerIds} all={members(task, review)} view={view} /> : <ReviewSays review={review} commit={review.commit} phase={phase} accounts={accounts} />}
       <p className="text-sm text-muted-foreground"><When at={review.at} />. It approves nothing.{has && <> {inShort(review)}</>}</p>
       {review.outside.length > 0 && <OutsideDesign parts={review.outside} by={review.reviewerIds ? "the reviewers" : "the reviewer"} />}
       {since && <Since task={task} review={review} phase={phase} commit={since.save.commit} />}

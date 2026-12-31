@@ -651,6 +651,7 @@ test("a missing reviewer leads back to the one approval without changing it", as
     phaseIds: [task.phaseDetails[1]!.id], tries: 0, stuck: "Codex has reached its limit for now." };
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
+  await expect(page.getByRole("list", { name: "Reviewers", exact: true })).toContainText("Code · Missing");
   await page.getByRole("button", { name: "Change reviewers" }).click();
   await expect(box(approve(page), "Code")).toBeChecked();
   await box(approve(page), "Code").click();
