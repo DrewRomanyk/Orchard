@@ -34,7 +34,7 @@ pub(crate) fn listed(command: &mut Command, limit: Duration) -> io::Result<Outpu
         let mut bytes = Vec::new();
         let _ = done.send(from.read_to_end(&mut bytes).map(|_| bytes));
     });
-    let said = all.recv_timeout(limit);
+    let said = all.recv_timeout(end.saturating_duration_since(Instant::now()));
     loop {
         let status = if said.is_ok() {
             child.try_wait()
@@ -313,13 +313,18 @@ impl Table {
 
     #[cfg(not(target_os = "linux"))]
     pub fn read() -> io::Result<Self> {
+        Self::read_within(Duration::from_secs(10))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn read_within(limit: Duration) -> io::Result<Self> {
         let output = listed(
             crate::guard::own::command("/bin/ps")
                 .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,ruid=,lstart="])
                 .env_clear()
                 .env("LC_ALL", "C")
                 .env("TZ", "UTC"),
-            Duration::from_secs(10),
+            limit,
         )?;
         if !output.status.success() {
             return Err(io::Error::other("ps could not list processes"));

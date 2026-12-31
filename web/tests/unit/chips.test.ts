@@ -1,5 +1,6 @@
 // Guards leaves: words of others never pass for what Orchard says
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ArtifactField, ArtifactSummary } from "../../src/api/types.ts";
 import { addresses } from "../../src/text/inert.ts";
@@ -74,6 +75,12 @@ test("what cannot be read now is not said as if it still held, and keeps its ope
     assert.deepEqual(words.state, { word });
     assert.equal(words.address, PULL);
   }
+});
+
+test("outside addresses keep their spelling", () => {
+  const file = new URL("../../../contracts/artifact/addresses.json", import.meta.url);
+  const cases = JSON.parse(readFileSync(file, "utf8")) as [string, boolean][];
+  for (const [address, offered] of cases) assert.equal(openableAddress(address), offered ? address : undefined, address);
 });
 
 test("only an exact http or https address without hidden signs or credentials can be opened", () => {

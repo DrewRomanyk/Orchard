@@ -3887,7 +3887,10 @@ call request_help {"kind": "clarification", "goal": "Test it", "situation": "One
 finish
 "#,
     );
-    place.script("lead", "call get_brief {}\nhang\n");
+    place.script(
+        "lead",
+        "call get_brief {}\nunless refused say I have read the brief.\nhang\n",
+    );
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
@@ -3903,6 +3906,14 @@ finish
         }
     };
     until("it starts", &|lead| lead["status"] == "working");
+    // Working includes preparation. If the question expires then, the Lead need never begin.
+    let log = format!("/api/projects/{project}/lead/log");
+    until("it read the brief", &|_| {
+        orchard
+            .get(&log)
+            .to_string()
+            .contains("I have read the brief.")
+    });
     let waits = lead()["waiting"].clone();
     assert_eq!(waits[0]["kind"], "question");
     assert_eq!(waits[0]["text"], "Where do the cases go?");
