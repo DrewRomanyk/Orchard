@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what the owner keeps for a person is never done without one, and only they give it back
 //! The owner keeps an action for a person, in the whole space, a project or an initiative. Whatever they
 //! allowed before then rests, and only they give it back. Each case runs over real connections to one
 //! SQLite file. The Host, its Leads and workers are stand-ins. What each of the other actions does about it
@@ -15,13 +16,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
+    Budget,
     handoff::Blocked,
     lead::Skip,
     needs_person::{Action, Level},
     phase::Status,
 };
 use orchard_store::{
-    Aim, Asks, Choice, Ending, GoesOn, LeadShown, LeadStarted, NeedsAt, NeedsPerson, Order,
+    Aim, Asks, Begins, Choice, Ending, GoesOn, LeadShown, LeadStarted, NeedsAt, NeedsPerson, Order,
     PauseShown, Reason, Receiver, Refusal, Running, Store, TalkShown, Tapped, ThenShown, ToStart,
     Undoes, Word, Worker, end_what_was_allowed,
 };
@@ -95,7 +97,8 @@ impl Desk {
     /// The Host starts it although nothing said that it may, as one does that asked a moment ago.
     async fn starts(&self, task: &str, position: usize) -> Result<Option<Refusal>> {
         let phase = self.phases(task).await?.remove(position).0;
-        let start = (self.store).start_approved("home", &phase, "base", order(), Some("drew"));
+        let start =
+            (self.store).start_approved("home", &phase, "base", order(), Some(named("").owner));
         Ok(start.await?.err())
     }
 
@@ -360,7 +363,7 @@ async fn a_pause_that_ends_gives_nothing_back() -> Result<()> {
     done(desk.store.choose_task(tap(), &task, shown).await?);
     assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
     let shown = desk.sees(&task).await?;
-    done(desk.store.hold_task(tap(), &task, shown).await?);
+    done(desk.store.hold_task(tap(), &task, shown, &[], &[]).await?);
     let held = desk.store.starts_when_it_goes_on("home", &desk.project);
     assert_eq!(held.await?, [], "going on starts nothing");
     let go_on = desk.store.go_on(tap(), &desk.project, shown.number, &[]);
@@ -411,6 +414,35 @@ async fn a_question_goes_to_the_owner_where_no_lead_may_start() -> Result<()> {
     desk.ends(NeedsAt::Space, number, &[]).await?;
     desk.ask(&desk.ready("Now").await?).await?;
     assert!(matches!(start().await?, LeadStarted::New(_)));
+    Ok(())
+}
+
+/// The Host found something else in the way too, such as little left of a limit. Ending that would change
+/// nothing for a question that is kept.
+#[tokio::test]
+async fn a_question_that_is_kept_says_so_whatever_else_stops_the_lead() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let initiative = desk.initiative().await?;
+    let strict = desk.ready("Strict").await?;
+    desk.moves(&strict, None, Some(&initiative)).await?;
+    let kept = desk.ask(&strict).await?;
+    let other = desk.ask(&desk.ready("Another").await?).await?;
+    let at = NeedsAt::Initiative(&initiative);
+    desk.keeps(at, Action::Start).await?;
+    let why = Skip::KeepsRest;
+    store
+        .lead_does_not_start("home", &desk.project, why)
+        .await?;
+    let says = "Starting an agent always needs a person in the initiative “Install in one step”.";
+    for (question, says) in [(kept, says), (other, why.words())] {
+        let asked = store.request("home", &question).await?.unwrap();
+        assert!(!asked.with_lead);
+        assert_eq!(asked.owner_because.as_deref(), Some(says));
+    }
     Ok(())
 }
 
@@ -488,7 +520,7 @@ async fn a_lead_that_did_not_begin_ends_no_limit() -> Result<()> {
     assert!(at_limit().await?);
     // Now there is room, and the owner had said it meanwhile.
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    assert!(store.begins_now(&lead).await?);
+    assert_eq!(store.begins_now(&lead).await?, Begins::Now);
     desk.keeps(NeedsAt::Initiative(&initiative), Action::Start)
         .await?;
     assert!(store.start_is_kept(&lead).await?.is_some());
@@ -545,13 +577,7 @@ async fn a_lead_that_gets_ready_begins_for_a_message_of_the_owner() -> Result<()
         working: true,
         ..TalkShown::default()
     };
-    let word = Some(Word {
-        says: "What is left?",
-        thread: None,
-        about: None,
-        initiative: None,
-        draft: None,
-    });
+    let word = Some(Word::from("What is left?"));
     let wrote = store.write_to_lead(tap(), &desk.project, word, shown, "base", order());
     assert_eq!(done(wrote.await?), None);
     assert_eq!(store.start_is_kept(&lead).await?, None);
@@ -616,7 +642,8 @@ async fn an_answer_goes_on_unless_the_setting_is_newer() -> Result<()> {
             ..Receiver::default()
         };
         // As the Host notes it once the tool runs.
-        sqlx::query("UPDATE runs SET signed_in='drew'")
+        sqlx::query("UPDATE runs SET signed_in=?")
+            .bind(named("").owner)
             .execute(&desk.raw)
             .await?;
         done(store.answer_and_go_on(tap(), &[choice], last, on).await?);
@@ -678,10 +705,8 @@ async fn older_data_goes_on_and_going_back_starts_nothing() -> Result<()> {
         .execute(&desk.raw)
         .await?;
     let copy = desk.file.with_file_name("copy.db");
-    sqlx::query("VACUUM INTO ?")
-        .bind(copy.to_str().unwrap())
-        .execute(&desk.raw)
-        .await?;
+    orchard_store::copy_data(&desk.file, &copy).await?;
+    assert_eq!(orchard_store::data_number(&copy).await?, Some(66));
     desk.restart().await?;
     assert_eq!(desk.kept(&task, Action::Start).await?, None);
     assert_eq!(desk.free().await?, [&*task]);
@@ -692,7 +717,7 @@ async fn older_data_goes_on_and_going_back_starts_nothing() -> Result<()> {
     let older = Store::open(&copy).await?;
     assert_eq!(older.to_start("home").await?, []);
     let phase = desk.phases(&task).await?.remove(0).0;
-    let start = older.start_approved("home", &phase, "base", order(), Some("drew"));
+    let start = older.start_approved("home", &phase, "base", order(), Some(named("").owner));
     let ask = Refusal::Handoff(Blocked::AskOwner);
     assert_eq!(start.await?.unwrap_err(), ask);
     Ok(())
@@ -764,6 +789,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     (
         ByItself::Asks(&[Action::Start]),
         &[
+            "start_is_kept",
             "start_approved",
             "continue_awaited",
             "go_on_after_limit",
@@ -781,17 +807,15 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],
     ),
-    (
-        ByItself::Asks(&[Action::Flag]),
-        &["move_on", "may_still_move"],
-    ),
+    (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
+    (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),
     (
         ByItself::No("always gets a blocker, because Orchard replaces no worker"),
         &["replace"],
     ),
     (
         ByItself::No("the owner's own tap, a moment later"),
-        &["send_tapped"],
+        &["send_tapped", "start_interrupted"],
     ),
     (
         ByItself::No("checks of the project that the owner set up, inside Orchard"),
@@ -815,7 +839,9 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "stopped_sending",
             "forget_by_use",
             "person_is_unknown",
-            "found_elsewhere",
+            "end_interrupt",
+            "observe_merge",
+            "may_still_merge",
         ],
     ),
     (
@@ -841,14 +867,18 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "hand_up_result",
             "hand_up_overdue",
             "pass_up",
-            "lead_is_not_offered",
+            "lead_does_not_start",
+            "start_no_lead",
             "wait_for_owner",
+            "ask_what_is_left",
             "wish_to_create",
             "propose",
+            "write_design",
             "propose_action",
             "keep_proposals",
             "leave_draft",
             "reply_to_owner",
+            "interrupt_is_over",
         ],
     ),
     (
@@ -860,10 +890,12 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "forget_reads",
             "renew_reader",
             "looked",
+            "saw_flag",
             "stands",
             "report",
             "cannot_read",
             "link_sending",
+            "found_elsewhere",
             "begin_moment",
             "forget_moments",
             "moment_failed",
@@ -884,7 +916,6 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "keep_feedback",
             "attach",
             "finish_review",
-            "write_design",
             "finish_lead",
             "link_for_agent",
             "decide_agent",
@@ -895,6 +926,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         SAYS,
         &[
             "account_changed",
+            "answer_logs",
             "end_action",
             "cut_off_actions",
             "sent",
@@ -904,7 +936,6 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "end_old_drafts",
             "know_account",
             "save_account",
-            "know_plugin",
             "name_conversation",
             "conversation_asks_for",
             "read_its_brief",
@@ -915,12 +946,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "keep_left_running",
             "reach",
             "record_kept",
-            "record_unproven_end",
-            "record_plugin",
-            "record_go",
             "name_model",
-            "record_steered",
-            "log_from_plugin",
             "runs_for",
             "record_process",
             "end_run_for",
@@ -1122,5 +1148,40 @@ async fn a_start_in_an_archived_project_is_named_with_the_pause() -> Result<()> 
             assert_eq!(free, usize::from(chosen), "first: {archived_first}");
         }
     }
+    Ok(())
+}
+
+/// Only its budget and the setting hold it. Allowing the account does not start it, so that page does not name
+/// it, and the one that ends the setting still does.
+#[tokio::test]
+async fn allowing_an_account_names_nothing_that_a_person_starts() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    let task = desk.approved("Rests").await?;
+    assert_eq!(store.starts_when_allowed("home", "codex").await?.len(), 1);
+    let number = desk.keeps(desk.here(), Action::Start).await?;
+    assert_eq!(store.starts_when_allowed("home", "codex").await?, []);
+    done(
+        store
+            .allow(
+                tap(),
+                "codex",
+                Budget::NotSet,
+                orchard_store::Allows {
+                    later: true,
+                    ..Default::default()
+                },
+                &|| 1,
+            )
+            .await?,
+    );
+    assert_eq!(desk.free().await?, [""; 0]);
+    assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
+    let shown = desk.then(number).await?;
+    assert_eq!(shown.len(), 1);
+    desk.ends(desk.here(), number, &shown).await?;
+    assert_eq!(desk.free().await?, [task]);
     Ok(())
 }

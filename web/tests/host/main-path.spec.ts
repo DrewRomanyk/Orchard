@@ -1,8 +1,9 @@
+// Guards tap: from an empty Orchard to an accepted branch
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dock, newTask, step, toSettings } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { useRepository, dock, newTask, step, toSettings } from "../browser/orchard.ts";
+import { expect, QUIET_PLAN, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
   // So long that the page can show it at work, however busy this computer is.
@@ -12,6 +13,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   expect(await page.evaluate(async () => (await fetch("/look.js")).headers.get("content-type"))).toMatch(/javascript/);
 
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
@@ -26,9 +28,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
   // Where a new agent begins is what Orchard's own workflows say.
   await page.goto(`${orchard.url}#/packs?open=engineering/fix-a-bug`);
-  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^Reproduce New agent/, /^Fix(?! New agent)/, /^Verify New agent/]);
+  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^ReproduceNew agent/, /^FixSame agent/, /^VerifyNew agent/]);
   // How a Lead comes to a task is in ask.spec.ts. Here nobody but the owner answers.
-  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change" });
+  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change", design: QUIET_PLAN });
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
   const approve = page.getByRole("region", { name: "Approve r1" });
   // It is the only one that can start, so it stands there, and the tap names it.
@@ -38,7 +40,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#/accounts`);
   const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
-  await standIn.getByRole("button", { name: "Allow without a limit" }).click();
+  await expect(standIn).toContainText("One agent starts as soon as you tap, because you approved that before:");
+  await expect(standIn).toContainText("Implement of Quiet hours, on Stand-in");
+  await standIn.getByRole("button", { name: "Allow without a limit and start 1 agent" }).click();
   await page.goto(`${orchard.url}#${task}`);
 
   const card = page.getByRole("article", { name: "Which clock counts?" });

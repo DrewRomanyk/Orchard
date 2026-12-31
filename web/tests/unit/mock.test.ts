@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { createServer, request, type IncomingMessage } from "node:http";
 import { duplexPair } from "node:stream";
@@ -45,7 +46,7 @@ const REFUSED: Record<string, [error: Refusal["error"], says: string, change: (m
   "an unknown line": ["invalid", "This list has no such task", (_, tap) => (tap.starts[0]!.key = "none")],
   "a line named twice": ["invalid", "A task of the list is named twice.", (_, tap) => tap.starts.push(tap.starts[0]!)],
   "a start for a draft": ["blocked", "Nothing was created. “Export button” cannot start by itself, because", (_, tap) => (tap.starts[0]!.key = "button")],
-  "an account of a plugin that nobody confirmed": ["blocked", `${CANNOT}. This account cannot be used now.`, (mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { plugin: "t3-code", available: false })],
+  "an account that is gone": ["blocked", `${CANNOT}. This account cannot be used now.`, (mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { available: false })],
   "an account without a budget": ["blocked", `${CANNOT}. Decide first what Codex may spend.`, (mock) => (mock.world.accounts.find(({ id }) => id === "acc-codex")!.budget = "not_set")],
   "an initiative that is complete": ["blocked", "Nothing was created. “Name the kept edits in the export” cannot go into", (mock) => (mock.initiative("i-handoff").confirmedAt = "2026-12-23T20:00:00Z")],
   "a wait for a dropped task": ["blocked", "Nothing was created. “Export button” waits for “Refuse late saves", (mock) => (mock.task("t-late").stage = "dropped")],
@@ -64,11 +65,4 @@ test("the mock makes every task of the list with its flag", async () => {
   const { mock, error, says, made } = await tap(() => undefined);
   assert.equal(error, undefined, says);
   assert.deepEqual(made.map((id) => mock.task(id).plan.flag), [undefined, undefined, "export"]);
-});
-
-test("the owner can choose an account of a plugin for a task of the list, as in the Host", async () => {
-  const { mock, error, says, made } = await tap((mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { plugin: "t3-code" }));
-  assert.equal(error, undefined, says);
-  assert.equal(made.length, 3);
-  assert.ok(made.some((id) => mock.task(id).startsItself?.accountId === "acc-codex"));
 });

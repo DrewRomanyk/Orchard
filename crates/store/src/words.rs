@@ -1,3 +1,5 @@
+use std::iter;
+
 use orchard_core::point::{NotTheirs, Point, Source, Word, number};
 use sqlx::{Result, SqliteConnection};
 
@@ -314,27 +316,30 @@ impl Store {
         tx.commit().await
     }
 
-    /// A source cannot be read now, for one task or for all of the project. Its yes does not count
-    /// until it can, and its no does. This is no news and undoes nothing.
+    /// A source cannot be read now, for one result of a task, for the whole task or for all of the project. Its
+    /// yes does not count until it can, and its no does. This is no news and undoes nothing.
     pub async fn cannot_read(
         &self,
         space: &str,
         source: Source<'_>,
         project: &str,
-        task: Option<&str>,
+        about: Option<(&str, Option<&str>)>,
     ) -> Result<()> {
         let (source, name) = named(source);
+        let (task, result) = about.unzip();
         self.change(
             sqlx::query(
                 "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
             AND source<>'owner' AND task IN (SELECT id FROM tasks
-                WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
+                WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))
+            AND (?6 IS NULL OR result=?6)",
             )
             .bind(space)
             .bind(source)
             .bind(name)
             .bind(project)
-            .bind(task),
+            .bind(task)
+            .bind(result.flatten()),
         )
         .await?;
         Ok(())
@@ -366,24 +371,26 @@ impl Store {
         let mut now = board.look(&words).find(task).expect("it is on this board");
         let newest = now.words.iter().map(|word| word.at).max().unwrap_or(0);
         let flag = now.flag;
-        if !now.also.is_empty() && says.point == Point::Merged {
-            // Each of several changes is merged for itself, so this is about one of them.
-            now.result = known.results().find(|one| Some(*one) == says.result);
-            (now.also, now.flag) = (&[], None);
+        let mut result = now.result;
+        if known.has_several() {
+            // The page is about one change. Each is merged for itself, whatever became of the others, and
+            // the flag is about all of them.
+            result = known.results().find(|one| Some(*one) == says.result);
+            if says.point == Point::Merged {
+                (now.result, now.also, now.flag) = (result, &[], None);
+                now.several = false;
+            }
         }
-        if (now.result, flag, newest) != (says.result, says.flag, says.newest) {
+        if (result, flag, newest) != (says.result, says.flag, says.newest) {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let sets = match now.owner_says(says.point, says.reached) {
             Ok(tap) => tap.sets,
             Err(why) => return Ok(Err(why)),
         };
-        let about: Vec<_> = sets
-            .iter()
-            .flat_map(|point| now.about(*point).into_iter().map(|result| (*point, result)))
-            .collect();
         let at = tick(&mut tx).await?;
-        for (point, result) in about {
+        for (point, result) in sets.into_iter().zip(iter::repeat(now.result)) {
+            let result = result.expect("whoever can say something has one");
             let word = Word {
                 source: Source::Owner,
                 point,

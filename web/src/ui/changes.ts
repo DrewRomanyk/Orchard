@@ -1,4 +1,4 @@
-import type { ArtifactSummary, ChangeState, Id, InboxItem, Task, TaskChange, TaskStage } from "../api/types.ts";
+import type { ArtifactSummary, Id, InboxItem, Task, TaskChange } from "../api/types.ts";
 
 // A task can have several changes, each with steps and a pull request of its own. Whatever is about one of them gets the
 // task as if that were its only one, so a task with one change needs nothing of this. See decision 024.
@@ -12,14 +12,12 @@ export interface OneChange extends Task {
 /** What only counts for all of the task, such as its design, a flag or dropping it. */
 export const wholeOf = (task: OneChange): Task => task.whole ?? task;
 
-const STAGE: Record<ChangeState, TaskStage> = { waits: "open", working: "open", yours: "open", accepted: "on_its_way", merged: "done", out: "open" };
-
 /** The task as if this were its only change. All of it, if it has no such change. */
 export function ofChange(task: Task, id: Id | undefined): OneChange {
   const change = task.changes?.find((one) => one.id === id);
   if (!change) return task;
   const { changes, changesMerged: _, offSteps, ...rest } = task;
-  const { id: _id, title: _title, state, says: _says, phaseIds, standsOn: _on, ...facts } = change;
+  const { id: _id, title: _title, state: _state, stage, says: _says, phaseIds, standsOn: _on, ...facts } = change;
   const others = changes!.filter((one) => one !== change);
   const notMine = new Set(others.flatMap((one) => one.phaseIds));
   const mine = <One extends { id: Id }>(all: One[]) => all.filter((one) => !notMine.has(one.id));
@@ -31,7 +29,7 @@ export function ofChange(task: Task, id: Id | undefined): OneChange {
     requests: task.requests.filter(({ phaseId }) => !notMine.has(phaseId)),
     artifacts: task.artifacts.filter(({ artifact }) => !theirs.has(artifact.id)),
     ...(offSteps && { offSteps: offSteps.filter((step) => step.changeId === undefined || step.changeId === id).map((step) => ({ ...step, after: mine(task.phaseDetails.slice(0, step.after)).length })) }),
-    stage: task.stage === "dropped" ? "dropped" : STAGE[state],
+    stage: task.stage === "dropped" ? "dropped" : stage,
   };
 }
 
@@ -62,7 +60,7 @@ export function changeNow(task: Pick<Task, "changes">, needs: ReadonlySet<Id>, w
   const all = task.changes ?? [];
   const open = all.filter(({ state }) => state !== "merged" && state !== "out");
   const next = open.find(({ id }) => id === was && needs.has(id)) ?? open.find(({ id }) => needs.has(id)) ?? open.find(({ state }) => state === "yours") ?? open.find(({ state }) => state === "working") ?? open[0];
-  return (next ?? all.findLast(({ state }) => state === "merged") ?? all[0])?.id;
+  return (next ?? all.findLast(({ state, out }) => state === "merged" && !out) ?? all[0])?.id;
 }
 
 /** The change that an address names, by itself, by one of its steps or by a question of one. */

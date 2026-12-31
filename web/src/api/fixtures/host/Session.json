@@ -3,6 +3,13 @@
     "signedIn": false
   },
   {
+    "began": 1798502400000,
+    "demo": true,
+    "left": true,
+    "signedIn": false
+  },
+  {
+    "began": 1798502400001,
     "demo": true,
     "owner": "Drew",
     "pageKey": "c",

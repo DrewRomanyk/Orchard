@@ -1,5 +1,6 @@
+// Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, more, part, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, holdRequest, more, NOTHING_SENT, part, presses, rested, styled, tapRow, test, type Orchard } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -76,6 +77,128 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
   // It took the place of what added it, so nothing is left to add there.
   await expect(page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab", { name: /^Add/ })).toHaveCount(0);
+});
+
+const BECAUSE = "You took this task up again, so your rules ask you first.";
+const LET = /^Let my rules act for (this task|these tasks) again$/;
+
+/** Your rule would merge the pull request of a task that came back. */
+function wouldMerge({ mock }: Orchard) {
+  const pull = mock.artifacts.get("art-pull");
+  const draft = pull.actions.find(({ id }) => id === "act-draft")!;
+  const { why: _, ...one } = draft;
+  pull.actions = [{ ...one, id: "act-merge", action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, seenByOthers: true, canBeUndone: false }];
+  mock.rest({ taskId: "t-pays", title: mock.task("t-pays").title, since: 7, because: BECAUSE, then: [{ id: "act-merge", title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
+}
+
+test("a rule asks first for a task that came back, and one tap lets the rules act again", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
+  // Nothing says that rules rest while none would act.
+  await expect(page.getByRole("button", { name: LET })).toHaveCount(0);
+  wouldMerge(orchard);
+  await page.reload();
+  const ask = page.getByRole("region", { name: "Your rule wants to: Merge" });
+  await expect(ask).toContainText(BECAUSE);
+  // The sentence is Orchard's own, so nobody is quoted.
+  await expect(ask.locator("q")).toHaveCount(0);
+  await expect(ask.getByRole("button", { name: "Dismiss" })).toBeVisible();
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests).toContainText("If you let them act again, this happens now:");
+  await expect(rests.getByRole("listitem")).toHaveText(["Merge at “Show who pays before every start”It goes into main."]);
+  await audit(page);
+  expect(orchard.sent()).toEqual([]);
+  await rests.getByRole("button", { name: LET }).click();
+  await expect(rests).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator("#artifact")).toBeFocused();
+  expect(orchard.sent()).toMatchObject([{ path: "/api/tasks/t-pays/let-rules-act", body: { tasks: [{ taskId: "t-pays", since: 7, then: ["act-merge"] }] } }]);
+});
+
+test("an artifact says for which other task your rules ask", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const pull = mock.artifacts.get("art-pull");
+  const { why: _, ...draft } = pull.actions.find(({ id }) => id === "act-draft")!;
+  // The second one is of another project, and it has the same title.
+  const others = [mock.initiative("i-handoff").tasks.find((id) => id !== "t-pays")!, "t-council"];
+  mock.task(others[1]!).title = mock.task(others[0]!).title;
+  // This task is none of those that came back.
+  const asks = (i: number) => {
+    const [taskId, id, title] = [others[i]!, `act-${i}`, "Menu"];
+    pull.links = [...pull.links, { ...pull.links[0]!, id: `link-${i}`, taskId }];
+    pull.actions = [...pull.actions.filter(({ by }) => by === "rule"), { ...draft, id, action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, canBeUndone: false, taskId }];
+    mock.rest({ taskId, title, since: 7, because: BECAUSE, then: [{ id, title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
+  };
+  asks(0);
+  await orchard.open(PULL);
+  const drafts = page.getByRole("region", { name: "Your rule wants to: Merge" });
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Menu” ORC-\d+$/]);
+  const says = (key: string) => new RegExp(`For “${mock.task(others[0]!).title}” ${key}-\\d+: You took this task up again`);
+  await expect(drafts).toContainText(says("ORC"));
+  // The rule of another project asks for the same thing.
+  asks(1);
+  await page.reload();
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Menu” ORC-\d+$/, /^For “Menu” EP-\d+$/]);
+  await expect(drafts).toHaveCount(2);
+  await expect(drafts.first()).toContainText(says("ORC"));
+  await expect(drafts.last()).toContainText(says("EP"));
+  await audit(page);
+  // In a pause no rule can act again, and a yes or no to each question still counts.
+  mock.artifacts.resting = [];
+  await page.reload();
+  await expect(drafts).toHaveCount(2);
+  await expect(rests).toHaveCount(0);
+  await expect(drafts.first()).toContainText(says("ORC"));
+  await expect(drafts.last()).toContainText(says("EP"));
+});
+
+test("the tap that lets rules act counts only for what was on screen", async ({ page, orchard }) => {
+  wouldMerge(orchard);
+  const { mock } = orchard;
+  await orchard.open("tasks/t-pays");
+  const rests = page.getByRole("group", { name: "Rules that ask first" });
+  await expect(rests).toContainText(BECAUSE);
+  await audit(page);
+  const { rulesRest } = mock.task("t-pays");
+  rulesRest!.then.push({ id: "wish-1", title: "Open the pull request of this work" });
+  mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(rests.getByRole("listitem")).toHaveCount(2);
+  await expect(rests).toContainText("what your rules would do");
+  await expect(rests.getByRole("button", { name: LET })).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("one tap lets rules act for every task of an initiative that is open again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const id = "i-handoff";
+  await orchard.open(`initiatives/${id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
+  await expect(page.getByRole("button", { name: LET })).toHaveCount(0);
+  const because = "You opened the initiative of this task again, so your rules ask you first.";
+  const [first, second] = mock.initiative(id).tasks;
+  mock.rest({ taskId: first!, title: "First", since: 3, because, then: [{ id: "a", title: "Merge", artifactId: "art-pull", on: "One" }] });
+  mock.rest({ taskId: second!, title: "Second", since: 3, because, then: [{ id: "a", title: "Merge", artifactId: "art-pull", on: "One" }, { id: "b", title: "Answer", artifactId: "art-pull", on: "Two", stillAsks: true }] });
+  await page.reload();
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByText(because)).toHaveCount(1);
+  await expect(rests.getByRole("listitem")).toHaveText([/^Merge at “One” · First ORC-\d+$/, /^Answer at “Two” · Second ORC-\d+$/]);
+  await expect(rests).toContainText("This still waits for your yes:");
+  await audit(page);
+  await rests.getByRole("button", { name: "Let my rules act for these tasks again" }).click();
+  await expect(rests).toHaveCount(0);
+  expect(orchard.sent()).toMatchObject([{ path: `/api/initiatives/${id}/let-rules-act`, body: { tasks: [{ taskId: first, since: 3, then: ["a"] }, { taskId: second, since: 3, then: ["a", "b"] }] } }]);
+});
+
+test("an initiative says for which one of its tasks your rules ask", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const taskId = mock.initiative("i-handoff").tasks[1]!;
+  mock.rest({ taskId, title: "Second", since: 3, because: BECAUSE, then: [{ id: "a", title: "Open the pull request of this work" }] });
+  await orchard.open("initiatives/i-handoff");
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByText(/^For “/)).toHaveText([/^For “Second” ORC-\d+$/]);
+  await expect(rests.getByRole("button", { name: "Let my rules act for this task again" })).toBeVisible();
+  await audit(page);
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
@@ -235,8 +358,10 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await audit(page);
   await field.fill("https://github.example/orchard/orchard/pull/7");
   await field.press("Enter");
-  await expect(page.getByText("Pull request, github.example/orchard/orchard/pull/7")).toBeVisible();
+  const pull = page.getByText("Pull request, github.example/orchard/orchard/pull/7");
+  await expect(pull).toBeVisible();
   await field.fill("/home/kim/flags.json#menu");
+  await expect(pull).toBeHidden();
   await expect(page.getByText("“Ticket” may know this")).toBeHidden();
   await page.getByRole("button", { name: "Look what it is" }).click();
   await expect(page.getByLabel("What it is here")).toHaveValue("The local flagd flag of this task");
@@ -654,11 +779,23 @@ test("a panel that takes the keyboard while the owner types is closed, and their
   await page.getByText("Leave a note for the worker of Review").click();
   const note = page.getByLabel("Note", { exact: true }).last();
   await note.click();
-  await page.keyboard.type("Look at the flag first", { delay: 60 });
+  const all = "Look at the flag first";
+  // Chrome can lose the reply to a keyup when its frame closes (https://github.com/Zulbi-Labs/Orchard/issues/531).
+  // Until that is fixed, send each key once and wait through the keyboard report before checking where it went.
+  for (const letter of all) {
+    const hadPanel = page.frames().length > 1;
+    const sent = page.keyboard.type(letter, { delay: 60 });
+    if (hadPanel) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), 5000); });
+      const waiting = await Promise.race([sent.then(() => false), late]).finally(() => clearTimeout(timer));
+      if (waiting && await note.evaluate((field) => document.visibilityState === "visible" && document.activeElement === field && !document.querySelector("iframe"))) continue;
+    }
+    await sent;
+  }
   // On a phone the browser seldom lets a panel take it.
   if (!page.viewportSize() || page.viewportSize()!.width > 1000) await expect(page.getByText("The panel took the keyboard while you were typing")).toBeVisible();
   // One key can fall into the moment before the page has the keyboard back. Everything after it arrives.
-  const all = "Look at the flag first";
   const without = [...all].map((_, i) => all.slice(0, i) + all.slice(i + 1));
   expect([all, ...without]).toContain(await note.inputValue());
   await page.keyboard.type(", please");
@@ -690,6 +827,20 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await expect.poll(high).toBe(420);
   await page.getByRole("button", { name: "Smaller" }).click();
   await expect.poll(high).toBe(200);
+});
+
+test("a panel that the owner makes larger while it opens gets as high as it says", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const frame = (await (await its.elementHandle())!.contentFrame())!;
+  await frame.waitForFunction("typeof say === 'function'");
+  // With a key, because after a tap the height waits for a moment.
+  await page.getByRole("button", { name: "Larger" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Smaller" })).toBeVisible();
+  await frame.evaluate(`say("ui/notifications/size-changed", { height: 200 }); ${READY}`);
+  await expect(its).toHaveAttribute("data-shown");
+  expect(await its.evaluate((el) => el.clientHeight)).toBe(200);
 });
 
 test("a panel that opens out of sight still gets the height that it needs", async ({ page, orchard }) => {
@@ -724,6 +875,31 @@ test("a merge begins with the branch it goes into, in words, and sends the value
   await expect(ask).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "merge" }, { name: "base", value: "main" }] } });
 });
+
+for (const [name, no, yes] of [["Merge", { in_queue: true }, { in_queue: false }], ["Make ready for review", { state: "closed" }, { state: "open" }]] as const) {
+  test(`what becomes possible under a finger is not sent by lifting it: ${name}`, async ({ page, orchard }) => {
+    const { artifacts } = orchard.mock;
+    if (name !== "Merge") artifacts.happens("art-pull", "became_draft", { draft: true });
+    await orchard.open(PULL);
+    await openActions(page);
+    await doing(page, name).getByRole("button", { name: `${name}…`, exact: true }).click();
+    const tap = question(page).getByRole("button", { name, exact: true });
+    await expect(tap).toBeEnabled();
+    const { x, y, width, height } = (await tap.boundingBox())!;
+    artifacts.happens("art-pull", "is_off", no);
+    await expect(tap).toBeDisabled();
+    await rested(tap);
+    // It can stand elsewhere while it says why it is off.
+    const lift = await presses(page, { x: x + width / 2, y: y + height / 2 });
+    artifacts.happens("art-pull", "is_on", yes);
+    await expect(tap).toBeEnabled();
+    await rested(tap);
+    await lift();
+    // A mouse taps only where it went down as well.
+    if (test.info().project.name === "phone") await expect(question(page).getByText(NOTHING_SENT)).toBeVisible();
+    expect(orchard.sent().filter(({ path }) => path.endsWith("/act"))).toEqual([]);
+  });
+}
 
 test("what cannot work any more is not offered, and says why to whoever looks for it", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
@@ -961,27 +1137,169 @@ for (const height of [130, 600]) {
   });
 }
 
+for (const height of [130, 640]) {
+  test(`a tap below a panel counts, also if the panel said right before it that it wants to be ${height} px high`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const [line, its] = [page.getByText(/^All actions and permissions/), page.locator('iframe[title="Panel by orchard/flag-file"]')];
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    // What React leaves for later waits here until the owner presses. A slow computer does the same.
+    await page.evaluate(() => {
+      const waits: (() => void)[] = [];
+      const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...all: unknown[]) { waits.push(() => Reflect.apply(post, this, all)); };
+      Object.assign(window, {
+        heard: new Promise<number>((done) => { addEventListener("message", () => done(document.querySelector("iframe")!.clientHeight), { once: true }); }),
+        draws: () => { MessagePort.prototype.postMessage = post; waits.forEach((go) => go()); },
+      });
+    });
+    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} }); ${READY}`);
+    const drawn = await page.evaluate(() => (window as unknown as { heard: Promise<number> }).heard);
+    await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const at = async () => (await line.boundingBox())!;
+    const was = await at();
+    const lift = await presses(page, { x: was.x + 20, y: was.y + was.height / 2 });
+    await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+    // Nothing on the page tells that there is nothing left to draw.
+    await page.waitForTimeout(200);
+    expect((await at()).y, "it stands still under the finger").toBe(was.y);
+    await lift();
+    await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
+    expect(drawn, "it had its height as soon as the page had heard it").toBe(height);
+  });
+}
+
+const TOO_MUCH = `for (let i = 0; i < 100; i++) say("nothing");`;
+for (const [how, { under, moves }] of Object.entries<{ under: boolean; moves?: string }>({
+  "below a panel that gets another height": { under: true, moves: `say("ui/notifications/size-changed", { height: 640 }); ${READY}` },
+  "below a panel that is closed because it says too much": { under: true, moves: TOO_MUCH },
+  // At the end of the page, which gets shorter: the browser scrolls, and what stands above moves down.
+  "above a panel that gets lower": { under: false, moves: `say("ui/notifications/size-changed", { height: 120 });` },
+  "above a panel that is closed because it says too much": { under: false, moves: TOO_MUCH },
+  // The new one begins with the height that every panel begins with.
+  "above a high panel that comes in another version": { under: false },
+})) {
+  test(`a button takes no tap for a moment ${how}`, async ({ page, orchard }) => {
+    if (!under) await page.setViewportSize({ width: page.viewportSize()!.width, height: 1000 });
+    // The button rests for half a second. Here that lasts longer, so that a slow computer taps in time too.
+    await page.addInitScript(() => {
+      const later = window.setTimeout;
+      window.setTimeout = ((then: () => void, ms?: number) => later(then, ms === 500 ? 2500 : ms)) as typeof window.setTimeout;
+    });
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    const height = () => its.evaluateAll(([one]) => one?.clientHeight);
+    if (!moves) {
+      await frame.evaluate(`say("ui/notifications/size-changed", { height: 640 }); ${READY}`);
+      await expect.poll(height).toBe(640);
+      await expect(its).toHaveAttribute("data-shown");
+    }
+    const began = await height();
+    if (under) {
+      await page.getByText("Details", { exact: true }).last().click(); // On a wide page the task beside it has some too.
+      await page.getByText("Take it off this task").click();
+      // Where the browser keeps it in its place, nothing has to rest.
+      await styled(page, "* { overflow-anchor: none }");
+    } else {
+      await page.getByRole("button", { name: /^More actions for/ }).last().click();
+      await page.getByRole("menuitem", { name: "Take off this task" }).click();
+    }
+    const button = page.getByRole("button", { name: "Take it off", exact: true });
+    await expect(button).toBeVisible();
+    if (!under) await its.evaluate((el) => {
+      let around: Element | null = el;
+      while (around && !(around.scrollHeight > around.clientHeight && /auto|scroll/.test(getComputedStyle(around).overflowY))) around = around.parentElement;
+      (around ?? document.documentElement).scrollTop = 1e6;
+    });
+    await rested(button);
+    const at = async () => (await button.boundingBox())!;
+    const taps = async () => {
+      await button.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await at();
+      await (await presses(page, { x: x + width / 2, y: y + height / 2 }))();
+    };
+    const was = await at();
+    if (moves) await frame.evaluate(moves);
+    else {
+      const { artifacts } = orchard.mock;
+      artifacts.kind("orchard/flag-file").shown = "another";
+      artifacts.changed(artifacts.get("art-flag"));
+    }
+    await expect.poll(height, "the panel has another height").not.toBe(began);
+    expect(Math.abs((await at()).y - was.y), "and it has moved the button").toBeGreaterThan(20);
+    await taps();
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    expect(orchard.sent()).toEqual([]);
+    await rested(button);
+    await taps();
+    await expect.poll(() => orchard.sent().map(({ path }) => path.split("/").at(-1))).toEqual(["unlink"]);
+  });
+}
+
+test("a panel that begins again and again gets no more time than any other", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  // From outside, because in Chrome a frame that loads itself again did so only once.
+  const loads = await its.evaluateHandle((el: HTMLIFrameElement) => {
+    const count = { all: 0 };
+    el.addEventListener("load", () => { count.all += 1; });
+    const again = setInterval(() => { if (el.isConnected) el.src = el.src; else clearInterval(again); }, 700);
+    return count;
+  });
+  await expect(page.getByText("The panel did not answer.")).toBeVisible({ timeout: 9000 });
+  expect(await loads.evaluate(({ all }) => all), "it did begin again").toBeGreaterThan(2);
+});
+
+test("a panel that had settled gets time of its own for another page", async ({ page, orchard }) => {
+  // Its first page has used up nearly all of the time by then, without anybody having to wait for it.
+  await page.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    const clock = { later: 0, begun: 0 };
+    performance.now = () => now() + clock.later;
+    addEventListener("message", ({ data }) => { if ((data as { method?: string }).method === "ui/notifications/initialized") clock.begun += 1; });
+    Object.assign(window, { clock });
+  });
+  const begins = `say("ui/notifications/size-changed", { height: 200 }); ${READY}`;
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(begins));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  await expect(its).toHaveAttribute("data-shown");
+  // A slow one, and twice: right after one that was ready, the page can take the next for ready before it says so.
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(`setTimeout(() => { ${begins} }, 1200);`));
+  await its.evaluate((el: HTMLIFrameElement) => {
+    (window as unknown as { clock: { later: number } }).clock.later = 5500;
+    el.addEventListener("load", () => { el.src = el.src; }, { once: true });
+    el.src = el.src;
+  });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { clock: { begun: number } }).clock.begun), "the last page began too").toBe(2);
+  await expect(its).toHaveAttribute("data-shown");
+  await expect(page.getByText("The panel did not answer.")).toHaveCount(0);
+});
+
 for (const late of ["kinds", "artifacts/art-flag"]) {
   test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {
     const { mock } = orchard;
     const { artifacts } = mock;
     await orchard.open(FLAG);
+    if (late !== "kinds") await page.getByText("What the task hears").click();
     await openActions(page);
     await doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" }).click();
     const ask = question(page);
-    let go = () => {};
-    const waits = new Promise<void>((done) => { go = done; });
-    let asked = () => {};
-    const held = new Promise<void>((done) => { asked = done; });
-    // In the mock, because WebKit asks past a route of Playwright.
-    const answer = mock.handle.bind(mock);
-    mock.handle = async (req, res) => { if (req.url === `/api/${late}`) { asked(); await waits; } return answer(req, res); };
-    const other = page.waitForResponse((answer) => answer.url().endsWith(late === "kinds" ? "/api/artifacts/art-flag" : "/api/kinds"));
+    const original = "When off, everyone gets the app’s own default.";
+    await expect(ask).toContainText(original);
+    const held = holdRequest(mock, "GET", `/api/${late}`);
+    // Only the kinds answer supplies the event names behind the open question.
+    const event = "The flag file was edited";
+    artifacts.kind("orchard/flag-file").events[0]!.says = event;
     artifacts.change(["kinds", "orchard/flag-file", "override"], {
       text: JSON.stringify({ format: 1, kind: "orchard/flag-file", defaults: { actions: { switch: { says: "It is loud." } } } }), after: 0, files: "files-of-flag-file",
     } as never);
-    await held;
-    await other;
+    await held.asked;
     const send = ask.getByRole("button", { name: "Switch the flag" });
     if (late === "kinds") {
       // The new words are there, so they have to be read first.
@@ -990,12 +1308,14 @@ for (const late of ["kinds", "artifacts/art-flag"]) {
       await expect(send).toHaveAttribute("aria-disabled", "true");
     } else {
       // The old words are there, so the yes is for those, and Orchard refuses it.
+      await expect(page.getByText(event, { exact: true })).toBeVisible();
+      await expect(ask).toContainText(original);
       await expect(ask).not.toContainText("It is loud.");
       await send.click();
       await expect(page.getByText("The files of its kind changed since the page showed them.")).toBeVisible();
       expect(orchard.sent().at(-1)).toMatchObject({ body: { action: "switch", shown: "files-of-flag-file" } });
     }
-    go();
+    held.release();
   });
 }
 
@@ -1178,6 +1498,160 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "base", value: "main" }] } });
 });
 
+test("a section opens also if the page moves its heading away while the owner presses it", async ({ page, orchard }) => {
+  // Browsers hold the page still for what grows out of sight above.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+  await orchard.open(FLAG);
+  await expect(page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]')).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  const { x, y, height } = (await heading.boundingBox())!;
+  const at = { x: x + 40, y: y + height / 2 };
+
+  const lift = await presses(page, at);
+  // More lines than that would bring the panel under the finger.
+  orchard.mock.artifacts.get("art-flag").title = "A flag with a name that takes several lines";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+  await expect.poll(async () => Math.abs((await heading.boundingBox())!.y - y), "it is no longer where it was pressed").toBeGreaterThan(height / 2);
+  await lift();
+  await expect(section).toHaveAttribute("open");
+  await expect(doing(page, "Switch the flag")).toBeVisible();
+  // That press is over, so it counts for no click that comes without one, as from a screen reader.
+  await page.evaluate(({ x, y }) => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: x, clientY: y })), at);
+  await expect(section).toHaveAttribute("open");
+});
+
+test("a section opens also if the page pushes a panel to where the owner presses its heading", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+  await orchard.open(FLAG);
+  const panel = page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]');
+  await expect(panel).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  const { x, y, height } = (await heading.boundingBox())!;
+  const at = { x: x + 40, y: y + height / 2 };
+  const under = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at);
+  const lift = await presses(page, at);
+  orchard.mock.artifacts.get("art-flag").title = "A flag with a name that takes several lines and even more of them, so that it is long enough also here";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+  /** Whether the press is on it by now, whatever the browser would give a tap to. */
+  const isOn = async (one: Locator) => { const box = (await one.boundingBox())!; return at.y > box.y && at.y < box.y + box.height; };
+  await expect.poll(async () => [await isOn(panel), await isOn(heading)], "the panel lies there, and the heading no longer").toEqual([true, false]);
+  await lift();
+  await expect(section).toHaveAttribute("open");
+  // From then on the panel takes its own taps again, however a press ends.
+  expect(await under()).toBe("IFRAME");
+  for (const [how, ends] of Object.entries({
+    "without a click": () => dispatchEvent(new PointerEvent("pointerup")),
+    "as the browser takes it over": () => dispatchEvent(new PointerEvent("pointercancel")),
+    "outside of the window": () => dispatchEvent(new PointerEvent("pointermove", { buttons: 0 })),
+  })) {
+    await heading.dispatchEvent("pointerdown");
+    expect(await under(), "while it is pressed").not.toBe("IFRAME");
+    await page.evaluate(() => dispatchEvent(new PointerEvent("pointermove", { buttons: 1 })));
+    expect(await under(), "while it moves").not.toBe("IFRAME");
+    await page.evaluate(ends);
+    await expect.poll(under, how).toBe("IFRAME");
+  }
+});
+
+test("a press on the heading of a section counts once, and only while the owner can mean that heading", async ({ page, orchard }) => {
+  await orchard.open(FLAG);
+  await expect(page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]')).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  await heading.scrollIntoViewIfNeeded();
+  await expect(section).not.toHaveAttribute("open");
+  /** Presses there, lets that happen, and lets go once the page has handled the click. */
+  const press = async (where: Locator, meanwhile: (at: { x: number; y: number }) => Promise<unknown>, slides = 0) => {
+    const { x, y, height } = (await where.boundingBox())!;
+    const at = { x: x + Math.min(40, height / 2), y: y + height / 2 };
+    const lift = await presses(page, at);
+    await meanwhile(at);
+    if (slides) await page.mouse.move(at.x + slides, at.y);
+    await page.evaluate(() => { Object.assign(window, { heard: new Promise<void>((done) => addEventListener("click", () => setTimeout(done), { once: true })) }); });
+    await lift();
+    await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
+  };
+  const moves = (away: boolean | number) => section.evaluate((el, away) => { el.style.marginTop = away ? `${Number(away) > 1 ? away : 60}px` : ""; }, away);
+
+  // The browser gives the click to the heading, and only then does something move it.
+  await page.evaluate(() => document.addEventListener("click", () => { document.querySelectorAll("details").forEach((el) => { el.style.marginTop = "60px"; }); }, { once: true }));
+  await press(heading, async () => {});
+  await expect(section, "once").toHaveAttribute("open");
+  await page.evaluate(() => document.querySelectorAll("details").forEach((el) => { el.style.marginTop = ""; }));
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", "switch"]) {
+    await press(heading, async ({ x, y }) => {
+      await moves(true);
+      await page.evaluate(({ x, y, over }) => {
+        const role = /^(menu|option|tab|switch)/.test(over);
+        const el = document.body.appendChild(document.createElement(role ? "div" : over));
+        if (role) el.role = over;
+        if (over === "a") el.setAttribute("href", "#/tasks/t-pays?panel=artifact.t-pays.art-flag");
+        Object.assign(el.style, { position: "fixed", zIndex: "99", left: `${x - 10}px`, top: `${y - 10}px`, width: "20px", height: "20px" });
+        el.id = "over";
+      }, { x, y, over });
+    });
+    await expect(section, `${over} takes the tap itself`).not.toHaveAttribute("open");
+    await page.evaluate(() => document.getElementById("over")!.remove());
+    await moves(false);
+  }
+
+  await press(heading, () => page.evaluate(() => {
+    const over = document.body.appendChild(document.createElement("div"));
+    Object.assign(over.style, { position: "fixed", zIndex: "99", inset: "0" });
+    over.id = "over";
+  }));
+  await expect(section, "something covers the page").not.toHaveAttribute("open");
+  await page.evaluate(() => document.getElementById("over")!.remove());
+
+  const below = await heading.evaluate((el) => innerHeight - el.getBoundingClientRect().top);
+  await press(heading, () => moves(below + 5));
+  await expect(section, "the heading is out of the window").not.toHaveAttribute("open");
+  await moves(false);
+  await press(heading, () => moves(below - 8));
+  await expect(section, "some of it can still be seen").toHaveAttribute("open");
+  await moves(false);
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  // Upwards only its lower edge can still be seen.
+  await press(heading, () => section.evaluate((el) => {
+    const sees = (down: number) => {
+      const { x, y, width, height } = el.querySelector("summary")!.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height * down));
+    };
+    el.style.position = "relative";
+    for (let up = 0; up < innerHeight && sees(0.5); up++) el.style.top = `-${up}px`;
+    if (sees(0.5) || !sees(0.9)) throw new Error("only the lower part has to be in sight");
+  }));
+  await expect(section, "the same upwards").toHaveAttribute("open");
+  await section.evaluate((el) => el.removeAttribute("style"));
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  await press(heading, () => heading.evaluate((el) => el.toggleAttribute("hidden", true)));
+  await expect(section, "the heading is gone").not.toHaveAttribute("open");
+  await heading.evaluate((el) => el.toggleAttribute("hidden", false));
+
+  await heading.evaluate((el) => { el.appendChild(document.createElement("button")).textContent = "Of its own"; });
+  await press(heading.getByRole("button", { name: "Of its own" }), () => moves(true));
+  await expect(section, "a button in the heading was pressed").not.toHaveAttribute("open");
+  await heading.evaluate((el) => el.lastElementChild!.remove());
+  await moves(false);
+
+  if (test.info().project.name !== "phone") {
+    await press(heading, () => moves(true), 12);
+    await expect(section, "whoever slides away changed their mind").not.toHaveAttribute("open");
+    await moves(false);
+  }
+  await press(heading, () => moves(true));
+  await expect(section, "and nothing of that stands in the way of the next one").toHaveAttribute("open");
+});
+
 test("a long path breaks where the owner says who may do something, and nothing is cut off", async ({ page, orchard }) => {
   // A browser breaks a path by itself at some signs, but not within the name of such a folder.
   orchard.mock.artifacts.get("art-flag").place = "/private/var/folders/x1/zyxvpxvq6csfxvn_n0000000000000gn/T/orchard-demo-ab12cd34/flags/flags.production.json";
@@ -1330,7 +1804,20 @@ test("one whose first reading says another place than the link waits for the own
   const add = await find(page, "https://github.com/acme/old/pull/41");
   await expect(add).toBeEnabled();
   await expect(page.getByText(/can then happen by/)).toHaveCount(0);
+  const title = besideTask(page).getByRole("heading", { name: "Add an artifact", exact: true });
+  await expect(title).toBeVisible();
+  const changed = await title.evaluateHandle((heading) => {
+    const name = heading.textContent;
+    const names: string[] = [];
+    const watch = new MutationObserver(() => {
+      if (heading.isConnected && heading.textContent !== name) names.push(heading.textContent);
+    });
+    watch.observe(heading, { childList: true, characterData: true, subtree: true });
+    return () => { watch.disconnect(); return names; };
+  });
   await add.click();
+  await expect(besideTask(page)).toHaveCount(0);
+  expect(await changed.evaluate((names) => names())).toEqual([]);
   await expect(page.getByRole("region", { name: "It is somewhere else now" })).toContainText("It was in github.com/acme/old, and now it is in github.com/acme/site.");
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { place: "github.com/acme/old", byItself: [] } });
   await audit(page);
@@ -1442,7 +1929,8 @@ test("an artifact type is readable without JSON, edits an action in the panel, a
   await page.getByRole("link", { name: "Write a comment" }).click();
   const panel = (page.viewportSize()?.width ?? 0) >= 960 ? page.getByRole("complementary", { name: "Action" }) : page.locator("#main");
   await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
-  await panel.getByLabel("Who may").selectOption("lead");
+  await panel.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the Lead" }));
   await expect(panel.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Write a comment” everywhere");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "Different from Orchard’s version" })).toBeVisible();
@@ -1477,7 +1965,8 @@ test("what stands in for an action says what it really does, and the form keeps 
   const form = formOf(page);
   await expect(form).toContainText("The Lead may do “Merge with the bot” everywhere without asking you");
   await form.getByLabel("Name").fill("Merge by comment");
-  await form.getByLabel("Who may").selectOption("worker");
+  await form.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the worker" }));
   await expect(form.getByRole("region", { name: "What would change" })).toContainText("The worker of a linked task may do “Merge by comment”");
   await audit(page);
   const overrides = () => orchard.sent().filter(({ path }) => path.endsWith("/override"));
@@ -1511,9 +2000,11 @@ test("a place says that somebody else may there, and can be made stricter than e
   await page.getByRole("link", { name: "Write a comment" }).click();
   const form = formOf(page);
   await expect(form).toContainText("With “Write a comment” an agent can also give orders to bots that listen there.");
-  await form.getByLabel("For", { exact: true }).selectOption(PLACE);
-  await expect(form.getByLabel("Who may").locator("option:checked")).toHaveText("As everywhere (You and the Lead)");
-  await form.getByLabel("Who may").selectOption("owner");
+  await form.getByRole("button", { name: /^For:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: PLACE }));
+  await expect(form.getByRole("button", { name: "Who may: As everywhere (You and the Lead)" })).toBeVisible();
+  await form.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only you" }));
   await form.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
   expect(JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text)).toMatchObject({ defaults: { actions: { comment: { who: { may: "lead" } } } }, places: { [PLACE]: { actions: { comment: { who: { may: "owner" } }, close: { hide: true } } } } });

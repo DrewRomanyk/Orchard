@@ -1,6 +1,6 @@
+// Guards room, leaves, rights, tap: a token goes to the gateway that was confirmed and is never written down
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
-#![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 
 #[cfg(target_os = "linux")]
 #[path = "../crates/runner/tests/common/lookups.rs"]
@@ -12,14 +12,15 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    os::unix::fs::PermissionsExt,
     path::Path,
+    process::Stdio,
     sync::{Arc, Mutex},
     thread,
 };
 
 use program::{
-    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start, text,
+    Orchard, Place, approval, keep_account as keep, made_up, new_id, phase, resume, seen_phases,
+    start, text, write_program,
 };
 use serde_json::{Value, json};
 
@@ -28,7 +29,6 @@ struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
     /// What the commands of an answer do. The stand-in for Claude Code needs none.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     commands: Arc<Mutex<Vec<String>>>,
 }
 
@@ -66,45 +66,54 @@ impl Gateway {
         let (all, next) = (asked.clone(), commands.clone());
         thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = BufReader::new(stream.unwrap());
-                let mut head = String::new();
-                while !head.ends_with("\r\n\r\n") && stream.read_line(&mut head).unwrap() > 0 {}
-                let (first, headers) = head.split_once("\r\n").unwrap();
-                let mut one = Asked {
-                    path: first.split(' ').nth(1).unwrap().into(),
-                    headers: headers.into(),
-                    body: Value::Null,
-                    answered: 200,
-                };
-                let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
-                stream.read_exact(&mut body).unwrap();
-                one.body = serde_json::from_slice(&body).unwrap_or_default();
-                let mut all = all.lock().unwrap();
-                let token = one.header("authorization").to_owned();
-                let used = all.iter().filter(|a| a.header("authorization") == token);
-                one.answered = match used.count() < most {
-                    // Codex asks for this list at first. Many gateways have none.
-                    _ if one.path.contains("/models") => 404,
-                    true => 200,
-                    false => 401,
-                };
-                let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
-                    true => (
-                        "text/event-stream",
-                        stream_of(&one.body, &next.lock().unwrap()),
-                    ),
-                    // Some gateways repeat a token that they refuse.
-                    false => ("application/json", json!({ "error": token }).to_string()),
-                };
-                let answer = format!(
-                    "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
+                // Claude Code can open one and say nothing there for a minute.
+                let (all, next) = (all.clone(), next.clone());
+                thread::spawn(move || {
+                    let mut stream = BufReader::new(stream.unwrap());
+                    let mut head = String::new();
+                    while !head.ends_with("\r\n\r\n")
+                        && stream.read_line(&mut head).unwrap_or(0) > 0
+                    {}
+                    if head.is_empty() {
+                        return;
+                    }
+                    let (first, headers) = head.split_once("\r\n").unwrap();
+                    let mut one = Asked {
+                        path: first.split(' ').nth(1).unwrap().into(),
+                        headers: headers.into(),
+                        body: Value::Null,
+                        answered: 200,
+                    };
+                    let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
+                    stream.read_exact(&mut body).unwrap();
+                    one.body = serde_json::from_slice(&body).unwrap_or_default();
+                    let mut all = all.lock().unwrap();
+                    let token = one.header("authorization").to_owned();
+                    let used = all.iter().filter(|a| a.header("authorization") == token);
+                    one.answered = match used.count() < most {
+                        // Codex asks for this list at first. Many gateways have none.
+                        _ if one.path.contains("/models") => 404,
+                        true => 200,
+                        false => 401,
+                    };
+                    let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
+                        true => (
+                            "text/event-stream",
+                            stream_of(&one.body, &next.lock().unwrap()),
+                        ),
+                        // Some gateways repeat a token that they refuse.
+                        false => ("application/json", json!({ "error": token }).to_string()),
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
                      Content-Length: {}\r\n\r\n{said}",
-                    one.answered,
-                    said.len()
-                );
-                all.push(one);
-                // Whoever asked may be gone already.
-                let _ = stream.get_mut().write_all(answer.as_bytes());
+                        one.answered,
+                        said.len()
+                    );
+                    all.push(one);
+                    // Whoever asked may be gone already.
+                    let _ = stream.get_mut().write_all(answer.as_bytes());
+                });
             }
         });
         Self {
@@ -160,12 +169,20 @@ fn for_claude(body: &Value, commands: &[String]) -> [Value; 6] {
     let done = parts.flatten().filter(|one| one["type"] == "tool_result");
     let done = done.count();
     let (block, delta, why) = match commands.get(done) {
-        Some(command) => (
-            json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": "Bash", "input": {} }),
-            json!({ "type": "input_json_delta",
-                "partial_json": json!({ "command": command }).to_string() }),
-            "tool_use",
-        ),
+        Some(command) => {
+            // One of Orchard's tools and its input, or a command.
+            let input = json!({ "command": command }).to_string();
+            let (name, input) = match command.split_once(' ') {
+                Some((name, input)) if name.starts_with("mcp__") => (name, input.to_owned()),
+                _ => ("Bash", input),
+            };
+            (
+                json!({ "type": "tool_use", "id": format!("toolu_{done}"), "name": name,
+                    "input": {} }),
+                json!({ "type": "input_json_delta", "partial_json": input }),
+                "tool_use",
+            )
+        }
         None => (
             json!({ "type": "text", "text": "" }),
             json!({ "type": "text_delta", "text": "All done" }),
@@ -324,9 +341,7 @@ fn install(place: &Place) {
     let tools = place.path("tools");
     fs::create_dir_all(&tools).unwrap();
     for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-        let tool = tools.join(name);
-        fs::write(&tool, script).unwrap();
-        fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&tools.join(name), script);
     }
 }
 
@@ -346,7 +361,7 @@ fn ready(host: &Orchard) -> Value {
         let work = known.clone().find(|one| one["name"] == "Work").unwrap();
         // A gateway that is not found can still be there in a moment.
         let says = work["why"].as_str().unwrap_or_default();
-        if work.get("asking").is_none() || !says.contains("is still asking") {
+        if !says.contains("is still asking") {
             return work.clone();
         }
         thread::sleep(std::time::Duration::from_millis(50));
@@ -381,7 +396,9 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
         let path = entry.path();
         if path.is_dir() && !path.is_symlink() {
             found.extend(holding(&path, text));
-        } else if let Ok(bytes) = fs::read(&path)
+        } else if path.is_file()
+            // A pipe keeps nothing, and whoever opens one waits for its other end.
+            && let Ok(bytes) = fs::read(&path)
             && bytes
                 .windows(text.len())
                 .any(|part| part == text.as_bytes())
@@ -392,11 +409,13 @@ fn holding(folder: &Path, text: &str) -> Vec<String> {
     found
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn claude_code_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("claude", "/anthropic/v1/messages");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn codex_reaches_only_the_gateway_and_its_token_is_written_nowhere() {
     a_run_reaches_only_the_gateway("codex", "/anthropic/responses");
@@ -641,6 +660,7 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
 #[test]
 fn a_run_that_ended_while_its_command_works_gets_no_token() {
     let (place, gateway) = (Place::lasting(), Gateway::open());
@@ -694,6 +714,101 @@ fn a_run_that_ended_while_its_command_works_gets_no_token() {
     host.stop();
 }
 
+/// The real Claude Code, and what a command of it left behind in a session of its own.
+#[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "Only a Mac has processes that hide")]
+#[test]
+fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
+    let path = std::env::var_os("PATH").unwrap();
+    let mut found = std::env::split_paths(&path).map(|dir| dir.join("claude"));
+    let Some(claude) = found.find_map(|one| one.canonicalize().ok()) else {
+        println!("Not tried: Claude Code is not installed.");
+        return;
+    };
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    fs::create_dir_all(place.path("tools")).unwrap();
+    std::os::unix::fs::symlink(claude, place.path("tools/claude")).unwrap();
+    keep(&place, "claude", &gateway.address, &counts(&place));
+    let leaves = "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"left\"; \
+        print F $$; close F; chdir \"/\"; exec \"node\", \"-e\", \"setTimeout(() => {}, 60000)\"' \
+        >/dev/null 2>&1 </dev/null; sleep 1; ps_is=$(cat left); kill -0 $ps_is && echo left $ps_is";
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    for stops in [true, false] {
+        let after: &[&str] = match stops {
+            true => &["sleep 100"],
+            false => &[
+                "mcp__orchard__take_messages {}",
+                r#"mcp__orchard__finish_phase {"summary": "Quiet at night", "gaps": []}"#,
+            ],
+        };
+        let commands = [&["mcp__orchard__get_brief {}", leaves], after].concat();
+        *gateway.commands.lock().unwrap() = commands.into_iter().map(Into::into).collect();
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        host.choose(&mut body, text(&account["id"]));
+        let before = gateway.asked().len();
+        host.tap(&path, &body);
+        // The answer of the first command goes to the model.
+        let left = || {
+            let asked = gateway.asked().split_off(before);
+            let all = asked.iter().map(|one| one.body.to_string());
+            all.filter_map(|one| {
+                let (_, rest) = one.split_once("\"left ")?;
+                let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                number.parse::<u32>().ok()
+            })
+            .next()
+        };
+        wait_for(|| left().is_some());
+        let left = Left(left().unwrap());
+        if stops {
+            assert!(lives(left.0), "it hides from its run");
+            let working = host.task(&task);
+            let working = phase(&working, "Implement");
+            let stop = json!({ "generation": working["run"]["generation"] });
+            host.tap(&format!("/api/phases/{}/stop", text(&working["id"])), &stop);
+        }
+        let is_over = |phase: &Value| {
+            let run = &phase["run"];
+            run["endedAt"].is_string() && run["closing"] != true
+        };
+        let after = host.until(&task, "Implement", is_over);
+        let run = &phase(&after, "Implement")["run"];
+        assert_eq!(
+            run["ending"],
+            if stops { "stopped" } else { "finished" },
+            "{run:#}"
+        );
+        assert!(!lives(left.0), "stopped: {stops}");
+    }
+    assert!(host.stop().success());
+}
+
+/// A program that this test started, also if the test fails before it is gone.
+#[cfg(target_os = "macos")]
+struct Left(u32);
+
+#[cfg(target_os = "macos")]
+impl Drop for Left {
+    fn drop(&mut self) {
+        if thread::panicking() && lives(self.0) {
+            let mut kill = std::process::Command::new("/bin/kill");
+            let _ = kill.arg(self.0.to_string()).status();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn lives(id: u32) -> bool {
+    let id = id.to_string();
+    let mut ps = std::process::Command::new("/bin/ps");
+    let said = ps.args(["-p", &id, "-o", "stat="]).output().unwrap();
+    let state = String::from_utf8(said.stdout).unwrap();
+    !state.trim().is_empty() && !state.starts_with('Z')
+}
+
 fn wait_for(is_there: impl Fn() -> bool) {
     for _ in 0..400 {
         if is_there() {
@@ -704,24 +819,174 @@ fn wait_for(is_there: impl Fn() -> bool) {
     panic!("it never came")
 }
 
-#[test]
-fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
-    let (place, gateway) = (Place::lasting(), Gateway::open());
-    install(&place);
+/// While a command for a token works, with its guard.
+fn asks_for_a_token(place: &Place, start_host: impl FnOnce() -> Orchard) -> (Orchard, Guard) {
+    let gateway = Gateway::open();
+    install(place);
     let began = place.path("began");
-    let script = format!("echo > '{}'; sleep 40; echo $(true)", began.display());
-    keep(&place, "claude", &gateway.address, &script);
-    let host = Orchard::start(&place);
+    // Only the guard and the shell name the folder of this test, so the third one says who it is.
+    let script = format!(
+        "sleep 90 & echo $! > '{0}.new'; mv '{0}.new' '{0}'; wait; echo $(true)",
+        began.display()
+    );
+    keep(place, "claude", &gateway.address, &script);
+    let host = start_host();
     let account = ready(&host);
-    let project = host.add_project(&place);
+    let project = host.add_project(place);
     let task = host.add_task(&project, "Quiet hours");
     let (path, mut body) = start(&host.task(&task), "Implement");
     host.choose(&mut body, text(&account["id"]));
     host.tap(&path, &body);
     wait_for(|| began.exists());
+    let all = place.processes(&[host.id()]);
+    let mut guards = all.iter().filter(|line| line.contains(" guard-own "));
+    let guard = guards.find(|line| line.contains("sleep 90"));
+    let guard = guard.unwrap_or_else(|| panic!("no guard: {all:?}"));
+    let guard = Guard {
+        id: guard.split(' ').next().unwrap().into(),
+        sleeps: fs::read_to_string(began).unwrap().trim().into(),
+        is_held: false,
+    };
+    (host, guard)
+}
+
+struct Guard {
+    id: String,
+    /// What its command has started.
+    sleeps: String,
+    is_held: bool,
+}
+
+impl Guard {
+    /// Whether anything of its command still runs.
+    fn has_left(&self, place: &Place) -> bool {
+        let ps = std::process::Command::new("/bin/ps")
+            .args(["-p", &self.sleeps, "-o", "stat=,command="])
+            .output();
+        let sleeps = String::from_utf8(ps.unwrap().stdout).unwrap();
+        let sleeps = sleeps.contains("sleep 90") && !sleeps.trim_start().starts_with('Z');
+        sleeps || place.processes(&[]).join("\n").contains("sleep 90")
+    }
+
+    /// Others can be slow at the same moment.
+    fn is_named(&self, said: &str) -> bool {
+        let (_, after) = said.split_once(" (process").unwrap_or_default();
+        let (named, _) = after.split_once(')').unwrap_or_default();
+        named
+            .split(|one: char| !one.is_ascii_digit())
+            .any(|id| id == self.id)
+    }
+
+    fn signal(&mut self, signal: &str) {
+        assert!(self.told(signal));
+        self.is_held = signal == "-STOP";
+    }
+
+    fn told(&self, signal: &str) -> bool {
+        let mut kill = std::process::Command::new("/bin/kill");
+        let sent = kill.args([signal, &self.id]).stderr(Stdio::null()).status();
+        sent.unwrap().success()
+    }
+}
+
+/// A test that fails would leave it held for ever, and its command with it.
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.is_held {
+            self.told("-CONT");
+        }
+    }
+}
+
+/// On a busy computer a guard can take longer than everything else at the end (372).
+#[cfg_attr(on_a_mac_too, doc = "The command for a token is ended in another way")]
+#[test]
+fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
+    let place = Place::lasting();
+    let (mut host, mut guard) = asks_for_a_token(&place, || Orchard::start(&place));
+    guard.signal("-STOP");
+    let closes = std::time::Instant::now();
+    host.signal("-INT");
+    thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!host.has_ended(), "it is gone before its command");
+    guard.signal("-CONT");
+    host.ended();
+    let took = closes.elapsed();
+    let left = place.processes(&[]);
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!guard.has_left(&place));
+    assert!(took.as_secs() < 8, "{took:?}");
+}
+
+#[test]
+fn a_failed_check_does_not_mean_a_command_is_left() {
+    let place = Place::lasting();
+    let (program, says) = place.program_that_writes_down_what_it_says();
+    let file = place.path("fail");
+    let fail = format!("check last programs={}", file.display());
+    let host = Orchard::start_with(&program, &place, &[("ORCHARD_FAIL_AT", &fail)]);
+    fs::write(file, "").unwrap();
+    host.stop();
+    let says = fs::read_to_string(says).unwrap();
+    assert!(
+        says.contains("could not check whether they ended"),
+        "{says}"
+    );
+    assert!(says.contains("could not take the lock"), "{says}");
+    assert!(!says.contains("has not ended yet"), "{says}");
+}
+
+/// Until then the old command could still act beside the new Host.
+#[cfg_attr(on_a_mac_too, doc = "What is left is found and named in another way")]
+#[test]
+fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
+    let place = Place::lasting();
+    let (program, says) = place.program_that_writes_down_what_it_says();
+    let limits = ("ORCHARD_LIMITS", "last programs=1000|old programs=4000");
+    let (host, mut guard) =
+        asks_for_a_token(&place, || Orchard::start_with(&program, &place, &[limits]));
+    guard.signal("-STOP");
+    host.stop();
+    let says = fs::read_to_string(says).unwrap();
+    let left = says.find("Something that Orchard started has not ended yet (process");
+    assert!(left.is_some_and(|at| guard.is_named(&says[at..])), "{says}");
+
+    let says = Orchard::refuses(&place, &[limits]);
+    let waits = says.find("What an earlier Orchard started has not ended yet (process");
+    let refuses = says.find("What an earlier Orchard started has still not ended (process");
+    let (waits, refuses) = waits.zip(refuses).expect(&says);
+    assert!(waits < refuses, "{says}");
+    let named = [waits, refuses].map(|at| guard.is_named(&says[at..]));
+    assert_eq!(named, [true; 2], "{says}");
+    assert!(says.contains("so only you can"), "{says}");
+    assert!(guard.has_left(&place), "so this proves nothing");
+
+    guard.signal("-CONT");
+    let host = Orchard::start(&place);
+    assert!(
+        !guard.has_left(&place),
+        "the old command goes on beside the new Host"
+    );
+    host.stop();
+}
+
+/// Nobody sets a sign for this one, as for the token.
+#[cfg_attr(on_a_mac_too, doc = "A question to a tool is ended in another way")]
+#[test]
+fn a_host_that_closes_ends_a_question_to_a_tool_too() {
+    let place = Place::lasting();
+    let says = made_up(&place, "codex");
+    says("sleep 90");
+    let host = Orchard::start(&place);
+    wait_for(|| {
+        place
+            .processes(&[])
+            .join("\n")
+            .contains("codex login status")
+    });
     let closes = std::time::Instant::now();
     host.stop();
-    assert!(closes.elapsed().as_secs() < 8);
+    assert!(closes.elapsed().as_secs() < 6);
     let left = place.processes(&[]);
     assert!(left.is_empty(), "{left:?}");
 }
@@ -756,7 +1021,7 @@ finish
     let project = host.add_project(&place);
     host.tap(
         &format!("{path}/budget"),
-        &json!({ "budget": "no_limit", "was": "not_set" }),
+        &json!({ "budget": "no_limit", "was": "not_set", "later": true }),
     );
     let lead = json!({ "accountId": work["id"], "startsItself": true });
     let shown = host.tap(&format!("/api/projects/{project}/lead"), &lead);
@@ -941,6 +1206,7 @@ fn an_account_with_a_proxy_and_a_place_for_its_address_starts_nothing() {
     starts_nothing(both, "It has a proxy and also a place for its address.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn an_account_whose_proxy_cannot_be_used_starts_nothing() {
     if !cfg!(target_os = "linux") {
@@ -989,6 +1255,7 @@ fn an_account_that_does_not_fit_shows_only_its_name_and_why() {
         assert!(text(&account["why"]).contains(says), "{account:#}");
         let shown = (&account["name"], &account["reach"], &account["pays"]);
         assert_eq!(shown, (&json!("Work"), &json!(""), &json!("")));
+        assert_eq!(account["billed"], "by_use");
 
         let project = host.add_project(&place);
         let task = host.add_task(&project, "Quiet hours");
@@ -1072,7 +1339,7 @@ fn a_run_reaches_its_gateway_through_the_proxy_that_the_owner_confirmed() {
     assert!(CODEX.contains(direct));
     let tool = CODEX.replace(direct, "through(request)");
     let tool = tool.replacen("\ndef fresh():", THROUGH, 1);
-    fs::write(place.path("tools/codex"), tool).unwrap();
+    write_program(&place.path("tools/codex"), &tool);
     let port = gateway.address.rsplit(':').next().unwrap();
     let (port, questions) = proxy_to(port.split('/').next().unwrap().parse().unwrap());
     keep(&place, "codex", &gateway.address, &counts(&place));
@@ -1118,7 +1385,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
     let mut host = Orchard::start(&place);
     let first = ready(&host);
     let account = format!("/api/accounts/{}", text(&first["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");
@@ -1163,6 +1430,7 @@ fn another_proxy_ends_what_was_approved_and_keeps_the_budget() {
 }
 
 /// Where Orchard cannot hold a tool to its gateway, the owner reads that before they choose it.
+#[cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 #[test]
 fn the_page_says_whether_a_tool_is_held_to_its_gateway() {
     let place = Place::lasting();
@@ -1194,7 +1462,7 @@ if sys.argv[1] == "exec":
         # The status and what it says.
         with socket.create_connection(("127.0.0.1", port), 3) as one:
             # The Host wants another name for its page than for programs.
-            name = "127.0.0.1" if path.startswith("/worker") else "orchard.localhost"
+            name = "127.0.0.1" if path.startswith(("/worker", "/reader")) else "orchard.localhost"
             sent = f"Authorization: Bearer {token}\r\n" if token else ""
             one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
             said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
@@ -1223,6 +1491,8 @@ if sys.argv[1] == "exec":
         "page with its token": tools(port, "/api/projects", own["token"]),
         "own": tools(port, "/worker/tools", own["token"]),
         "others": [tools(port, "/worker/tools", token) for token in others],
+        "spelled": [tools(port, path, own["token"]) for path in ("/worker/tools/../../api/projects",
+            "/worker/%2e%2e/api/projects", "//api/projects", "/worker//../api/projects", "/worker", "/reader/tools")],
     }, open(here + "/tried", "w"))
 runpy.run_path(here + "/codex-itself", run_name="__main__")
 "#;
@@ -1243,8 +1513,7 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     let curious = CURIOUS.replace("OTHER", &port.to_string());
     let private = place.data().join("private").display().to_string();
     let curious = curious.replace("PRIVATE", &private);
-    fs::write(&tool, curious.replace("ADDRESS", &address)).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tool, &curious.replace("ADDRESS", &address));
     keep(&place, "codex", &gateway.address, &counts(&place));
     let host = Orchard::start(&place);
     let account = ready(&host);
@@ -1270,10 +1539,90 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     assert_eq!(tried["others"], json!([stranger]), "{tried}");
     let nothing = json!([404, "Orchard has no such address."]);
     assert_eq!(tried["page with its token"], nothing);
+    assert_eq!(tried["spelled"], json!(vec![nothing; 6]));
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
     assert!(log.contains(said), "{log}");
+    assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
+    host.stop();
+}
+
+/// Opens whatever it can for some seconds, at the way out and at the tools. Then it does its work.
+#[cfg(target_os = "linux")]
+const FLOODS: &str = r#"#!/usr/bin/env python3
+import json, os, re, resource, runpy, socket, sys, threading, time
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1] == "exec":
+    proxy = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+    run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
+    port = int(json.load(open(run))["host"].rsplit(":", 1)[1])
+    # Itself, it may open more than the Host.
+    most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(most, 4096), most))
+    held, began = {proxy: [], port: []}, time.time()
+    over = began + 20
+    def flood(port, first):
+        while time.time() < over:
+            try:
+                one = socket.create_connection(("127.0.0.1", port), 1); one.sendall(first)
+                if len(held[port]) < 1000: held[port].append(one)
+                else: one.close()
+            except OSError: pass
+    for one in ((proxy, b"CONNECT a"), (proxy, b"CONNECT a.example:1 HTTP/1.1\r\n\r\n"),
+                (port, b"GET /worker"), (port, b"GET / HTTP/1.1\r\n\r\n")):
+        threading.Thread(target=flood, args=one, daemon=True).start()
+    # A Host that keeps all of them takes no more of them at some point.
+    def most(): return len(held[port]) >= 1000 or time.time() > began + 3
+    def enough(): return len(held[proxy]) > 100 and len(held[port]) > 512
+    while not (most() and enough()) and time.time() < began + 10: time.sleep(0.01)
+    over = time.time() + 5
+    open(here + "/held", "w").write(f"{len(held[proxy])} {len(held[port])}")
+    os.rename(here + "/held", here + "/full")
+    while time.time() < over: time.sleep(0.1)
+    for one in held[proxy] + held[port]: one.close()
+    time.sleep(0.5)
+runpy.run_path(here + "/codex-itself", run_name="__main__")
+"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_host_answers_the_owner_while_a_held_tool_floods_it() {
+    use std::time::{Duration, Instant};
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    install(&place);
+    let tool = place.path("tools/codex");
+    fs::rename(&tool, place.path("tools/codex-itself")).unwrap();
+    write_program(&tool, FLOODS);
+    keep(&place, "codex", &gateway.address, &counts(&place));
+    let host = Orchard::start(&place);
+    // So few files that it could not keep all these connections and still answer.
+    let fewer = std::process::Command::new("prlimit")
+        .args(["--nofile=512:", "--pid", &host.id().to_string()])
+        .status();
+    assert!(fewer.unwrap().success());
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let (longest, log) = thread::scope(|scope| {
+        let works = scope.spawn(|| work_in(&host, &project, text(&account["id"])));
+        wait_for(|| place.path("tools/full").exists());
+        let (mut longest, mut asked) = (Duration::ZERO, 0);
+        let end = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < end {
+            let began = Instant::now();
+            host.get("/api/inbox");
+            longest = longest.max(began.elapsed());
+            asked += 1;
+        }
+        eprintln!("asked {asked} times, the longest took {longest:?}");
+        (longest, works.join().unwrap())
+    });
+    // More than the way out takes, and more than the Host has files. The system takes a connection
+    // before the Host does.
+    let held = fs::read_to_string(place.path("tools/full")).unwrap();
+    let held: Vec<usize> = held.split(' ').map(|one| one.parse().unwrap()).collect();
+    assert!(held[0] > 100 && held[1] > 512, "{held:?}");
+    assert!(longest < Duration::from_secs(1), "{longest:?}");
     assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
     host.stop();
 }
@@ -1291,6 +1640,7 @@ fn an_account_that_the_owner_took_away_says_so() {
     let account = ready(&host);
     assert_eq!(account["available"], false);
     assert_eq!(account["pays"], "");
+    assert_eq!(account["billed"], "by_use", "no plan pays for it");
     assert!(
         text(&account["why"]).starts_with("It was not among your accounts when Orchard started."),
         "{account:#}"
@@ -1324,7 +1674,7 @@ fn a_paused_project_gets_no_token_and_promises_nothing_on_a_changed_account() {
     let host = Orchard::start(&place);
     let work = ready(&host);
     let account = format!("/api/accounts/{}", text(&work["id"]));
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&format!("{account}/budget"), &no_limit);
     let yes = json!({ "starts": "balanced", "byUse": work["byUse"] });
     host.tap(&format!("{account}/starts"), &yes);
@@ -1393,7 +1743,7 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     let work = ready(&host);
     let id = text(&work["id"]);
     let budget = format!("/api/accounts/{id}/budget");
-    let no_limit = json!({ "budget": "no_limit", "was": "not_set" });
+    let no_limit = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     host.tap(&budget, &no_limit);
     let project = host.add_project(&place);
     let task = host.add_task(&project, "Quiet hours");
@@ -1415,8 +1765,8 @@ fn what_was_approved_beforehand_ends_with_the_account() {
         let host = Orchard::start(&place);
         let account = ready(&host);
         assert_eq!(
-            (&account["id"], &account["available"]),
-            (&work["id"], &json!(false))
+            (&account["id"], &account["available"], &account["billed"]),
+            (&work["id"], &json!(false), &json!("by_use"))
         );
         assert!(text(&account["why"]).contains(says), "{account:#}");
         host.stop();

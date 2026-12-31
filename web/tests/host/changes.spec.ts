@@ -1,9 +1,9 @@
 // Guards tap, rights: each change of a task has its own yes and pull request, against a real Host
 import { audit, dock, startLater } from "../browser/orchard.ts";
-import { CHECK, expect, plays, test, toTask } from "./orchard.ts";
+import { CHECK, QUIET_PLAN, expect, plays, test, toTask } from "./orchard.ts";
 
 const change = (name: string, title: string, on: string) => `\`\`\`change\nname: ${name}\ntitle: ${title}\nstands on: ${on}\n\`\`\`\n`;
-const DESIGN = `## Outcome\n\nAt night nothing rings.\n\n## Changes\n\n${change("data", "Quiet hours in the data", "nothing")}\n${change("page", "Quiet hours on the page", "data")}`;
+const DESIGN = `${QUIET_PLAN}\n## Changes\n\n${change("data", "Quiet hours in the data", "nothing")}\n${change("page", "Quiet hours on the page", "data")}`;
 
 test("the owner reads which changes a design makes, approves them, and one agent begins the first one", async ({ page, orchard }) => {
   plays(orchard, "implement", ['call get_brief {}\nwrite notes.md right\ncall finish_phase {"summary": "It is quiet", "gaps": []}\nfinish\n']);

@@ -84,12 +84,15 @@ pub(crate) fn last(text: &str, bytes: usize) -> &str {
     &text[text.ceil_char_boundary(text.len().saturating_sub(bytes))..]
 }
 
-/// The two columns of `phases` that say it.
-pub(crate) fn is_for(project: Option<String>, task: Option<String>) -> RunFor {
-    match (project, task) {
-        (Some(project), Some(task)) => RunFor::Task { project, task },
-        (Some(project), None) => RunFor::Lead { project },
-        (None, task) => {
+/// The columns `project`, `task` and `rollout` of `phases`, which say it.
+pub(crate) type Whose = (Option<String>, Option<String>, Option<String>);
+
+pub(crate) fn is_for((project, task, rollout): Whose) -> RunFor {
+    match (project, task, rollout) {
+        (Some(project), Some(task), _) => RunFor::Task { project, task },
+        (Some(project), None, _) => RunFor::Lead { project },
+        (None, None, Some(rollout)) => RunFor::Logs { rollout },
+        (None, task, _) => {
             assert!(task.is_none(), "the table allows no task without a project");
             RunFor::Thread
         }
@@ -157,19 +160,28 @@ impl PhaseFacts {
         let task: Option<&str> = row.try_get("task")?;
         let place: i64 = row.try_get("place")?;
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
+        let is_first: bool = row.try_get("is_first")?;
         let below: Option<&str> = row.try_get("below")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
+        let waits_for_branch = is_first
+            && generation == 0
+            && task
+                .zip(row.try_get::<Option<&str>, _>("stands_on")?)
+                .is_some_and(|(task, line)| {
+                    look.is_some_and(|look| {
+                        look.is_merged(task, line) && !look.has_the_code_of(task, line)
+                    })
+                });
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
-            previous_done: row.try_get("is_first")?
-                || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            previous_done: is_first || row.try_get::<Option<&str>, _>("base")?.is_some(),
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
-            stands_on_open: below.is_none() && stands_on_open(row, look)?,
+            stands_on_open: waits_for_branch || below.is_none() && stands_on_open(row, look)?,
             elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never
@@ -206,7 +218,11 @@ impl PhaseFacts {
             false => None,
         };
         Ok(Self {
-            is_for: is_for(row.try_get("project")?, row.try_get("task")?),
+            is_for: is_for((
+                row.try_get("project")?,
+                row.try_get("task")?,
+                row.try_get("rollout")?,
+            )),
             publication: row.try_get("publication")?,
             started_from: row
                 .try_get::<Option<_>, _>("started_from")?

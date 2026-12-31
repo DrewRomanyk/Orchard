@@ -7,7 +7,7 @@ import { phasesOf, pullsOf } from "../../src/ui/phases.ts";
 
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id.split("-")[0]!, status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
 const pull = (artifactId: string, resultId: string, number: number) => ({ state: "opened", artifactId, resultId, number }) as SentPullRequest;
-const change = (id: Id, state: TaskChange["state"], more: Partial<TaskChange> = {}): TaskChange => ({ id, title: `The ${id}`, state, says: "", phaseIds: [`Build-${id}`, `Review-${id}`], ...more });
+const change = (id: Id, state: TaskChange["state"], more: Partial<TaskChange> = {}): TaskChange => ({ id, title: `The ${id}`, state, stage: "open", says: "", phaseIds: [`Build-${id}`, `Review-${id}`], ...more });
 const artifact = (id: string) => ({ linkId: `l-${id}`, artifact: { id, title: id, icon: id.startsWith("pull") ? "pull_request" : "ticket" } });
 
 /** One merged, one that waits for the owner on top of it, and one that has not begun. */
@@ -19,7 +19,7 @@ const task = (more: object = {}) => ({
   artifacts: ["pull-data", "pull-page", "ticket"].map(artifact),
   offSteps: [{ id: "Review-page", name: "Review", after: 3, changeId: "page" }, { id: "Review-data", name: "Review", after: 2, changeId: "data" }],
   changes: [
-    change("data", "merged", { pullRequest: pull("pull-data", "res-Build-data", 7) }),
+    change("data", "merged", { stage: "done", pullRequest: pull("pull-data", "res-Build-data", 7) }),
     change("page", "yours", { pullRequest: pull("pull-page", "res-Build-page", 8), standsOn: "data", leftOut: { id: "l-1" } as LeftOut }),
     change("watch", "waits"),
   ],
@@ -40,6 +40,8 @@ test("the parts of the page get one change as if it were the only one of its tas
   assert.equal(wholeOf(page), whole);
   assert.equal(ofChange(whole, "data").stage, "done");
   assert.equal(ofChange(whole, "watch").pullRequest, undefined);
+  const asRead = { ...whole, changes: [change("watch", "waits", { stage: "on_its_way" })] };
+  assert.equal(ofChange(asRead, "watch").stage, "on_its_way", "the Host gives the stage");
   assert.equal(ofChange({ ...whole, stage: "dropped" }, "data").stage, "dropped");
   const words = phasesOf(page, { upstream: { host: "github.com" } } as never).find(({ part }) => part === "build")!.steps.map(({ word, says }) => `${word} ${says ?? ""}`);
   assert.ok(words.includes("Pull request #8") && !words.some((word) => word.includes("#7")), words.join(", "));
@@ -76,6 +78,7 @@ test("the page is about the change that needs the owner, and stays there until i
   assert.equal(at(["yours", "yours", "yours"], ["data"], "page"), "data");
   assert.equal(at(["merged", "accepted", "waits"]), "page");
   assert.equal(at(["merged", "merged", "out"]), "page", "the last one that was merged");
+  assert.equal(changeNow({ changes: changes!.map((one) => ({ ...one, state: "merged", ...(one.id === "watch" && { out: true }) })) }, new Set()), "page", "and not one that the design left out");
   assert.equal(at(["out", "out", "out"]), "data");
 });
 

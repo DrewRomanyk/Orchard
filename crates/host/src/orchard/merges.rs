@@ -13,7 +13,8 @@ use orchard_core::{
 };
 use orchard_runner::Commit;
 use orchard_store::{
-    AcceptedCommit, ProjectView, Report, StartTap, Taken, TaskView, UpstreamView, WaitView,
+    AcceptedCommit, LineView, ProjectView, Report, StartTap, Taken, TaskView, UpstreamView,
+    WaitView,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -253,6 +254,12 @@ fn step_at(view: &TaskView, position: usize) -> Step {
     Step::Phase(view.summary.phases[position].number)
 }
 
+/// The change that the one of this phase stands on.
+fn below(view: &TaskView, position: usize) -> Option<&LineView> {
+    let own = view.line(view.summary.phases[position].line.as_deref()?)?;
+    view.line(own.stands_on.as_deref()?)
+}
+
 impl Orchard {
     /// Looks at every project. One slow repository keeps no other one waiting.
     pub(super) async fn look_everywhere(&self) {
@@ -287,7 +294,13 @@ impl Orchard {
         let by = attempt.of.1;
         let waits = view.summary.plan.waits.iter();
         let others = waits.filter(|wait| wait.wait.until >= Point::Merged);
-        let others: BTreeSet<_> = others.map(|wait| wait.wait.on.clone()).collect();
+        let mut others: BTreeSet<_> = others.map(|wait| wait.wait.on.clone()).collect();
+        // A change of this task can wait for another one of it.
+        let may_begin = |at: &usize| view.begins(*at) && view.phases[*at].base.is_none();
+        let mut begin = (0..view.phases.len()).filter(may_begin);
+        if begin.any(|at| below(view, at).is_some()) {
+            others.insert(view.summary.id.clone());
+        }
         if others.is_empty() {
             return Ok(());
         }
@@ -386,7 +399,8 @@ impl Orchard {
 
     /// Asks git whether the commit that the next worker of a phase starts from has every merge that
     /// the phase waited for. `base` is where the work on it started or would start. `None` if it
-    /// has them all. The work of another project is never in this one, so nothing is said about it.
+    /// has them all. The work of another project is never in this one, so nothing is said about it. The
+    /// change that this one stands on counts like such a task.
     pub(super) async fn without(
         &self,
         view: &TaskView,
@@ -394,12 +408,22 @@ impl Orchard {
         base: &str,
         project: &ProjectView,
     ) -> Reply<Option<StartsWithout>> {
-        let needed = needed(&view.summary.plan.waits, step_at(view, position));
+        let own = &*view.summary.id;
+        let first = (0..=position).rfind(|at| view.begins(*at)).unwrap_or(0);
+        let mut needed = needed(&view.summary.plan.waits, step_at(view, position));
+        let below = below(view, position).filter(|below| below.is_merged);
+        if below.is_some() {
+            // Whoever said that it is merged, only the commit itself shows that its work is there.
+            let (seen, by) = (false, step_at(view, first));
+            needed.insert(own, Needed { seen, by });
+        }
         if needed.is_empty() {
             return Ok(None);
         }
         let mut accepted = self.store.accepted_commits(SPACE, &project.id).await?;
-        accepted.retain(|one| !one.is_out && needed.contains_key(&*one.task));
+        let result = below.and_then(|below| below.result.as_ref());
+        let counts = |one: &AcceptedCommit| one.task != own || Some(&one.result) == result;
+        accepted.retain(|one| !one.is_out && needed.contains_key(&*one.task) && counts(one));
         if accepted.is_empty() {
             return Ok(None);
         }
@@ -421,7 +445,6 @@ impl Orchard {
         if !compared.unknown.is_empty() && position > 0 {
             let taps = self.store.start_taps(SPACE, &view.summary.id).await?;
             // Only those that this one builds on, not the ones that designed.
-            let first = (0..=position).rfind(|at| view.begins(*at)).unwrap_or(0);
             let before: Vec<_> = view.phases[..position]
                 .iter()
                 .enumerate()
@@ -442,7 +465,11 @@ impl Orchard {
         }
         let tasks = self.store.task_lines(SPACE, Some(&project.id)).await?;
         let titles: BTreeMap<_, _> = tasks.iter().map(|one| (&one.id, &*one.title)).collect();
-        let title = |task: &&String| titles.get(*task).copied().unwrap_or_default();
+        let of_below = below.and_then(|below| below.title.as_deref());
+        let title = |task: &&String| match of_below.filter(|_| **task == own) {
+            Some(title) => title,
+            None => titles.get(*task).copied().unwrap_or_default(),
+        };
         let (answered, unknown): (Vec<_>, Vec<_>) =
             (compared.unknown.iter()).partition(|task| answered.contains(**task));
         let without = Without {
@@ -618,8 +645,9 @@ impl Orchard {
                 // A branch cannot be read, or its history is cut off, so nobody can tell. It is
                 // asked again next time.
                 None => {
-                    let (task, source) = (Some(&*one.task), Source::Repository);
-                    let unread = self.store.cannot_read(SPACE, source, &project.id, task);
+                    let about = Some((&*one.task, Some(&*one.result)));
+                    let source = Source::Repository;
+                    let unread = self.store.cannot_read(SPACE, source, &project.id, about);
                     unread.await?;
                 }
             }

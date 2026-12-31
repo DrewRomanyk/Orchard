@@ -59,11 +59,7 @@
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
-        "status": "working",
-        "unseen": {
-          "since": "2026-12-21T22:20:00Z",
-          "why": "The plugin t3-code cannot see this agent now."
-        }
+        "status": "working"
       },
       {
         "id": "p-1",
@@ -182,6 +178,7 @@
               ]
             }
           ],
+          "place": "shop/new",
           "readAt": "2026-12-21T22:20:00Z",
           "reading": 3,
           "state": "known",
@@ -192,6 +189,7 @@
               "title": "Tested"
             }
           ],
+          "theirs": "/home/kim/shop/new-menu.switch.json",
           "title": "New menu",
           "unseen": 2,
           "version": "9c1d",
@@ -298,6 +296,7 @@
           ],
           "sent": true
         },
+        "out": true,
         "phaseIds": [
           "p-4",
           "p-5"
@@ -308,7 +307,6 @@
             "byItself": [
               {
                 "action": "merge",
-                "asks": true,
                 "shown": "c04d",
                 "title": "Merge"
               }
@@ -361,6 +359,7 @@
           "says": "Orchard opens a pull request by itself."
         },
         "says": "Its result waits for you",
+        "stage": "open",
         "standsOn": "t-1-1",
         "state": "yours",
         "title": "Quiet hours on the phone",
@@ -432,6 +431,7 @@
         "number": 3,
         "text": "# Quiet hours"
       },
+      "needsReview": "p-0",
       "reviewAgain": "p-0",
       "template": "# Outcome",
       "undoes": [
@@ -439,6 +439,7 @@
       ],
       "versions": [
         {
+          "accepted": 1,
           "at": "2026-12-21T22:20:00Z",
           "by": "Drew",
           "forBrief": false,
@@ -494,6 +495,7 @@
           "revision": 2
         },
         {
+          "accepted": 1,
           "at": "2026-12-21T22:20:00Z",
           "by": "Drew",
           "forBrief": true,
@@ -597,18 +599,23 @@
     "namesChanges": {
       "changes": [
         {
+          "anew": true,
           "id": "t-1-2",
+          "merged": true,
           "name": "phone",
           "says": "goes on",
           "standsOn": "Quiet hours in the settings",
           "title": "Quiet hours on the phone"
         }
       ],
+      "ifStarts": "What you let start by itself counts for the new change too.",
       "out": [
         {
           "id": "t-1-3",
+          "pullRequest": 8,
           "says": "Its pull request stays open, and nobody works on it.",
-          "title": "Quiet hours on the watch"
+          "title": "Quiet hours on the watch",
+          "unfinished": true
         }
       ],
       "wrong": "Two changes are called “phone”."
@@ -678,7 +685,7 @@
         "baseCommit": "c0",
         "baseMoved": false,
         "baseProblem": "Each has commits that the other has not.",
-        "blockedBy": "Its design is not approved.",
+        "blockedBy": "Its brief is not approved.",
         "branch": "orchard/task-build",
         "checks": [
           {
@@ -800,6 +807,10 @@
             "endedAt": "2026-12-21T22:20:00Z",
             "ending": "stopped",
             "generation": 2,
+            "interrupted": {
+              "goesOn": false,
+              "why": "You stopped it."
+            },
             "kept": "/Users/drew/Orchard/kept/p-1",
             "models": [
               {
@@ -812,7 +823,8 @@
             "revision": 1,
             "setAside": {
               "files": 2,
-              "ref": "refs/orchard/aside/p/1"
+              "ref": "refs/orchard/aside/p/1",
+              "takenBy": 2
             },
             "startedAt": "2026-12-21T22:20:00Z"
           }
@@ -850,7 +862,7 @@
               "T3 Code",
               "Omnigent"
             ],
-            "word": "not_yet"
+            "word": "unknown"
           },
           "summary": "Done.",
           "testIt": {
@@ -868,6 +880,11 @@
             "model": "big"
           },
           "generation": 2,
+          "hears": {
+            "notTold": "The agent takes no more messages in this run.",
+            "notToldAt": "2026-12-21T22:20:00Z",
+            "toldAt": "2026-12-21T22:20:00Z"
+          },
           "lastSign": "2026-12-21T22:20:00Z",
           "ownLogins": true,
           "publication": 3,
@@ -1028,11 +1045,7 @@
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
-        "status": "working",
-        "unseen": {
-          "since": "2026-12-21T22:20:00Z",
-          "why": "The plugin t3-code cannot see this agent now."
-        }
+        "status": "working"
       },
       {
         "id": "p-1",
@@ -1269,7 +1282,6 @@
         "byItself": [
           {
             "action": "merge",
-            "asks": true,
             "shown": "c04d",
             "title": "Merge"
           }
@@ -1368,9 +1380,21 @@
     "rolloutPlans": {
       "plans": [
         {
-          "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]",
+          "again": "o-1",
+          "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
           "cleanUp": "14 days after everyone has it",
           "flag": "menu",
+          "logs": {
+            "agents": [
+              {
+                "accountId": "claude",
+                "getsThem": false,
+                "whyNot": "It never starts without your tap."
+              }
+            ],
+            "artifactId": "a-4",
+            "title": "shop.log"
+          },
           "missing": [
             "Link the number to this task. The schedule calls it /home/kim/errors.jsonl."
           ],
@@ -1412,6 +1436,26 @@
           "level": "project",
           "says": "Merging a pull request always needs a person in “Shop”."
         },
+        "logs": {
+          "accountId": "codex",
+          "artifactId": "a-4",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "getsThem": true,
+          "most": 6,
+          "readings": [
+            {
+              "at": "2026-12-21T22:20:00Z",
+              "says": "found",
+              "share": "10%",
+              "words": "Many orders have no address."
+            }
+          ],
+          "title": "shop.log",
+          "used": 2
+        },
         "moves": [
           {
             "actionId": "x-1",
@@ -1421,6 +1465,7 @@
             "why": "errors.jsonl was 0.4"
           }
         ],
+        "nextAt": "2026-12-21T22:20:00Z",
         "notEnough": "orders that were made have to be sent again",
         "now": "It is off for everyone. Shall it begin again with 10%?",
         "numbers": [
@@ -1448,6 +1493,22 @@
         "was": "10%"
       }
     ],
+    "rulesRest": {
+      "because": "You took this task up again, so your rules ask you first.",
+      "since": 7,
+      "taskId": "t-1",
+      "then": [
+        {
+          "artifactId": "a-1",
+          "changes": "The pull request is merged.",
+          "id": "x-1",
+          "on": "Quiet hours",
+          "stillAsks": true,
+          "title": "Merge"
+        }
+      ],
+      "title": "Quiet hours"
+    },
     "saidNo": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",

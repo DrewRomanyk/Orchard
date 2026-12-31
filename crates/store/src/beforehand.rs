@@ -47,7 +47,7 @@ pub struct ByItself<'a> {
     pub keep: bool,
     /// [`crate::ProjectView::starts_from`] on screen.
     pub starts_from: &'a str,
-    /// How often Orchard may send work back by itself, for all the phases together. See
+    /// How often Orchard may send work back by itself, for all phases of each change together. See
     /// [`orchard_core::tries`].
     pub tries: i64,
 }
@@ -220,13 +220,22 @@ impl Beforehand {
             .filter(|phase| phase.used < self.tries)
     }
 
+    /// The first change with a try left, in the same order as the scheduler.
+    pub fn tries_for(&self) -> Option<&Named> {
+        self.may_try()
+            .or_else(|| self.phases.iter().find(|p| !p.over && p.used < self.tries))
+    }
+
     /// What its tries lead to, or nothing without one.
     pub fn says_tries(&self) -> Option<String> {
-        let mut open = (self.begun.iter().chain(&self.phases)).filter(|phase| !phase.over);
-        let used = (self.may_try().or(self.phases.first())).map_or(self.used, |phase| phase.used);
-        let left = self.tries - used;
-        let change = open.find(|phase| phase.is_change);
-        (left > 0).then(|| says(change.map(|phase| &*phase.name), left, used))
+        let next = self.tries_for()?;
+        let mut open = self.begun.iter().chain(&self.phases);
+        let change = open.find(|phase| phase.line == next.line && !phase.over && phase.is_change);
+        Some(says(
+            change.map(|phase| &*phase.name),
+            self.tries - next.used,
+            next.used,
+        ))
     }
 
     /// Something can still start because of it.
@@ -339,6 +348,12 @@ impl Store {
     /// [`Store::start_approved`], which looks at everything again.
     pub async fn to_start(&self, space: &str) -> Result<Vec<ToStart>> {
         ready(&mut *self.0.begin().await?, space, None).await
+    }
+
+    /// What starts as soon as the owner allows this account without a limit, because they approved it
+    /// before and only the budget holds it. The page names it before that tap.
+    pub async fn starts_when_allowed(&self, space: &str, account: &str) -> Result<Vec<ToStart>> {
+        held_by_budget(&mut *self.0.begin().await?, space, account).await
     }
 
     /// Start the next worker of a phase, because the owner approved that beforehand or with an answer. If
@@ -689,6 +704,26 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
         }
     }
     all.retain(|one| one.needs.is_some());
+    Ok(all)
+}
+
+/// What [`Store::allow`] lets start on this account. Not what a person has to start there.
+pub(crate) async fn held_by_budget(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Vec<ToStart>> {
+    let budget = stored_policy(tx, space, account)
+        .await?
+        .map(|policy| policy.budget);
+    let holds = |one: &ToStart| match budget {
+        // An answer goes without a budget, so this tap does not start it.
+        Some(Budget::NotSet) => !one.answers,
+        Some(Budget::Spent) => true,
+        Some(Budget::NoLimit | Budget::Left) | None => false,
+    };
+    let mut all = ready(tx, space, None).await?;
+    all.retain(|one| one.account == account && one.needs.is_none() && holds(one));
     Ok(all)
 }
 
@@ -1107,6 +1142,7 @@ async fn select(
 
 /// A worker starts on `account`. What was approved for another one does not hold any more, unless this
 /// is the backup that the owner chose for the limit of that one. The next phase starts as approved then.
+/// An agent that goes on after an interrupt is where it was before, so that changes nothing here either.
 pub(crate) async fn started_on(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1117,7 +1153,9 @@ pub(crate) async fn started_on(
         "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account<>?3
         AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
         AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
-            AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))",
+            AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))
+        AND NOT EXISTS (SELECT 1 FROM interrupts i WHERE i.space=?1 AND i.phase=?2
+            AND i.started=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))",
     )
     .bind(space)
     .bind(phase)

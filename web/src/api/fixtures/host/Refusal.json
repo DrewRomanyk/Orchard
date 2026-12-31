@@ -32,6 +32,31 @@
     "message": "No."
   },
   {
+    "archiveBlocked": {
+      "flags": [
+        {
+          "artifactId": "a1",
+          "flag": "loud",
+          "id": "r1",
+          "revision": 4,
+          "share": "20%",
+          "shown": "shown",
+          "taskId": "t-3",
+          "title": "Ringing"
+        }
+      ],
+      "halfSent": [
+        {
+          "shown": {
+            "id": "s1",
+            "tries": 2
+          },
+          "state": "half",
+          "taskId": "t-2",
+          "title": "Bells"
+        }
+      ]
+    },
     "archivedProject": "tide",
     "error": "blocked",
     "message": "No."

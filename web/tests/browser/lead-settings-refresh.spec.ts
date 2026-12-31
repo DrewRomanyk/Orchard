@@ -1,3 +1,4 @@
+// Guards tap: asking the Lead again is one tap and one request
 import { test, expect, picker, takes, type Orchard } from "./orchard.ts";
 
 const kept = { at: "2026-12-23T10:17:00Z", why: "The tool took too long." };

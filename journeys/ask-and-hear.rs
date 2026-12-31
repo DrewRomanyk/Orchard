@@ -1,3 +1,4 @@
+// Guards rights, data: what was asked for happens once, only where it may, and never reads as done too early
 //! Some actions only ask for something, and what comes of it is known later: a comment asks a bot to
 //! merge, and its job does that or fails. The kind, its bot and the clock are stand-ins, and the clock
 //! moves only when a case says so.
@@ -152,6 +153,8 @@ struct World {
     state: Cell<&'static str>,
     checks: Cell<&'static str>,
     place: Cell<Option<&'static str>>,
+    /// When its source last changed it, if that says so.
+    changed: Cell<Option<i64>>,
     /// `None` if the source cannot tell.
     runs: RefCell<Option<Vec<Part>>>,
     /// The last look did not ask about this part.
@@ -176,6 +179,7 @@ impl World {
             state: Cell::new("open"),
             checks: Cell::new("passed"),
             place: Cell::new(Some("github.com/acme/site")),
+            changed: Cell::new(None),
             runs: Some(vec![]).into(),
             unasked: Cell::new(""),
         };
@@ -281,6 +285,7 @@ impl World {
             acts_as: None,
             reading: Reading {
                 version,
+                source_at: self.changed.get(),
                 fields: fields.into_iter().chain(ready).collect(),
                 entries: vec![],
                 more: false,
@@ -290,6 +295,7 @@ impl World {
             place: self.place.get().map(Into::into),
             contains: None,
             measured: None,
+            logs: None,
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),
                 runs,
@@ -732,7 +738,7 @@ async fn a_failure_still_needs_the_owner_once_its_task_is_dropped() -> Result<()
     world.desk.drop(&world.task).await?;
     let news = store.news_for_owner("home").await?;
     assert_eq!(news.len(), 1);
-    assert_eq!(news[0].failed.map(|(many, _)| many), Some(1));
+    assert_eq!(news[0].after_task.map(|(many, _)| many), Some(1));
     Ok(())
 }
 
@@ -1251,6 +1257,185 @@ async fn a_part_that_is_only_a_proof_counts_like_any_other() -> Result<()> {
     Ok(())
 }
 
+/// The rule holds for the last state and for the old one, and nobody knows what is there now.
+#[tokio::test]
+async fn an_older_answer_lets_no_rule_act() -> Result<()> {
+    let world = World::by_itself().await?;
+    let says = |version, changed| {
+        world.version.set(version);
+        world.changed.set(Some(changed));
+    };
+    says(2, 20);
+    world.look().await?;
+    says(1, 19);
+    assert_eq!(world.holds(MERGE).await?, NotNow::Unknown);
+    says(2, 20);
+    assert!(world.asks(MERGE).await?.is_some());
+    Ok(())
+}
+
+/// A slow copy says for hours that it was closed, as it was before somebody opened it again. That would be a
+/// failed merge.
+#[tokio::test]
+async fn an_older_answer_never_says_how_a_request_went() -> Result<()> {
+    for merges in [true, false] {
+        let mut world = World::by_itself().await?;
+        let merge = world.kind.acts.get_mut(MERGE).unwrap();
+        merge.later.as_mut().unwrap().later.failed = vec![is(field("state"), text("closed"))];
+        let says = |world: &World, state, changed| {
+            world.state.set(state);
+            world.changed.set(Some(changed));
+        };
+        says(&world, "open", 20);
+        let id = world.asks(MERGE).await?.unwrap();
+        says(&world, "closed", 10);
+        for _ in 0..4 {
+            world.wait(61);
+            world.look().await?;
+        }
+        let request = world.request(&id).await?;
+        assert_eq!(
+            (request.state, request.why),
+            (Some(State::NoAnswer), Some(Why::Unknown))
+        );
+        assert_eq!(world.told().await?, [told(NO_ANSWER, Some("unknown"))]);
+        let store = &world.desk.store;
+        let there = async || store.artifact("home", &world.ids.artifact).await;
+        let why = |there: orchard_store::WholeArtifact| there.artifact.why;
+        assert!(why(there().await?.unwrap()).is_some());
+        if merges {
+            says(&world, "merged", 21);
+            world.look().await?;
+            assert_eq!(world.is(&id).await?, State::Happened);
+        } else {
+            // Once the owner said it, nothing hangs on it, and its state is taken.
+            done(store.settle_action(tap(), &id, false, 5).await?);
+            world.look().await?;
+            assert_eq!(why(there().await?.unwrap()), None);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_success_never_answers_for_a_failed_request() -> Result<()> {
+    for failure in ["retry", "real", "refused", "previous version"] {
+        let world = World::open().await?;
+        let again = (failure == "previous version").then_some(Again {
+            tries: 1,
+            minutes: 1,
+        });
+        world
+            .rule(MERGE, vec![is(field("checks"), text("passed"))], again)
+            .await?;
+        world.changed.set(Some(20));
+        let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+            panic!("it is ready");
+        };
+        if failure == "refused" {
+            world.ends(&id, ActionState::Refused).await?;
+        } else {
+            world.ends(&id, ActionState::Asked).await?;
+            let reason = if failure == "real" {
+                "action_required"
+            } else {
+                "timed_out"
+            };
+            world.job("1", PartState::Failed, Some(reason)).await?;
+        }
+        let store = &world.desk.store;
+        let failed = async || {
+            let one = store.action("home", &id).await?.unwrap();
+            let expected = if failure == "refused" {
+                ActionState::Refused
+            } else {
+                ActionState::Asked
+            };
+            assert_eq!(one.state, expected);
+            assert_eq!(one.request.unwrap().state, Some(State::Failed), "{failure}");
+            Ok::<_, sqlx::Error>(())
+        };
+        if failure == "previous version" {
+            assert_eq!(world.needs_owner().await?, [&*id]);
+            world.version.set(2);
+            world.changed.set(Some(21));
+            world.look().await?;
+            assert!(world.needs_owner().await?.is_empty());
+        }
+        let before = world.told().await?;
+        world.changed.set(Some(10));
+        world.state.set("merged");
+        let mut elapsed = 0;
+        for minutes in [0, 59, 1, 1] {
+            world.wait(minutes);
+            elapsed += minutes;
+            world.look().await?;
+            failed().await?;
+            if failure == "previous version" && elapsed < 60 {
+                assert!(world.needs_owner().await?.is_empty());
+            }
+        }
+        assert_eq!(world.needs_owner().await?, [&*id]);
+        let news = world.told().await?;
+        assert_eq!(news.len(), 1);
+        if before.is_empty() {
+            assert_eq!(news, [told(FAILED, Some("last_try"))]);
+        } else {
+            assert_eq!(news, before);
+        }
+        let why = async || {
+            let there = store.artifact("home", &world.ids.artifact).await?;
+            Ok::<_, sqlx::Error>(there.unwrap().artifact.why)
+        };
+        assert_eq!(why().await?.as_deref(), Some(orchard_store::OLDER));
+        done(
+            store
+                .settle_action(tap(), &id, false, world.now.get())
+                .await?,
+        );
+        world.look().await?;
+        assert_eq!(why().await?, None);
+        failed().await?;
+        assert_eq!(world.told().await?, news);
+        assert!(world.needs_owner().await?.is_empty());
+    }
+    Ok(())
+}
+
+/// Another version is there only in the old state, so the count does not begin anew. The owner hears of it
+/// and decides.
+#[tokio::test]
+async fn a_try_that_an_older_state_ends_is_no_secret() -> Result<()> {
+    let world = World::by_itself().await?;
+    let says = |version, changed| {
+        world.version.set(version);
+        world.changed.set(Some(changed));
+    };
+    says(2, 20);
+    let id = world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    assert!(world.request(&id).await?.next_at.is_some());
+    says(1, 10);
+    world.look().await?;
+    world.wait(59);
+    world.look().await?;
+    assert!(world.request(&id).await?.next_at.is_some());
+    assert_eq!(world.told().await?, []);
+    world.wait(1);
+    world.look().await?;
+    let request = world.request(&id).await?;
+    assert_eq!(
+        (request.next_at, request.stopped),
+        (None, Some(Stopped::LastTry))
+    );
+    assert_eq!(world.told().await?, [told(FAILED, Some("last_try"))]);
+    says(2, 20);
+    assert_eq!(world.holds(MERGE).await?, NotNow::Rule(No::NoMoreTries));
+    assert_eq!(world.needs_owner().await?, [&*id]);
+    assert_eq!(world.told().await?.len(), 1);
+    Ok(())
+}
+
 /// A job ran, and at the deadline nobody could tell what became of it.
 #[tokio::test]
 async fn the_last_known_run_stays_when_the_source_cannot_tell() -> Result<()> {
@@ -1742,6 +1927,10 @@ async fn upgrade_from(version: i64, dump: &str) -> Result<()> {
     }
     assert_eq!(columns(&file).await?, columns(&fresh).await?, "{version}");
     for (table, columns) in columns(&older).await? {
+        // A view that went with the plugins. The rows that it read are compared like all others.
+        if table == "risks" {
+            continue;
+        }
         let [was, is] = [&older, &file].map(|file| rows(file, &table, &columns));
         assert_eq!(is.await?, was.await?, "{version}, {table}");
     }
@@ -1818,9 +2007,14 @@ async fn a_prepared_retry_reports_what_keeps_it_waiting() -> Result<()> {
     Ok(())
 }
 
-/// Its program was reading when the owner dropped the task.
+/// Its program was reading when the owner dropped the task, or also took it up again.
 #[tokio::test]
 async fn a_prepared_action_of_a_dropped_task_never_goes_out() -> Result<()> {
+    drops_what_is_prepared(false).await?;
+    drops_what_is_prepared(true).await
+}
+
+async fn drops_what_is_prepared(taken_up: bool) -> Result<()> {
     let world = World::by_itself().await?;
     let wanted = ByRule {
         look: world.look().await?,
@@ -1837,11 +2031,22 @@ async fn a_prepared_action_of_a_dropped_task_never_goes_out() -> Result<()> {
     let (store, now) = (&world.desk.store, world.now.get());
     let plan = store.prepare_action("home", wanted, now).await?.unwrap();
     world.desk.drop(&world.task).await?;
+    // What only waits for the owner was never asked for, so nothing but the question stands there.
+    let (why, state) = match taken_up {
+        true => (
+            "The task came back, so your rules ask you first.",
+            ActionState::Asks,
+        ),
+        false => ("The task or its initiative ended.", ActionState::Outdated),
+    };
+    if taken_up {
+        world.desk.take_up(&world.task).await?;
+    }
     let said = store.send_prepared("home", &plan, now).await?;
-    assert_eq!(said, Err("The task or its initiative ended."));
+    assert_eq!(said, Err(why));
     let there = store.artifact("home", &world.ids.artifact).await?.unwrap();
-    let states: Vec<_> = there.actions.iter().map(|one| one.state).collect();
-    assert_eq!(states, [ActionState::Outdated]);
+    let all: Vec<_> = there.actions.iter().map(|one| one.state).collect();
+    assert_eq!(all, [state]);
     Ok(())
 }
 

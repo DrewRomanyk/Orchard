@@ -16,7 +16,7 @@ export function FeedbackArea({ project }: { project: Id }) {
   const [all, setAll] = useState(false);
   const given = useRead(paths.read.feedback(project));
   return (
-    <Setting id="feedback" name="What workers reported" says={given.value?.length === 0 ? "Nothing yet. Workers can report here what got in their way." : undefined}>
+    <Setting id="feedback" name="What workers reported" says={given.value?.length === 0 ? "Nothing yet." : undefined}>
       {given.value?.length !== 0 && (
         <More title={given.value ? count(given.value.length, "report") : "Reports"}>{() => (
           <Wait of={given} what="what workers reported">

@@ -13,8 +13,8 @@ pub use orchard_core::effective::Action as KindAction;
 use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
-        Input, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value,
-        ValueTitles, Values, When, check_input,
+        Input, Logs, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION,
+        Value, ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     merging::MergeOf,
@@ -28,10 +28,9 @@ use crate::{
     Checked, FORMAT, Invalid, Loaded, check_format, check_line, check_list, check_name,
     check_version, ensure,
     extension::{check_command, check_kind, command},
-    files::{FINDER, Folder, GIT},
+    files::{FINDER, Folder, GIT, names_left_out},
     is_unsafe, load_all, object_of_this_format,
     program::{Call, Log, Problem, Why, inert},
-    runner::names_left_out,
 };
 
 const FILE: &str = "kind.json";
@@ -50,6 +49,8 @@ pub const MOST_FOLLOWED: usize = 16;
 /// How many changes one artifact can be asked about at most.
 pub const MOST_CHANGES: usize = 16;
 const MOST_RUNS: usize = 20;
+/// Of the text of a log, in bytes. An agent reads all of it at once.
+pub const MOST_LOGS: usize = 200_000;
 /// How long a request goes without an answer if nobody says it, in minutes.
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -134,6 +135,8 @@ pub struct Kind {
     pub merge: Option<MergeOf>,
     /// Each is a number, and it can say how that was between two moments.
     pub measures: bool,
+    /// Each is a log, and it can say what that has between two moments.
+    pub logs: bool,
     /// How it gives something to a part of the people.
     pub share: Option<ByShare>,
     /// The way of one from its beginning to its end.
@@ -209,6 +212,8 @@ pub struct ToLook {
     pub contains: Vec<String>,
     /// The time that somebody wants to know the number of. Only for a kind that measures.
     pub measure: Option<(i64, i64)>,
+    /// The time of which somebody wants to read the log. Only for a kind that has logs.
+    pub logs: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -321,6 +326,8 @@ pub enum Acted {
     },
     Refused(String),
     AccountChanged(String),
+    /// Nothing happened, because somebody holds the merge at its source. No look may have seen that.
+    Held(String, Option<String>),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -372,6 +379,8 @@ struct KindFile {
     merge: Option<MergeFile>,
     #[serde(default)]
     measures: bool,
+    #[serde(default)]
+    logs: bool,
     share: Option<ShareFile>,
     #[serde(default)]
     steps: Vec<StepFile>,
@@ -790,16 +799,26 @@ impl Kind {
         })?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
-        for step in share.iter().flat_map(|share| [&share.set, &share.off]) {
-            let action = actions.iter().find(|one| one.name == *step);
-            ensure(!action.is_some_and(|one| merges(&file.name, one)), || {
-                format!(
-                    "share cannot use {step}, because that counts as a merge and no schedule merges anything"
-                )
-            })?;
+        let none = Values::new();
+        let steps_of = |one: &ByShare| {
+            [
+                (one.set.clone(), none.clone()),
+                (one.off.clone(), one.off_input.clone()),
+            ]
+        };
+        for (step, says) in share.iter().flat_map(steps_of) {
+            let action = actions.iter().find(|one| one.name == step);
+            ensure(
+                !action.is_some_and(|one| merges(&file.name, one, &says)),
+                || {
+                    format!(
+                        "share cannot use {step}, because that counts as a merge and no schedule merges anything"
+                    )
+                },
+            )?;
         }
         ensure(draft.is_none() || share.is_none(), || {
-            "a kind cannot have both draft and share: a schedule moves a share by itself, and nothing \
+            "an artifact type cannot have both draft and share: a schedule moves a share by itself, and nothing \
              acts by itself at a draft"
                 .into()
         })?;
@@ -839,6 +858,7 @@ impl Kind {
             draft,
             merge,
             measures: file.measures,
+            logs: file.logs,
             share,
             steps,
             asks_before,
@@ -939,6 +959,17 @@ impl Kind {
 
     /// Exactly one answer for each of these. One that does not fit makes only that one unknown.
     pub fn look(&self, ask: Ask<'_>, all: &[ToLook]) -> Result<BTreeMap<String, Seen>, Problem> {
+        self.look_and_note(ask, all, |_, _| {})
+    }
+
+    /// Report every reading of a requested entry, even if a second answer makes it ambiguous
+    /// or some other line invalidates the batch. A hold on that version still counts.
+    pub fn look_and_note(
+        &self,
+        ask: Ask<'_>,
+        all: &[ToLook],
+        note: impl FnMut(&str, &Look),
+    ) -> Result<BTreeMap<String, Seen>, Problem> {
         let asked = all.iter().map(|one| {
             let mut asked = json!({"id": one.id});
             self.tell(&mut asked, &one.settings);
@@ -958,11 +989,15 @@ impl Kind {
             if let Some((from, until)) = one.measure {
                 asked["measure"] = json!({"from": moment(from), "until": moment(until)});
             }
+            if let Some((from, until)) = one.logs {
+                let (from, until) = (moment(from), moment(until));
+                asked["logs"] = json!({"from": from, "until": until, "most": MOST_LOGS});
+            }
             asked
         });
         let asked: Vec<_> = asked.collect();
         let said = self.ask(ask, &json!({"question": "look", "artifacts": asked}))?;
-        said.read(|lines| self.looked(all, lines))
+        said.read(|lines| self.looked(all, lines, note))
     }
 
     /// Only a kind that has settings hears of them, so the others get the same lines as ever.
@@ -976,22 +1011,34 @@ impl Kind {
         &self,
         all: &[ToLook],
         lines: Vec<Line>,
+        mut note: impl FnMut(&str, &Look),
     ) -> Result<BTreeMap<String, Seen>, String> {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        let mut unexpected = false;
         for mut line in lines {
-            let id = line
-                .remove("id")
-                .and_then(|id| Some(id.as_str()?.to_owned()));
-            let of = |id: &String| all.iter().find(|one| one.id == *id);
-            let asked = id.and_then(|id| Some((of(&id)?, id)));
-            let (asked, id) = asked.ok_or("it answered about something that nobody asked for")?;
-            let one = match seen.contains_key(&id) {
-                true => unknown("The program answered twice about it."),
-                false => self
-                    .seen(asked, line)
-                    .unwrap_or_else(|why| unknown(&refused(&why))),
+            let id = line.remove("id");
+            let asked = id
+                .as_ref()
+                .and_then(Json::as_str)
+                .and_then(|id| all.iter().find(|one| one.id == id));
+            let Some(asked) = asked else {
+                unexpected = true;
+                continue;
             };
-            seen.insert(id, one);
+            let one = self
+                .seen(asked, line)
+                .unwrap_or_else(|why| unknown(&refused(&why)));
+            if let Seen::Reading(look) = &one {
+                note(&asked.id, look);
+            }
+            let one = match seen.contains_key(&asked.id) {
+                true => unknown("The program answered twice about it."),
+                false => one,
+            };
+            seen.insert(asked.id.clone(), one);
+        }
+        if unexpected {
+            return Err("it answered about something that nobody asked for".into());
         }
         for one in all {
             let missing = || unknown("The program said nothing about it.");
@@ -1041,7 +1088,8 @@ impl Kind {
                 Some(Err(why)) => (Acted::Refused(why), result.1),
                 None => {
                     let acted = match result.0 {
-                        known @ (Acted::Refused(_) | Acted::AccountChanged(_)) => known,
+                        known
+                        @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(..)) => known,
                         Acted::Unsure(why) => Acted::Refused(format!(
                             "{why} It had not asked for permission to send yet."
                         )),
@@ -1248,9 +1296,21 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 12] = [
-            "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "place",
-            "parts", "contains", "measured",
+        const KNOWN: [&str; 14] = [
+            "title",
+            "link",
+            "version",
+            "changedAt",
+            "fields",
+            "entries",
+            "more",
+            "data",
+            "actsAs",
+            "place",
+            "parts",
+            "contains",
+            "measured",
+            "logs",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1317,6 +1377,7 @@ impl Kind {
             acts_as: acts_as.map(|name| one_line(&name)),
             reading: Reading {
                 version,
+                source_at: body.get("changedAt").map(changed_at).transpose()?,
                 fields,
                 entries,
                 more,
@@ -1327,6 +1388,9 @@ impl Kind {
             contains: self.contained(&asked.contains, body.get("contains"))?,
             measured: (body.get("measured"))
                 .map(|given| self.measured(asked.measure, given))
+                .transpose()?,
+            logs: (body.get("logs"))
+                .map(|given| self.logs(asked.logs, given))
                 .transpose()?,
         };
         Ok(look.with_parts())
@@ -1403,6 +1467,23 @@ impl Kind {
             "measured needs a lowest that is no more than its highest, and samples from 0".into()
         })?;
         Ok(measured)
+    }
+
+    fn logs(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Logs, String> {
+        ensure(self.logs, || {
+            "it has logs, and kind.json does not say so".into()
+        })?;
+        asked.ok_or("it has logs, and nobody asked for a time")?;
+        let given = fields_of(given, &["text", "whole"])?;
+        let text = text_of(given.get("text"), "text")?;
+        ensure(text.len() <= MOST_LOGS, || {
+            format!("logs has more than {MOST_LOGS} bytes, so cut it and say that it is not whole")
+        })?;
+        let whole = given.get("whole").and_then(Json::as_bool);
+        Ok(Logs {
+            text: text.into(),
+            whole: whole.ok_or("logs needs whole, true or false")?,
+        })
     }
 
     fn parts(&self, follow: &[Follow], given: &Json) -> Result<Followed, String> {
@@ -1487,6 +1568,15 @@ impl Kind {
             }
             ("accountChanged", "act") if self.asks_before.contains(action) => {
                 Ok(Acted::AccountChanged(says(&body)?))
+            }
+            ("held", "act") if self.merge.is_some() && self.action(action).is_some() => {
+                if body.is_string() {
+                    return Ok(Acted::Held(says(&body)?, None));
+                }
+                let held = fields_of(&body, &["says", "version"])?;
+                let why = says(&body["says"])?;
+                let version = line_of(held.get("version"), "version", 200)?;
+                Ok(Acted::Held(why, Some(version)))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
@@ -1719,6 +1809,10 @@ fn time_of(value: &Json) -> Result<String, String> {
         "a time must look like 2026-12-25T08:00:00Z".into()
     })?;
     Ok(time.into())
+}
+
+fn changed_at(value: &Json) -> Result<i64, String> {
+    moment_of(&time_of(value)?).ok_or_else(|| "changedAt is no day or hour that there is".into())
 }
 
 fn field_value(field: &Titled, value: &Json) -> Result<Value, String> {
@@ -2148,9 +2242,9 @@ fn merge(file: MergeFile, fields: &[Titled]) -> Result<MergeOf, String> {
     })
 }
 
-/// Whether this one counts as a merge as its kind has it, see [`Does::all`]. Turning a flag off is no
+/// Whether this one counts as a merge as its kind has it and with these words, see [`Does::all`]. Turning a flag off is no
 /// reason to look away here.
-fn merges(kind: &str, action: &KindAction) -> bool {
+fn merges(kind: &str, action: &KindAction, says: &Values) -> bool {
     let none = Values::new();
     let does = Does {
         kind,
@@ -2158,7 +2252,7 @@ fn merges(kind: &str, action: &KindAction) -> bool {
         runs: &action.name,
         later: action.later.as_ref(),
         share: None,
-        said: [&none, &none],
+        said: [&none, says],
     };
     does.all().contains(&Action::Merge)
 }

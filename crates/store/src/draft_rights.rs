@@ -12,7 +12,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     tasks::project_of,
     values::{from_json, json},
-    wishes::{self, CreateRule, Gives, Stops, StoredBound, ToCreate},
+    wishes::{CreateRule, Gives, Stops, StoredBound, ToCreate},
 };
 
 /// What the owner says yes to beside the design: the place, the kind that opens one there with the digest
@@ -33,9 +33,6 @@ pub struct DraftRightView {
     pub by: String,
     pub at: i64,
 }
-
-const KEPT_BEFORE: &str = "This was handed in while pushing or opening a pull request needed a person here, \
-    so it stays with you.";
 
 /// Those that count, whatever became of them so far. One that is out of this list never comes back,
 /// because each number in it only goes up.
@@ -96,13 +93,31 @@ pub(crate) async fn end(
     Ok(())
 }
 
+pub(crate) async fn disconnect(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    project: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE draft_rights SET ended_by=?1, ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
+        WHERE space=?2 AND ended_at IS NULL AND task IN
+            (SELECT id FROM tasks WHERE space=?2 AND project=?3)",
+    )
+    .bind(tap.owner)
+    .bind(tap.space)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// What a tap that also gives this has to compare. Empty without it, as it was before.
 pub(crate) fn told(right: Option<DraftRight<'_>>) -> String {
     right.map_or_else(String::new, |right| json(&("drafts", right.says)))
 }
 
 /// Each result that a draft can be opened for now, or that goes onto the one that is open, with its files.
-/// Only the newest one of the last phase of a change that changes files, handed in under the same approval, and not
+/// Only the newest one of the last phase that is on and changes files, handed in under the same approval, and not
 /// sent back. If somebody closed or merged that draft, changed it, or the owner sent something themselves,
 /// nothing goes there without them.
 pub(crate) async fn due(
@@ -117,7 +132,6 @@ pub(crate) async fn due(
             AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
                 AND l.line=p.line AND l.position>p.position AND l.read_only=0
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
-            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
         WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
@@ -136,65 +150,23 @@ pub(crate) async fn due(
     ))
     .bind(space)
     .bind(task)
-    .fetch_all(&mut *tx)
+    .fetch_all(tx)
     .await?;
-    let mut all = Vec::new();
-    for row in &rows {
-        let (task, result): (String, String) = (row.try_get("task")?, row.try_get("result")?);
+    let one = |row: &sqlx::sqlite::SqliteRow| {
         let one = ToCreate {
             project: row.try_get("project")?,
             line: row.try_get("line")?,
-            needs: needs(tx, space, (&task, &result)).await?,
-            task,
-            result,
+            task: row.try_get("task")?,
+            result: row.try_get("result")?,
             rule: Gives::Design(row.try_get("number")?),
             wish: None,
             is_new: true,
+            came_back: None,
+            needs: None,
         };
-        all.push((one, row.try_get("files")?));
-    }
-    Ok(all)
-}
-
-/// Why a draft of this result is for a person: a setting of now, or one that ended when the result was
-/// there already. The owner lets nothing go by ending it.
-pub(crate) async fn needs(
-    tx: &mut SqliteConnection,
-    space: &str,
-    (task, result): (&str, &str),
-) -> Result<Option<String>> {
-    if let Some(now) = wishes::needs(tx, space, task).await? {
-        return Ok(Some(now.says()));
-    }
-    let before: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM results WHERE space=? AND id=? AND draft_kept_by IS NOT NULL)",
-    )
-    .bind(space)
-    .bind(result)
-    .fetch_one(tx)
-    .await?;
-    Ok(before.then(|| KEPT_BEFORE.into()))
-}
-
-/// The setting with this number does not hold these tasks any more. What is handed in already stays with
-/// the owner, also if the Host never came to it.
-pub(crate) async fn keep(
-    tx: &mut SqliteConnection,
-    space: &str,
-    number: i64,
-    tasks: &[String],
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE results SET draft_kept_by=?1 WHERE space=?2 AND draft_kept_by IS NULL
-        AND phase IN (SELECT p.id FROM phases p JOIN draft_rights a ON a.space=p.space AND a.task=p.task
-            WHERE p.space=?2 AND p.task IN (SELECT value FROM json_each(?3)))",
-    )
-    .bind(number)
-    .bind(space)
-    .bind(json(&tasks))
-    .execute(tx)
-    .await?;
-    Ok(())
+        Ok((one, row.try_get("files")?))
+    };
+    rows.iter().map(one).collect()
 }
 
 /// Why this one does nothing now, or `None` if it counts.

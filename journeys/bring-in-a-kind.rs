@@ -1,3 +1,4 @@
+// Guards rights, tap, data: only the files of the last yes run, and a folder comes in once
 //! The owner names a folder with a kind, agrees to it, brings in a newer one later and takes it out
 //! again. Orchard runs only its own copy, and only the files of the last yes.
 

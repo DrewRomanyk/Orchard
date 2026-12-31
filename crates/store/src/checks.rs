@@ -101,6 +101,17 @@ impl CheckState {
     }
 }
 
+/// Whether the row `s` of `check_states` lets its check start: the check counts for its task, that task is
+/// in use, and so is the project. A phase that only shares the commit never starts the check of another one.
+macro_rules! may_start {
+    () => {
+        "s.counts AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=s.space AND d.task=s.task
+            AND d.taken_up IS NULL)
+        AND s.project NOT IN (SELECT project FROM archived_projects a WHERE a.space=s.space)"
+    };
+}
+pub(crate) use may_start;
+
 /// One check on one commit of a project.
 #[derive(Clone, Copy, Debug)]
 pub struct CheckOn<'a> {
@@ -114,18 +125,25 @@ impl Store {
     /// The Host begins one of the project's checks on a commit that a phase saved. Pass the
     /// number this returns to [`Store::end_check`]. A check that was running starts over.
     ///
-    /// `None` means it does not wait or run there. An ended one runs again on the owner's tap.
-    pub async fn start_check(&self, check: CheckOn<'_>) -> Result<Option<i64>> {
+    /// `phase` is whose name it runs under. `None` means that it does not wait or run there, or that it may
+    /// not start for this phase any more, such as after its task was dropped. An ended one runs again on
+    /// the owner's tap.
+    pub async fn start_check(&self, check: CheckOn<'_>, phase: &str) -> Result<Option<i64>> {
         let mut tx = self.write().await?;
-        let attempt = sqlx::query_scalar(
+        let attempt = sqlx::query_scalar(concat!(
             "UPDATE checks SET state='running', attempt=attempt+1, output=''
             WHERE space=? AND project=? AND files=? AND name=? AND state IN ('waiting','running')
-            RETURNING attempt",
-        )
+            AND EXISTS (SELECT 1 FROM check_states s WHERE s.space=checks.space
+                AND s.project=checks.project AND s.files=checks.files AND s.name=checks.name
+                AND s.phase=? AND ",
+            may_start!(),
+            ") RETURNING attempt"
+        ))
         .bind(check.space)
         .bind(check.project)
         .bind(check.commit)
         .bind(check.name)
+        .bind(phase)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;

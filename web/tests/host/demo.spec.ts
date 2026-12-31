@@ -1,5 +1,6 @@
-import type { Page } from "@playwright/test";
-import { asksFor, needsYou, pick, pickProject, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
+// Guards nothing
+import type { Page, Response } from "@playwright/test";
+import { asksFor, needsYou, pick, pickProject, sidebar, tapRow, turning, turnIntoTask, SEND } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -104,7 +105,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await turnIntoTask(page);
   await pickProject(page, "ridgeline-web");
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
-  await turning(page).getByRole("button", { name: "Send", exact: true }).click();
+  await turning(page).getByRole("button", { name: SEND }).click();
   await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
@@ -123,6 +124,56 @@ async function lookNow(page: Page, waiting: string) {
     expect((await read(`/${id}`)).phases[0].status).toMatch(/^(working|result)$/);
   }).toPass({ timeout: 30_000, intervals: [1000] });
 }
+
+async function decide(page: Page, name: string) {
+  // A check can end while the result is on screen, and then the page asks to read that first.
+  const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
+  await expect(async () => {
+    if (await read.isVisible()) await read.click();
+    await expect(yes).toBeEnabled({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await yes.click();
+}
+
+test("Only accept leaves the pull request for a separate tap", async ({ page, start, wrong }) => {
+  await open(page, start);
+  await task(page, "ridgeline-web", "Say what to bring to a class");
+  for (const phase of ["Implement", "Verify"]) {
+    await expect(page.getByRole("region", { name: `Result of ${phase}` })).toBeVisible();
+    await decide(page, "Accept");
+    await tap(page, /^Start with /);
+  }
+  await expect(page.getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
+  await tap(page, "Other ways");
+  await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
+  const choice = page.waitForResponse((one) => one.request().method() === "POST" && one.url().endsWith("/result"));
+  await decide(page, "Accept");
+  const accepted = await choice;
+  expect(accepted.request().postDataJSON()).toMatchObject({ decision: "only_accept" });
+  expect(accepted.ok()).toBe(true);
+  const { id, pullRequest } = await accepted.json();
+  expect(pullRequest).toBeUndefined();
+  const manual = page.getByRole("button", { name: "Open pull request", exact: true });
+  await expect(manual).toBeVisible();
+  await page.reload();
+  await expect(manual).toBeVisible();
+  const url = new URL(`/api/tasks/${id}/pull-request`, page.url()).href;
+  // Once the owner sends, a last preview can find the work on its way or already sent.
+  const previews: Response[] = [];
+  page.on("response", (one) => {
+    if (one.url() === url && one.request().method() === "GET" && one.status() === 422) previews.push(one);
+  });
+  const sent = page.waitForResponse((one) => one.request().method() === "POST" && one.url() === url);
+  await manual.click();
+  expect((await sent).ok()).toBe(true);
+  await expect(page.getByRole("main").getByRole("heading", { name: /#213$/ })).toBeVisible();
+  for (const preview of previews) {
+    expect(["Orchard is sending this task's work right now.", "Pull request #213 was opened for this result already."]).toContain((await preview.json()).message);
+    const index = wrong.indexOf(`422 ${url}`);
+    if (index >= 0) wrong.splice(index, 1);
+  }
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^409 .*\/pull-request\?result=\w+$/.test(what)));
+});
 
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
   test.setTimeout(240_000);
@@ -157,25 +208,16 @@ test("a pull request goes out and is merged, and what waited for it has a page t
 
   // The agent asked for a pull request on its way. That leaves nothing before all of it is accepted.
   await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("requests a pull request");
-  const decide = async (name: string) => {
-    // A check can end while the result is on screen, and then the page asks to read that first.
-    const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
-    await expect(async () => {
-      if (await read.isVisible()) await read.click();
-      await expect(yes).toBeEnabled({ timeout: 500 });
-    }).toPass({ timeout: 30_000 });
-    await yes.click();
-  };
-  await decide("Accept");
+  await decide(page, "Accept");
   await tap(page, /^Start with /);
   await expect(page.getByRole("region", { name: "Result of Verify" })).toBeVisible();
-  await decide("Accept");
+  await decide(page, "Accept");
   await tap(page, /^Start with /);
   // One tap accepts the last of it and opens the pull request, with the words of the agent that are shown.
   await expect(main.getByText("Its title and text are filled in below.")).toBeVisible();
   await main.getByText(/ goes to ridgeline\/web as /).click();
   await expect(page.getByLabel("Title")).toHaveValue("Show the day pass as a code for the door");
-  await decide("Accept and open the pull request");
+  await decide(page, "Accept and open the pull request");
   await expect(main.getByText("#214 at ridgeline/web").or(main.getByRole("heading", { name: /#214$/ })).first()).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now, or that this result is decided already.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^(422 .*\/pull-request|409 .*\/pull-request\?result=\w+)$/.test(what)));

@@ -136,7 +136,7 @@ export function Different({ kind }: { kind: Kind }) {
     <>
       {override ? <><DifferentNow of={override} /><p className="text-sm text-muted-foreground">Since <When at={override.at} /></p></> : <p>Nothing is. You use this kind as it came. You can give its actions other names, hide or fill in some, add your own, and say who may trigger them{place && <>, everywhere or for one place, such as <Inert text={place.example} /></>}.</p>}
       {settings.length > 0 && <Facts rows={settings.map(({ name, title, value, from }) => [title, <span key={name}><Inert text={valueSaid(undefined, value)} /> <span className="text-sm text-muted-foreground">{fromWord(from)}</span></span>])} />}
-      <Field label="The whole text" hint="Paste it here or take it from a file. Orchard keeps its own copy and does not watch the file. How to write it stands in contracts/artifact/README.md.">
+      <Field label="The whole text" hint="Orchard keeps a copy. Later edits to the file have no effect. See contracts/artifact/README.md for the format.">
         {(ids) => <Textarea {...ids} className="max-h-96 font-mono text-sm" rows={6} value={text} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value === (override?.text ?? "") ? undefined : e.target.value)} />}
       </Field>
       <div className="flex flex-wrap gap-2.5">

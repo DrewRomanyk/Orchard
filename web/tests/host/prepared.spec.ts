@@ -1,3 +1,4 @@
+// Guards nothing
 import { execFileSync } from "node:child_process";
 import { dock, needsYou, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";

@@ -1,4 +1,4 @@
-//! Reads a private folder that brings packs, extensions, kinds, connectors and runners. It fits as a whole
+//! Reads a private folder that brings packs, extensions, kinds and connectors. It fits as a whole
 //! or not at all, because a workflow without its connector would look as if it worked.
 
 use std::path::{Path, PathBuf};
@@ -7,8 +7,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    Checked, Extension, FORMAT, Invalid, Loaded, Pack, RunnerPlugin, check_format, check_line,
-    check_list, check_name, check_version, distinct, ensure,
+    Checked, Extension, FORMAT, Invalid, Loaded, Pack, check_format, check_line, check_list,
+    check_name, check_version, distinct, ensure,
     extension::{check_command, check_kind, command},
     files::{Folder, MISSING},
     named, not_null, object, quote, sentence, unfit, unopened,
@@ -63,7 +63,6 @@ pub enum Part {
     Extension,
     Kind,
     Connector,
-    Runner,
 }
 
 #[derive(Deserialize)]
@@ -81,8 +80,9 @@ struct BundleFile {
     kinds: Vec<String>,
     #[serde(default)]
     connectors: Vec<String>,
-    #[serde(default)]
-    runners: Vec<String>,
+    /// Plugins that start agents, which Orchard has no more.
+    #[serde(default, deserialize_with = "not_null")]
+    runners: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -256,19 +256,6 @@ fn read_bundle(folder: &Folder) -> Result<Bundle, String> {
     for name in &file.connectors {
         later.push(read_connector(folder, &file, name, &mut claimed)?);
     }
-    for name in &file.runners {
-        let at = format!("runners/{name}");
-        let path = format!("{at}/runner.json");
-        look_at_format(folder, &path)?;
-        let runner = folder.inside(&at).and_then(RunnerPlugin::read);
-        let runner = runner.map_err(|error| sentence(folder.path(), &error))?;
-        same_as_folder(&path, &runner.name, name)?;
-        later.push(Later {
-            part: Part::Runner,
-            name: runner.name,
-            description: runner.description,
-        });
-    }
     Ok(Bundle {
         folder: folder.path().into(),
         name: file.name,
@@ -388,12 +375,14 @@ fn check_bundle(file: &BundleFile) -> Checked {
     })?;
     check_version(&file.version)?;
     check_line("description", &file.description, 1024)?;
+    ensure(file.runners.is_none(), || {
+        "runners is for plugins, and Orchard starts agents only by itself now. Leave it out".into()
+    })?;
     for (field, names) in [
         ("packs", &file.packs),
         ("extensions", &file.extensions),
         ("kinds", &file.kinds),
         ("connectors", &file.connectors),
-        ("runners", &file.runners),
     ] {
         check_list(field, names, MOST_PARTS)?;
         for name in names {

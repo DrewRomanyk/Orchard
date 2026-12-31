@@ -1,15 +1,18 @@
 mod before;
+mod built;
 mod changes;
 pub(crate) mod command;
 mod files;
 mod folder;
 mod fresh;
 pub mod incoming;
+mod inside;
 mod leftovers;
 mod newer;
 mod owner;
 mod plain;
 mod publish;
+mod put_aside;
 mod sending;
 mod taken;
 mod unlock;
@@ -24,12 +27,11 @@ use std::{
 };
 
 pub use changes::{Becomes, ChangedName, Changes, FileChange};
-use files::EDITS_LEAVE;
 pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, SAVES_LEAVE, has_room, read_file};
 pub(crate) use folder::empty_repository;
 pub use folder::{move_away, park, remove, remove_what_moved};
 pub use fresh::{begin_repository, take_back_repository};
-pub use leftovers::{Half as Leftover, Size, halves, sweep_unnamed};
+pub use leftovers::{Half as Leftover, Size, Tally, halves, sweep_copy, sweep_locks};
 pub use newer::{Apart, Joined, WorkSoFar, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{
@@ -234,7 +236,7 @@ impl Project {
     /// replaces edits kept earlier: a later version is added on top of them.
     pub fn set_aside(&self, folder: &Path, last: &Commit, phase: &Name, run: u64) -> Result<Aside> {
         let reference = aside_reference(phase, run);
-        let now = self.snapshot(folder, last, EDITS_LEAVE)?;
+        let now = self.at_the_end(folder, last)?;
         let before = self.at(&reference)?;
         let saved = now.tree == self.tree(last)?;
         let commit = match before {
@@ -330,33 +332,12 @@ impl Project {
         commits: &[Commit],
         head: &Commit,
     ) -> Result<Vec<Option<bool>>> {
-        let until = Instant::now() + limit;
-        let left = || until.saturating_duration_since(Instant::now());
-        let lines = |all: &[Commit]| all.iter().map(|one| format!("{one}\n")).collect::<String>();
-        let known = self
-            .git()
-            .args(["cat-file", "--batch-check=%(objecttype)"])
-            .run_within(left(), lines(commits).as_bytes())?;
-        let known = String::from_utf8_lossy(&known).into_owned();
-        let known: Vec<_> = known.lines().map(|line| line == "commit").collect();
-        if known.len() != commits.len() {
-            return failed("Orchard's copy of the project did not say which commits it holds");
-        }
-        let here = commits.iter().zip(&known).filter(|(_, known)| **known);
-        let here: Vec<_> = here.map(|(commit, _)| commit.clone()).collect();
-        // Of all that they lead to, what `head` does not lead to. Such a commit shows itself.
-        let outside = self
-            .git()
-            .args(["rev-list", "--stdin"])
-            .run_within(left(), format!("{}^{head}\n", lines(&here)).as_bytes())?;
-        let outside = String::from_utf8_lossy(&outside).into_owned();
-        let outside: HashSet<_> = outside.lines().collect();
+        let inside = reachable_from(&self.dir, limit, commits, head.as_str())?;
         let no = (!self.is_cut_off()).then_some(false);
-        let each = commits.iter().zip(known).map(|(commit, known)| {
-            let inside = known && !outside.contains(commit.as_str());
-            if inside { Some(true) } else { no }
-        });
-        Ok(each.collect())
+        Ok(inside
+            .into_iter()
+            .map(|yes| if yes { Some(true) } else { no })
+            .collect())
     }
 
     /// Some history is left out here, as in the repository that it was read from.
@@ -368,6 +349,39 @@ impl Project {
     fn scratch(&self, kind: &str) -> PathBuf {
         self.dir.join(format!("orchard-{kind}-{}", unique()))
     }
+}
+
+fn reachable_from(
+    dir: &Path,
+    limit: Duration,
+    commits: &[Commit],
+    heads: &str,
+) -> Result<Vec<bool>> {
+    let until = Instant::now() + limit;
+    let left = || until.saturating_duration_since(Instant::now());
+    let lines = |all: &[Commit]| all.iter().map(|one| format!("{one}\n")).collect::<String>();
+    let known = Git::at(dir)
+        .args(["cat-file", "--batch-check=%(objecttype)"])
+        .run_within(left(), lines(commits).as_bytes())?;
+    let known = String::from_utf8_lossy(&known).into_owned();
+    let known: Vec<_> = known.lines().map(|line| line == "commit").collect();
+    if known.len() != commits.len() {
+        return failed("Orchard's copy of the project did not say which commits it holds");
+    }
+    let here = commits.iter().zip(&known).filter(|(_, known)| **known);
+    let here: Vec<_> = here.map(|(commit, _)| commit.clone()).collect();
+    // Of all that the candidates lead to, exclude everything the requested heads lead to.
+    // Each known commit outside their history then shows itself.
+    let outside = Git::at(dir)
+        .args(["rev-list", "--not", heads, "--not", "--stdin"])
+        .run_within(left(), lines(&here).as_bytes())?;
+    let outside = String::from_utf8_lossy(&outside).into_owned();
+    let outside: HashSet<_> = outside.lines().collect();
+    Ok(commits
+        .iter()
+        .zip(known)
+        .map(|(commit, known)| known && !outside.contains(commit.as_str()))
+        .collect())
 }
 
 const SCRATCH: [&str; 5] = ["index", "stage", "window", "merge", "incoming"];
@@ -422,6 +436,14 @@ fn swap_reference(
         return Err(error);
     }
     Err(Error::Moved(at.map(|c| c.0)))
+}
+
+/// The process that gave this name, in the exact spelling of [`unique`].
+pub(crate) fn maker_of(name: &str) -> Option<u32> {
+    let (maker, count) = name.split_once('-')?;
+    let pid = maker.parse::<u32>().ok()?;
+    let next = count.parse::<u64>().ok()?;
+    (pid > 0 && name == format!("{pid}-{next}")).then_some(pid)
 }
 
 pub(crate) fn unique() -> String {

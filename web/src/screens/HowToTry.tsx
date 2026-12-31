@@ -20,7 +20,7 @@ export function HowToTryPart({ project }: { project: Project }) {
   const [draft] = useDraft(howToTryDraft(project.id));
   return (
     <Fold id="try" name="Trying a result" called="how a result is tried" written={draft !== undefined}
-      says={howToTry ? <code><Inert text={joinCommand(howToTry.command)} /></code> : project.proposedToTry ? "A worker proposes how. Nothing runs before you agree." : "Not set up. With it you can open the page of a result before you accept it."}>
+      says={howToTry ? <code><Inert text={joinCommand(howToTry.command)} /></code> : project.proposedToTry ? "A worker proposes how. Nothing runs before you agree." : "Not set up."}>
       {() => <Form project={project} />}
     </Fold>
   );
@@ -83,7 +83,7 @@ function Form({ project }: { project: Project }) {
         <Field label="Address to open" hint="What comes after the name and the port. / is the first page.">
           {(ids) => <input {...ids} value={now.opens} spellCheck={false} autoComplete="off" onChange={(e) => edit({ opens: e.target.value })} />}
         </Field>
-        <Field label="A line beside the link, if you want one" hint="Such as what the page does not show: “This is sample data.”">
+        <Field label="A line beside the link, if you want one">
           {(ids) => <input {...ids} value={now.note} autoComplete="off" onChange={(e) => edit({ note: e.target.value })} />}
         </Field>
       </Fields>

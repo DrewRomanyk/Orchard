@@ -213,6 +213,8 @@ pub enum Unfit {
     EmptyFlag,
     /// Its design cannot be approved with the list, because designing still waits for this task.
     DesignWaits(On),
+    /// Its brief would need a second tap of the owner, and nothing is in the way of the first one.
+    BeginsWithList,
     Wait(orchard_core::wait::Refused<On>),
     /// The tap does not approve its design, or the list names no phase for its start.
     CannotStart,
@@ -463,6 +465,17 @@ impl Store {
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
+        // Only here: a list from before this rule can still be accepted as the owner read it.
+        let reached = reached_of(&mut tx, space, list, None).await?;
+        let needless = list.tasks.iter().find(|line| {
+            let is_free = line.draft.is_none() && reached[&line.key].iter().all(|reached| *reached);
+            line.is_brief && !line.accept && is_free
+        });
+        if let Some(line) = needless {
+            let line = line.key.clone();
+            let why = Unfit::BeginsWithList;
+            return Ok(Proposed::Misfit(Misfit { line, why }));
+        }
         let named: BTreeSet<_> = list.tasks.iter().map(|line| &line.workflow).collect();
         let named = workflows.iter().filter(|(name, _)| named.contains(name));
         let number = sqlx::query_scalar(
@@ -651,13 +664,12 @@ impl Store {
         for line in list.tasks.iter().filter(|line| line.accept) {
             let task = &tasks[&line.key];
             if line.is_brief {
-                // Whoever approves its design later gives the right to a draft then, or not.
                 briefs::accept(&mut tx, tap, task, 1, 1).await?;
-                continue;
-            }
-            publish(&mut tx, tap, task, 1, 1, chosen(line)).await?;
-            if let Some(right) = drafts {
-                draft_rights::give(&mut tx, tap, task, right).await?;
+            } else {
+                publish(&mut tx, tap, task, 1, 1, chosen(line)).await?;
+                if let Some(right) = drafts {
+                    draft_rights::give(&mut tx, tap, task, right).await?;
+                }
             }
         }
         let all: Vec<_> = (list.tasks.iter()).map(|line| &*tasks[&line.key]).collect();
@@ -1195,7 +1207,17 @@ async fn fits(
         };
         let own = On::New(line.key.clone());
         let phases = u32::try_from(workflow.phases.len()).expect("a workflow is short");
-        if let Err(why) = check(&own, phases, &all[&own], &all, find) {
+        let designs = |on: &On| match on {
+            On::Task(id) => board.designs(id),
+            On::New(key) => {
+                let flow = lines
+                    .get(&**key)
+                    .and_then(|new| workflows.get(&new.workflow));
+                let phases = flow.into_iter().flat_map(|flow| &flow.phases);
+                phases.map(|phase| u32::from(phase.designs)).sum()
+            }
+        };
+        if let Err(why) = check(&own, phases, &all[&own], &all, designs, find) {
             return Ok(line.unfit(Unfit::Wait(why)));
         }
         let mut designing = (line.waits.iter()).filter(|wait| wait.step == Step::Designing);
@@ -1228,12 +1250,15 @@ async fn fits(
         if let Some(phase) = workflow.phases.iter().find(is_off) {
             return Ok(line.unfit(Unfit::StartsOff(phase.name.clone())));
         }
-        let is_there: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
-                .bind(space)
-                .bind(&starts.account)
-                .fetch_one(&mut *tx)
-                .await?;
+        // The Lead is told of no account whose agents a plugin started, because nothing starts there.
+        let is_there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM accounts a WHERE space=? AND id=? AND NOT EXISTS (
+                SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id))",
+        )
+        .bind(space)
+        .bind(&starts.account)
+        .fetch_one(&mut *tx)
+        .await?;
         if !is_there {
             return Ok(line.unfit(Unfit::NoSuchAccount));
         }

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who may trigger an action that the owner changed, and what was sent stays what it was
 //! What is different for one owner at a kind that somebody else wrote: other names, fixed words, an action
 //! that takes the place of another one, and who may trigger it, everywhere or at one place. Through the
 //! real Host, with the tickets of a made-up company.
@@ -212,6 +213,8 @@ impl Desk {
         }
         let mut would = self.host.get(&format!("/api/artifacts/would?{of}"));
         new["byItself"] = would["byItself"].take();
+        new["lead"] = would["lead"].take();
+        new["worker"] = would["worker"].take();
         new
     }
 
@@ -1434,5 +1437,252 @@ fn a_condition_that_an_update_takes_away_lets_one_action_rest() {
         "{now}"
     );
     assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
+    desk.host.stop();
+}
+
+/// Place-only and everywhere override rules for agents are named by `would` (also when the place is
+/// not yet known) and refused on link if omitted.
+#[test]
+fn a_link_names_a_place_rule_for_an_agent_and_refuses_without_it() {
+    let desk = Desk::open(Orchard::start);
+    let defaults = json!({"actions": {"comment": {"who": {"may": "lead"}}}});
+    let shop = json!({"actions": {"tell": {"title": "Tell the shop", "says": "Writes it there.",
+        "does": "comment", "with": {"text": "/shop"}, "who": {"may": "worker"}}}});
+    desk.set(&over(defaults, json!({"acme/shop": shop})));
+    desk.agree();
+    desk.write("shop", json!({"board": "acme/shop", "agreed": true}));
+    desk.write("garden", json!({"board": "acme/garden", "agreed": true}));
+
+    fn names<'a>(new: &'a Value, key: &str) -> Vec<&'a str> {
+        new[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| text(&one["action"]))
+            .collect()
+    }
+    let at_shop = desk.to_link("shop", true);
+    let at_garden = desk.to_link("garden", true);
+    let unplaced = desk.to_link("garden", false);
+
+    assert_eq!(
+        (names(&at_shop, "lead"), names(&at_shop, "worker")),
+        (vec!["comment"], vec!["tell"])
+    );
+    assert_eq!(
+        (names(&at_garden, "lead"), names(&at_garden, "worker")),
+        (vec!["comment"], vec![])
+    );
+    assert_eq!(
+        (names(&unplaced, "lead"), names(&unplaced, "worker")),
+        (vec!["comment"], vec!["tell"])
+    );
+
+    // An "Only me" exception at the task hides the everywhere Lead rule for that task alone.
+    let other_task = desk.host.add_task(&desk.project, "Quiet task");
+    let comment = desk.kind()["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["name"] == "comment")
+        .unwrap()
+        .clone();
+    desk.host.tap(
+        &desk.rules(""),
+        &desk.rule(&comment, "owner", json!({"taskId": other_task})),
+    );
+    let quiet = desk.to_link_to(&other_task, "garden", true);
+    assert_eq!(
+        (names(&quiet, "lead"), names(&quiet, "worker")),
+        (vec![], vec![])
+    );
+
+    let mut less = at_shop.clone();
+    less["worker"] = json!([]);
+    assert_eq!(desk.host.refused("/api/artifacts", &less).0, 409);
+    let mut less_lead = at_shop.clone();
+    less_lead["lead"] = json!([]);
+    assert_eq!(desk.host.refused("/api/artifacts", &less_lead).0, 409);
+    let linked = desk.host.tap("/api/artifacts", &at_shop);
+    assert!(linked["id"].is_string(), "{linked}");
+    desk.host.stop();
+}
+
+/// "Finish" writes these words, and a bot reads them.
+fn finish_says(text: &str) -> String {
+    let finish = json!({"title": "Finish with the bot", "does": "comment", "with": {"text": text}});
+    over(json!({"actions": {"finish": finish}}), json!({}))
+}
+
+/// The owner's words name the version, so only what is sent tells what they do.
+#[test]
+fn words_that_order_a_merge_only_with_the_version_are_held_too() {
+    let desk = Desk::open(Orchard::start);
+    desk.set(&finish_says("/{version}"));
+    desk.agree();
+    desk.write("menu", json!({"version": "merge"}));
+    let ticket = desk.link("menu");
+    let now = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+    let rests = |now: &Value| can(now, "finish").unwrap()["rests"].clone();
+    assert!(text(&rests(&now)).contains("on hold in Orchard"), "{now}");
+    desk.change("menu", json!({"version": "later"}));
+    assert_eq!(rests(&desk.look(&ticket)), Value::Null);
+    desk.host.stop();
+}
+
+/// Its program asks nothing before it writes. So Orchard asks as the last thing before it starts it, and by
+/// then the tap is written down already.
+#[test]
+fn a_hold_after_the_tap_stops_a_program_that_asks_nothing() {
+    let (desk, hold) = Desk::and_hold_at("a merge starts");
+    desk.set(&finish_says("/merge"));
+    desk.agree();
+    desk.write("menu", no_more());
+    let ticket = desk.link("menu");
+    assert_eq!(ticket["hold"]["underWay"], false, "{ticket}");
+    let tap = yes(&ticket, "finish", json!([]));
+    hold.on();
+    let ended = std::thread::scope(|scope| {
+        let ended = scope.spawn(|| desk.host.tap(&at(&ticket, "/act"), &tap));
+        hold.until_there();
+        desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        hold.go_on();
+        ended.join().unwrap()
+    });
+    assert_eq!(ended["state"], "refused", "{ended}");
+    assert_eq!(desk.comments("menu"), [""; 0]);
+
+    let now = desk.look(&ticket);
+    let own = &now["hold"]["own"]["number"];
+    desk.host
+        .tap(&at(&ticket, "/hold/end"), &json!({"number": own}));
+    let done = desk.act(&ticket, "finish", json!([]));
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(desk.comments("menu"), ["/merge"]);
+    desk.host.stop();
+}
+
+/// A comment is there for its bot, whatever Orchard says from there on. The bot takes the version that the
+/// words name, or whatever is there once it gets to it.
+#[test]
+fn a_bot_that_was_asked_can_still_merge_what_is_on_hold() {
+    let desk = Desk::open(Orchard::start);
+    for (words, later_too) in [("/merge {version}", false), ("/merge", true)] {
+        desk.set(&finish_says(words));
+        desk.agree();
+        let name = format!("menu-{later_too}");
+        desk.write(&name, json!({"version": "v1"}));
+        let ticket = desk.link(&name);
+        assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
+        let now = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        assert_eq!(now["hold"]["underWay"], true, "{words}: {now}");
+        desk.change(&name, json!({"version": "v2"}));
+        let now = desk.look(&ticket);
+        assert_eq!(now["hold"]["underWay"], later_too, "{words}: {now}");
+    }
+    desk.host.stop();
+}
+
+/// Another kind knows the same change and sees a label there. The page names whoever set that.
+#[test]
+fn a_label_that_another_kind_sees_says_who_set_it() {
+    const BY: &str = "the label “hold”, set by lee";
+    let desk = Desk::open(|place| {
+        let folder = |name: &str| place.data().join("kinds").join(name);
+        let (ticket, board) = (folder("ticket"), folder("board"));
+        let put = |file: PathBuf, text: &str, change: (&str, &str)| {
+            let new = text.replace(change.0, change.1);
+            assert_ne!(new, text);
+            fs::write(file, &new).unwrap();
+            new
+        };
+        fs::create_dir(&board).unwrap();
+        let link = (
+            "data: {},",
+            "data: {}, link: \"https://acme.example/menu\",",
+        );
+        let program = fs::read_to_string(ticket.join("main.mjs")).unwrap();
+        let program = put(ticket.join("main.mjs"), &program, link);
+        let held = format!("fields: {{ held: true, held_by: \"{BY}\" }}");
+        let says = ("fields: { state, ready, agreed }", &*held);
+        put(board.join("main.mjs"), &program, says);
+        let kind = fs::read(ticket.join("kind.json")).unwrap();
+        let mut kind: Value = serde_json::from_slice(&kind).unwrap();
+        for none in ["actions", "events", "moments"] {
+            kind[none] = json!([]);
+        }
+        kind["name"] = "acme/board".into();
+        kind["fields"] = json!([
+            {"name": "held", "title": "Held", "type": "yes_no"},
+            {"name": "held_by", "title": "Who holds it", "type": "text"},
+            {"name": "fine", "title": "Fine", "type": "yes_no", "perVersion": true}]);
+        let fine = json!([{"field": "fine", "is": true}]);
+        kind["merge"] = json!({"hold": "held", "heldBy": "held_by", "unopposed": fine,
+            "checked": fine, "reviewed": fine});
+        fs::write(board.join("kind.json"), kind.to_string()).unwrap();
+        Orchard::start(place)
+    });
+    desk.set(&finish_says("/merge"));
+    desk.agree();
+    desk.write("menu", no_more());
+    let ticket = desk.link("menu");
+    let all = desk.host.get("/api/kinds");
+    let mut all = all["attached"].as_array().unwrap().iter();
+    let board = all.find(|one| one["id"] == "acme/board").unwrap();
+    let agree = json!({"shown": board["shown"]});
+    desk.host.tap("/api/kinds/acme%2Fboard/agree", &agree);
+    desk.place.git(&["branch", "next"]);
+    let repo = desk.place.repo();
+    let boards = json!({"name": "Boards", "repo": repo, "git": repo.join(".git"), "base": "next",
+        "checks": []});
+    let boards = desk.host.tap("/api/projects", &boards);
+    let boards = boards["id"].as_str().unwrap();
+    let task = desk.host.add_task(boards, "A board");
+    let board = json!({"kindId": "acme/board", "theirs": desk.file("menu"), "taskId": task,
+        "role": "Its board", "wants": [], "place": "acme/shop", "byItself": []});
+    let board = desk.host.tap("/api/artifacts", &board);
+    // Nothing of Orchard merges it here, and still the owner can hold it.
+    assert_eq!(board["hold"]["there"], BY, "{board}");
+    let now = desk.host.get(&at(&ticket, ""));
+    let there = format!("{BY}, as “menu” says, which is the same change in Orchard");
+    assert_eq!(now["hold"]["there"], there, "{now}");
+    let tap = yes(&now, "finish", json!([]));
+    let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    assert!(code == 422 && why.contains(BY), "{code} {why}");
+    // The owner holds that one too, and the page here says on which one that is.
+    let hold = desk.host.tap(&at(&board, "/hold"), &json!({}));
+    let own = &hold["hold"]["own"];
+    assert!(own.get("on").is_none(), "{hold}");
+    let now = desk.host.get(&at(&ticket, ""));
+    assert_eq!(now["hold"]["own"]["on"], "menu", "{now}");
+    let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    let by = own["by"].as_str().unwrap();
+    let words = format!("{by} put “menu” on hold");
+    assert!(code == 422 && why.contains(&words), "{code} {why}");
+
+    // The project of that one is deleted. The hold is still there, and nobody can say on what it was.
+    let path = format!("/api/projects/{boards}/archive");
+    let card = desk.host.get(&path);
+    let seen = json!({"newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": []});
+    let archived = desk.host.tap(&path, &seen);
+    let mut archived = archived.as_array().unwrap().iter();
+    let archived = archived.find(|one| one["id"] == boards).unwrap();
+    let delete = json!({"pause": archived["pause"], "name": archived["name"],
+        "onlyHere": archived["onlyHere"]});
+    let path = format!("/api/projects/{boards}/delete");
+    desk.host.tap(&path, &delete);
+    let now = desk.host.get(&at(&ticket, ""));
+    let own = &now["hold"]["own"];
+    assert_eq!(own["on"], "", "{now}");
+    let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    let words = format!("{by} put this change on hold in Orchard, at ");
+    assert!(
+        code == 422 && why.contains(&words) && why.contains("in a project that is deleted now"),
+        "{code} {why}"
+    );
+    let end = json!({"number": own["number"]});
+    let free = desk.host.tap(&at(&ticket, "/hold/end"), &end);
+    assert!(free["hold"].get("own").is_none(), "{free}");
     desk.host.stop();
 }

@@ -73,7 +73,7 @@ function NextDecision({ id }: { id: string }) {
 }
 
 /** How the design is read that is on the page, and the other way. */
-interface Reads { word: "brief" | "design"; exact: boolean; turn: () => void }
+interface Reads { word: "brief" | "design"; /** Nobody wrote it yet if not. */ written: boolean; exact: boolean; turn: () => void }
 
 /** Whatever one does to a task now and then. What is a choice opens on the button, and all else beside the task. */
 function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0]) {
@@ -97,7 +97,7 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
   const groups = [
     [
       // Whoever edits it has the exact text in the field.
-      !edits && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the text as usual" : `Show the exact text of the ${design.word}`}</DropdownMenuItem>,
+      !edits && design.written && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the text as usual" : `Show the exact text of the ${design.word}`}</DropdownMenuItem>,
       ...now!.map(item),
     ],
     [

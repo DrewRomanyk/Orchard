@@ -1,3 +1,4 @@
+// Guards rights: an action with the real kinds needs its tap
 //! The kinds that come with Orchard, each through the real Host: what it finds, its reading, its news
 //! and an action with one tap. Everything outside is a file or an answer that was recorded.
 
@@ -97,8 +98,7 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let gh = "#!/bin/sh\ncase \"$*\" in 'auth token --hostname github.com') echo a-made-up-token ;; *) exit 1 ;; esac";
     // The folder that is first in the `PATH` of Orchard.
     fs::create_dir_all(place.path("tools")).unwrap();
-    fs::write(place.path("tools/gh"), gh).unwrap();
-    fs::set_permissions(place.path("tools/gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&place.path("tools/gh"), gh);
 
     let host = Orchard::start(&place);
     let project = host.add_project(&place);
@@ -121,6 +121,31 @@ fn a_pull_request_from_its_link_to_the_merge() {
     assert_eq!(*field(&artifact, "checks"), "waiting");
     let panel = &artifact["panel"]["address"];
     assert!(panel.is_string(), "{artifact}");
+
+    // An unreadable source cannot disprove the last queue entry.
+    place.sql("UPDATE artifacts SET fields=json_set(fields,'$.in_queue',json('true')), why='offline', why_since=1");
+    let held = host.tap(&at(&artifact, "/hold"), &json!({}));
+    assert_eq!(held["hold"]["underWay"], true, "the last queue entry");
+    // The card can have moved since it shared an address with the queued pull request.
+    place.sql("INSERT INTO artifacts(space,id,kind,theirs,title,link,changed_at)
+        SELECT space,'card','local/card','12','Card','https://example.com/12',changed_at FROM artifacts LIMIT 1");
+    place.sql(
+        "INSERT INTO artifact_addresses(space,artifact,kind,address)
+        SELECT space,'card','other',address FROM artifact_addresses LIMIT 1",
+    );
+    let card = host.get("/api/artifacts/card");
+    assert_eq!(
+        card["hold"]["underWay"], true,
+        "the queue at another address: {card}"
+    );
+    assert_eq!(card["hold"]["stopAt"], url);
+    let cleared = while_github(answers("life", 0), &|| {
+        host.tap(
+            &at(&artifact, "/hold/end"),
+            &json!({"number":held["hold"]["own"]["number"]}),
+        )
+    });
+    assert_eq!(cleared["hold"]["underWay"], false);
 
     place.script("implement", "hang\n");
     let run = host.start_phase(&task, "Implement");
@@ -179,15 +204,21 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let (status, why) = host.refused(&path, &merge(&artifact));
     assert_eq!(status, 422, "{why}");
     assert!(why.contains("only if “Still a draft” is “no”"), "{why}");
-    let artifact = while_github(answers("checks", 0), &|| look(&host, &artifact));
+    // An earlier answer about the same commit says it is ready. The draft and its failed checks stay.
+    let old = while_github(answers("checks", 0), &|| look(&host, &artifact));
+    assert_eq!(old["why"], orchard_store::OLDER);
+    assert_eq!(old["reading"], artifact["reading"]);
+    assert_eq!(*field(&old, "draft"), true);
+    assert_eq!(*field(&old, "checks"), "failed");
+
+    // The next commit is ready, and GitHub checks that very commit when merging.
+    let artifact = while_github(answers("life", 8), &|| look(&host, &artifact));
+    assert_eq!(artifact.get("why"), None);
+    assert_ne!(artifact["version"], old["version"]);
     assert_eq!(*field(&artifact, "draft"), false, "{artifact}");
     let merge = merge(&artifact);
     // Before a merge Orchard looks once more, because somebody can have put it on hold since.
-    let all = [
-        answers("checks", 0),
-        answers("merge", 0),
-        answers("life", 11),
-    ];
+    let all = [answers("life", 8), answers("merge", 0), answers("life", 12)];
     let done = while_github(all.concat(), &|| host.tap(&path, &merge));
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(
@@ -195,6 +226,7 @@ fn a_pull_request_from_its_link_to_the_merge() {
         "It is merged into main, as commit cccccccccc."
     );
     let artifact = host.get(&at(&artifact, ""));
+    assert_eq!(artifact["version"], merge["version"]);
     assert_eq!(*field(&artifact, "state"), "merged");
     host.stop();
 }

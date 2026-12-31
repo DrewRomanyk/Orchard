@@ -1,5 +1,4 @@
 //! Asking the owner's command for a token.
-#![cfg_attr(on_a_mac_too, doc = "A command is ended with all that it started")]
 
 use std::{
     env, fmt,
@@ -177,6 +176,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "A command is ended with all that it started")]
     #[test]
     fn a_token_counts_although_something_that_was_left_behind_holds_the_output_open() {
         let began = Instant::now();
@@ -185,6 +185,7 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(6));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "A command is ended with all that it started")]
     #[test]
     fn a_command_that_waits_for_somebody_is_ended_with_all_that_it_started() {
         let folder = tempfile::tempdir().unwrap();

@@ -1,17 +1,34 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
-import { newTask, tapsLikeAPerson } from "../browser/orchard.ts";
+import { useRepository, newTask, tapsLikeAPerson } from "../browser/orchard.ts";
 import { preparedDemo } from "./prepared.ts";
 import { Proxy } from "./proxy.ts";
 
 const PROGRAM = fileURLToPath(new URL("../../../target/debug/orchard", import.meta.url));
 /** The page's build. A test can take another one with `test.use`. */
 const DIST = fileURLToPath(new URL("../../dist", import.meta.url));
+
+export const QUIET_PLAN = `## Outcome
+
+At night nothing rings.
+
+## Approach
+
+Check the time before ringing.
+
+## Scope
+
+The bell only. Alarms stay as they are.
+
+## Acceptance
+
+- At midnight the bell stays quiet and an alarm rings.
+`;
 
 const SCRIPT = `
 call get_brief {}
@@ -69,6 +86,17 @@ function empty(): { dir: string; repo: string } {
   git("add", ".");
   git("commit", "--quiet", "--message=Bells");
   return { dir, repo };
+}
+
+/**
+ * Taps, and the page never hears the answer. It ends only once the page lost it. Before that the Host may not have answered
+ * yet, and then nothing gets lost at all.
+ */
+export async function loses(page: Page, orchard: Orchard, path: string, tap: () => Promise<unknown>): Promise<void> {
+  const lost = page.waitForEvent("requestfailed", (one) => one.method() === "POST" && new URL(one.url()).pathname === path);
+  orchard.loseAnswers = path;
+  await Promise.all([lost, tap()]);
+  orchard.loseAnswers = false;
 }
 
 /** The Host as it runs, without the proxy. `dir` is the folder of this test, and a demo makes its own in there. */
@@ -167,6 +195,25 @@ export { expect };
 
 export const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
 
+/** Begins a check that waits until `letGo`. It sees only its own copy of the files, so it waits there until the test takes this away. */
+export const HELD = "touch held\nwhile [ -e held ]; do sleep 0.2; done\n";
+
+/** Lets the one check that waits go on. */
+export async function letGo({ dir }: Orchard) {
+  let at: string[] = [];
+  await expect.poll(() => {
+    try {
+      at = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+    } catch (error) {
+      // Orchard clears a folder while this reads it. The next look sees the rest.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      at = [];
+    }
+    return at.length;
+  }, { timeout: 90_000 }).toBe(1);
+  rmSync(join(dir, at[0]!));
+}
+
 /** What the stand-in plays in each run of a step. */
 export const plays = (orchard: Orchard, step: string, runs: string[]) => orchard.script(step, runs.map((run, i) => `== run ${i + 1}\n${run}`).join("\n"));
 
@@ -188,6 +235,7 @@ export async function toTask(page: Page, orchard: Orchard, workflow: string, che
   await standIn.getByRole("button", { name: "Allow without a limit" }).click();
   await expect(standIn.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
@@ -196,5 +244,5 @@ export async function toTask(page: Page, orchard: Orchard, workflow: string, che
   await page.getByLabel("Command of check 1").fill("sh check.sh");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Bells" })).toBeVisible();
-  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow, ...(design !== undefined && { design }) });
+  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow, ...(design !== undefined ? { design } : workflow === "Small change" && { design: QUIET_PLAN }) });
 }

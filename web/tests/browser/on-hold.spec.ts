@@ -1,3 +1,4 @@
+// Guards tap: a hold says who set it, and taking it away merges nothing
 import type { Page } from "@playwright/test";
 import type { ArtifactField } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
@@ -27,7 +28,8 @@ test("the owner holds a merge with one tap, sees who did, and takes it away agai
   await expect(held(page)).toHaveCount(0);
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
-  await expect(held(page)).toContainText("On hold in Orchard. drew set this");
+  await expect(held(page)).toContainText(`On hold in Orchard. ${orchard.mock.artifacts.owner} set this`);
+  await expect(page.getByText("On hold. Nothing merges it now.")).toBeAttached();
   await expect(held(page)).toContainText("your own tap does not either");
   await expect(held(page)).toBeFocused();
   await expect(overview(page).getByRole("status")).toContainText("On hold");
@@ -77,18 +79,83 @@ test("what nobody can tell is no yes, and a merge under way is not stopped by a 
   await menu(page).click();
   await page.getByRole("menuitem", { name: "Hold the merge" }).click();
   await expect(held(page)).toContainText("A hold in Orchard does not stop that. Stop it there.");
+  await expect(page.getByText("What goes on already can still merge it.")).toBeAttached();
   await audit(page);
+});
+
+test("a hold on another artifact with the same change says on which one, and can end here", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.held = { number: 5, by: orchard.mock.artifacts.owner, at: "2026-12-28T10:00:00Z", on: "The card <b>" };
+  await orchard.open(PULL);
+  await expect(held(page)).toContainText(`On hold in Orchard, on “The card <b>”. ${orchard.mock.artifacts.owner} set this`);
+  await expect(held(page)).toContainText("there, and that is the same change. Until it is taken away");
+  await expect(held(page)).toContainText("Taking it away merges nothing, and ends it there too.");
+  await audit(page);
+  // It can hold this one by itself as well.
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(held(page)).toContainText(`On hold in Orchard. ${orchard.mock.artifacts.owner} set this`);
+  await held(page).getByRole("button", { name: "Take the hold away" }).click();
+  await expect(held(page)).toHaveCount(0);
+});
+
+test("a hold in a project that is deleted now still counts, and ends here", async ({ page, orchard }) => {
+  const pull = orchard.mock.artifacts.all.get("art-pull")!;
+  pull.held = { number: 5, by: orchard.mock.artifacts.owner, at: "2026-12-28T10:00:00Z", on: "" };
+  await orchard.open(PULL);
+  await expect(held(page)).toContainText(`On hold in Orchard. ${orchard.mock.artifacts.owner} set this`);
+  await expect(held(page)).toContainText("for the same change, in a project that is deleted now. Until it is taken away");
+  await expect(held(page)).toContainText("Taking it away merges nothing. What is there now");
+  await audit(page);
+  // The one that the owner sets here is another hold, and the button is for that one at once.
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(held(page)).not.toContainText("deleted now");
+  await held(page).getByRole("button", { name: "Take the hold away" }).click();
+  await expect(held(page)).toHaveCount(0);
 });
 
 test("a page from before a new hold does not end that one", async ({ page, orchard }) => {
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
-  pull.held = { number: 3, by: "drew", at: "2026-12-28T10:00:00Z" };
+  pull.held = { number: 3, by: orchard.mock.artifacts.owner, at: "2026-12-28T10:00:00Z" };
   await orchard.open(PULL);
   const end = held(page).getByRole("button", { name: "Take the hold away" });
   await expect(end).toBeVisible();
-  // The owner took it away and set another one elsewhere, and this page has not heard of it.
-  pull.held = { ...pull.held, number: 4 };
+  // The owner took it away and set another one elsewhere, and the tap is on its way before this page hears of it.
+  await page.route("**/hold/end", async (route) => {
+    pull.held = { ...pull.held!, number: 4 };
+    await route.continue();
+  });
   await end.click();
   await expect(page.getByText("This has changed since the page showed it.")).toBeVisible();
   expect(pull.held.number).toBe(4);
+});
+
+test("holding a queued pull request still points to the place to stop it", async ({ page, orchard }) => {
+  reads(orchard, { in_queue: true });
+  await orchard.open(PULL);
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(overview(page).getByRole("status")).toContainText("In merge queue");
+  await expect(held(page)).toContainText("It can still be merged");
+  const link = held(page).getByRole("link", { name: "Open the pull request" });
+  const url = orchard.mock.artifacts.all.get("art-pull")!.link!;
+  await expect(link).toHaveAttribute("href", url);
+  await link.click();
+  await expect(page.getByRole("dialog")).toContainText(url);
+});
+
+test("a repeated tap reports the hold as it is now", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  // A repeat returns today's state and does not announce a new hold on the live stream.
+  const { artifacts } = orchard.mock;
+  const change = artifacts.change.bind(artifacts);
+  artifacts.change = (path, body, project) => path.join("/") === "artifacts/art-pull/hold"
+    ? artifacts.shown("art-pull")
+    : change(path, body, project);
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(page.getByText("The hold was taken away since.")).toBeAttached();
+  await expect(held(page)).toHaveCount(0);
+  await expect(page.getByText("On hold. Nothing merges it now.")).toHaveCount(0);
 });

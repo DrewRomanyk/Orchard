@@ -884,6 +884,33 @@
       "circle": false
     },
     {
+      "name": "In each an agent designs in the first phase, and only after the design of the other",
+      "designs": ["update", "migrate"],
+      "waits": {
+        "update": [{ "on": "migrate", "until": "design_approved" }],
+        "migrate": [{ "on": "update", "until": "design_approved" }]
+      },
+      "circle": true
+    },
+    {
+      "name": "In each an agent designs, and only what comes after that waits for the design of the other",
+      "designs": ["update", "migrate"],
+      "waits": {
+        "update": [{ "on": "migrate", "step": "phase", "phase": "Review", "until": "design_approved" }],
+        "migrate": [{ "on": "update", "step": "phase", "phase": "Review", "until": "design_approved" }]
+      },
+      "circle": false
+    },
+    {
+      "name": "An agent designs only in the one that the other builds on",
+      "designs": ["migrate"],
+      "waits": {
+        "update": [{ "on": "migrate", "until": "design_approved" }],
+        "migrate": [{ "on": "update", "until": "design_approved" }]
+      },
+      "circle": false
+    },
+    {
       "name": "One merges after the other, which builds on its accepted result",
       "waits": {
         "update": [{ "on": "migrate", "until": "accepted" }],

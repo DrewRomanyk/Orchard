@@ -14,32 +14,55 @@ use crate::{
 };
 
 /// With this in a query, `a` is an artifact, and this says whether Orchard itself put a later commit
-/// there than the one that was read last, or is at it.
+/// there than the one that was read last, or is at it. Two pull requests can have the same commit, and what
+/// went onto that of one change says nothing about one that is known to be of others, because Orchard sent it
+/// for them or the owner has it at their steps. Addresses do not tell them apart, because one can be missing or
+/// from before the repository got another name.
 macro_rules! overtaken {
     () => {
         "EXISTS (SELECT 1 FROM sendings s JOIN sendings n ON n.space=s.space AND n.rowid>s.rowid
             AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
             AND n.commit_id<>s.commit_id AND (n.state='sending' OR n.branch_there<>'no')
-            WHERE s.space=a.space AND s.commit_id=a.version)"
+            WHERE s.space=a.space AND s.commit_id=a.version
+            AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id
+                    AND c.line=s.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space=a.space AND c.artifact=a.id
+                    AND c.line=s.line)
+                OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space=a.space AND c.artifact=a.id)) AND n.rowid>coalesce((SELECT max(k.rowid)
+                FROM artifacts t JOIN sendings k ON k.space=t.space AND k.id=t.newest_sent
+                WHERE t.space=a.space AND t.version=a.version
+                    AND (t.id=a.id OR lower(t.link)=lower(a.link))), 0))"
     };
 }
 
-/// The same for whether a yes counts for what is there. One day something else than a tap may give it,
-/// and that counts only once somebody lets it.
+/// The same for [`DraftKept::given`]. One day something else than a tap may give it, and that counts only
+/// once somebody lets it.
+macro_rules! given {
+    () => {
+        "EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
+            AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL)"
+    };
+}
+pub(crate) const GIVEN: &str = given!();
+
+/// The columns `draft_given`, and `draft_yes` for whether it counts for what is there.
 pub(crate) const HAS_YES: &str = concat!(
-    "(EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
-        AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL) AND NOT ",
+    given!(),
+    " AS draft_given, (",
+    given!(),
+    " AND NOT ",
     overtaken!(),
-    ")"
+    ") AS draft_yes"
 );
 
-/// What Orchard keeps about one, from a row with these columns of `artifacts` and [`HAS_YES`] as
-/// `draft_yes`.
+/// What Orchard keeps about one, from a row with these columns of `artifacts` and with [`HAS_YES`].
 pub(crate) fn kept_of(row: &SqliteRow) -> Result<DraftKept> {
     let link: Option<String> = row.try_get("link")?;
     Ok(DraftKept {
         was: row.try_get("was_draft")?,
         yes: row.try_get("draft_yes")?,
+        given: row.try_get("draft_given")?,
         again: row.try_get("drafted_again")?,
         pull_request: link.is_some_and(|link| is_pull_request(&link)),
     })
@@ -51,6 +74,8 @@ pub struct DraftYes<'a> {
     pub artifact: &'a str,
     /// What was on screen.
     pub version: &'a str,
+    /// The reading on which this was tapped. Older pages omit it.
+    pub reading: i64,
     /// [`DraftKept::again`] on screen.
     pub again: i64,
     /// What the owner read that happens there from then on without asking them.
@@ -76,7 +101,7 @@ impl Store {
         }
         let found = sqlx::query(&format!(
             "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
-                link, was_draft, drafted_again, {HAS_YES} AS draft_yes
+                link, was_draft, drafted_again, reading, merge_after, {HAS_YES}
             FROM artifacts a WHERE space=? AND id=?"
         ))
         .bind(tap.space)
@@ -97,7 +122,14 @@ impl Store {
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
         let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
-        if !readable || overtaken || !on_screen || !read || is != Drafted::Unapproved {
+        let current = row.try_get::<i64, _>("merge_after")?..=row.try_get::<i64, _>("reading")?;
+        if !current.contains(&yes.reading)
+            || !readable
+            || overtaken
+            || !on_screen
+            || !read
+            || is != Drafted::Unapproved
+        {
             return Ok(Refusal::Outdated.into());
         }
         keep_yes(&mut tx, tap, yes, None, now).await?;
@@ -146,7 +178,7 @@ pub(crate) async fn drafted(
 ) -> Result<Drafted> {
     let row = sqlx::query(&format!(
         "SELECT iif(gone=0 AND why IS NULL, fields, '{{}}') AS fields, link, was_draft,
-            drafted_again, {HAS_YES} AS draft_yes
+            drafted_again, {HAS_YES}
         FROM artifacts a WHERE space=? AND id=?"
     ))
     .bind(space)
@@ -193,27 +225,29 @@ pub(crate) async fn names_all(
 }
 
 /// Whether the owner's tap that ends this draft is at work. It is for the commit on screen, so Orchard adds
-/// none by itself meanwhile. `artifact` is what Orchard linked, because the address can be another one since.
+/// none by itself meanwhile. `artifact` is what Orchard linked and `parent` the commit below the new one,
+/// because the address can be another one since, or another kind writes it in its own way.
 pub(crate) async fn is_ending(
     tx: &mut SqliteConnection,
     space: &str,
     (host, repository, number): (&str, &str, i64),
-    artifact: Option<&str>,
+    (artifact, parent): (Option<&str>, &str),
 ) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM draft_yeses y
             JOIN artifact_actions x ON x.space=y.space AND x.id=y.action
             JOIN artifacts a ON a.space=y.space AND a.id=y.artifact
             WHERE y.space=?1 AND (x.state='running' OR EXISTS (SELECT 1 FROM action_requests r
-                WHERE r.space=x.space AND r.action=x.id
+                WHERE r.space=x.space AND r.action=x.id AND r.replaced=0
                     AND r.state IN ('sending','asked','running','no_answer')))
-            AND (a.id=?5 OR lower(a.link)=lower('https://'||?2||'/'||?3||'/pull/'||?4)))",
+            AND (a.id=?5 OR y.version=?6 OR lower(a.link)=lower('https://'||?2||'/'||?3||'/pull/'||?4)))",
     )
     .bind(space)
     .bind(host)
     .bind(repository)
     .bind(number)
     .bind(artifact)
+    .bind(parent)
     .fetch_one(tx)
     .await
 }
@@ -257,8 +291,9 @@ pub(crate) struct ReadAs<'a> {
     pub theirs: (&'a str, &'a str),
     pub before: &'a Values,
     pub now: &'a Values,
-    pub version: &'a str,
-    pub link: Option<&'a str>,
+    /// As it was read before, and now.
+    pub versions: (&'a str, &'a str),
+    pub links: (Option<&'a str>, Option<&'a str>),
     /// Nobody read it before.
     pub first: bool,
 }
@@ -281,6 +316,7 @@ pub(crate) async fn keep_drafted(
     (space, id): (&str, &str),
     read: ReadAs<'_>,
 ) -> Result<()> {
+    let ((_, version), (_, link)) = (read.versions, read.links);
     let draft = read.kind.draft.as_ref();
     let yes_no = |values: &Values, field: Option<&String>| match values.get(field?) {
         Some(Value::YesNo(is)) => Some(*is),
@@ -300,10 +336,10 @@ pub(crate) async fn keep_drafted(
     .await?;
     // Orchard can lose the answer of the place, and the repository can get another name before this is
     // linked. So the commit counts too, but only here: a deployment can have the same one.
-    let commit = Some(read.version).filter(|one| read.kind.draft.is_some() && !one.is_empty());
+    let commit = Some(version).filter(|one| read.kind.draft.is_some() && !one.is_empty());
     let (kind, theirs) = read.theirs;
     let mut marks = vec![mark_of_id(kind, theirs)];
-    marks.extend(read.link.map(mark_of_link));
+    marks.extend(link.map(mark_of_link));
     marks.extend(commit.map(mark_of_commit));
     sqlx::query(&format!(
         "UPDATE artifacts SET was_draft=1 WHERE space=?1 AND id=?2 AND was_draft=0 AND (?3
@@ -317,10 +353,7 @@ pub(crate) async fn keep_drafted(
     .bind(before == Some(true) || now == Some(true) || ever || again > 0)
     .bind(commit)
     .bind(json(&marks))
-    .bind(
-        read.link
-            .filter(|_| read.first && read.kind.draft.is_some()),
-    )
+    .bind(link.filter(|_| read.first && read.kind.draft.is_some()))
     .execute(&mut *tx)
     .await?;
     if before == Some(false) && now == Some(true) {
@@ -329,9 +362,57 @@ pub(crate) async fn keep_drafted(
         )
         .bind(space)
         .bind(id)
-        .execute(tx)
+        .execute(&mut *tx)
         .await?;
     }
+    end_yeses(tx, (space, id), &read).await
+}
+
+/// Another commit is there than the one that the owner said yes to, so that is over, also if the same one comes
+/// back. It is over under each kind that has this pull request, because another one may never look while it is
+/// there. Each look counts, because a commit that was taken out can come once more, and
+/// nothing looks new then.
+///
+/// Another kind can mean something else by its version. So it has to be one that Orchard sent after the commit of the
+/// yes, or this kind had that commit until now.
+async fn end_yeses(
+    tx: &mut SqliteConnection,
+    (space, id): (&str, &str),
+    read: &ReadAs<'_>,
+) -> Result<()> {
+    let before = read.links.0.filter(|link| is_pull_request(link));
+    sqlx::query(
+        "UPDATE artifacts SET addresses=json_insert(addresses,'$[#]',lower(?3))
+        WHERE space=?1 AND id=?2 AND lower(?3)<>coalesce(lower(link),'')
+            AND lower(?3) NOT IN (SELECT value FROM json_each(addresses))",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(before)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "WITH here(address) AS (SELECT lower(link) FROM artifacts WHERE space=?1 AND id=?2 AND link IS NOT NULL
+            UNION SELECT e.value FROM artifacts a, json_each(a.addresses) e WHERE a.space=?1 AND a.id=?2)
+        UPDATE draft_yeses AS y SET ended='changed' WHERE y.space=?1 AND y.ended IS NULL AND y.version<>?4
+            AND (y.artifact=?2
+            OR y.artifact IN (SELECT b.id FROM artifacts b WHERE b.space=?1 AND (lower(b.link) IN here
+                    OR EXISTS (SELECT 1 FROM json_each(b.addresses) e WHERE e.value IN here)))
+                AND (y.version=?3 OR EXISTS (SELECT 1 FROM sendings n WHERE n.space=?1 AND n.commit_id=?4
+                    AND n.rowid>coalesce((SELECT max(s.rowid) FROM sendings s
+                        WHERE s.space=?1 AND s.commit_id=y.version), 0)))
+            OR y.version IN (SELECT s.commit_id FROM sendings n JOIN sendings s ON s.space=n.space
+                AND n.rowid>s.rowid
+                AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
+                WHERE n.space=?1 AND n.commit_id=?4
+                    AND lower('https://'||n.host||'/'||n.repository||'/pull/'||n.onto) IN here))",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(read.versions.0)
+    .bind(read.versions.1)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
@@ -375,11 +456,11 @@ pub(crate) async fn forget_drafts(
     Ok(())
 }
 
-fn mark_of_id(kind: &str, theirs: &str) -> String {
+pub(crate) fn mark_of_id(kind: &str, theirs: &str) -> String {
     mark(&format!("id\n{kind}\n{theirs}"))
 }
 
-fn mark_of_link(link: &str) -> String {
+pub(crate) fn mark_of_link(link: &str) -> String {
     mark(&format!("link\n{}", link.to_lowercase()))
 }
 

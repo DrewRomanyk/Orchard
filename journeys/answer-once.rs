@@ -1,12 +1,17 @@
+// Guards rights, tap, leaves, data: the owner decides once, on what was on screen, and a token opens one role
 //! The owner decides once, on exactly what was on screen, and nothing else follows from it.
 //! Each case runs over two real connections to one SQLite file. Workers, the Host, git and the
 //! check runner are stand-ins.
 
 use std::{
     future::{Future, poll_fn},
-    pin::pin,
-    sync::atomic::{AtomicU64, Ordering},
+    pin::{Pin, pin},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     task::Poll,
+    time::Duration,
 };
 
 use orchard_core::{
@@ -18,16 +23,18 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, ChangesShown, CheckOn,
-    CheckState, CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed,
-    HowToTry, LeadShown, LeadStarted, LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE,
-    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Offered, Order,
-    PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published,
-    Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside,
-    Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
-    Wrote, Yes,
+    Answered, Approve, Asked, Asking, Attached, Begun, Call, ChangesShown, CheckOn, CheckState,
+    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
+    LeadShown, LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE,
+    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
+    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
+    Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
+    Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote,
 };
 use sqlx::Result;
+use tracing_core::{
+    Callsite, Dispatch, Event, Level, Metadata, Subscriber, dispatcher, span, subscriber::Interest,
+};
 
 const DESIGN: &str = "# Goal\nQuiet hours\n\n# Acceptance\nNo alerts at night\n";
 
@@ -269,6 +276,7 @@ impl Screen {
             saves: &self.saves,
             opens: None,
             left_out: None,
+            design: None,
         }
     }
 }
@@ -383,10 +391,12 @@ impl Team {
             newest: screen.newest,
             publication,
             plan: 0,
+            accepted: 0,
             closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -480,6 +490,7 @@ impl Team {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design: None,
         };
         let order = on("codex", publication);
         self.one.resume(tap, phase, shown, order).await
@@ -627,6 +638,98 @@ async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T>
         }
     })
     .await
+}
+
+/// Holds back what a step tells the database, so that a test can stop at the same command each time.
+///
+/// SQLx runs each command on a thread of its own. If that one is quick, the answer is there before
+/// the step waits for it, the step does not pause, and [`cut_short`] cannot cut it there. SQLx enters
+/// the tracing span of whoever sent a command before it runs it, and there it waits for this gate.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+    sent: AtomicUsize,
+}
+
+struct Step;
+
+static STEP: Metadata<'static> = tracing_core::metadata! {
+    name: "step",
+    target: "answer-once",
+    level: Level::INFO,
+    fields: &[],
+    callsite: &Step,
+    kind: tracing_core::Kind::SPAN,
+};
+
+impl Callsite for Step {
+    fn set_interest(&self, _: Interest) {}
+
+    fn metadata(&self) -> &Metadata<'_> {
+        &STEP
+    }
+}
+
+impl Subscriber for Gate {
+    fn enabled(&self, what: &Metadata<'_>) -> bool {
+        what.is_span()
+    }
+
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    /// SQLx asks once for each command that it sends.
+    fn current_span(&self) -> span::Current {
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        span::Current::new(span::Id::from_u64(1), &STEP)
+    }
+
+    fn enter(&self, _: &span::Id) {
+        let open = self.open.lock().unwrap();
+        drop(self.opened.wait_while(open, |open| !*open).unwrap());
+    }
+
+    fn exit(&self, _: &span::Id) {}
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+    fn event(&self, _: &Event<'_>) {}
+}
+
+impl Gate {
+    fn new() -> (Arc<Self>, Dispatch) {
+        let gate = Arc::new(Self::default());
+        let dispatch = Dispatch::new(gate.clone());
+        (gate, dispatch)
+    }
+
+    fn set(&self, open: bool) {
+        *self.open.lock().unwrap() = open;
+        self.opened.notify_all();
+    }
+
+    /// Let the work go on until it has sent this many commands. The last one waits for the gate.
+    /// `Some` if the work came to its end before.
+    async fn until<T>(
+        &self,
+        dispatch: &Dispatch,
+        commands: usize,
+        mut work: Pin<&mut impl Future<Output = T>>,
+    ) -> Option<T> {
+        self.sent.store(0, Ordering::SeqCst);
+        poll_fn(|cx| {
+            // What the work sends now cannot be answered before it waits for that.
+            self.set(false);
+            let polled = dispatcher::with_default(dispatch, || work.as_mut().poll(cx));
+            if polled.is_pending() && self.sent.load(Ordering::SeqCst) >= commands {
+                return Poll::Ready(None);
+            }
+            self.set(true);
+            polled.map(Some)
+        })
+        .await
+    }
 }
 
 /// The questions that were just asked.
@@ -849,9 +952,33 @@ async fn an_old_screen_cannot_answer_after_the_design_changed_and_changed_back()
 
 #[tokio::test]
 async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
+    #[derive(Debug)]
+    enum Round {
+        AnswerFirst,
+        ApprovalFirst,
+        Race(usize),
+    }
+    use Round::{AnswerFirst, ApprovalFirst, Race};
+
+    // Polling first does not decide who gets the write lock. Hold the other connection's
+    // first command until the winner has committed.
+    async fn ahead_of<A, B>(
+        first: impl Future<Output = Result<A>>,
+        second: impl Future<Output = Result<B>>,
+    ) -> Result<(A, B)> {
+        let (gate, dispatch) = Gate::new();
+        let mut second = pin!(second);
+        assert!(gate.until(&dispatch, 1, second.as_mut()).await.is_none());
+        let won = first.await;
+        gate.set(true);
+        Ok((won?, second.await?))
+    }
+
     let team = Team::open().await?;
-    let (mut answers, mut approvals) = (0, 0);
-    for round in 0..20 {
+    for round in [AnswerFirst, ApprovalFirst]
+        .into_iter()
+        .chain((0..20).map(Race))
+    {
         let task = team.new_task(&team.project).await?;
         let phase = &team.phases_of(&task).await?[0];
         let id = team.ask(phase, &asking("Louder?")).await?;
@@ -862,10 +989,12 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             newest: 1,
             publication: 1,
             plan: 0,
+            accepted: 0,
             closes: &closes,
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -875,28 +1004,34 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
         let yes = [choice(&question, Some(0), "")];
         let answer = team.one.answer(tap(), &yes, ENDED);
         let approve = team.two.approve(tap(), &task, shown);
-        // Whichever is asked for first usually wins, so take turns.
-        let (answered, approved) = if round % 2 == 0 {
-            tokio::try_join!(answer, approve)?
-        } else {
-            let (approved, answered) = tokio::try_join!(approve, answer)?;
-            (answered, approved)
+        let (answered, approved) = match round {
+            AnswerFirst => ahead_of(answer, approve).await?,
+            ApprovalFirst => {
+                let (approved, answered) = ahead_of(approve, answer).await?;
+                (answered, approved)
+            }
+            Race(n) if n % 2 == 0 => tokio::try_join!(answer, approve)?,
+            Race(_) => {
+                let (approved, answered) = tokio::try_join!(approve, answer)?;
+                (answered, approved)
+            }
         };
         let kinds: Vec<_> = team.phase(phase).await?.waiting;
         let kinds: Vec<_> = kinds.iter().map(|m| &*m.kind).collect();
-        match (answered, approved) {
-            (Tapped::Done(_), Tapped::Refused(Refusal::Outdated)) => {
+        match (round, answered, approved) {
+            (AnswerFirst | Race(_), Tapped::Done(_), Tapped::Refused(Refusal::Outdated)) => {
                 assert_eq!(kinds, ["decision"]);
-                answers += 1;
             }
-            (Tapped::Refused(Refusal::Answer(Refused::Closed)), Tapped::Done(_)) => {
+            (
+                ApprovalFirst | Race(_),
+                Tapped::Refused(Refusal::Answer(Refused::Closed)),
+                Tapped::Done(_),
+            ) => {
                 assert_eq!(kinds, ["design"]);
-                approvals += 1;
             }
             other => panic!("{other:?}"),
         }
     }
-    assert!(answers > 0 && approvals > 0, "{answers} {approvals}");
     Ok(())
 }
 
@@ -1068,10 +1203,12 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         newest: 2,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[(review.clone(), 1)],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: &[],
@@ -1118,6 +1255,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     let old = team
         .one
@@ -1635,18 +1773,18 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(states().await?, [CheckState::Waiting; 2]);
     assert_eq!(accept().await?, refusal, "none ran");
 
-    let first = team.one.start_check(unit).await?.unwrap();
+    let first = team.one.start_check(unit, build).await?.unwrap();
     // The Host restarted in the middle. The first attempt can no longer report.
-    let second = team.two.start_check(unit).await?.unwrap();
+    let second = team.two.start_check(unit, build).await?.unwrap();
     let end = |check, attempt, state| team.one.end_check(check, attempt, state, "out");
     assert!(!end(unit, first, CheckState::Pass).await?);
     assert!(!end(unit, second, CheckState::Running).await?, "not an end");
     assert_eq!(accept().await?, refusal, "one runs and one waits");
     assert!(end(unit, second, CheckState::Pass).await?);
     assert!(!end(unit, second, CheckState::Fail).await?, "it ended");
-    assert_eq!(team.one.start_check(unit).await?, None, "it ran");
+    assert_eq!(team.one.start_check(unit, build).await?, None, "it ran");
     assert_eq!(accept().await?, refusal, "one still waits");
-    let attempt = team.one.start_check(lint).await?.unwrap();
+    let attempt = team.one.start_check(lint, build).await?.unwrap();
     let long = format!("start{}é end", "x".repeat(40_000));
     let failed = CheckState::Fail;
     assert!(team.one.end_check(lint, attempt, failed, &long).await?);
@@ -1676,13 +1814,13 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(stale, refused(Refusal::Outdated));
     done(team.one.rerun_now(tap(), build, "c1").await?);
     assert_eq!(states().await?, [CheckState::Waiting; 2]);
-    let replaced = team.one.start_check(lint).await?.unwrap();
+    let replaced = team.one.start_check(lint, build).await?.unwrap();
     done(team.one.rerun_now(tap(), build, "c1").await?);
-    let attempt = team.one.start_check(lint).await?.unwrap();
+    let attempt = team.one.start_check(lint, build).await?.unwrap();
     assert!(!end(lint, replaced, CheckState::Pass).await?);
     assert!(end(lint, attempt, CheckState::Pass).await?);
     assert_eq!(accept().await?, refusal);
-    let attempt = team.one.start_check(unit).await?.unwrap();
+    let attempt = team.one.start_check(unit, build).await?.unwrap();
     // The override covers only what was on screen, and so does sending it back.
     let shown = async |unit, lint| {
         let mut checks = team.phase(build).await?.checks.into_iter().map(seen);
@@ -1727,12 +1865,12 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     assert_eq!(held, 0, "and it is not kept from the worker as one");
     done(team.one.rerun_now(tap(), build, "c1").await?);
     for check in [unit, lint] {
-        let attempt = team.one.start_check(check).await?.unwrap();
+        let attempt = team.one.start_check(check, build).await?.unwrap();
         assert!(end(check, attempt, CheckState::Fail).await?);
     }
     done(team.one.rerun_now(tap(), build, "c1").await?);
     let waiting = team.phase(build).await?.waiting.len();
-    let attempt = team.one.start_check(unit).await?.unwrap();
+    let attempt = team.one.start_check(unit, build).await?.unwrap();
     let running = shown(CheckState::Running, CheckState::Waiting).await?;
     let before = shown(CheckState::Waiting, CheckState::Waiting).await?;
     let late = decide("late", &before, ANYWAY).await?;
@@ -1761,7 +1899,7 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     for check in [unit, lint] {
         let attempt = match check.name {
             "unit" => attempt,
-            _ => team.one.start_check(check).await?.unwrap(),
+            _ => team.one.start_check(check, build).await?.unwrap(),
         };
         assert!(end(check, attempt, CheckState::Pass).await?);
     }
@@ -1786,7 +1924,11 @@ async fn accepting_past_a_check_that_did_not_pass_needs_the_owner_to_say_so() ->
     let rows = "UPDATE checks SET files='c2' WHERE files='moved'";
     sqlx::query(rows).execute(&team.raw).await?;
     for name in ["unit", "lint"] {
-        let attempt = team.one.start_check(check("c2", name)).await?.unwrap();
+        let attempt = team
+            .one
+            .start_check(check("c2", name), review)
+            .await?
+            .unwrap();
         assert!(end(check("c2", name), attempt, CheckState::Pass).await?);
     }
     done(team.decide(&result, "c2", ANYWAY, "").await?);
@@ -1808,7 +1950,7 @@ async fn a_check_result_alone_is_nothing_to_continue_for() -> Result<()> {
         commit: "c1",
         name: "unit",
     };
-    let attempt = team.one.start_check(check).await?.unwrap();
+    let attempt = team.one.start_check(check, build).await?.unwrap();
     team.one
         .end_check(check, attempt, CheckState::Fail, "")
         .await?;
@@ -1994,6 +2136,7 @@ async fn a_process_is_recorded_stopped_and_its_edits_kept_before_another_follows
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     for stale in [
         Shown {
@@ -2054,6 +2197,7 @@ async fn a_worker_with_its_own_logins_says_so_and_is_continued_all_the_same() ->
         waiting: &waiting,
         newer: None,
         joins: None,
+        design: None,
     };
     let next = team.one.resume(tap(), build, shown, on("codex", 1));
     assert_eq!(done(next.await?).after, 1);
@@ -2289,10 +2433,12 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 newest: 1,
                 publication: 1,
                 plan: 0,
+                accepted: 0,
                 closes: &[],
                 stops: &[(phase.into(), 1)],
                 outdates: &[],
                 left_out: None,
+                review: None,
                 starts: None,
                 drafts: None,
                 optional: &[],
@@ -2349,6 +2495,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 waiting: &[],
                 newer: None,
                 joins: None,
+                design: None,
             };
             let request = format!("resume {phase}");
             let order = on("codex", 1);
@@ -3207,611 +3354,128 @@ async fn a_failed_lead_with_its_own_logins_starts_once_it_stopped() -> Result<()
     Ok(())
 }
 
-#[tokio::test]
-async fn a_plugin_is_known_by_its_folder_and_an_account_by_what_was_confirmed() -> Result<()> {
-    let team = Team::open().await?;
-    // Two connections at once, and the same folder is one plugin.
-    let (one, two) = tokio::join!(
-        team.one.know_plugin("home", "t3-code", "/a"),
-        team.two.know_plugin("home", "t3-code", "/a"),
-    );
-    assert_eq!((&*one?.id, &*two?.id), ("t3-code", "t3-code"));
-    let other = team.one.know_plugin("home", "t3-code", "/b").await?;
-    assert_eq!(
-        other.id, "t3-code-2",
-        "it would get the first one's sign-in"
-    );
-    assert_eq!(other.agreed, None);
-    let at = done(
-        team.one
-            .agree_to_plugin(tap(), "t3-code", "needs", "n")
-            .await?,
-    );
-    let nobody = team
-        .one
-        .agree_to_plugin(tap(), "nobody", "needs", "n")
-        .await?;
-    assert_eq!(nobody, Tapped::Refused(Refusal::Missing));
-    let again = team.two.know_plugin("home", "t3-code", "/a").await?;
-    assert_eq!(
-        (&*again.id, again.agreed, again.agreed_at),
-        ("t3-code", Some("needs".into()), Some(at))
-    );
-    let another = team.two.know_plugin("home", "another", "/a").await?;
-    assert_eq!((&*another.id, another.agreed), ("another", None));
-
-    let offered = Offered {
-        plugin: "t3-code",
-        theirs: "codex-abc",
-        name: "Codex through T3 Code",
-        kind: AccountKind::Codex,
-        pays: "chatgpt_plan",
-        reach: "own_logins",
-        shown: "as it was",
-        sent: "1",
-    };
-    let first = tap();
-    let id = done(team.one.confirm_account(first, offered).await?);
-    assert_eq!(id, "plugin-t3-code");
-    let again = team.two.confirm_account(first, offered).await?;
-    assert_eq!(again, Tapped::Repeat(id.clone()));
-    // The same request for something else is another tap, and nobody may hear that it worked.
-    let before = |sent| {
-        team.two
-            .confirmed_before(first, "t3-code", "codex-abc", sent)
-    };
-    assert_eq!(before("1").await?, Some(Tapped::Repeat(id.clone())));
-    let conflict = Some(Tapped::Refused(Refusal::Conflict));
-    assert_eq!(before("2").await?, conflict);
-    let agreed = team.two.agreed_before(first, "t3-code", "1").await?;
-    assert_eq!(agreed, conflict);
-    assert_eq!(team.two.agreed_before(tap(), "t3-code", "1").await?, None);
-    let twice = team.two.confirm_account(tap(), offered).await?;
-    assert_eq!(twice, Tapped::Refused(Refusal::Outdated));
-    let someone_else = Offered {
-        theirs: "codex-def",
-        ..offered
-    };
-    let next = done(team.one.confirm_account(tap(), someone_else).await?);
-    assert_eq!(next, "plugin-t3-code-2");
-
-    // The plugin says something else about the first one, and the owner confirms that too. Their
-    // budget stays as long as the same one pays. What they accepted about the risk does not, and a
-    // screen from before accepts nothing for what is there now.
-    let risk = async || -> Result<(i64, bool)> {
-        let one = team.two.plugin_accounts("home").await?.remove(0);
-        Ok((one.risk, one.risk_accepted_at.is_some()))
-    };
-    assert_eq!(risk().await?, (0, false));
-    done(team.one.accept_risk(tap(), &id, true, 0).await?);
-    set_budget(&team.one, &id, Budget::NoLimit).await?;
-    let changed = Offered {
-        shown: "a bit different",
-        ..offered
-    };
-    let same = done(team.one.confirm_account(tap(), changed).await?);
-    assert_eq!(same, id);
-    let budget = async || -> Result<Budget> {
-        let all = team.two.accounts("home").await?;
-        Ok(all.iter().find(|account| account.id == id).unwrap().budget)
-    };
-    assert_eq!(budget().await?, Budget::NoLimit);
-    assert_eq!(risk().await?, (2, false));
-    let changed = Offered {
-        kind: AccountKind::Claude,
-        pays: "claude_plan",
-        shown: "as it is",
-        ..offered
-    };
-    let same = done(team.one.confirm_account(tap(), changed).await?);
-    assert_eq!(same, id);
-    assert_eq!(budget().await?, Budget::NotSet, "that was for another bill");
-    let old = team.two.accept_risk(tap(), &id, true, 2).await?;
-    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
-    assert_eq!(risk().await?, (3, false));
-
-    let known = team.two.plugin_accounts("home").await?;
-    assert_eq!(
-        (&*known[0].pays, &*known[0].shown),
-        ("claude_plan", "as it is")
-    );
-    let known: Vec<_> = known
-        .iter()
-        .map(|one| (&*one.account, &*one.theirs))
-        .collect();
-    assert_eq!(known, [(&*id, "codex-abc"), (&*next, "codex-def")]);
-    let all = team.one.accounts("home").await?;
-    let account = all.iter().find(|account| account.id == id).unwrap();
-    assert!(!account.balanced, "it would start by itself");
-    assert_eq!(account.kind, AccountKind::Claude, "whose rules hold");
-    let names: std::collections::BTreeSet<_> = all.iter().map(|account| &account.name).collect();
-    assert_eq!(names.len(), all.len(), "nobody could tell them apart");
-    Ok(())
-}
-
-const OF_A_PLUGIN: Offered<'static> = Offered {
-    plugin: "t3",
-    theirs: "codex-abc",
-    name: "Codex through T3 Code",
-    kind: AccountKind::Codex,
-    pays: "chatgpt_plan",
-    reach: "own_logins",
-    shown: "all that it says",
-    sent: "1",
-};
-
-impl Team {
-    /// The owner agrees to a plugin and confirms its account. Returns when they did each.
-    async fn says_yes(&self) -> Result<(String, String)> {
-        self.one.know_plugin("home", "t3", "/a").await?;
-        let agreed = self
-            .one
-            .agree_to_plugin(tap(), "t3", "all of it", "1")
-            .await?;
-        done(self.one.confirm_account(tap(), OF_A_PLUGIN).await?);
-        Ok((done(agreed), self.of_plugin().await?.confirmed_at))
-    }
-
-    async fn of_plugin(&self) -> Result<orchard_store::PluginAccount> {
-        Ok(self.two.plugin_accounts("home").await?.remove(0))
-    }
-
-    /// The `phase` is one that never ran.
-    async fn start_there(&self, phase: &str) -> Result<Tapped<Handed>> {
-        let order = on("plugin-t3", 1);
-        (self.two.start(tap(), phase, "base", &[], &[], order)).await
-    }
-
-    async fn record(&self) -> Result<Vec<(String, Option<String>, String, String, String)>> {
-        sqlx::query_as(
-            "SELECT plugin,account,allowed,allowed_at,by FROM taken_back
-            WHERE at>=allowed_at ORDER BY number",
-        )
-        .fetch_all(&self.raw)
-        .await
-    }
-}
-
-#[tokio::test]
-async fn an_account_whose_yes_was_taken_back_is_as_new_and_nothing_starts_on_it() -> Result<()> {
-    let team = Team::open().await?;
-    let account = Yes::Account("plugin-t3");
-    let works =
-        async |worker| -> Result<bool> { Ok(team.one.lease(worker, OPEN).await?.is_some()) };
-    let (_, at) = team.says_yes().await?;
-    set_budget(&team.one, "plugin-t3", Budget::NoLimit).await?;
-    done(team.one.accept_risk(tap(), "plugin-t3", true, 0).await?);
-
-    // Two agents work there, one of them only since the page was read. A third works elsewhere.
-    let first = done(team.start_there(&team.phases[0]).await?).worker;
-    let seen = team.two.running_on("home", account).await?;
-    let task = &team.task;
-    let shown = |one: &AtWork| (one.phase.clone(), one.task.clone(), one.project.clone());
-    let build = team.phases[0].clone();
-    let project = team.project.clone();
-    assert_eq!(
-        seen.iter().map(shown).collect::<Vec<_>>(),
-        [(build, Some(task.clone()), Some(project))]
-    );
-    let other = team.new_task(&team.project).await?;
-    let elsewhere = team.start(&team.phases_of(&other).await?[0]).await?;
-    let third = team.new_task(&team.project).await?;
-    let late = done(team.start_there(&team.phases_of(&third).await?[0]).await?).worker;
-    let of = |workers: &[&Worker]| -> Vec<_> {
-        workers
-            .iter()
-            .map(|w| (w.phase.clone(), w.generation))
-            .collect()
-    };
-    let outdated = Tapped::Refused(Refusal::Outdated);
-    let missing = team
-        .one
-        .take_back(tap(), Yes::Account("codex"), &at, &[])
-        .await?;
-    assert_eq!(
-        missing,
-        Tapped::Refused(Refusal::Missing),
-        "Orchard's own needs no yes"
-    );
-    let unseen = team
-        .one
-        .take_back(tap(), account, &at, &of(&[&first]))
-        .await?;
-    assert_eq!(unseen, outdated, "nobody saw the second one");
-    for worker in [&first, &late, &elsewhere] {
-        assert!(works(worker).await?, "nothing has changed");
-    }
-    assert!(team.of_plugin().await?.holds);
-    assert_eq!(team.record().await?, []);
-
-    let once = tap();
-    let both = of(&[&first, &late]);
-    let back = done(team.one.take_back(once, account, &at, &both).await?);
-    // The Host needs no other look at what there is now.
-    assert_eq!(back.plugin, None);
-    assert_eq!(back.accounts, team.two.plugin_accounts("home").await?);
-    let stopped = back.cut_off;
-    assert_eq!(team.two.still_cut_off("home").await?.len(), 2);
-    team.two.end_run(&first, Ending::Finished, "", None).await?;
-    let left = team.two.still_cut_off("home").await?;
-    assert_eq!(left, std::slice::from_ref(&late), "the other one is over");
-    assert_eq!(of(&stopped.iter().collect::<Vec<_>>()).len(), 2);
-    assert!(!works(&first).await? && !works(&late).await?);
-    assert!(works(&elsewhere).await?, "that is another account");
-    let now = team.of_plugin().await?;
-    assert_eq!(
-        (now.holds, now.taken_back, now.risk_accepted_at),
-        (false, 1, None)
-    );
-    // The two that end are still covered by what the owner had accepted.
-    assert!(team.two.accepted_risk(&first).await?.is_some());
-    let all = team.two.accounts("home").await?;
-    let budget = all.iter().find(|one| one.id == "plugin-t3").unwrap().budget;
-    assert_eq!(budget, Budget::NotSet);
-    let mine = (
-        s("t3"),
-        Some(s("plugin-t3")),
-        s("all that it says"),
-        at.clone(),
-        s("drew"),
-    );
-    assert_eq!(team.record().await?, [mine]);
-    // Nothing goes on in its place, whatever the Host thinks.
-    let next = team.new_task(&team.project).await?;
-    let next = team.phases_of(&next).await?.remove(0);
-    let denied = Tapped::Refused(Refusal::Handoff(Blocked::Denied));
-    assert_eq!(team.start_there(&next).await?, denied);
-
-    // The same tap again, as after a lost answer, and a second one of the same page.
-    let again = team.two.take_back(once, account, &at, &both).await?;
-    assert_eq!(again, Tapped::Repeat(s("plugin-t3")));
-    assert_eq!(
-        team.two.take_back(tap(), account, &at, &both).await?,
-        outdated
-    );
-    // A newer yes to the very same content is another yes, and the old page does not reach it. A
-    // budget from the time without any yes was not made for this one.
-    set_budget(&team.one, "plugin-t3", Budget::NoLimit).await?;
-    let id = done(team.one.confirm_account(tap(), OF_A_PLUGIN).await?);
-    assert_eq!(id, "plugin-t3");
-    let newer = team.of_plugin().await?;
-    assert!(newer.holds && newer.confirmed_at != at);
-    let all = team.two.accounts("home").await?;
-    let budget = all.iter().find(|one| one.id == "plugin-t3").unwrap().budget;
-    assert_eq!(budget, Budget::NotSet);
-    assert_eq!(
-        team.two.take_back(tap(), account, &at, &both).await?,
-        outdated
-    );
-    assert_eq!(team.two.take_back(once, account, &at, &both).await?, again);
-    assert_eq!(newer, team.of_plugin().await?);
-    assert_eq!(team.record().await?.len(), 1);
-    done(team.start_there(&next).await?);
-    Ok(())
-}
-
-#[tokio::test]
-async fn taking_back_a_plugin_takes_back_its_accounts_and_keeps_each_yes_on_record() -> Result<()> {
-    let team = Team::open().await?;
-    let (agreed, confirmed) = team.says_yes().await?;
-    let second = Offered {
-        theirs: "codex-def",
-        ..OF_A_PLUGIN
-    };
-    let second = done(team.one.confirm_account(tap(), second).await?);
-    let also = team
-        .two
-        .plugin_accounts("home")
-        .await?
-        .remove(1)
-        .confirmed_at;
-    let none = team
-        .one
-        .take_back(tap(), Yes::Account(&second), &also, &[])
-        .await?;
-    assert_eq!(done(none).cut_off, []);
-    let worker = done(team.start_there(&team.phases[0]).await?).worker;
-
-    let plugin = Yes::Plugin("t3");
-    assert_eq!(team.two.running_on("home", plugin).await?.len(), 1);
-    let stops = [(worker.phase.clone(), worker.generation)];
-    let outdated = Tapped::Refused(Refusal::Outdated);
-    let (known, unseen) = (
-        &team.one,
-        team.one.take_back(tap(), plugin, &agreed, &[]).await?,
-    );
-    assert_eq!(unseen, outdated);
-    let back = done(known.take_back(tap(), plugin, &agreed, &stops).await?);
-    assert_eq!(back.cut_off, [worker]);
-    let now = known.know_plugin("home", "t3", "/a").await?;
-    assert_eq!(back.plugin.as_ref(), Some(&now));
-    assert_eq!((now.agreed, now.agreed_at, now.taken_back), (None, None, 1));
-    assert_eq!(now.agreed_before.as_deref(), Some("all of it"));
-    let accounts = team.two.plugin_accounts("home").await?;
-    assert_eq!(back.accounts, accounts);
-    assert!(accounts.iter().all(|one| !one.holds && one.taken_back == 1));
-    let record: Vec<_> = (team.record().await?.into_iter())
-        .map(|(_, account, allowed, at, _)| (account, allowed, at))
-        .collect();
-    let says = s("all that it says");
-    assert_eq!(
-        record,
-        [
-            (Some(second), says.clone(), also),
-            (Some(s("plugin-t3")), says, confirmed),
-            (None, s("all of it"), agreed.clone()),
-        ]
-    );
-
-    // A yes to the plugin alone brings no account back.
-    let again = done(
-        team.one
-            .agree_to_plugin(tap(), "t3", "all of it", "2")
-            .await?,
-    );
-    assert!(!team.of_plugin().await?.holds);
-    let old = team.two.take_back(tap(), plugin, &agreed, &stops).await?;
-    assert_eq!(old, outdated, "that is about an older yes");
-    let known = team.two.know_plugin("home", "t3", "/a").await?;
-    assert_eq!(known.agreed_at, Some(again));
-    Ok(())
-}
-
-/// Until now no yes could be taken back, so each one holds.
-#[tokio::test]
-async fn a_yes_from_before_it_could_be_taken_back_holds() -> Result<()> {
-    let team = Team::open().await?;
-    let (_, at) = team.says_yes().await?;
-    let before = "DROP TABLE taken_back; ALTER TABLE plugin_accounts DROP COLUMN holds;
-        PRAGMA user_version = 26;";
-    sqlx::raw_sql(before).execute(&team.raw).await?;
-    let store = Store::open(&team._dir.path().join("orchard.db")).await?;
-    let now = store.plugin_accounts("home").await?.remove(0);
-    assert_eq!(
-        (now.holds, now.taken_back, &now.confirmed_at),
-        (true, 0, &at)
-    );
-    done(team.start_there(&team.phases[0]).await?);
-    let worker = store.running_on("home", Yes::Plugin("t3")).await?.remove(0);
-    let stops = [(worker.phase, worker.generation)];
-    let back = store.take_back(tap(), Yes::Account("plugin-t3"), &at, &stops);
-    assert_eq!(done(back.await?).cut_off.len(), 1);
-    assert!(!store.plugin_accounts("home").await?[0].holds);
-    Ok(())
-}
-
-/// Whichever comes first, nothing runs without a yes and nothing ends that the owner did not see.
-#[tokio::test]
-async fn a_start_and_a_taking_back_at_once_never_both_happen() -> Result<()> {
-    let team = Team::open().await?;
-    team.says_yes().await?;
-    let mut started = 0;
-    const ROUNDS: usize = 60;
-    for round in 0..ROUNDS {
-        let task = team.new_task(&team.project).await?;
-        let phase = team.phases_of(&task).await?.remove(0);
-        let plugin = round % 4 < 2;
-        let known = team.one.know_plugin("home", "t3", "/a").await?;
-        let at = match plugin {
-            true => known.agreed_at.unwrap(),
-            false => team.of_plugin().await?.confirmed_at,
-        };
-        let yes = match plugin {
-            true => Yes::Plugin("t3"),
-            false => Yes::Account("plugin-t3"),
-        };
-        let start = team.start_there(&phase);
-        let back = team.one.take_back(tap(), yes, &at, &[]);
-        let (start, back) = if round % 2 == 0 {
-            tokio::try_join!(start, back)?
-        } else {
-            let (back, start) = tokio::try_join!(back, start)?;
-            (start, back)
-        };
-        match (start, back) {
-            (Tapped::Done(handed), back) => {
-                assert_eq!(back, Tapped::Refused(Refusal::Outdated), "round {round}");
-                assert!(team.of_plugin().await?.holds);
-                let stop = team
-                    .one
-                    .stop(tap(), &phase, handed.worker.generation)
-                    .await?;
-                done(stop);
-                started += 1;
-            }
-            (start, back) => {
-                let denied = Tapped::Refused(Refusal::Handoff(Blocked::Denied));
-                assert_eq!(start, denied, "round {round}");
-                assert_eq!(done(back).cut_off, [], "round {round}");
-                if plugin {
-                    done(
-                        team.one
-                            .agree_to_plugin(tap(), "t3", "all of it", "1")
-                            .await?,
-                    );
-                }
-                done(team.one.confirm_account(tap(), OF_A_PLUGIN).await?);
-            }
-        }
-        assert_eq!(team.two.running_on("home", yes).await?, []);
-    }
-    assert!(
-        started > 0 && started < ROUNDS,
-        "{started} only tried one order"
-    );
-    Ok(())
-}
-
-fn s(text: &str) -> String {
-    text.into()
-}
-
 /// The owner accepts for an account that an end cannot be proven, and can take that back.
-#[tokio::test]
-async fn an_accepted_risk_counts_for_the_runs_that_are_there_when_it_is_taken_back() -> Result<()> {
-    let team = Team::open().await?;
-    let (one, two) = (&team.one, &team.two);
-    let build = &team.phases[0];
-    let worker = team.start(build).await?;
-    let own = one.accept_risk(tap(), "codex", true, 0).await?;
-    assert_eq!(own, Tapped::Refused(Refusal::Missing), "it needs none");
-    one.know_plugin("home", "t3", "/a").await?;
-    sqlx::query(
-        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
-        VALUES ('home','codex','t3','x','chatgpt_plan','own_logins','')",
-    )
-    .execute(&team.raw)
-    .await?;
-    let shown = async || -> Result<(i64, Option<String>)> {
-        let account = two.plugin_accounts("home").await?.remove(0);
-        Ok((account.risk, account.risk_accepted_at))
-    };
-    assert_eq!(shown().await?, (0, None));
-    assert_eq!(one.accepted_risk(&worker).await?, None);
-    let outdated = Tapped::Refused(Refusal::Outdated);
-    let back = one.accept_risk(tap(), "codex", false, 0).await?;
-    assert_eq!(back, outdated, "nothing to take back");
-
-    let first = tap();
-    done(one.accept_risk(first, "codex", true, 0).await?);
-    let again = two.accept_risk(first, "codex", true, 0).await?;
-    assert_eq!(again, Tapped::Repeat("codex".into()));
-    let other = two.accept_risk(first, "codex", false, 0).await?;
-    assert_eq!(other, Tapped::Refused(Refusal::Conflict));
-    let (number, at) = shown().await?;
-    assert_eq!(number, 1);
-    // Also for a run that waits already.
-    assert_eq!(one.accepted_risk(&worker).await?, at);
-    for (accept, number) in [(true, 0), (true, 1), (false, 0), (false, 2)] {
-        let old = two.accept_risk(tap(), "codex", accept, number).await?;
-        assert_eq!(old, outdated, "{accept} {number}");
-    }
-
-    done(one.accept_risk(tap(), "codex", false, 1).await?);
-    assert_eq!(shown().await?, (2, None));
-    assert_eq!(two.accepted_risk(&worker).await?, at, "it had begun");
-    // The first screen is still open somewhere. It shows that nothing is accepted, as now.
-    let late = two.accept_risk(tap(), "codex", true, 0).await?;
-    assert_eq!(late, outdated, "that yes was for another time");
-
-    // The clock was set back meanwhile, so the next one seems to begin before that.
-    one.fence(&worker).await?;
-    let next = team.resume(build).await?.worker;
-    sqlx::query("UPDATE runs SET started_at='2001-01-01T00:00:00.000Z' WHERE generation=?")
-        .bind(next.generation)
-        .execute(&team.raw)
+impl Team {
+    /// Writes down that a plugin looks after this run, as an Orchard before version 76 did. Then the plugin
+    /// either was told to start its agent, or it was not.
+    async fn of_a_plugin(&self, worker: &Worker, plugin: &str, goes: bool) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO plugin_runs(space,phase,generation,plugin,run,go_at)
+            VALUES (?1,?2,?3,?4,?2||?3,CASE WHEN ?5 THEN ?6 END)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(plugin)
+        .bind(goes)
+        .bind(WENT)
+        .execute(&self.raw)
         .await?;
-    assert_eq!(two.accepted_risk(&next).await?, None);
-    assert_eq!(two.accepted_risk(&worker).await?, at);
-    done(two.accept_risk(tap(), "codex", true, 2).await?);
-    assert!(two.accepted_risk(&next).await?.is_some());
-    Ok(())
+        Ok(())
+    }
 }
 
-#[tokio::test]
-async fn a_run_of_a_plugin_is_accounted_for_like_one_of_orchards_own() -> Result<()> {
-    let team = Team::open().await?;
-    let build = &team.phases[0];
-    let worker = team.start(build).await?;
-    let (one, two) = (&team.one, &team.two);
-    assert!(!one.record_go(&worker, None).await?, "nobody would get it");
-    assert!(one.record_plugin(&worker, "t3", "run-1").await?);
-    assert!(two.record_plugin(&worker, "t3", "run-1").await?, "a repeat");
-    for (plugin, run) in [("t3", "run-2"), ("other", "run-1")] {
-        assert!(!one.record_plugin(&worker, plugin, run).await?);
-    }
-    let process = Process {
-        group: 7,
-        started: "23:01".into(),
-    };
-    assert!(!one.record_process(&worker, &process).await?, "one or both");
+const WENT: &str = "2026-12-23T09:00:00.000Z";
 
-    let mut run = PluginRun {
-        plugin: "t3".into(),
-        run: "run-1".into(),
-        let_go: false,
-        after: None,
-        room: None,
+/// Nobody can ask the plugin whether its agent works on. Only the owner says it, for exactly this run.
+#[tokio::test]
+async fn a_run_that_a_plugin_left_keeps_its_place_until_the_owner_looked() -> Result<()> {
+    let team = Team::open().await?;
+    let [build, review, _] = &team.phases[..] else {
+        panic!()
     };
+    let (one, two) = (&team.one, &team.two);
+    let worker = team.start(build).await?;
+    team.of_a_plugin(&worker, "t3", true).await?;
     let loose = async || -> Result<Option<Loose>> {
         let all = two.repair("home").await?.workers;
         Ok(all.into_iter().find(|loose| loose.worker == worker))
     };
+    let run = PluginRun {
+        plugin: "t3".into(),
+        go_at: Some(WENT.into()),
+    };
     let found = loose().await?.unwrap();
-    assert_eq!((&found.plugin, &found.process), (&Some(run.clone()), &None));
+    assert_eq!((&found.plugin, &found.process), (&Some(run), &None));
 
-    // Two calls that overlap bring the same lines, and only one of them counts.
-    let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
-    assert!(
-        one.log_from_plugin(&worker, None, "2", None, &lines, &[])
-            .await?
-    );
-    assert!(
-        !two.log_from_plugin(&worker, None, "2", None, &lines, &[])
-            .await?
-    );
-    let more = [(LogKind::Problem, "Three")];
-    assert!(
-        !two.log_from_plugin(&worker, Some("2"), "2", None, &more, &[])
-            .await?
-    );
-    assert!(
-        two.log_from_plugin(&worker, Some("2"), "2", None, &[], &[])
-            .await?
-    );
-    assert!(
-        two.log_from_plugin(&worker, Some("2"), "3", None, &more, &[])
-            .await?
-    );
-    let log = one.log_after("home", build, 0, 9).await?;
-    let texts: Vec<_> = log.iter().map(|line| &*line.text).collect();
-    // What would look like Orchard's own words carries the plugin's name.
-    assert_eq!(texts, ["One", "Two", "The plugin t3 says: Three"]);
-
-    // Nor can a plugin say that the log is full. That is Orchard's own line.
-    let full = [(LogKind::Orchard, "Full")];
-    for (from, to, theirs, own, is_said) in [
-        ("3", "4", &full[..], &[][..], false),
-        ("4", "5", &[], &full, true),
-    ] {
-        let added = one.log_from_plugin(&worker, Some(from), to, None, theirs, own);
-        assert!(added.await?);
-        let (_, _, says) = two.log_size(&worker, "Full").await?;
-        assert_eq!(says, is_said);
-    }
-    let texts = one.log_after("home", build, 0, 9).await?;
-    let bytes = texts.iter().map(|line| line.text.len()).sum::<usize>();
-    let size = two.log_size(&worker, "Full").await?;
-    assert_eq!(size, (5, i64::try_from(bytes).unwrap(), true));
-    run.after = Some("5".into());
-    assert_eq!(loose().await?.unwrap().plugin, Some(run));
-
-    assert!(one.record_go(&worker, Some("this start")).await?);
-    assert!(!two.record_go(&worker, None).await?, "it is told once");
-    let went = loose().await?.unwrap().plugin.unwrap();
-    assert!(went.let_go);
-    assert_eq!(went.room.as_deref(), Some("this start"));
-    done(one.stop(tap(), build, 1).await?);
-    one.end_run(&worker, Ending::Stopped, "", None).await?;
+    // As long as Orchard takes it for working, there is nothing to ask the owner.
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(two.left_by_plugins("home").await?, []);
+    assert_eq!(one.accept_end(tap(), &worker).await?, outdated);
+    one.end_run(&worker, Ending::Failed, "", None).await?;
+    let left = LeftRun {
+        worker: worker.clone(),
+        plugin: "t3".into(),
+        go_at: WENT.into(),
+        account: "codex".into(),
+        product: None,
+        confirmed: None,
+        signed_in: None,
+        folder: None,
+    };
+    assert_eq!(two.left_by_plugins("home").await?, [left]);
+    assert_eq!(two.accepted_end(&worker).await?, None);
     let blocked = |why| refused(Refusal::Handoff(why));
     let resume = || team.resume_tap(tap(), build);
     assert_eq!(resume().await?, blocked(Blocked::NotStopped));
+
+    // It counts once, for this run and for no other one.
+    let other = Worker {
+        generation: worker.generation + 1,
+        ..worker.clone()
+    };
+    assert_eq!(one.accept_end(tap(), &other).await?, outdated);
+    let elsewhere = Worker {
+        phase: review.clone(),
+        ..worker.clone()
+    };
+    assert_eq!(one.accept_end(tap(), &elsewhere).await?, outdated);
+    assert_eq!(two.left_by_plugins("home").await?.len(), 1);
+    let first = tap();
+    done(one.accept_end(first, &worker).await?);
+    let again = two.accept_end(first, &worker).await?;
+    assert_eq!(again, Tapped::Repeat(worker.phase.clone()));
+    let conflict = two.accept_end(first, &other).await?;
+    assert_eq!(conflict, Tapped::Refused(Refusal::Conflict));
+    assert_eq!(two.accept_end(tap(), &worker).await?, outdated);
+    assert_eq!(two.left_by_plugins("home").await?, []);
+    assert!(two.accepted_end(&worker).await?.is_some());
+
+    // Its edits are kept first, as after any other run.
+    assert_eq!(resume().await?, blocked(Blocked::NotStopped));
     assert!(one.confirm_stopped(&worker).await?);
     assert_eq!(resume().await?, blocked(Blocked::EditsNotKept));
-    let view = team.phase(build).await?;
-    assert_eq!(view.blocked, Some(Blocked::EditsNotKept));
     assert!(loose().await?.is_some(), "a new Host has to look for edits");
     assert!(one.set_aside(&worker, None).await?);
     assert_eq!(loose().await?, None);
+    done(resume().await?);
+    Ok(())
+}
 
-    let next = done(resume().await?).worker;
-    assert!(!one.record_plugin(&next, "t3", "run-1").await?, "used");
-    assert!(one.record_process(&next, &process).await?);
-    assert!(!one.record_plugin(&next, "t3", "run-2").await?);
-    assert!(
-        !one.log_from_plugin(&next, None, "1", None, &more, &[])
-            .await?
+/// Its result can be accepted, but the next phase would work in the same task as that agent.
+#[tokio::test]
+async fn no_other_phase_starts_beside_an_agent_that_a_plugin_left() -> Result<()> {
+    let team = Team::open().await?;
+    let [build, review, _] = &team.phases[..] else {
+        panic!()
+    };
+    let one = &team.one;
+    let worker = team.start(build).await?;
+    team.of_a_plugin(&worker, "t3", true).await?;
+    let result = team.finish(&worker, 0, "c1").await?;
+    done(team.decide(&result, "c1", ACCEPT, "").await?);
+    let start = || one.start(tap(), review, "c1", &[], &[], on("codex", 1));
+    let beside = refused(Refusal::Handoff(Blocked::OtherPhaseRuns));
+    assert_eq!(start().await?, beside);
+    assert_eq!(
+        team.phase(review).await?.blocked,
+        Some(Blocked::OtherPhaseRuns)
     );
+    // The owner's word alone is not enough. The Host has to have seen it, too.
+    done(one.accept_end(tap(), &worker).await?);
+    assert_eq!(start().await?, beside);
+    assert!(one.confirm_stopped(&worker).await?);
+    done(start().await?);
     Ok(())
 }
 
@@ -3827,10 +3491,15 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
         let plugins = plugins.iter().map(|id| id.to_string()).collect();
         Some(Steered { wrote, plugins })
     };
-    let goes = async |worker: &Worker, plugin: &str, run: &str| -> Result<()> {
-        assert!(one.record_plugin(worker, plugin, run).await?);
-        assert!(one.record_go(worker, None).await?);
-        Ok(())
+    let goes = async |worker: &Worker, plugin| team.of_a_plugin(worker, plugin, true).await;
+    // What the plugin said once.
+    let wrote = async |worker: &Worker, somebody: bool| {
+        sqlx::query("UPDATE plugin_runs SET steered=? WHERE phase=? AND generation=?")
+            .bind(somebody)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .execute(&team.raw)
+            .await
     };
     let is_gone = async |worker: &Worker| -> Result<()> {
         assert!(one.confirm_stopped(worker).await?);
@@ -3841,15 +3510,17 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
         one.end_run(worker, Ending::Failed, "", None).await?;
         is_gone(worker).await
     };
-    let says = async |result: &str| team.two.steered("home", result).await;
+    let says = async |result: &str| -> Result<Option<Steered>> {
+        let results = team.view().await?.summary.phases.into_iter();
+        let mut results = results.filter_map(|phase| phase.result);
+        Ok(results.find(|one| one.id == result).unwrap().steered)
+    };
 
-    // That nobody wrote counts only once its agent is gone.
     let worker = team.start(build).await?;
-    goes(&worker, "t3", "run-1").await?;
+    goes(&worker, "t3").await?;
     let first = team.finish(&worker, 0, "c1").await?;
-    assert_eq!(says(&first).await?, known(Wrote::NotYet, &["t3"]));
-    assert!(one.record_steered(&worker, Some(false), true).await?);
-    assert_eq!(says(&first).await?, known(Wrote::NotYet, &["t3"]));
+    assert_eq!(says(&first).await?, known(Wrote::Unknown, &["t3"]));
+    wrote(&worker, false).await?;
     is_gone(&worker).await?;
     assert_eq!(says(&first).await?, None);
 
@@ -3859,18 +3530,18 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
             .await?,
     );
     let worker = team.resume(build).await?.worker;
-    goes(&worker, "t3", "run-2").await?;
-    assert!(one.record_steered(&worker, Some(true), false).await?);
+    goes(&worker, "t3").await?;
+    wrote(&worker, true).await?;
     assert_eq!(says(&first).await?, None);
     fails(&worker).await?;
 
     // An unknown run after a certain one takes nothing back, and one before it adds nothing.
     let worker = team.resume(build).await?.worker;
-    goes(&worker, "omnigent", "run-3").await?;
+    goes(&worker, "omnigent").await?;
     fails(&worker).await?;
     let worker = team.resume(build).await?.worker;
-    goes(&worker, "third", "run-4").await?;
-    assert!(one.record_steered(&worker, Some(true), false).await?);
+    goes(&worker, "third").await?;
+    wrote(&worker, true).await?;
     let second = team.finish(&worker, 1, "c2").await?;
     is_gone(&worker).await?;
     assert_eq!(says(&second).await?, known(Wrote::Yes, &["t3", "third"]));
@@ -3879,13 +3550,13 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
     // What cannot be known names each plugin once.
     let started = one.start(tap(), review, "c2", &[], &[], on("codex", 1));
     let mut worker = done(started.await?).worker;
-    for (plugin, run) in [("omnigent", "run-5"), ("t3", "run-6"), ("t3", "run-7")] {
-        goes(&worker, plugin, run).await?;
+    for plugin in ["omnigent", "t3", "t3"] {
+        goes(&worker, plugin).await?;
         fails(&worker).await?;
         worker = team.resume(review).await?.worker;
     }
     // This one never told its agent to go, so there was none to write to.
-    assert!(one.record_plugin(&worker, "other", "run-8").await?);
+    team.of_a_plugin(&worker, "other", false).await?;
     fails(&worker).await?;
     worker = team.resume(review).await?.worker;
     let reviewed = team.finish(&worker, 0, "r1").await?;
@@ -3905,44 +3576,6 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn lines_of_a_plugin_and_their_place_are_stored_together_or_not_at_all() -> Result<()> {
-    const MOST: u32 = 40;
-    let team = Team::open().await?;
-    let lines = [(LogKind::Said, "One"), (LogKind::Ran, "Two")];
-    // How often it pauses before it is stored is up to the computer, so go on until one was cut late.
-    for round in 0..MOST {
-        let (build, worker, _) = fresh_worker(&team).await?;
-        let worker = worker.unwrap();
-        let run = format!("run-{round}");
-        assert!(team.one.record_plugin(&worker, "t3", &run).await?);
-        let mut cut = 0;
-        loop {
-            let adding = team
-                .one
-                .log_from_plugin(&worker, None, "2", Some("Gap"), &lines, &[]);
-            let finished = cut_short(cut, adding).await;
-            let workers = team.two.repair("home").await?.workers;
-            let ours = workers.iter().find(|loose| loose.worker == worker);
-            let after = ours.unwrap().plugin.as_ref().unwrap().after.as_deref();
-            let stored = team.two.log_after("home", &build, 0, 9).await?.len();
-            assert!(
-                matches!((after, stored), (None, 0) | (Some("2"), 3)),
-                "cut at {cut}: {after:?} with {stored} lines"
-            );
-            if after.is_some() {
-                break;
-            }
-            assert!(finished.is_none(), "it said so without storing it");
-            cut += 1;
-        }
-        if cut > 2 {
-            return Ok(());
-        }
-    }
-    panic!("in none of {MOST} rounds was it cut more than twice")
-}
-
 /// The version before knew no plugins.
 #[tokio::test]
 async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
@@ -3957,7 +3590,7 @@ async fn a_run_from_before_plugins_is_one_of_orchards_own() -> Result<()> {
     let loose = team.two.repair("home").await?.workers;
     let made = "SELECT group_concat(sql, char(10) ORDER BY name) FROM sqlite_master";
     let now: String = sqlx::query_scalar(made).fetch_one(&team.raw).await?;
-    let before = "DROP VIEW ran_on; DROP VIEW unsettled; DROP VIEW risks; DROP TABLE covered_runs; DROP TABLE accepted_risks; DROP TABLE unproven_ends; DROP TABLE plugin_runs; DROP TABLE taken_back; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
+    let before = "DROP VIEW ran_on; DROP VIEW unsettled; DROP TABLE covered_runs; DROP TABLE accepted_risks; DROP TABLE unproven_ends; DROP TABLE plugin_runs; DROP TABLE taken_back; DROP TABLE plugin_accounts; DROP TABLE plugins; PRAGMA user_version = 4;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
 
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;
@@ -3979,8 +3612,7 @@ async fn no_lead_follows_one_of_a_plugin_before_its_edits_are_kept() -> Result<(
     team.set_lead(&team.project, Some("codex")).await?;
     team_question(&team, "A?").await?;
     let lead = team.lead().await?;
-    assert!(team.one.record_plugin(&lead, "t3", "run-1").await?);
-    assert!(team.one.record_go(&lead, None).await?);
+    team.of_a_plugin(&lead, "t3", true).await?;
     team_question(&team, "B?").await?;
     team.one.finish_lead(&lead, saving(0, "notes")).await?;
     team.one.confirm_stopped(&lead).await?;
@@ -4116,10 +3748,7 @@ async fn whoever_is_stopped_is_shown_as_ending_until_another_run_can_follow() ->
                 assert!(one.record_process(&worker, &process).await?);
             }
             if matches!(got, Got::Plugin | Got::PluginGoes) {
-                assert!(one.record_plugin(&worker, "t3", "run-1").await?);
-            }
-            if matches!(got, Got::PluginGoes) {
-                assert!(one.record_go(&worker, None).await?);
+                team.of_a_plugin(&worker, "t3", let_go).await?;
             }
             let is_told = |ending| (whose != Whose::Phase).then_some(ending);
             let (told, run) = team.cleans_up(whose).await?;
@@ -4186,19 +3815,17 @@ async fn a_lead_whose_account_was_changed_is_shown_as_ending() -> Result<()> {
     Ok(())
 }
 
-/// The owner accepted that nobody can prove the end. That is no yes to a start without them.
+/// The owner looked for its agent and said that it is over. That is no yes to a start without them.
 #[tokio::test]
 async fn no_lead_starts_itself_after_an_end_that_nobody_proved() -> Result<()> {
     let team = Team::open().await?;
     team.set_lead(&team.project, Some("codex")).await?;
     team_question(&team, "A?").await?;
     let lead = team.lead().await?;
-    assert!(team.one.record_plugin(&lead, "t3", "run-1").await?);
-    assert!(team.one.record_go(&lead, None).await?);
+    team.of_a_plugin(&lead, "t3", true).await?;
     team_question(&team, "B?").await?;
     team.one.finish_lead(&lead, saving(0, "notes")).await?;
-    let at = "2026-12-23T10:00:00.000Z";
-    team.one.record_unproven_end(&lead, at, "Who knows").await?;
+    done(team.one.accept_end(tap(), &lead).await?);
     team.one.confirm_stopped(&lead).await?;
     team.one.set_aside(&lead, None).await?;
     let next = team.wake(&team.project).await?;
@@ -4211,15 +3838,12 @@ async fn a_plugin_that_was_never_told_to_go_ran_nothing() -> Result<()> {
     let team = Team::open().await?;
     let build = &team.phases[0];
     let worker = team.start(build).await?;
-    assert!(team.one.record_plugin(&worker, "t3", "run-1").await?);
+    team.of_a_plugin(&worker, "t3", false).await?;
     done(team.one.stop(tap(), build, 1).await?);
-    assert!(
-        !team.one.record_go(&worker, None).await?,
-        "it was stopped before"
-    );
-    let again = team.one.record_plugin(&worker, "t3", "run-1").await?;
-    assert!(!again, "ask it nothing more");
     team.one.end_run(&worker, Ending::Stopped, "", None).await?;
+    assert_eq!(team.two.left_by_plugins("home").await?, []);
+    let asked = team.one.accept_end(tap(), &worker).await?;
+    assert_eq!(asked, Tapped::Refused(Refusal::Outdated), "there is none");
     assert!(team.one.confirm_stopped(&worker).await?);
     assert_eq!(team.two.repair("home").await?.workers, []);
     done(team.resume_tap(tap(), build).await?);
@@ -4635,45 +4259,99 @@ async fn a_note_and_an_acceptance_at_once_never_leave_the_note_unread() -> Resul
     Ok(())
 }
 
+/// Where a start is cut short, around its commit.
+#[derive(Debug, Clone, Copy)]
+enum Cut {
+    /// Everything but the commit was sent.
+    Before,
+    /// The commit was sent, and it runs only after nobody waits for it any more.
+    OnItsWay,
+    /// The commit is done, and nobody got the answer.
+    Unanswered,
+}
+
 #[tokio::test]
 async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
-    const MOST: u32 = 40;
+    const ROUNDS: usize = 8;
     let team = Team::open().await?;
-    let mut committed = 0;
-    // How often a start pauses after its commit is up to the computer, so go on until one was cut there.
-    for round in 0..MOST {
-        if round >= 8 && committed > 0 {
-            break;
+    let new_phase = async || {
+        let task = team.new_task(&team.project).await?;
+        Ok::<_, sqlx::Error>(team.phases_of(&task).await?.remove(0))
+    };
+    let start = async |phase: &str| {
+        let order = on("codex", 1);
+        team.one.start(tap(), phase, "base", &[], &[], order).await
+    };
+    let repair = async |phase: &str| {
+        let loose = team.two.repair("home").await?.workers;
+        Ok::<_, sqlx::Error>(loose.iter().any(|loose| loose.worker.phase == phase))
+    };
+    // The write that was cut short can still be on its way, so ask each of them first.
+    let first = async |round: usize, phase: &str| match round % 2 {
+        0 => repair(phase).await,
+        _ => Ok(team.two.holder("home", phase).await?.is_some()),
+    };
+    let (gate, dispatch) = Gate::new();
+    let mut met = [0; 3];
+    for round in 0..ROUNDS {
+        // The commit is the last command of a start.
+        let phase = new_phase().await?;
+        let whole = gate.until(&dispatch, usize::MAX, pin!(start(&phase))).await;
+        done(whole.unwrap()?);
+        let commands = gate.sent.load(Ordering::SeqCst);
+        for cut in [Cut::Before, Cut::OnItsWay, Cut::Unanswered] {
+            let phase = new_phase().await?;
+            let sent = match cut {
+                Cut::Before => commands - 1,
+                Cut::OnItsWay | Cut::Unanswered => commands,
+            };
+            {
+                let mut start = pin!(start(&phase));
+                let ended = gate.until(&dispatch, sent, start.as_mut()).await;
+                assert!(ended.is_none(), "{cut:?}: {ended:?}");
+                if let Cut::Unanswered = cut {
+                    gate.set(true);
+                    let committed = async {
+                        let sql = "SELECT count(*) FROM workers WHERE phase=?";
+                        while sqlx::query_scalar::<_, i64>(sql)
+                            .bind(&phase)
+                            .fetch_one(&team.raw)
+                            .await?
+                            == 0
+                        {
+                            tokio::time::sleep(Duration::from_millis(1)).await;
+                        }
+                        Ok::<_, sqlx::Error>(())
+                    };
+                    let committed = tokio::time::timeout(Duration::from_secs(60), committed);
+                    committed.await.expect("a start that sent its commit")?;
+                }
+            }
+            // Whoever asks has to wait for a commit that is on its way, so it goes on only after that.
+            let go_on = async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                gate.set(true);
+                Ok(())
+            };
+            let (early, ()) = tokio::try_join!(first(round, &phase), go_on)?;
+            let found = repair(&phase).await?;
+            assert_eq!(early, found, "{cut:?}");
+            assert_eq!(found, !matches!(cut, Cut::Before), "{cut:?}");
+            met[cut as usize] += 1;
         }
+        // And wherever else it pauses, which is up to the computer.
         for pauses in 0..60 {
-            let task = team.new_task(&team.project).await?;
-            let phase = team.phases_of(&task).await?.remove(0);
-            let start = team
-                .one
-                .start(tap(), &phase, "base", &[], &[], on("codex", 1));
-            let finished = cut_short(pauses, start).await.is_some();
-            // The write that was cut short can still be on its way, so ask each of them first.
-            let repair = async || {
-                let loose = team.two.repair("home").await?.workers;
-                Ok::<_, sqlx::Error>(loose.iter().any(|loose| loose.worker.phase == phase))
-            };
-            let early = if round % 2 == 0 {
-                repair().await?
-            } else {
-                team.two.holder("home", &phase).await?.is_some()
-            };
-            let found = repair().await?;
+            let phase = new_phase().await?;
+            let finished = cut_short(pauses, start(&phase)).await.is_some();
+            let early = first(round, &phase).await?;
+            let found = repair(&phase).await?;
             assert_eq!(early, found, "cut after {pauses} pauses");
-            committed += u32::from(found && !finished);
             if finished {
                 break;
             }
         }
     }
-    assert!(
-        committed > 0,
-        "no start was cut short after its commit in {MOST} rounds"
-    );
+    assert_eq!(met, [ROUNDS; 3], "each cut in each round");
     Ok(())
 }
 
@@ -5139,6 +4817,7 @@ async fn continue_names_the_commit_it_starts_from() -> Result<()> {
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     done(team.reopen(&built, "Ramps").await?);
     let next = team.resume(build).await?;
@@ -5310,10 +4989,12 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             newest: 1,
             publication: 1,
             plan: 0,
+            accepted: 0,
             closes: &screen.closes,
             stops: &screen.stops,
             outdates: &screen.outdates,
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -5356,10 +5037,12 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         newest: 1,
         publication: 2,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: &[],
@@ -5408,6 +5091,86 @@ async fn a_note_and_a_correction_name_the_result_they_outdate() -> Result<()> {
             assert_eq!(say(None).await?, Ok(()));
         }
     }
+    Ok(())
+}
+
+/// What the owner said in one step is for whoever judges it in a later one, as long as it counts. A Lead that
+/// steers a review could accept it by itself.
+#[tokio::test]
+async fn a_later_step_is_told_what_still_counts_from_an_earlier_one() -> Result<()> {
+    let team = Team::open().await?;
+    let build = &team.phases[0];
+    let told = async || {
+        let all = team.two.told_there("home", &team.task).await?;
+        let of = |phase| {
+            let all = all.get(phase).into_iter().flatten();
+            let all = all.map(|one| {
+                (
+                    one.publication,
+                    one.said.kind.clone(),
+                    one.said.text.clone(),
+                )
+            });
+            all.collect::<Vec<_>>()
+        };
+        Ok::<_, sqlx::Error>([of(build), of(&team.phases[1])])
+    };
+    let one = |kind: &str, text: &str| vec![(1, kind.to_owned(), text.to_owned())];
+    team.set_lead(&team.project, Some("codex")).await?;
+    let asker = team.start(build).await?;
+    let id = team.ask_as(&asker, 0, &asking("Louder?")).await?;
+    let question = team.question(&id).await?;
+    let lead = team.lead().await?;
+    let yes = choice(&question, Some(0), "");
+    team.one.interpret(&lead, yes, "Scope", OPEN).await?;
+    team.one.finish_lead(&lead, saving(0, "notes")).await?;
+    team.one.confirm_stopped(&asker).await?;
+    let next = team.resume(build).await?.worker;
+    team.handle_all(&next, 1).await?;
+    assert_eq!(told().await?, [vec![], vec![]], "the Lead decides nothing");
+
+    // The owner corrects the Lead.
+    let question = team.question(&id).await?;
+    done(
+        team.one
+            .answer_now(tap(), choice(&question, Some(1), ""), None)
+            .await?,
+    );
+    assert_eq!(told().await?, [vec![], vec![]], "nobody got it yet");
+    team.one.lease(&next, OPEN).await?;
+    assert_eq!(told().await?, [one("decision", "No"), vec![]]);
+    let result = team.finish(&next, 2, "built").await?;
+    done(team.decide(&result, "built", ACCEPT, "").await?);
+    assert_eq!(told().await?, [one("decision", "No"), vec![]]);
+
+    // A later step is told nothing any more of its own work that was undone.
+    let review = &team.phases[1];
+    let at_work = done(
+        team.one
+            .start(
+                tap(),
+                review,
+                "built",
+                std::slice::from_ref(&result),
+                &[],
+                on("codex", 1),
+            )
+            .await?,
+    );
+    done(
+        team.one
+            .note_now(tap(), review, "Read it aloud", 1, None)
+            .await?,
+    );
+    team.finish(&at_work.worker, 0, "built").await?;
+    assert_eq!(told().await?[1], one("note", "Read it aloud"));
+    team.one.confirm_stopped(&at_work.worker).await?;
+    done(team.reopen(&result, "Quieter still").await?);
+    assert_eq!(told().await?, [one("decision", "No"), vec![]]);
+
+    // What the owner approves again takes the place of every answer before.
+    done(team.approve(tap(), &team.task, 1, 1, &[]).await?);
+    assert_eq!(told().await?, [vec![], vec![]]);
     Ok(())
 }
 
@@ -5479,6 +5242,7 @@ async fn a_start_names_every_message_the_worker_will_get() -> Result<()> {
                 waiting,
                 newer: None,
                 joins: None,
+                design: None,
             };
             assert!(save == 0 || team.phase(phase).await?.save.unwrap().commit == files);
             let order = on("codex", publication);
@@ -5505,7 +5269,7 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
             commit: "c1",
             name,
         };
-        let attempt = team.one.start_check(on).await?.unwrap();
+        let attempt = team.one.start_check(on, build).await?.unwrap();
         let ended = team.one.end_check(on, attempt, CheckState::Fail, "no");
         assert!(ended.await?);
         Ok::<_, sqlx::Error>(ids(&team.phase(build).await?.waiting))
@@ -5525,6 +5289,7 @@ async fn a_check_result_that_arrives_late_does_not_refuse_a_continue() -> Result
         waiting: &seen,
         newer: None,
         joins: None,
+        design: None,
     };
     done(team.one.note_now(tap(), build, "Hm", 1, None).await?);
     let order = on("codex", 1);

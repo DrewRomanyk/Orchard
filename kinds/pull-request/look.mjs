@@ -39,7 +39,7 @@ const MOST_FILES = 300;
 const ALL = `query($id: ID!) {
   viewer { login id }
   node(id: $id) { ... on PullRequest {
-    number title url body state isDraft createdAt headRefOid headRefName baseRefName isCrossRepository
+    number title url body state isDraft createdAt updatedAt headRefOid headRefName baseRefName isCrossRepository
     additions deletions changedFiles mergeable mergeStateStatus reviewDecision isInMergeQueue
     author { ${WHO} }
     headRepositoryOwner { login }
@@ -242,8 +242,10 @@ function drafts(pr, known) {
 }
 
 /** `room` is how many bytes Orchard takes for this one. */
-export async function look(host, id, room, follow = [], settings) {
+export async function look(host, id, room, follow = [], settings, checkHold) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
+  const hold = heldBy(pr ?? {}, hidden, settings);
+  checkHold?.(hold, pr?.headRefOid);
   if (!viewer?.id) throw new Error("GitHub did not identify the signed-in account.");
   /** What GitHub did not say is unknown, and never none. */
   const known = (name, value) => (hidden.has(name) ? null : value);
@@ -268,7 +270,6 @@ export async function look(host, id, room, follow = [], settings) {
   const withoutWord = known("opinions", known("asked", true)) && await withoutApproval(host, id, asked, opinions, pr.headRefOid);
   const checksNow = known("potentialMergeCommit", known("statusCheckRollup", allChecks));
   const { chain, behind, stacked } = await around(host, id, pr);
-  const hold = heldBy(pr, hidden, settings);
 
   const approvals = opinions.filter((review) => review.state === "APPROVED" && mayApprove(review));
   const current = approvals.filter(({ commit }) => commit?.oid === pr.headRefOid).length;
@@ -300,6 +301,8 @@ export async function look(host, id, room, follow = [], settings) {
     link: pr.url,
     place: `${host}/${pr.repository.nameWithOwner}`,
     version: pr.headRefOid,
+    // A push moves it too, also one that brings an earlier commit back.
+    changedAt: pr.updatedAt,
     actsAs: viewer.login,
     ...(follow.length && await followed(host, pr.repository.nameWithOwner, follow)),
     fields: {

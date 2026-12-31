@@ -1,4 +1,5 @@
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+// Guards tap, data: asking the Lead about a question is one tap and one request, and what was written stays
+import { audit, expect, test, type Orchard, SEND } from "./orchard.ts";
 
 function pending({ mock }: Orchard) {
   const account = mock.world.accounts.find((a) => a.id === "acc-claude")!;
@@ -92,9 +93,10 @@ test("the owner can ask the tool again where they write to the Lead, and goes on
   pending(orchard);
   await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   const field = page.getByRole("textbox", { name: "Write to the Lead" });
-  const send = page.getByRole("button", { name: "Send", exact: true });
+  const send = page.getByRole("button", { name: SEND });
   await field.fill("Look at the guide too.");
-  await expect(send).toHaveAccessibleDescription("Still checking.");
+  // The plan stands in sight beside it also while nobody knows yet whether the tool is ready.
+  await expect(send).toHaveAccessibleDescription("Claude plan Still checking.");
   await audit(page);
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;

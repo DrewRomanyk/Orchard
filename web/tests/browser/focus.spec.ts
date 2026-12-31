@@ -1,6 +1,7 @@
-import type { Page } from "@playwright/test";
+// Guards nothing
+import type { Locator, Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, pick, sidebar, styled, test, type Orchard } from "./orchard.ts";
+import { audit, dock, doing, expect, more, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -447,6 +448,239 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
+/** Types this into whatever has the focus, right after the page has drawn the field anew. No key of a person can come sooner. */
+const typeAsItIsExchanged = (page: Page, letter: string) => page.evaluate((letter) => {
+  const was = document.getElementById("wish")!;
+  const look = new MutationObserver(() => {
+    if (was.isConnected || !document.getElementById("wish")) return;
+    look.disconnect();
+    // After what the page itself does as soon as all is drawn, and before any task, such as a timer.
+    queueMicrotask(() => { document.execCommand("insertText", false, letter); document.body.dataset.exchanged = "yes"; });
+  });
+  look.observe(document, { subtree: true, childList: true });
+}, letter);
+const exchanged = (page: Page) => expect(page.locator("body")).toHaveAttribute("data-exchanged", "yes");
+
+/** Takes the Lead of this project away, and gives back what it was. */
+function withoutLead(mock: Orchard["mock"], id = "prj-pack") {
+  const lead = mock.project(id).lead!;
+  mock.world.leadTalk.delete(id);
+  delete mock.project(id).lead;
+  return lead;
+}
+
+for (const [what, change] of [
+  ["the project gets its first Lead", (mock: Orchard["mock"], lead: ReturnType<typeof withoutLead>) => { mock.project("prj-pack").lead = lead; }],
+  ["the project loses its Lead", (mock: Orchard["mock"]) => { withoutLead(mock); }],
+] as const) test(`no letter is lost while ${what} in another window`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const wish = page.locator("#wish");
+  const without = page.getByText("has no Lead yet");
+  const gets = what.includes("first");
+  const lead = gets ? withoutLead(mock) : mock.project("prj-pack").lead!;
+  await orchard.open("projects/prj-pack/new");
+  await expect(without).toHaveCount(gets ? 1 : 0);
+  await expect(wish).toBeFocused();
+  // In the middle of the text, where one that only gets the focus back would write at its start or end.
+  await page.keyboard.type("Rin by day");
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
+  await typeAsItIsExchanged(page, "g");
+  change(mock, lead);
+  mock.changed([], ["prj-pack"]);
+  await exchanged(page);
+  await page.keyboard.type(" only");
+  await expect(wish).toHaveValue("Ring only by day");
+  await expect(without).toHaveCount(gets ? 0 : 1);
+});
+
+test("a letter for one project is not written to another one that the owner went to", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  await expect(page.locator("#wish")).toBeFocused();
+  await typeAsItIsExchanged(page, "g");
+  await page.evaluate(() => { location.hash = "#/projects/prj-orchard/new"; });
+  await exchanged(page);
+  await expect(page.locator("#wish")).toHaveValue("");
+});
+
+test("what was marked in the field stays marked when it is drawn anew", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.locator("#wish");
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowLeft");
+  const marked = () => wish.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.selectionDirection]);
+  expect(await marked()).toEqual([8, 11, "backward"]);
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("has no Lead yet")).toHaveCount(0);
+  // On some computers the next key would otherwise take from the other end of it.
+  expect(await marked()).toEqual([8, 11, "backward"]);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.type(" at night");
+  await expect(wish).toHaveValue("Ring by at night");
+});
+
+// Two fields to a Lead stand beside each other there. On a phone the panel takes the place of the page.
+for (const [whose, project] of [["another project", "Orchard"], ["the same project", "Engineering pack"]] as const)
+  for (const gets of [true, false]) test(`who writes in the panel for ${whose} stays there while the project of the page ${gets ? "gets its first" : "loses its"} Lead`, async ({ page, orchard }) => {
+    test.skip(phone(), "There is one field at a time.");
+    const { mock } = orchard;
+    const lead = gets ? withoutLead(mock) : undefined;
+    await orchard.open("projects/prj-pack?panel=turn.h2");
+    const field = turning(page).getByRole("textbox", { name: "What do you want from the Lead?" });
+    const beside = page.locator("#main").getByRole("textbox", { name: "Ask the Lead of Engineering pack" });
+    await turning(page).getByRole("button", { name: /^Project: / }).click();
+    await page.getByRole("menuitemradio", { name: project, exact: true }).click();
+    await expect(turning(page).getByRole("button", { name: `Project: ${project}` })).toBeVisible();
+    await expect(beside).toBeVisible();
+    await field.click();
+    await page.keyboard.type("Rin");
+    await typeAsItIsExchanged(page, "g");
+    if (lead) mock.project("prj-pack").lead = lead;
+    else withoutLead(mock);
+    mock.changed([], ["prj-pack"]);
+    await exchanged(page);
+    await page.keyboard.type(" only by day");
+    await expect(field).toHaveValue("Ring only by day");
+    await expect(beside).toHaveValue("");
+  });
+
+test("two threads beside each other have a field of their own each, so no letter can go on in the other one", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  const fields = page.getByRole("textbox", { name: "Write back" });
+  await expect(fields).toHaveCount(2);
+  const ids = await fields.evaluateAll((all) => all.map(({ id }) => id));
+  expect(new Set(ids).size, ids.join(" and ")).toBe(2);
+});
+
+for (const [where, address, name] of [
+  ["a thread", "threads/h1?panel=thread.h2", "Write back"],
+  ["a new task", "projects/prj-pack/new?panel=thread.h2", "What should be done?"],
+] as const) test(`who writes in ${where} does not write on in the thread beside it when only that has room`, async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open(address);
+  const mine = page.locator("#main").getByRole("textbox", { name });
+  const beside = page.locator("#in-thread-h2");
+  await expect(beside).toBeVisible();
+  await mine.click();
+  await page.keyboard.type("Only for this");
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#main").locator(beside)).toBeVisible();
+  // Nothing shows that something does not come.
+  await page.waitForTimeout(300);
+  await expect(beside).not.toBeFocused();
+  await page.keyboard.type(" one");
+  await expect(beside).toHaveValue("");
+  // It takes the keyboard as soon as they choose it.
+  await beside.click();
+  await page.keyboard.type("Now you");
+  await expect(beside).toHaveValue("Now you");
+  await page.setViewportSize(size);
+  await expect(mine).toHaveValue("Only for this");
+  await expect(mine).not.toBeFocused();
+});
+
+for (const [whose, panel, field] of [["a thread", "thread.h2", "#in-thread-h2"], ["the Lead", "lead.prj-orchard", "#to-lead"]] as const)
+  test(`who writes in the panel of ${whose} goes on there when it takes the place of the page, and again beside it`, async ({ page, orchard }) => {
+    test.skip(phone(), "There is one field at a time.");
+    await orchard.open(`threads/h1?panel=${panel}`);
+    const beside = page.locator(field);
+    await beside.click();
+    await page.keyboard.type("Only it");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 700, height: 800 });
+    await expect(page.locator("#main").locator(beside)).toBeFocused();
+    await page.keyboard.type("for ");
+    await page.setViewportSize(size);
+    await expect(page.locator("#in-thread-h1")).toBeVisible();
+    await expect(beside).toBeFocused();
+    await page.keyboard.type("this and ");
+    await expect(beside).toHaveValue("Only for this and it");
+    await expect(page.locator("#in-thread-h1")).toHaveValue("");
+  });
+
+test("a page that has room again gives the keyboard back to the field that they wrote in", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  const mine = page.locator("#main #in-thread-h1");
+  await mine.click();
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#main #in-thread-h2")).toBeVisible();
+  await page.setViewportSize(size);
+  await expect(mine).toBeFocused();
+  await expect(page.locator("#in-thread-h2")).toBeVisible();
+});
+
+test("a field that comes back later does not take the keyboard", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-pays-review");
+  await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+  const field = page.getByRole("textbox", { name: "Tell the worker something" });
+  await field.click();
+  // A question of the worker takes its place.
+  const asked = mock.world.tasks.flatMap(({ requests }) => requests).find(({ state }) => state === "open")!;
+  task.requests.push({ ...structuredClone(asked), id: "req-pays", taskId: task.id, phaseId: phase.id });
+  phase.run!.endedAt = new Date().toISOString();
+  phase.status = "asks";
+  mock.changed(["t-pays"]);
+  await expect(field).toHaveCount(0);
+  await page.waitForTimeout(100);
+  task.requests.pop();
+  phase.status = "working";
+  delete phase.run!.endedAt;
+  mock.changed(["t-pays"]);
+  await expect(field).toBeVisible();
+  // Nothing shows that something does not come.
+  await page.waitForTimeout(300);
+  await expect(field).not.toBeFocused();
+});
+
+test("a thread that the owner opens after that takes the keyboard as ever", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  await page.locator("#main").getByRole("textbox", { name: "Write back" }).click();
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#main #in-thread-h2")).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/threads/h2"; });
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+});
+
+test("who goes to another page while they write gets the field of that page, also with Back", async ({ page, orchard }) => {
+  test.skip(phone(), "A field takes no keyboard by itself there.");
+  await orchard.open("threads/h2");
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+  await page.evaluate(() => { location.hash = "#/threads/h1"; });
+  await expect(page.locator("#in-thread-h1")).toBeFocused();
+  await page.keyboard.type("Half a");
+  await page.goBack();
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+  await page.goForward();
+  await expect(page.locator("#in-thread-h1")).toBeFocused();
+});
+
+test("what was not to take the keyboard takes it once the owner went away and comes back", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  await page.locator("#main #in-thread-h1").click();
+  await page.setViewportSize({ width: 700, height: 800 });
+  const beside = page.locator("#main #in-thread-h2");
+  await expect(beside).toBeVisible();
+  await expect(beside).not.toBeFocused();
+  await page.evaluate(() => { location.hash = "#/home"; });
+  await expect(beside).toHaveCount(0);
+  await page.goBack();
+  await expect(beside).toBeFocused();
+});
+
 for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
   const { mock } = orchard;
   const wish = page.locator("#wish");
@@ -476,4 +710,108 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
     await page.waitForTimeout(500);
     await expect(wish).not.toBeFocused();
   }
+});
+
+/** And what each of them began. The page itself waits for one. */
+const twoFrames = (page: Page) => page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
+
+/** Drops a task while the browser takes its time with the step back that closes the panel, and waits until the page could have given up on it. */
+async function dropsAndWaits(page: Page, orchard: Orchard): Promise<() => Promise<void>> {
+  await orchard.open("tasks/t-aside");
+  const panel = await more(page, "Drop this task…");
+  await page.evaluate(() => {
+    const steps: (() => void)[] = [];
+    const real = history.go.bind(history);
+    history.go = (by) => { steps.push(() => real(by)); };
+    history.back = () => history.go(-1);
+    Object.assign(window, { letStep: () => { for (const step of steps.splice(0)) step(); }, stepsHeld: () => steps.length });
+  });
+  await panel.getByRole("button", { name: "Drop this task" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { stepsHeld: () => number }).stepsHeld())).toBe(1);
+  await twoFrames(page);
+  return () => page.evaluate(() => { (window as unknown as { letStep: () => void }).letStep(); });
+}
+const dropped = (page: Page) => page.getByRole("main").getByRole("heading", { name: "This task is dropped" });
+
+test("what a drop leads to gets the focus, however late the browser closes the panel", async ({ page, orchard }) => {
+  const letStep = await dropsAndWaits(page, orchard);
+  await letStep();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+test("a key and a tap that lead nowhere before the panel closes leave the focus to what the drop leads to", async ({ page, orchard }) => {
+  const letStep = await dropsAndWaits(page, orchard);
+  await page.keyboard.press("Shift");
+  await doing(page).locator("p").first().click();
+  await letStep();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+for (const key of [true, false]) test(`${key ? "who went elsewhere with a key before the panel closed stays there" : "what moved the focus by itself before the panel closed does not keep it"}`, async ({ page, orchard }) => {
+  test.skip(phone(), "There the page comes back only then, and the title of a page that comes takes the focus from a button anyway.");
+  const letStep = await dropsAndWaits(page, orchard);
+  const to = (await sidebar(page)).getByRole("link").first();
+  // As Tab does, without counting what lies between.
+  if (key) await page.keyboard.press("Shift");
+  await to.focus();
+  await letStep();
+  await expect(dropped(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(key ? to : dropped(page)).toBeFocused();
+});
+
+test("who went to another page before the panel closed gets nothing of the drop there", async ({ page, orchard }) => {
+  test.skip(phone(), "The sidebar is a window there, which has the focus until it is gone.");
+  const late = orchard.mock.task("t-late");
+  late.stage = "dropped";
+  late.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
+  await dropsAndWaits(page, orchard);
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "#/tasks/t-late";
+    document.body.append(link);
+    link.click();
+  });
+  await expect(title(page)).toHaveText(late.title);
+  await expect(dropped(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(title(page)).toBeFocused();
+});
+
+/** Goes to and fro between two tabs until the browser has forgotten the steps before them. The drop is the second one, and is open. */
+async function pastWhatIsKept(page: Page, orchard: Orchard): Promise<Locator> {
+  await orchard.open("tasks/t-aside");
+  await more(page, "Add an artifact…");
+  // On a phone the menu is on the page. Back leaves the tab open.
+  await page.goBack();
+  await more(page, "Drop this task…");
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveCount(2);
+  // Each is a step, and Chrome keeps 50.
+  for (let i = 0; i < 52; i++) await tabs.nth(i % 2).evaluate((tab: HTMLElement) => tab.click());
+  return tabs;
+}
+
+test("a panel closes after a drop also if the browser has forgotten the step before it", async ({ page, orchard }) => {
+  await pastWhatIsKept(page, orchard);
+  await doing(page).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+test("Back ends at the page if all that the browser still knows are steps to closed tabs, and a drop after that works as ever", async ({ page, orchard }) => {
+  const tabs = await pastWhatIsKept(page, orchard);
+  await tabs.nth(0).press("Delete");
+  await expect(tabs).toHaveCount(1);
+  await tabs.press("Delete");
+  await expect(tabs).toHaveCount(0);
+  await page.goBack();
+  // Not only until the next of them.
+  await expect.poll(() => page.evaluate(() => (history.state as { at: number }).at)).toBeLessThan(10);
+  await expect(page).not.toHaveURL(/panel=/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
 });

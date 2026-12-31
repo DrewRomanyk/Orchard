@@ -1,3 +1,4 @@
+// Guards rights, leaves: what a kind may say and do, and no secret gets out in its words
 //! The example of the contract, and what a kind must not say.
 #![cfg(unix)]
 
@@ -75,17 +76,26 @@ fn the_example_fits() {
     assert_eq!(check(&example()).unwrap(), (6, 20));
 }
 
-/// Their recorded cases go stale unnoticed otherwise, as when a reading gets another field.
-#[test]
-#[cfg_attr(on_a_mac_too, doc = "One of them locks and replaces a file")]
-fn the_kinds_of_orchard_fit() {
+/// Its recorded cases go stale unnoticed otherwise, as when a reading gets another field.
+fn fits(kind: &str) {
     let path = std::env::var("PATH").unwrap();
-    for kind in ["flag-file", "number-file", "pull-request"] {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
-        let work = TempDir::new().unwrap();
-        let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
-        let fits = fits.unwrap_or_else(|all| panic!("{kind}: {all:?}"));
-        assert!(fits.cases > 0, "{kind}");
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let work = TempDir::new().unwrap();
+    let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
+    let fits = fits.unwrap_or_else(|all| panic!("{kind}: {all:?}"));
+    assert!(fits.cases > 0, "{kind}");
+}
+
+#[test]
+#[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
+fn the_kind_of_a_flag_in_a_file_fits() {
+    fits("flag-file");
+}
+
+#[test]
+fn the_other_kinds_of_orchard_fit() {
+    for kind in ["log-file", "number-file", "pull-request"] {
+        fits(kind);
     }
 }
 
@@ -332,6 +342,40 @@ fn one_answer_that_does_not_fit_leaves_the_others_alone() {
     assert!(matches!(&seen["d"], Seen::Unknown(_, Some(at)) if at == "2026-12-25T09:00:00Z"));
 }
 
+#[test]
+fn even_a_discarded_batch_reports_every_reading_of_a_requested_entry() {
+    let folder = example();
+    for unexpected in [false, true] {
+        let mut program = String::new();
+        let ids = if unexpected {
+            vec!["a", "other", "a"]
+        } else {
+            vec!["a", "a"]
+        };
+        for (i, id) in ids.into_iter().enumerate() {
+            let reading = json!({"id":id,"reading":{"title":"A","version":i.to_string(),"fields":{"percent":5}}});
+            program += &format!("console.log(JSON.stringify({reading}));\n");
+        }
+        program += "console.log(JSON.stringify({done:true}));";
+        fs::write(folder.path().join("main.mjs"), program).unwrap();
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut versions = vec![];
+        let seen = asked(|ask| {
+            kind.look_and_note(ask, &asking(["a"]), |id, look| {
+                assert_eq!(id, "a");
+                versions.push(look.reading.version.clone());
+            })
+        });
+        if unexpected {
+            assert!(seen.is_err());
+            assert_eq!(versions, ["0", "2"]);
+        } else {
+            assert!(matches!(seen.unwrap()["a"], Seen::Unknown(..)));
+            assert_eq!(versions, ["0", "1"]);
+        }
+    }
+}
+
 /// A program that dies may have done it before.
 #[test]
 fn only_a_program_that_never_started_did_surely_nothing() {
@@ -482,6 +526,7 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
             follow,
             contains: vec![],
             measure: None,
+            logs: None,
         };
         let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
         (
@@ -607,6 +652,57 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
     assert!(matches!(seen, Seen::Unknown(..)), "{seen:?}");
 }
 
+/// Orchard refuses that answer, so its number shows nothing.
+#[test]
+fn a_number_in_an_older_answer_is_no_case_of_one() {
+    let folder = example();
+    let program = r#"
+        const fs = require("node:fs");
+        const { artifacts } = JSON.parse(fs.readFileSync(0, "utf8"));
+        const says = (one) => console.log(JSON.stringify(one));
+        for (const { id } of artifacts) says({ id, reading: JSON.parse(fs.readFileSync(id, "utf8")) });
+        says({ done: true });
+    "#;
+    fs::write(folder.path().join("main.cjs"), program).unwrap();
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+        kind["measures"] = json!(true);
+    });
+    let time = |minute: i64| format!("2026-12-25T08:{minute:02}:00Z");
+    for (changed, shows) in [(1, false), (3, true)] {
+        let step = |reading: Value, measure: Option<Value>| {
+            let mut one = json!({"id": "{folder}/a.json"});
+            one.as_object_mut()
+                .unwrap()
+                .extend(measure.map(|measure| ("measure".to_owned(), measure)));
+            json!({"files": {"a.json": reading.to_string()},
+                "ask": {"question": "look", "artifacts": [one]},
+                "answers": [{"id": "{folder}/a.json", "reading": reading}]})
+        };
+        let first = json!({"title": "A", "version": "1", "changedAt": time(2), "fields": {}});
+        let time_of = json!({"from": time(0), "until": time(1)});
+        let measured =
+            json!({"highest": 1, "lowest": 1, "samples": 1, "from": time(0), "until": time(1)});
+        let second = json!({"title": "A", "version": "2", "changedAt": time(changed), "fields": {},
+            "measured": measured});
+        let mut steps = [step(first, None), step(second, Some(time_of))];
+        if shows {
+            steps[1]["events"] = json!(["changed"]);
+        }
+        let case = json!({"why": "An older answer", "steps": steps});
+        fs::remove_dir_all(folder.path().join("cases")).unwrap();
+        fs::create_dir(folder.path().join("cases")).unwrap();
+        fs::write(folder.path().join("cases/older.json"), case.to_string()).unwrap();
+        let wrong: Vec<_> = (check(&folder).unwrap_err().iter())
+            .map(|one| format!("{}: {}", one.place, one.why))
+            .collect();
+        let all = wrong.join("\n");
+        assert!(!all.contains("older.json"), "{all}");
+        let missing = all.contains("No case shows how a number was in a time.");
+        assert_eq!(missing, !shows, "{all}");
+    }
+}
+
 /// An answer about another time than the one that somebody asked for is no answer.
 #[test]
 fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
@@ -714,6 +810,27 @@ fn a_share_names_a_way_to_give_it_and_one_to_take_it_away() {
     });
     let said = Kind::load(folder.path()).unwrap_err().to_string();
     assert!(said.contains("counts as a merge"), "{said}");
+    // The words that turn it off can be an order for a bot.
+    for (says, is_fine) in [("Off", true), ("/merge", false)] {
+        change(&folder, "kind.json", |kind| {
+            let mut tell = kind["actions"][0].clone();
+            kind["actions"][0]["name"] = json!("set_percent");
+            tell["name"] = json!("tell");
+            tell["input"] = json!([{"name": "text", "title": "Text", "type": "text"}]);
+            tell["changes"] = json!("It says so.");
+            kind["actions"] = json!([kind["actions"][0], tell]);
+            kind["share"]["set"]["action"] = json!("set_percent");
+            kind["share"]["off"]["action"] = json!("tell");
+            kind["share"]["off"]["input"] = json!({"text": says});
+        });
+        let loaded = Kind::load(folder.path())
+            .map(|_| ())
+            .map_err(|why| why.to_string());
+        let no = loaded
+            .as_ref()
+            .is_err_and(|why| why.contains("counts as a merge"));
+        assert_eq!((loaded.is_ok(), no), (is_fine, !is_fine), "{loaded:?}");
+    }
 }
 
 /// Whoever cannot tell whether it is off cannot tell its share.
@@ -1117,6 +1234,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         follow: vec![],
         contains: vec![],
         measure: None,
+        logs: None,
     };
     let asked = |asks: &dyn Fn(Ask<'_>)| {
         asked(|ask| asks(Ask { env: &env, ..ask }));
@@ -1193,6 +1311,48 @@ fn a_kind_cannot_report_success_without_asking() {
     };
     let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
     assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
+}
+
+/// It is another answer than a refusal, because Orchard remembers it.
+#[test]
+fn only_a_kind_with_a_merge_says_that_somebody_holds_it() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["asksBefore"] = true.into();
+    });
+    let says = r#"console.log('{"held":"the label"}\n{"done":true}')"#;
+    fs::write(folder.path().join("main.mjs"), says).unwrap();
+    let (input, settings) = (Values::new(), Values::new());
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &input,
+        operation: "op-1",
+        settings: &settings,
+        merges: true,
+    };
+    let says = |folder: &tempfile::TempDir| {
+        let kind = Kind::load(folder.path()).unwrap();
+        asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked"))).0
+    };
+    let acted = says(&folder);
+    assert!(matches!(acted, Acted::Refused(_)), "{acted:?}");
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
+        kind["merge"] = json!({"hold": "held", "heldBy": "owner",
+            "unopposed": [{"field": "percent", "atMost": 0}],
+            "checked": [{"field": "test", "is": "passed"}],
+            "reviewed": [{"field": "test", "is": "passed"}]});
+    });
+    assert_eq!(says(&folder), Acted::Held("the label".into(), None));
+    let newer = r#"console.log('{"held":{"says":"the label","version":"2"}}\n{"done":true}')"#;
+    fs::write(folder.path().join("main.mjs"), newer).unwrap();
+    assert_eq!(
+        says(&folder),
+        Acted::Held("the label".into(), Some("2".into()))
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: only the owner's taps start an agent in a thread
 //! The owner talks with an agent in a thread, which belongs to no project. Only their taps start it,
 //! every message gets its answer or waits for a tap, and nothing of a project is touched. Each case
 //! runs over real connections to one SQLite file. The Host and its agents are stand-ins.
@@ -8,10 +9,10 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Aim, Asks, Away, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid,
-    LeadStatus, NO_RESET, NewFolder, Order, Process, Progress, Reach, ReadAt, Refusal, Reported,
-    Role, Saving, TalkShown, TalkState, TalkView, Tapped, ThreadForLead, ThreadPlace, ThreadView,
-    UpTo, WishedIn, Word, Worker,
+    Aim, Asks, Away, Became, Began, Begins, Ending, Finds, Folder, FolderRead, Handed, Interrupted,
+    Interrupting, LeadSaid, LeadStatus, NO_RESET, NewFolder, Now, Order, Over, Process, Progress,
+    Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown, TalkState, TalkView, Tapped,
+    ThreadForLead, ThreadPlace, ThreadView, Until, UpTo, WishedIn, Word, Worker,
 };
 use sqlx::Result;
 
@@ -622,6 +623,75 @@ async fn a_folder_is_in_use_until_nothing_of_its_last_run_is_left() -> Result<()
     Ok(())
 }
 
+/// Between the two runs nothing runs, but the next one gets the same copy and looks at nothing again.
+#[tokio::test]
+async fn a_folder_is_in_use_while_an_interrupted_agent_is_to_go_on() -> Result<()> {
+    for goes_on in [true, false] {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        let in_use = async || Ok::<_, sqlx::Error>(store.folders_used("home").await?[0].in_use);
+        let reads = FolderRead {
+            folder: Folder {
+                path: "/bells".into(),
+                git: "/bells/.git".into(),
+            },
+            at: ReadAt {
+                branch: "main".into(),
+                commit: "one".into(),
+            },
+        };
+        let folder = Some(NewFolder {
+            sent: "/bells",
+            reads: &reads,
+        });
+        let begun = store.start_thread(tap(), "What is this?", folder, "empty", order());
+        let (id, Handed { worker, .. }) = done(begun.await?);
+        let process = Process {
+            group: 7,
+            started: "then".into(),
+        };
+        assert!(store.record_process(&worker, &process).await?);
+        store.runs_for(&worker, "kim").await?;
+        let decides = Now {
+            keeps: true,
+            person: Some("kim"),
+            had: Some("best"),
+        };
+        let decided = store.decide_agent(&worker, decides, || false).await?;
+        assert!(decided.is_some());
+        store.name_conversation(&worker, "a talk").await?;
+        store.read_its_brief(&worker).await?;
+
+        let policy = order().policy;
+        let signed_in = Some("kim");
+        let shown = shown(&desk.thread(&id).await?);
+        let how = Interrupting { policy, signed_in };
+        let words = "Only the small bells.";
+        let told = store.interrupt_thread(tap(), &id, words, shown, order(), how);
+        assert_eq!(done(told.await?), worker);
+        store.end_run(&worker, Ending::Stopped, "", None).await?;
+        desk.is_gone(&worker).await?;
+        assert!(in_use().await?, "the next run needs the copy");
+        if goes_on {
+            let now = Interrupted {
+                policy,
+                reach: Reach::HostOnly,
+                signed_in,
+                edits: None,
+                until: Until::after(std::time::Duration::from_secs(60)),
+            };
+            let next = store.start_interrupted(&worker, now).await?.unwrap().worker;
+            assert!(in_use().await?, "it runs");
+            store.end_run(&next, Ending::Stopped, "", None).await?;
+            desk.is_gone(&next).await?;
+        } else {
+            assert!(store.end_interrupt(&worker, Over::TooLate, "").await?);
+        }
+        assert!(!in_use().await?, "nobody goes on: {goes_on}");
+    }
+    Ok(())
+}
+
 /// Waiting for room is no time of the run. Once anything of it may run, its time is what it is.
 #[tokio::test]
 async fn the_time_of_a_run_begins_when_it_does() -> Result<()> {
@@ -630,7 +700,7 @@ async fn the_time_of_a_run_begins_when_it_does() -> Result<()> {
     let (_, worker) = desk.begin("Why?", order()).await?;
     let long_ago = "UPDATE runs SET started_at='2026-01-01T00:00:00.000Z'";
     sqlx::query(long_ago).execute(&desk.raw).await?;
-    assert!(store.begins_now(&worker).await?);
+    assert_eq!(store.begins_now(&worker).await?, Begins::Now);
     assert_eq!(store.hand_up_overdue("home").await?, []);
 
     let process = Process {
@@ -639,7 +709,11 @@ async fn the_time_of_a_run_begins_when_it_does() -> Result<()> {
     };
     assert!(store.record_process(&worker, &process).await?);
     sqlx::query(long_ago).execute(&desk.raw).await?;
-    assert!(!store.begins_now(&worker).await?, "its agent may run");
+    assert_eq!(
+        store.begins_now(&worker).await?,
+        Begins::No,
+        "its agent may run"
+    );
     assert_eq!(store.hand_up_overdue("home").await?, [worker]);
     Ok(())
 }
@@ -694,6 +768,7 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
         thread: Some(UpTo { thread, newest }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let write = async |tap, word, shown| {
@@ -780,6 +855,7 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
         }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let shown = TalkShown::default();
@@ -1019,6 +1095,107 @@ async fn data_of_number_57_keeps_what_was_put_away() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_wish_makes_its_initiative_with_the_same_tap_or_nothing() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    done((store.set_lead(tap(), project, Some("codex"), false, None, None)).await?);
+    let calm = Aim {
+        name: "Quiet nights",
+        goal: "Nobody is woken up.",
+        reached_when: "",
+        wanted_by: Some("2027-01-30"),
+    };
+    let wish = |says, aim| Word {
+        aim: Some(aim),
+        ..Word::from(says)
+    };
+    let nothing = TalkShown::default();
+    let write = async |tap, word, shown| {
+        let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
+        wrote.await
+    };
+    let gone = Word {
+        draft: Some(9),
+        ..wish("Do it", calm)
+    };
+    // The draft is looked at last, when the message and the initiative are written already.
+    for (word, why) in [
+        (wish(" ", calm), Refusal::NoteNeeded),
+        (gone, Refusal::Outdated),
+    ] {
+        assert_eq!(write(tap(), word, nothing).await?, why.into());
+    }
+    assert_eq!(store.initiatives("home").await?, []);
+    assert_eq!(store.talk_before("home", project, None, 9).await?, []);
+
+    let lead = done(write(named("wish"), wish("Do it", calm), nothing).await?).unwrap();
+    let again = write(named("wish"), wish("Do it", calm), nothing).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let loud = Aim {
+        name: "Loud nights",
+        ..calm
+    };
+    for other in [wish("Do it", loud), "Do it".into()] {
+        let other = write(named("wish"), other, nothing).await?;
+        assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
+    }
+    let made = store.initiatives("home").await?;
+    let its = |one: &orchard_store::InitiativeView| {
+        (one.name.clone(), one.goal.clone(), one.wanted_by.clone())
+    };
+    let calm_nights = (
+        "Quiet nights".to_owned(),
+        "Nobody is woken up.".to_owned(),
+        Some("2027-01-30".to_owned()),
+    );
+    assert_eq!(made.iter().map(its).collect::<Vec<_>>(), [calm_nights]);
+    let talk = store.talk_for_lead(&lead.worker, 20).await?.unwrap();
+    assert_eq!(talk.lines.len(), 1);
+    let wished = WishedIn {
+        initiative: made[0].id.clone(),
+        name: "Quiet nights".into(),
+    };
+    assert_eq!(talk.lines[0].initiative, Some(wished));
+
+    // A Lead at work gets the words later. The initiative is there at once, and nothing else starts.
+    let at_work = TalkShown {
+        generation: lead.worker.generation,
+        working: true,
+        newest: talk.lines[0].seq,
+        mark: 0,
+    };
+    let later = write(tap(), wish("And this", loud), at_work).await?;
+    assert_eq!(done(later), None);
+    assert_eq!(store.initiatives("home").await?.len(), 2);
+
+    // A tap without words starts the Lead for what waits, and an initiative needs some of its own.
+    store.end_run(&lead.worker, Ending::Lost, "", None).await?;
+    desk.is_gone(&lead.worker).await?;
+    let waits = TalkShown {
+        working: false,
+        newest: at_work.newest + 1,
+        ..at_work
+    };
+    let without = write(tap(), wish(" ", calm), waits).await?;
+    assert_eq!(without, Refusal::NoteNeeded.into());
+    assert_eq!(store.initiatives("home").await?.len(), 2);
+    let started = store.write_to_lead(tap(), project, None, waits, "base", order());
+    let next = done(started.await?).unwrap().worker;
+
+    // The page sends a tap whose answer was lost once more, also after the Lead is gone.
+    store.end_run(&next, Ending::Lost, "", None).await?;
+    desk.is_gone(&next).await?;
+    done((store.set_lead(tap(), project, None, false, Some(("codex", false)), None)).await?);
+    let again = write(named("wish"), wish("Do it", calm), nothing).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let new = write(tap(), wish("Do it", calm), nothing).await?;
+    assert_eq!(new, Refusal::NoLead.into());
+    assert_eq!(store.initiatives("home").await?.len(), 2);
+    Ok(())
+}
+
 /// The owner says with their wish in which initiative they want it. The Lead reads that, and
 /// nothing is in it before they accept a task there.
 #[tokio::test]
@@ -1041,6 +1218,7 @@ async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()>
         thread: None,
         about: None,
         initiative: Some(initiative),
+        aim: None,
         draft: None,
     };
     let nothing = TalkShown::default();

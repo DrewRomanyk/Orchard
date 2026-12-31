@@ -24,6 +24,7 @@ use super::{
 };
 use crate::{
     desk::NewerBase,
+    guard::unless_cut_off,
     types::{Continue, Problem, Refusal, WouldBring},
 };
 
@@ -249,7 +250,7 @@ impl Orchard {
         // It goes on without us if it takes long, and can count for the next try.
         let read = tokio::spawn(async move { orchard.read_heads(&of).await });
         let failed = |_| Refusal::new(Problem::Failed, "Orchard could not finish this.");
-        match timeout(patience(), read).await {
+        match timeout(patience(), unless_cut_off(read)).await {
             Ok(read) => read.map_err(failed),
             Err(_) => self
                 .head_for(project, attempt)

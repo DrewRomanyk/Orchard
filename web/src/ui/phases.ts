@@ -21,7 +21,7 @@ export interface PhaseStep {
 
 export interface TaskPhase {
   key: string;
-  /** What of the page it leads to. The phases of the workflow all lead to what was made. */
+  /** What part of the page its heading leads to. */
   part: "design" | "build" | "rollout";
   word: string;
   steps: PhaseStep[];
@@ -56,7 +56,7 @@ export function lastOfAgent(task: Task, { sameAgent }: Phase): LastRun | undefin
 }
 
 /** Steps that follow each other with one name are one phase. A flat list is one phase without a name. */
-function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
+export function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
   const groups: Step[][] = [];
   for (const step of steps) {
     const last = groups.at(-1);
@@ -111,15 +111,24 @@ export const phasesInShort = (flow: Workflow): string => {
   return phasesOfFlow(flow).map(({ word, off, steps }) => `${named(word, off)} (${steps.map((one) => named(one.step.name, one.off)).join(", ")})`).join(", then ");
 };
 
+/** A step as a line of a list or a task has it. `off` says why it does not come by itself. */
+export type StepAhead = Pick<Phase, "name" | "readOnly" | "partOf"> & { review?: boolean; designs?: boolean; off?: "optional" | "left out" | undefined };
+
+/** Every step that a task goes through, in one line, so that nobody says yes to a name alone. */
+export const wayInShort = (workflow: string, steps: StepAhead[]): string => `${workflow}: ${byPhase(steps).map((group) => {
+  const word = group[0]!.partOf ?? UNNAMED;
+  const names = group.map(({ name, off }) => (off ? `${off} ${name}` : name)).join(", ");
+  return names === word ? word : `${word} (${names})`;
+}).join(", then ")}`;
+
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
- * phase without a name. Its brief comes before them, and a flag of the task after them. Where an agent designs, the brief
- * begins that phase.
+ * phase without a name. Where an agent designs, the brief begins that phase. A flag follows the work in Rollout, or gets a phase of its own at the end.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
   const groups = byPhase(task.phaseDetails.filter(({ designs }) => !designs));
   const steps = buildSteps(task, project);
-  return [
+  const phases: TaskPhase[] = [
     // Nobody writes a brief to review a change of somebody else.
     ...(task.review ? [] : task.designing ? [designPhase(task, task.designing)] : [{ key: "design", part: "design", word: "Brief", steps: designSteps(task) } as const]),
     ...groups.map((group, i): TaskPhase => {
@@ -130,8 +139,16 @@ export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] 
         steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
       };
     }),
-    ...(hasRollout(task) ? [{ key: "rollout", part: "rollout", word: "Rollout", steps: rolloutSteps(task) } as const] : []),
   ];
+  if (hasRollout(task)) {
+    const rollout = phases.find(({ word }) => word.toLowerCase() === "rollout");
+    const flags = rolloutSteps(task);
+    if (rollout) {
+      rollout.part = "rollout";
+      rollout.steps.push(...flags);
+    } else phases.push({ key: "rollout", part: "rollout", word: "Rollout", steps: flags });
+  }
+  return phases;
 }
 
 function designSteps({ design: { latest, publication, edit } }: Task): PhaseStep[] {
@@ -153,6 +170,8 @@ function designPhase(task: Task, { brief, accepted, versions }: Designing): Task
   const written = versions.findLast(({ forBrief }) => forBrief);
   const asked = drafts && accepted ? task.requests.filter((one) => one.phaseId === drafts.id && one.publication === accepted.number).length : 0;
   const { publication, edit } = task.design;
+  // A brief that the owner wrote later and never accepted is not the one that is built.
+  const counts = publication && accepted ? accepted.revision : brief.number;
   const talk = talkOf(task, all);
   // One agent asks and writes, in one step of the workflow. What it is at stands with whichever of the two that is.
   const drafting = drafts && ([
@@ -162,7 +181,7 @@ function designPhase(task: Task, { brief, accepted, versions }: Designing): Task
   return {
     key: "design", part: "design", word: all.find(({ partOf }) => partOf !== undefined)?.partOf ?? DESIGN, ...(talk && { talk }),
     steps: [
-      { key: "brief", word: "Brief", is: publication || accepted?.revision === brief.number ? "past" : "now", says: `r${brief.number}` },
+      { key: "brief", word: "Brief", is: publication || accepted?.revision === brief.number ? "past" : "now", says: `r${counts}` },
       ...(drafting ?? []),
       ...all.filter((phase) => phase !== drafts).map((phase): PhaseStep => {
         // It can be about an older version than the newest one.
@@ -206,7 +225,7 @@ function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   })));
 }
 
-function rolloutSteps(of: Task): PhaseStep[] {
+export function rolloutSteps(of: Task): PhaseStep[] {
   const task = wholeOf(of);
   const steps = scheduled(task);
   if (steps.length > 0) return steps;

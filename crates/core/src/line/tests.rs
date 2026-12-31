@@ -49,6 +49,11 @@ fn nothing_that_looks_like_a_change_is_passed_over() {
         let design = WHOLE.replacen("```change", begins, 1);
         assert!(named(&design).is_err(), "{begins}");
     }
+    // Also if no line in it could be one of a change.
+    for begins in ["```changes", "```Change"] {
+        let broken = format!("{begins}\nname: data\ntitle: Data\n```");
+        assert!(named(&broken).is_err(), "{begins}");
+    }
     for other in [
         "```js change.js\nconst change = 1;\n```",
         "This stands on: the shoulders of others.",

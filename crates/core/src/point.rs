@@ -57,6 +57,8 @@ pub struct Task<'a> {
     /// The results of its other changes. Merged is only what all of them are. A flag is about the whole
     /// task, and its words name [`Task::result`].
     pub also: &'a [&'a str],
+    /// Each of its changes is merged for itself, also once only one of them is left.
+    pub several: bool,
     pub flag: Option<&'a str>,
     /// This very change added, renamed or removed the flag. What was announced about a flag, and
     /// since when the task is done, were about the old one.
@@ -286,6 +288,17 @@ impl<'a> Task<'a> {
         then.stands(Point::Merged)
     }
 
+    /// The same, and it does not either while nobody can read that. Whatever needs the code itself asks this.
+    pub fn is_merged_now(&self, result: &str) -> bool {
+        self.said_of(Point::Merged, result) == Reading::Reached
+    }
+
+    /// Whether the owner said last that this result is not merged, whatever GitHub says of its pull request.
+    pub fn owner_says_not_merged(&self, result: &str) -> bool {
+        self.noes(Point::Merged, result)
+            .any(|word| word.source == Source::Owner)
+    }
+
     /// `done` is whether [`Task::done`] has a time.
     pub fn stage(&self, done: bool) -> Stage {
         if self.dropped {
@@ -303,8 +316,10 @@ impl<'a> Task<'a> {
     /// page shows all of it before the tap.
     ///
     /// A yes is one for every point before it too, also if somebody else said so already. So it
-    /// does not depend on whether they can be read later. A no is one for every later point. Merged is
-    /// said of every change that has a result now, see [`Task::about`].
+    /// does not depend on whether they can be read later. A no is one for every later point.
+    ///
+    /// Of several changes each is merged for itself, so a yes to the flag says nothing about that. It is only
+    /// taken once all of them are.
     pub fn owner_says(&self, point: Point, reached: bool) -> Result<Tap<'a>, NotTheirs> {
         if matches!(point, Point::DesignApproved | Point::Accepted) {
             return Err(NotTheirs::OrchardKnows);
@@ -327,23 +342,15 @@ impl<'a> Task<'a> {
                 overrules: Vec::new(),
             });
         }
-        let sets: Vec<_> = self.outside(last).collect();
-        let noes = |point: &Point| {
-            let about = self.about(*point).into_iter();
-            about
-                .flat_map(|result| self.noes(*point, result))
-                .collect::<Vec<_>>()
-        };
-        let overrules = sets.iter().flat_map(noes).collect();
+        let several = self.several;
+        if several && !self.stands(Point::Merged) {
+            return Err(NotTheirs::NotMerged);
+        }
+        let sets = self.outside(last);
+        let sets: Vec<_> = sets.filter(|p| !several || *p != Point::Merged).collect();
+        let noes = |point: &Point| self.result.map(|result| self.noes(*point, result));
+        let overrules = sets.iter().filter_map(noes).flatten().collect();
         Ok(Tap { sets, overrules })
-    }
-}
-
-impl<'a> Task<'a> {
-    /// The results that a word of the owner about `point` is about.
-    pub fn about(&self, point: Point) -> Vec<&'a str> {
-        let also = self.also.iter().filter(|_| point == Point::Merged);
-        also.copied().chain(self.result).collect()
     }
 }
 
@@ -363,6 +370,8 @@ pub enum NotTheirs {
     NotAccepted,
     NothingToMerge,
     NoFlag,
+    /// A flag of several changes, while one of them is not merged. Say that of each of them first.
+    NotMerged,
 }
 
 /// `read` is the revision of the other design that it was written against, and `approved` the one
@@ -777,6 +786,7 @@ mod tests {
             approved: true,
             result: Some("r3"),
             also: &["r1", "r2"],
+            several: true,
             words: &words,
             ..Task::default()
         };
@@ -801,13 +811,30 @@ mod tests {
         assert_eq!(undone.reads(Point::Merged), NotYet);
         assert_eq!(undone.done(Some(9), 10), None);
 
-        // The owner says it of every change, and sees each no that this overrules.
-        let tap = undone.owner_says(Point::Merged, true).unwrap();
-        assert_eq!(tap.sets, [Point::Merged]);
-        let no: Vec<_> = tap.overrules.iter().map(|word| word.result).collect();
-        assert_eq!(no, ["r1"]);
-        assert_eq!(undone.about(Point::Merged), ["r1", "r2", "r3"]);
-        assert_eq!(undone.about(Point::FlagSome), ["r3"]);
+        // A yes to the flag says nothing about a merge that nobody saw, and overrules no no about one.
+        for one in [&task, &undone] {
+            let one = Task {
+                flag: Some("f"),
+                ..*one
+            };
+            let refused = one.owner_says(Point::FlagEveryone, true).unwrap_err();
+            assert_eq!(refused, NotTheirs::NotMerged);
+        }
+        let on = Task {
+            flag: Some("f"),
+            ..all_in
+        };
+        let tap = on.owner_says(Point::FlagEveryone, true).unwrap();
+        assert_eq!(tap.sets, [Point::FlagSome, Point::FlagEveryone]);
+        assert!(tap.overrules.is_empty());
+        // The only one that the design left is no task of one change.
+        let left = Task {
+            also: &[],
+            words: &[],
+            ..on
+        };
+        let refused = left.owner_says(Point::FlagEveryone, true).unwrap_err();
+        assert_eq!(refused, NotTheirs::NotMerged);
         // One change without a result, and nothing is accepted.
         let open = Task {
             result: None,

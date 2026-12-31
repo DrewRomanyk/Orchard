@@ -139,7 +139,8 @@ export function useProposal(task: OneChange, project: Project | undefined, { acc
     (always(name) ? undefined : written[name]) ?? (name === "text" && !always(name) ? withTested(from.text) : from[name]);
   // The text belongs to the pull request, and with `onto` that is there already.
   const [title, text] = [word("title"), onto ? "" : word("text")];
-  const draft = !onto && ((always("draft") ? undefined : written.draft) ?? of.draft ?? false);
+  const drafted = (from: Pick<PullRequest, "draft">) => !onto && ((always("draft") ? undefined : written.draft) ?? from.draft ?? false);
+  const draft = drafted(of);
   const problem = title.trim() === of.title ? of.titleProblem : undefined;
   return {
     of, refusal, asking, again, key, written, always, title, text, draft, problem, place,
@@ -150,7 +151,7 @@ export function useProposal(task: OneChange, project: Project | undefined, { acc
     takeOwn: () => wish && keep({ ...written, title: wish.ownTitle, ...(!onto && { text: withTested(wish.ownText), draft: wish.ownDraft }) }),
     off: !title.trim() ? "Write a title first." : problem ? "Change the title first." : seen(title) !== title ? "Remove invisible characters from the title first." : undefined,
     /** What the tap sends, from what was read. */
-    body: (was: Read) => ({ sends: was.sends, ...(was.instead && { instead: was.instead }), ...(was.wish !== undefined && { wish: was.wish }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(draft && { draft }) }),
+    body: (was: Read) => ({ sends: was.sends, ...(was.instead && { instead: was.instead }), ...(was.wish !== undefined && { wish: was.wish }), title: word("title", was).trim(), text: was.sends.onto ? "" : word("text", was), ...(drafted(was) && { draft: true }) }),
   };
 }
 type Prepared = ReturnType<typeof useProposal>;
@@ -159,7 +160,7 @@ export const isReady = (one: Prepared): one is Ready => one.of !== undefined;
 
 export const SENDS: Names<Read> = {
   sends: sendsChanged, instead: "how far the earlier one came", changes: "the files", leaves: "the branches that stay there",
-  title: "the title that is proposed", text: "the text that is proposed", wish: "what somebody asked for", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
+  title: "the title that is proposed", text: "the text that is proposed", draft: "whether it opens as a draft", wish: "what somebody asked for", programsUnsure: "whether GitHub takes such files from you", mergedUnsure: "whether what was merged before is still there",
 };
 
 /** Why nothing can be sent now, with a way to ask again. */
@@ -197,8 +198,8 @@ function Proposal({ task, project, next, helps, leave }: { task: Task; project: 
   );
 }
 
-export type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { instead: PullRequest["instead"]; wish: string | undefined; programsUnsure: boolean; mergedUnsure: boolean };
-export const factsOf = ({ sends, instead, wish, changes, leaves, title, text, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, wish: wish?.id, changes, leaves, title, text, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
+export type Read = Pick<PullRequest, "sends" | "changes" | "leaves" | "title" | "text"> & { draft: boolean; instead: PullRequest["instead"]; wish: string | undefined; programsUnsure: boolean; mergedUnsure: boolean };
+export const factsOf = ({ sends, instead, wish, changes, leaves, title, text, draft, programsUnsure, mergedUnsure }: PullRequest): Read => ({ sends, instead, wish: wish?.id, changes, leaves, title, text, draft: draft === true, programsUnsure: programsUnsure === true, mergedUnsure: mergedUnsure === true });
 
 /** Where one reads it, if that is at the host that Orchard sent it to. */
 export const addressOf = (sent: SentPullRequest | undefined) => (sent?.address?.startsWith(`https://${sent.host}/`) ? sent.address : undefined);
@@ -384,7 +385,7 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
   return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 }
 
-function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
+function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: OneChange; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Why text={sent.problem} kept={task.kept} /></p>;
@@ -435,7 +436,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           <Button variant={asked === "to_open" ? "default" : "outline"} onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own && !task.change?.out} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
       {sent.state !== "opened" && <WhatWasSent sent={sent} />}
     </>
   );

@@ -1,3 +1,4 @@
+// Guards rights, data: who may ask a bot to merge, and that it is asked once
 //! In some repositories nobody merges but a bot. The demo has one, with the real program for
 //! pull requests and a stand-in for GitHub. The owner only adds the pull requests to a task.
 
@@ -509,13 +510,18 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
 #[test]
 fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let place = program::Place::new();
-    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let (point, hold) = program::Hold::at(&place, "a rule began|a kind did it");
     let temp = tempfile::tempdir().unwrap();
     let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
     hold.on();
     let at = doors.add(42);
     hold.until_there();
     doors.labels(42, &["Do-Not-Merge"]);
+    hold.on();
+    hold.go_on();
+    // It is gone again before Orchard looks itself.
+    hold.until_there();
+    doors.labels(42, &[]);
     hold.go_on();
     let now = until("an end", || {
         let now = doors.host.get(&at);
@@ -530,5 +536,92 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     assert_eq!(done["state"], "refused", "{now}");
     assert!(text(&done["says"]).contains(HELD), "{done}");
     assert_eq!(doors.orders(42), Vec::<String>::new());
+    // Nobody holds it any more, and the next try is due. What was held waits for a tap all the same.
+    doors.pause_over();
+    let now = until("a question to the owner", || {
+        let now = doors.host.tap(&format!("{at}/look"), &json!({}));
+        match now["actions"][0]["state"] == "asks" {
+            true => Ok(now),
+            false => Err(now),
+        }
+    });
+    let why = text(&now["actions"][0]["why"]);
+    assert!(why.contains("was on hold"), "{now}");
+    assert_eq!(doors.orders(42), Vec::<String>::new());
     assert!(doors.host.stop().success());
+}
+
+/// A request already with the bot can fail. Even when its retry falls due, the bot gets no second order.
+#[test]
+fn a_hold_stops_the_retry_of_a_bot_merge() {
+    let doors = Doors::demo();
+    let at = doors.add(41);
+    let now = doors.look_until(&at, "a failed machine", |request| {
+        request["state"] == "failed"
+    });
+    assert!(now["actions"][0]["request"]["nextAt"].is_string(), "{now}");
+    let held = doors.host.tap(&format!("{at}/hold"), &json!({}));
+    let number = &held["hold"]["own"]["number"];
+    doors.pause_over();
+    sleep(Duration::from_millis(1500));
+    let look = format!("{at}/look");
+    let now = doors.host.tap(&look, &json!({}));
+    assert_eq!(now["hold"]["own"]["number"], *number);
+    assert_eq!(doors.orders(41), ["/merge"]);
+    doors
+        .host
+        .tap(&format!("{at}/hold/end"), &json!({"number":number}));
+    until("the owner is asked about the retry", || {
+        let now = doors.host.tap(&look, &json!({}));
+        (now["actions"][0]["state"] == "asks")
+            .then_some(())
+            .ok_or(now)
+    });
+    assert_eq!(doors.orders(41), ["/merge"]);
+    doors.host.stop();
+}
+
+/// A first look sees a label. The follow-up about the checks on that commit no longer does.
+#[test]
+fn a_hold_in_the_first_of_two_readings_stops_the_bot() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "looks again for parts");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    doors.labels(42, &["Do-Not-Merge"]);
+    hold.on();
+    let at = std::thread::scope(|scope| {
+        let link = scope.spawn(|| doors.add(42));
+        hold.until_there();
+        let task = doors.host.task(&doors.task);
+        let linked = task["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| &one["artifact"])
+            .find(|one| one["kindId"] == "orchard/pull-request")
+            .unwrap();
+        let now = doors
+            .host
+            .get(&format!("/api/artifacts/{}", text(&linked["id"])));
+        let shown = now["hold"]["there"].is_string();
+        doors.labels(42, &[]);
+        hold.go_on();
+        assert!(shown, "{now}");
+        link.join().unwrap()
+    });
+    let now = until("a decision on the merge", || {
+        let now = doors.host.get(&at);
+        if now["actions"][0]["state"].is_string() {
+            Ok(now)
+        } else {
+            Err(now)
+        }
+    });
+    assert_eq!(now["actions"][0]["state"], "asks", "{now}");
+    assert!(
+        text(&now["actions"][0]["why"]).contains("was on hold"),
+        "{now}"
+    );
+    assert!(doors.orders(42).is_empty());
 }

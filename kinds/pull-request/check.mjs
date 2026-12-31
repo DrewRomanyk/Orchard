@@ -1,3 +1,4 @@
+// Guards leaves, rights, data: no token shows or goes to another server, no action without asking first, and a lost answer does nothing twice
 // Plays the cases against a GitHub that answers like the real one: only what a request asks for.
 // `orchard check-kind` gives each recorded answer whole, so it cannot notice a field that the program forgot to ask for.
 import assert from "node:assert/strict";
@@ -103,13 +104,23 @@ async function play(step, folder = HERE, reply = { yes: true }) {
   for (const token of Object.values(TOKENS)) assert(!`${said}${log}`.includes(token), "It told a token");
   const lines = said.trim().split("\n").map((line) => JSON.parse(line));
   if (lines[0]?.mayI) assert.deepEqual(lines.shift(), { mayI: true });
-  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.accountChanged, "An action succeeded without asking.");
+  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.held || lines[0]?.accountChanged, "An action succeeded without asking.");
   assert.deepEqual(lines.pop(), { done: true }, log);
   return lines;
 }
 
 async function playCase(name, folder) {
-  for (const [at, step] of read(name).steps.entries()) {
+  const steps = read(name).steps;
+  if (name === "merge.json") {
+    // The extra look at failed checks may be the only one that sees the hold.
+    const held = structuredClone(steps.find(({ ask, answers }) => ask.input.despite && answers[0].did));
+    held.outside.splice(2);
+    const pr = held.outside[1].body.data.node;
+    pr.labels = { nodes: [{ name: "hold" }], totalCount: 1 };
+    held.answers = [{ held: { version: pr.headRefOid, says: "It is on hold: the label “hold”, and GitHub does not say who set it. Nothing was merged." } }];
+    steps.push(held);
+  }
+  for (const [at, step] of steps.entries()) {
     await play(step, folder).then((lines) => assert.deepEqual(lines, step.answers)).catch((error) => {
       throw new Error(`${name}, step ${at + 1}: ${error.message}`);
     });
@@ -118,6 +129,8 @@ async function playCase(name, folder) {
 
 /** Without each of these a case has to fail. The first three are those that nobody noticed once. */
 const FAULTS = [
+  ["merge.json", "look.mjs", "checkHold?.(hold, pr?.headRefOid);", ""],
+  ["merge-queue.json", "act.mjs", "  await stillFree();\n  written = true;\n  return graphql", "  written = true;\n  return graphql"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
   ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],
@@ -134,6 +147,7 @@ const FAULTS = [
   ["test-merge.json", "look.mjs", " && !unsettled", ""],
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
+  ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
@@ -163,13 +177,17 @@ const FAULTS = [
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
   ["hold.json", "act.mjs", 'merges || action === "merge"', "merges"],
   ["hold.json", "act.mjs", "if (merges ||", "if ("],
-  ["hold.json", "act.mjs", "if (on) no(", "if (false) no("],
+  ["hold.json", "act.mjs", "if (on) throw", "if (false) throw"],
+  ["hold.json", "act.mjs", "if (error instanceof Held)", "if (false)"],
   ["hold.json", "act.mjs", "if (on === null) no(", "if (false) no("],
   ["hold.json", "labels.mjs", '!hidden.has("labels") && pr.labels && shown.length === pr.labels.totalCount', "true"],
   ["hold.json", "labels.mjs", " && shown.length === pr.labels.totalCount", ""],
   ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", 'shown.join("").includes(all)'],
   ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", '` ${shown.join(" ")} `.includes(` ${words(wanted).join(" ")} `)'],
-  ["hold.json", "act.mjs", "if (node?.headRefOid !== version) no(", "if (false) no("],
+  ["hold-and-push.json", "act.mjs", "version: error.version", "version"],
+  ["hold-and-push.json", "act.mjs", "if (node?.headRefOid !== version) no(", "if (false) no("],
+  ["hold-and-push.json", "act.mjs", "      await stillFree();\n      no(", "      no("],
+  ["hold-and-push.json", "act.mjs", "  const { on, by } = heldBy(", '  if (node?.headRefOid !== version) no("Another one.");\n  const { on, by } = heldBy('],
   ["hold.json", "labels.mjs", "label.includes(wanted)", "false"],
   ["hold.json", "labels.mjs", "findLast", "find"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],

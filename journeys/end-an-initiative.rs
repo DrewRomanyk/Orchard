@@ -1,3 +1,4 @@
+// Guards rights, tap, data: only the owner ends work, for what was on screen, all or nothing
 //! Only the owner ends work: they drop a task or complete an initiative, for exactly what was on
 //! screen, and it is over once every worker is confirmed stopped. Each case runs over real
 //! connections to one SQLite file. The Host, the repository and workers are stand-ins.
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
+    Budget,
     artifact::{Values, Who},
     handoff::{Asker, Blocked},
     initiative::Standing,
@@ -22,12 +24,13 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, ChangesShown,
-    Choice, Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown,
-    LeadStarted, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords,
-    NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
-    Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
-    UpstreamView, Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, AcceptBrief, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule,
+    CameBack, ChangesShown, Choice, Completing, Decide, Dropping, Ending, First, FoundSending,
+    GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending,
+    Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords,
+    PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown,
+    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
+    Waiting, WaitingWords, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
 use writers::writers;
@@ -348,10 +351,12 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         newest: 1,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: &[],
@@ -1008,6 +1013,8 @@ impl Desk {
             "drops",
             "news",
             "news_tasks",
+            "resting_rules",
+            "still_resting",
         ] {
             rows.remove(own);
         }
@@ -1025,6 +1032,10 @@ const STILL: &[(&str, &str)] = &[
     ("send_by_rule", "refused, see the next test"),
     ("send_on_by_rule", "refused, see the next test"),
     ("wait_for_owner", "refused, see the next test"),
+    (
+        "ask_what_is_left",
+        "only asks the owner, and not for a dropped task",
+    ),
     ("rule_ended", "only takes a right away"),
     (
         "found_elsewhere",
@@ -1042,6 +1053,8 @@ const STILL: &[(&str, &str)] = &[
     ("was_made", "only reads"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
+    ("let_rules_act", "refused, see the next test"),
+    ("ask_no_more", "only takes back questions"),
     ("say", "a word about what is outside"),
     ("report", "a word about what is outside"),
     ("read_again", "a word about what is outside"),
@@ -1057,6 +1070,7 @@ const STILL: &[(&str, &str)] = &[
     ("accept_proposal", "about a project, and only adds tasks"),
     ("decline_proposal", "about a project, and creates nothing"),
     ("create_project", "about a project"),
+    ("create_empty_project", "creates a project without a task"),
     ("change_project", "about a project"),
     ("set_upstream", "about a project"),
     ("set_who_accepts", "about a project"),
@@ -1073,12 +1087,17 @@ const STILL: &[(&str, &str)] = &[
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
     ("choose_agent", "about a project"),
-    ("lead_is_not_offered", "about the questions of other tasks"),
+    ("lead_does_not_start", "about the questions of other tasks"),
     ("set_budget", "about an account"),
+    (
+        "allow",
+        "about an account, and names nothing of a dropped task, see the next test",
+    ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
     ("limit_choice_is_over", "about an account"),
     ("runs_known_as", "about an account"),
     ("ask_after_limit", "refused, see at-a-limit.rs"),
@@ -1086,23 +1105,24 @@ const STILL: &[(&str, &str)] = &[
     ("forget_by_use", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
-    ("know_plugin", "about an account"),
     ("acted_before", "only reads"),
-    ("agreed_before", "only reads"),
-    ("confirmed_before", "only reads"),
-    ("agree_to_plugin", "about an account"),
-    ("confirm_account", "about an account"),
-    ("accept_risk", "about an account"),
-    ("accept_lost", "about a run that ended"),
+    ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),
     ("always_needs_person", "only takes a right away"),
+    ("start_is_kept", "only holds a log reader back"),
+    (
+        "answer_logs",
+        "refused after the rollout ends, see with_logs.rs",
+    ),
     (
         "needs_no_person",
         "starts nothing, and a dropped task has nothing that would go on",
     ),
-    ("ask_no_more", "only takes away what a rule asked"),
-    ("take_back", "about an account"),
     ("allow_reader", "about a connected tool"),
+    (
+        "let_logs_go",
+        "which provider may read a log of the project",
+    ),
     ("renew_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "about a thread, which has no task"),
@@ -1120,6 +1140,17 @@ const STILL: &[(&str, &str)] = &[
     ("talk_for_lead", "about the Lead's own run"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
+    ("interrupt_lead", "a word to the project's Lead"),
+    ("interrupt_thread", "about a thread, which has no task"),
+    ("end_interrupt", "only ends a right to go on"),
+    (
+        "interrupt_is_over",
+        "gives what an ended Lead had to the owner",
+    ),
+    (
+        "start_interrupted",
+        "the drop ends that right, see `interrupt-an-agent`",
+    ),
     (
         "begin_with_lead",
         "the first word to a Lead that it chooses",
@@ -1142,20 +1173,15 @@ const STILL: &[(&str, &str)] = &[
     ("decide_agent", "needs a worker that is not cut off"),
     ("begin_anew", "needs a worker that is not cut off"),
     ("record_process", "needs a worker that is not cut off"),
-    ("record_plugin", "needs a worker that is not cut off"),
-    ("record_go", "needs a worker that is not cut off"),
     ("end_run_for", "how the last worker ended"),
     ("fence", "how the last worker ended"),
     ("confirm_stopped", "how the last worker ended"),
     ("runs_for", "how the last worker ended"),
-    ("record_unproven_end", "how the last worker ended"),
     ("set_aside", "how the last worker ended"),
     ("record_kept", "how the last worker ended"),
     ("keep_left_running", "how the last worker ended"),
     ("log_steps", "how the last worker ended"),
-    ("log_from_plugin", "how the last worker ended"),
     ("name_model", "how the last worker ended"),
-    ("record_steered", "how the last worker ended"),
     (
         "name_conversation",
         "only says what is true of the last worker's conversation",
@@ -1189,7 +1215,7 @@ const STILL: &[(&str, &str)] = &[
         "only says that a conversation is removed",
     ),
     ("reach", "how the last worker ended"),
-    ("start_check", "a check that began before"),
+    ("start_check", "refused, see change-checks.rs"),
     ("end_check", "a check that began before"),
     ("record_given", "a branch that was on its way"),
     ("agree_to_kind", "about a kind of artifact"),
@@ -1204,6 +1230,8 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "about a thing outside, which has no task",
     ),
+    ("observe_merge", "records what was held outside"),
+    ("may_still_merge", "checks an action that was already begun"),
     ("hold_merge", "about a thing outside, which has no task"),
     ("end_hold", "about a thing outside, which has no task"),
     ("choose_person", "about people"),
@@ -1245,7 +1273,14 @@ const STILL: &[(&str, &str)] = &[
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
     ("move_on", "the drop ended what it would move"),
     ("may_still_move", "the drop ended what it would move"),
-    ("tap_rollout", "the drop ended what it is about"),
+    (
+        "tap_rollout",
+        "the drop ended what it is about, and a flag left behind can only be taken over",
+    ),
+    (
+        "saw_flag",
+        "only says who has a flag, see `open-step-by-step`",
+    ),
 ];
 
 /// The work on a task as it goes to `tide/timer`.
@@ -1332,7 +1367,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     assert_eq!(waited, Waiting::Began);
     see(3, &signed).await?;
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    assert_eq!(store.end_waits("home", &kinds, 60_000).await?.len(), 1);
+    assert_eq!(store.end_waits("home", &kinds, &|| 60_000).await?.len(), 1);
     assert_eq!(store.to_continue("home").await?.len(), 1);
     let held = store.news_of_task("home", &half).await?.remove(0).held;
     let held = [held[0].id];
@@ -1346,7 +1381,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,
         line)
         VALUES ('home','of half',?1,?2,'github','github.com','tide/timer',0,'main','orchard/x','base',
-        'save','Kim','Alarms','','',1,'drew','sent','opened',7,'open','yes',?1||'-1')";
+        'save','Kim','Alarms','','',1,'owner','sent','opened',7,'open','yes',?1||'-1')";
     let open = sqlx::query(open).bind(&half).bind(&accepted);
     open.execute(&desk.raw).await?;
     let before = desk.work().await?;
@@ -1375,6 +1410,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
+    let now = Interrupting {
+        policy: order.policy,
+        signed_in: None,
+    };
+    let said = store.interrupt_with_note(tap(), &of_undecided, "Softer", 1, none, now);
+    check("interrupt_with_note", said.await? == Tapped::Refused(NO)).await?;
     let change = NewWords {
         of: OwnWords::Note {
             phase: &of_undecided,
@@ -1386,6 +1427,14 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.change_words(tap(), change).await?;
     check("change_words", said == Tapped::Refused(NO)).await?;
+    let waiting = WaitingWords {
+        of: change.of,
+        message: change.message,
+        was: change.was,
+        generation: 1,
+    };
+    let said = store.interrupt_with_waiting(tap(), waiting, now).await?;
+    check("interrupt_with_waiting", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
     let back = Decide {
@@ -1410,10 +1459,13 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
-    let said = store.revise_design(tap(), &undecided, "Another", 1).await?;
+    let said = store
+        .revise_design(tap(), &undecided, "Another", 1, 0)
+        .await?;
     check("revise_design", said == Tapped::Refused(NO)).await?;
     let brief = AcceptBrief {
         revision: 1,
+        text: None,
         newest: 1,
         accepted: 0,
         plan: 0,
@@ -1429,10 +1481,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         newest: 1,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
         left_out: None,
+        review: None,
         starts: None,
         drafts: None,
         optional: &[],
@@ -1482,10 +1536,17 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .start(tap(), &of_half, "base", &[], &[], order)
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
+    let shown_first = First {
+        base: "base",
+        earlier: &[],
+        waiting: &[],
+        keep: true,
+        design: None,
+    };
     let said = store
-        .start_and_keep(tap(), &of_half, "base", &[], &[], order)
+        .start_first(tap(), &of_half, shown_first, order)
         .await?;
-    check("start_and_keep", said == Tapped::Refused(NO)).await?;
+    check("start_first", said == Tapped::Refused(NO)).await?;
     let said = store
         .start_approved("home", &of_asks, "base", order, None)
         .await?;
@@ -1506,6 +1567,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         waiting: &[],
         newer: None,
         joins: None,
+        design: None,
     };
     let said = store.resume(tap(), &of_half, shown, order).await?;
     check("resume", said == Tapped::Refused(NO)).await?;
@@ -1653,6 +1715,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     .await?;
     let said = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
     check("start_lead", said.await? == LeadStarted::NothingWaits).await?;
+    let said = store.start_no_lead("home", &desk.project).await?;
+    check("start_no_lead", said == LeadStarted::NothingWaits).await?;
     check(
         "next_check",
         store.next_check("home", &desk.project).await?.is_none(),
@@ -1697,17 +1761,82 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let writers: BTreeSet<_> = writers.difference(&first.into()).cloned().collect();
     assert_eq!(known, writers);
 
-    // Taken up again, everything is what it was.
+    // Taken up again, everything is what it was, but nothing goes on without the owner, see taken-up-again.rs.
     for task in [&undecided, &asks, &half] {
         desk.take_up(task).await?;
     }
-    assert_eq!(desk.work().await?, before);
-    let _ = of_asks;
+    let (mut before, mut now) = (before, desk.work().await?);
+    // One row of each says so, and every other row is as before.
+    for (table, says) in [("news_waits", &of_half), ("requests", &question)] {
+        let (before, now) = (before.remove(table).unwrap(), now.remove(table).unwrap());
+        assert_eq!(before.len(), now.len());
+        let changed: Vec<_> = (before.iter().zip(&now))
+            .filter(|(before, now)| before != now)
+            .collect();
+        assert_eq!(changed.len(), 1, "{table}: {changed:?}");
+        assert!(changed[0].1.contains(&format!("\"{says}\"")), "{table}");
+        assert!(
+            changed[0].1.contains("You dropped the task meanwhile."),
+            "{table}"
+        );
+    }
+    assert_eq!(now, before);
+    assert_eq!(store.to_continue("home").await?, []);
     done(desk.decide(store, tap(), &result).await?);
     let answered = store
         .interpret(&lead, choice, "The design", order.policy)
         .await?;
-    assert!(matches!(answered, Answered::Recorded(_)), "{answered:?}");
+    assert_eq!(
+        answered,
+        Answered::Refused(orchard_core::question::Refused::NotWithLead)
+    );
+    let mine = Choice {
+        version: 2,
+        ..choice
+    };
+    done(store.answer(tap(), &[mine], none).await?);
+    Ok(())
+}
+
+/// Allowing an account without a limit starts what only its budget held. A dropped task is no part of that:
+/// the page does not name it, and a tap from before the drop changes nothing.
+#[tokio::test]
+async fn allowing_an_account_names_nothing_of_a_dropped_task() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    let (gone, stays) = (desk.ready("Gone").await?, desk.ready("Stays").await?);
+    for task in [&gone, &stays] {
+        done(desk.by_itself(task, &[0]).await?);
+    }
+    let named = async || -> Result<Vec<_>> {
+        let all = store.starts_when_allowed("home", "codex").await?;
+        Ok(all
+            .into_iter()
+            .map(|one| (one.phase, one.approval))
+            .collect())
+    };
+    let both = named().await?;
+    assert_eq!(both.len(), 2, "{both:?}");
+    desk.drop(&gone).await?;
+    let left = named().await?;
+    let of_stays = desk.phases(&stays).await?.remove(0).0;
+    assert!(
+        matches!(&*left, [(phase, _)] if *phase == of_stays),
+        "{left:?}"
+    );
+    let allows = |starts| Allows {
+        starts,
+        goes_on: &[],
+        later: true,
+    };
+    let old = store.allow(tap(), "codex", Budget::NotSet, allows(&both), &|| 1);
+    let old = old.await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let now = store.allow(tap(), "codex", Budget::NotSet, allows(&left), &|| 1);
+    done(now.await?);
     Ok(())
 }
 
@@ -1757,22 +1886,56 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     desk.drop(&of.task).await?;
     let said = store.send_by_rule("home", &of, &new, with, 4).await?;
     assert_eq!(said, None);
+    let at = RestsAt::Task(&of.task);
+    let since = LetAct {
+        task: of.task.clone(),
+        since: 0,
+        then: BTreeSet::new(),
+    };
+    let let_act = store.let_rules_act(tap(), at, &[since]).await?;
+    assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));
     desk.take_up(&of.task).await?;
+    let said = store.send_by_rule("home", &of, &new, with, 4).await?;
+    assert_eq!(said, None, "the owner did not let it");
+    desk.lets_rules_act(&of.task).await?;
     let sent = store.send_by_rule("home", &of, &new, with, 4).await?;
-    let sent = sent.expect("taken up, it goes");
+    let sent = sent.expect("they let it, so it goes");
     let this = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Err(Stops::Dropped));
     desk.take_up(&of.task).await?;
+    let rests = Err(Stops::CameBack(CameBack::TakenUp));
+    assert_eq!(store.may_push("home", this).await?, rests);
+    assert_eq!(store.may_ask("home", this).await?, rests);
+    // It is still on its way, and the tap would let it go on, so the page says so.
+    let goes_on = [(sent.id.clone(), Would::GoOn)];
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
+    desk.lets_rules_act(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
+    desk.drop(&of.task).await?;
+    desk.take_up(&of.task).await?;
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, [], "it is asked for already, so no tap lets it");
+    // They let rules act for something else, and this one is cut short after all. One more try was not on their list.
+    desk.lets_rules_act_as_listed(&of.task).await?;
     store.stopped_sending().await?;
     let shown = (&*sent.id, sent.tries);
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert_eq!(said, None, "nobody saw it");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
     desk.drop(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert_eq!(said, None);
     desk.take_up(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
-    assert!(said.is_some(), "taken up, it goes on");
+    assert_eq!(said, None, "the owner did not let it");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
+    desk.lets_rules_act(&of.task).await?;
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert!(said.is_some(), "they let it, so it goes on");
 
     let of = ready("Asked").await?;
     let why = ("gh", "A check did not pass.");
@@ -1780,6 +1943,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert!(!store.wait_for_owner("home", &of, None, why, 5).await?);
     assert_eq!(store.wish("home", &format!("{}-1", of.task)).await?, None);
     desk.take_up(&of.task).await?;
+    desk.lets_rules_act(&of.task).await?;
     assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
     Ok(())
 }
@@ -1792,14 +1956,14 @@ async fn a_run_that_waited_for_room_does_not_begin_once_its_task_is_dropped() ->
     let store = &desk.store;
     let task = desk.ready("Alarms").await?;
     let waits = done(desk.start(&task, 0).await?).worker;
-    assert!(store.begins_now(&waits).await?);
+    assert_eq!(store.begins_now(&waits).await?, Begins::Now);
     desk.drop(&task).await?;
     let dropped = desk.rows().await?;
-    assert!(!store.begins_now(&waits).await?);
+    assert_eq!(store.begins_now(&waits).await?, Begins::No);
     assert!(!store.admit(&waits, "token").await?);
     assert_eq!(desk.rows().await?, dropped);
     desk.take_up(&task).await?;
-    assert!(!store.begins_now(&waits).await?);
+    assert_eq!(store.begins_now(&waits).await?, Begins::No);
     assert!(!store.admit(&waits, "token").await?);
     Ok(())
 }
@@ -1818,7 +1982,10 @@ async fn a_question_of_a_dropped_task_stays_with_a_lead_that_cannot_start() -> R
     desk.drop(&dropped).await?;
     let before = store.request("home", &question).await?.unwrap();
     assert!(before.with_lead);
-    store.lead_is_not_offered("home", &desk.project).await?;
+    let why = orchard_core::lead::Skip::NotOffered;
+    store
+        .lead_does_not_start("home", &desk.project, why)
+        .await?;
     assert_eq!(store.request("home", &question).await?, Some(before));
     assert!(!store.request("home", &other).await?.unwrap().with_lead);
     Ok(())

@@ -4,18 +4,21 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)]
+mod outside;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use desk::*;
 use orchard_core::{
     phase::{Blocker, Status},
-    point::Stage,
+    point::{NotTheirs, Point, Source, Stage},
     question::State,
 };
 use orchard_store::{
-    Approve, ByItself, ChangeShown, ChangesShown, Handed, LineView, NewSending, Order, Refusal,
-    SendingState, StartsShown, Stood, Store, Tapped, There, Undoes,
+    Approve, ByItself, ChangeShown, ChangesShown, Ending, Handed, LineView, NewSending, Order,
+    Receiver, Refusal, Says, SendingState, Speaker, StartsShown, Stood, Store, Tapped, There,
+    Undoes, UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -52,14 +55,17 @@ fn sending(result: &str, files: &str) -> NewSending {
 /// The numbers before knew only tasks. This makes such data out of what a store of today wrote, with the
 /// indexes, views and triggers that knew nothing of a change. Another build can have left some of it: then
 /// only these tables have no `line`, the others say nothing in it, and the changes themselves are gone or not.
+/// The number right before this one knew them all, but no design with several.
 async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Result<()> {
     let options = SqliteConnectOptions::new().filename(&desk.file);
     let options = options
         .foreign_keys(false)
         .pragma("legacy_alter_table", "ON");
     let mut one = options.connect().await?;
+    let knew_all = knew_all(missing, no_changes);
     let mut gone: String = TABLES
         .iter()
+        .filter(|_| !knew_all)
         .map(|table| match missing.contains(table) {
             true => format!("ALTER TABLE {table} DROP COLUMN line;"),
             // This is no news of a task either.
@@ -71,19 +77,31 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
     if no_changes {
         gone += "DROP TABLE lines;";
     }
+    if knew_all {
+        // These were already as they are now.
+        let same: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT type, name, sql FROM sqlite_master
+            WHERE name IN ('sent_once','one_wish','drafts_accepted','drafts_left_out','drafts_insert')",
+        )
+        .fetch_all(&mut one)
+        .await?;
+        gone.extend(
+            same.iter()
+                .map(|(what, name, sql)| format!("DROP {what} {name}; {sql};")),
+        );
+    }
     sqlx::raw_sql(&format!(
-        "DROP TRIGGER a_step_builds_one_change; DROP TRIGGER a_pull_request_is_of_one_change;
-        DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER a_step_stays_with_its_change;
-        DROP TRIGGER a_pull_request_stays_with_its_change; DROP TRIGGER a_wish_stays_with_its_change;
-        DROP TRIGGER a_change_stays_with_its_task; DROP TRIGGER a_change_goes_with_its_task;
-        DROP INDEX sendings_by_task; DROP TRIGGER one_change_at_a_time; {} DROP VIEW parts_off;
-        ALTER TABLE phases DROP COLUMN place; {gone} PRAGMA user_version = {};",
+        "{} ALTER TABLE phases DROP COLUMN place; {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
-        orchard_store::VERSION - 2
+        orchard_store::VERSION - if knew_all { 1 } else { 2 }
     ))
     .execute(&mut one)
     .await?;
     one.close().await
+}
+
+fn knew_all(missing: &[&str], no_changes: bool) -> bool {
+    missing.is_empty() && !no_changes
 }
 
 /// What a page shows of these tasks, and what could happen by itself.
@@ -119,8 +137,8 @@ async fn data_that_knows_only_some_of_it_is_the_same_afterwards() -> Result<()> 
         let missing = (0..3).filter(|at| some & (1 << at) != 0);
         let missing: Vec<_> = missing.map(|at| TABLES[at]).collect();
         for no_changes in [true, false] {
-            // With nothing missing there is nothing to do, and with all of it that is the test above.
-            if (some, no_changes) != (0, false) && (some, no_changes) != (7, true) {
+            // With all of it missing that is the test above.
+            if (some, no_changes) != (7, true) {
                 println!("without {missing:?} and the changes: {no_changes}");
                 goes_on_without(&missing, no_changes).await?;
             }
@@ -139,7 +157,7 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let raw =
         "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,state,turn,at,
             ended_by,ended_at,line)
-        SELECT 'home',?1,p.task,p.id,1,'agent','{}','','gh',?2,1,1,iif(?2='open',NULL,'drew'),
+        SELECT 'home',?1,p.task,p.id,1,'agent','{}','','gh',?2,1,1,iif(?2='open',NULL,'owner'),
             iif(?2='open',NULL,1),p.line
         FROM phases p WHERE p.task=?3 AND p.position=1";
     for (id, state, task) in [("c1", "declined", &begun), ("c2", "sent", &sent)] {
@@ -162,7 +180,7 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let row = "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
             files,author,title,text,credit,at,sent_by,commit_id,state,line)
         VALUES ('home','s1',?1,?2,'github','github.com','tide/timer',0,'main','orchard/x','base','base',
-            'Kim','Alarms','','',1,'drew','sent','sending',?1||'-1')";
+            'Kim','Alarms','','',1,'owner','sent','sending',?1||'-1')";
     let row = sqlx::query(row).bind(&sent).bind(&result);
     row.execute(&desk.raw).await?;
     desk.store.sent("home", ("s1", 1), &state, there).await?;
@@ -174,6 +192,14 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let designs = sqlx::query(designs).bind(&begun);
     designs.execute(&desk.raw).await?;
 
+    sqlx::query(
+        "INSERT INTO still_resting(space,task,artifact,at,result,line,asked)
+        VALUES ('home',?1,'',11,?2,?1||'-1','[\"\"]'),('home',?1,'pr',11,NULL,'','[]')",
+    )
+    .bind(&begun)
+    .bind(&first)
+    .execute(&desk.raw)
+    .await?;
     let tasks = [&begun, &sent];
     let made = whole(&desk.file).await?;
     let before = shows(&desk.store, &tasks).await?;
@@ -210,13 +236,24 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     assert_eq!(shows(&desk.store, &tasks).await?, before);
 
     // What was accepted goes on from there, and what was sent goes nowhere a second time.
-    let once_more = sending(&result, "base");
-    let again = (desk.store).send(tap(), &sent, &once_more, (None, None));
-    assert!(!matches!(again.await?, Tapped::Done(_)));
+    let place = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "main".into(),
+        opens: None,
+    };
+    let place = (desk.store).set_upstream(tap(), &desk.project, Some(&place), None);
+    done(place.await?);
+    let sends = async |task: &str, result: &str| {
+        let new = sending(result, "base");
+        desk.store.send(tap(), task, &new, (None, None)).await
+    };
+    let again = sends(&sent, &result).await?;
+    assert!(matches!(again, Tapped::Refused(Refusal::Outdated)));
     assert_eq!(desk.phases(&begun).await?[0].3, Some(first));
-    for position in 1..3 {
-        desk.accept(&begun, position).await?;
-    }
+    desk.accept(&begun, 1).await?;
+    let last = desk.accept(&begun, 2).await?;
+    done(sends(&begun, &last).await?);
     Ok(())
 }
 
@@ -286,8 +323,22 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     done(desk.store.leave_out(tap(), &task, &rest).await?);
     let status = desk.phases(&task).await?;
     let status: Vec<_> = status.iter().map(|phase| phase.1).collect();
-    let (done, out) = (Status::Done, Status::LeftOut);
-    assert_eq!(status, [done, out, out, done, done, done]);
+    let (over, out) = (Status::Done, Status::LeftOut);
+    assert_eq!(status, [over, out, out, over, over, over]);
+    // What is still to do of the second one is not left out with that, and opening it again needs no word
+    // about the first one.
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(
+        desk.store
+            .reopen(tap(), &whole[0].1, undoes, "Again")
+            .await?,
+    );
+    let now = desk.phases(&task).await?;
+    assert_eq!((now[1].1, now[2].1), (out, out));
+    assert_ne!(now[5].1, out);
     Ok(())
 }
 
@@ -329,9 +380,33 @@ async fn going_on_without_the_rest_of_one_change_leaves_the_task_open() -> Resul
     Ok(())
 }
 
+/// The commit that the work on a change began at, also once the one before it is accepted.
+#[tokio::test]
+async fn each_change_has_a_beginning_of_its_own() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    for position in 0..3 {
+        desk.accept(&task, position).await?;
+    }
+    let facts = async || -> Result<(Option<String>, Option<String>)> {
+        let sql = "SELECT base, task_began FROM phase_facts WHERE task=? AND position=4";
+        let facts = sqlx::query_as(sql).bind(&task);
+        facts.fetch_one(&desk.raw).await
+    };
+    assert_eq!(
+        facts().await?,
+        (None, None),
+        "it builds on no accepted step"
+    );
+    done(desk.start_from(&task, 3, "later").await?);
+    assert_eq!(facts().await?, (None, Some("later".into())));
+    Ok(())
+}
+
 /// Opening a change again closes the questions of its own later steps, which the page named.
 #[tokio::test]
-async fn a_question_about_another_change_stays_open() -> Result<()> {
+async fn a_change_that_is_done_again_undoes_nothing_of_a_later_one() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Alarms").await?;
     desk.another_change(&task).await?;
@@ -344,6 +419,27 @@ async fn a_question_about_another_change_stays_open() -> Result<()> {
     done(desk.store.reopen(tap(), &first, undoes, "Again").await?);
     let question = desk.store.request("home", &question).await?.unwrap();
     assert_eq!(question.state, State::Open);
+
+    // The same for a step that is off since. It counts again as it is, should somebody switch it on.
+    let task = desk.ready("Colors").await?;
+    desk.another_change(&task).await?;
+    let first = desk.accept(&task, 0).await?;
+    desk.accept(&task, 3).await?;
+    let checked = desk.accept(&task, 4).await?;
+    let off = "INSERT INTO optional_parts(space,task,part,name)
+        SELECT space,task,'step',name FROM phases WHERE task=? AND position=5";
+    let off = sqlx::query(off).bind(&task).execute(&desk.raw).await?;
+    assert_eq!(off.rows_affected(), 1);
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &first, undoes, "Again").await?);
+    let undone: bool = sqlx::query_scalar("SELECT superseded FROM results WHERE id=?")
+        .bind(&checked)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(!undone);
     Ok(())
 }
 
@@ -386,6 +482,9 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
             );
         }
     }
+    // Its result and its change fit, and only the task does not.
+    let to_other = sent(&own).replacen(&format!("'{task}'"), &format!("'{other}'"), 1);
+    assert!(sqlx::query(&to_other).execute(&desk.raw).await.is_err());
     desk.another_change(&task).await?;
     let second = format!("'{task}-2'");
     assert!(
@@ -407,7 +506,7 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
     // Nor does what is there go to another one later, not even within its task.
     let of_second = desk.phases(&task).await?.remove(3).0;
     let foreign = desk.accept(&other, 0).await?;
-    for wrong in ["NULL".to_owned(), format!("'{other}-1'"), second] {
+    for wrong in ["NULL".to_owned(), format!("'{other}-1'"), second.clone()] {
         for table in ["phases", "sendings", "create_wishes"] {
             let sql = format!("UPDATE {table} SET line={wrong} WHERE id='x'");
             let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
@@ -432,6 +531,16 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
         let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
         assert!(refused.to_string().contains("change"), "{refused}: {sql}");
     }
+
+    // Each change has one wish that is open.
+    desk.accept(&task, 3).await?;
+    let more = |line: &str, position: i64| {
+        let wish = wish(line).replace("'x'", "'y'");
+        wish.replace("position=1", &format!("position={position}"))
+    };
+    let twice = sqlx::query(&more(&own, 1)).execute(&desk.raw).await;
+    assert!(twice.unwrap_err().to_string().contains("UNIQUE"));
+    sqlx::query(&more(&second, 4)).execute(&desk.raw).await?;
     Ok(())
 }
 
@@ -452,6 +561,8 @@ struct Seen {
     revision: i64,
     named: Vec<ChangeShown>,
     out: Vec<String>,
+    merged: Vec<String>,
+    stay: Vec<(String, Option<i64>)>,
     left_out: Vec<String>,
 }
 
@@ -460,25 +571,30 @@ async fn writes(desk: &Desk, task: &str, text: &str) -> Result<Seen> {
     let view = desk.store.task("home", task).await?.unwrap();
     let newest = view.revisions.iter().map(|one| one.number).max().unwrap();
     let revision = done(desk.store.revise(tap(), task, text, newest).await?);
-    let left_out = view.lines.iter().filter(|line| !line.is_merged);
-    let left_out = left_out.filter_map(|line| line.left_out.as_ref().map(|one| one.id.clone()));
     let seen = Seen {
         revision,
-        left_out: left_out.collect(),
         ..Seen::default()
     };
-    Ok(
-        match desk.store.changes_named("home", task, revision).await? {
-            Ok(now) => Seen {
-                named: (now.changes.iter().map(|one| one.name.clone()))
-                    .zip(now.lines)
-                    .collect(),
-                out: now.out,
-                ..seen
-            },
-            Err(_) => seen,
-        },
-    )
+    let Ok(now) = desk.store.changes_named("home", task, revision).await? else {
+        return Ok(seen);
+    };
+    // It ends for what is still to do. A design without names is about the only one that is.
+    let ends = |line: &&LineView| match now.changes.is_empty() {
+        true => !line.is_merged && !line.is_out,
+        false => !line.is_merged && now.lines.contains(&Some(line.id.clone())),
+    };
+    let left_out = view.lines.iter().filter(ends);
+    let left_out = left_out.filter_map(|line| line.left_out.as_ref().map(|one| one.id.clone()));
+    Ok(Seen {
+        left_out: left_out.collect(),
+        named: (now.changes.iter().map(|one| one.name.clone()))
+            .zip(now.lines)
+            .collect(),
+        out: now.out,
+        merged: now.merged,
+        stay: now.stay,
+        ..seen
+    })
 }
 
 /// The owner approves what they saw, and lets these phases start by themselves with it.
@@ -490,6 +606,8 @@ async fn approve(
 ) -> Result<Tapped<()>> {
     let view = desk.store.task("home", task).await?.unwrap();
     let shown = Approve {
+        accepted: 0,
+        review: None,
         revision: seen.revision,
         newest: seen.revision,
         publication: view.summary.publication.map_or(0, |one| one.number),
@@ -505,6 +623,8 @@ async fn approve(
         changes: ChangesShown {
             named: &seen.named,
             out: &seen.out,
+            merged: &seen.merged,
+            stay: &seen.stay,
             left_out: &seen.left_out,
         },
     };
@@ -782,25 +902,7 @@ async fn another_version_takes_a_change_out_and_brings_it_back_with_its_work() -
 /// The owner agreed to a start of each step, and an agent begins the first change and nothing else.
 #[tokio::test]
 async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
-    let desk = Desk::open().await?;
-    let task = desk.task("Alarms").await?;
-    let seen = writes(&desk, &task, &design(&THREE)).await?;
-    let phases = desk.phases(&task).await?;
-    let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
-    let from = desk.starts_from().await?;
-    let starts = ByItself {
-        account: "codex",
-        phases: &phases,
-        policy: order().policy,
-        signed_in: Some("drew"),
-        before: StartsShown::default(),
-        asks: &orchard_store::Asks::NOTHING,
-        pause: desk.sees(&task).await?,
-        keep: false,
-        starts_from: &from,
-        tries: 1,
-    };
-    done(approve(&desk, &task, &seen, Some(starts)).await?);
+    let (desk, task) = starts_with_one_retry().await?;
     let next = async || -> Result<Vec<usize>> {
         let steps = desk.phases(&task).await?;
         let due = desk.store.to_start("home").await?;
@@ -814,7 +916,7 @@ async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
             plan: desk.plan(&task).await?.version,
             ..order()
         };
-        let start = (desk.store).start_approved("home", &one.phase, "base", order, Some("drew"));
+        let start = (desk.store).start_approved("home", &one.phase, "base", order, Some("Pat"));
         Ok(start.await?.expect("it may start"))
     };
     let first = begin(0).await?;
@@ -834,5 +936,476 @@ async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
         accepts(&desk, &task, &begin(at).await?).await?;
     }
     assert_eq!(next().await?, [3], "in the order of the design");
+    Ok(())
+}
+
+/// A squash that nobody can recognize, or a place that Orchard does not know.
+#[tokio::test]
+async fn the_owner_says_that_one_change_is_merged_whatever_became_of_the_others() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &THREE).await?;
+    let data = builds(&desk, &task, "data").await?;
+    let says = async |reached| -> Result<Tapped<()>> {
+        let newest = desk.plan(&task).await?.words;
+        let says = Says {
+            result: Some(&data),
+            flag: None,
+            newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
+            point: Point::Merged,
+            reached,
+            note: "",
+        };
+        Ok((desk.store.say(tap(), &task, says).await?).expect("it is theirs to say"))
+    };
+    let page = first_of(&desk, &task, "page").await?;
+    done(says(true).await?);
+    assert_eq!(desk.phases(&task).await?[page].1, Status::Ready);
+    assert_eq!(told(&desk, &task).await?[0], "1 data merged");
+    done(says(false).await?);
+    let below = Status::Blocked(Blocker::ChangeBelow);
+    assert_eq!(desk.phases(&task).await?[page].1, below);
+    assert_eq!(told(&desk, &task).await?[0], "1 data");
+    Ok(())
+}
+
+/// What was read once keeps a change merged. Nothing begins on it before somebody can read it again.
+#[tokio::test]
+async fn a_change_begins_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &THREE).await?;
+    let data = builds(&desk, &task, "data").await?;
+    let watch = builds(&desk, &task, "watch").await?;
+    for result in [&data, &watch] {
+        desk.store.report(repository(&task, result, true)).await?;
+    }
+    let page = first_of(&desk, &task, "page").await?;
+    let cannot_read = async |result: &str| {
+        let about = Some((&*task, Some(result)));
+        let store = &desk.store;
+        store
+            .cannot_read("home", Source::Repository, &desk.project, about)
+            .await
+    };
+    cannot_read(&watch).await?;
+    let steps = desk.phases(&task).await?;
+    assert_eq!(steps[page].1, Status::Ready, "that is about another one");
+    cannot_read(&data).await?;
+    let below = Refusal::PhaseBlocked(Blocker::ChangeBelow);
+    assert_eq!(why(desk.start(&task, page).await?), Some(below));
+    let now = ["1 data merged", "2 page", "3 watch merged"];
+    assert_eq!(told(&desk, &task).await?, now);
+
+    desk.store.report(repository(&task, &data, true)).await?;
+    accepts(&desk, &task, &done(desk.start(&task, page).await?)).await?;
+    cannot_read(&data).await?;
+    let next = desk.phases(&task).await?[page + 1].1;
+    assert_eq!(next, Status::Ready, "that work began already");
+    Ok(())
+}
+
+/// Another version of the design can say later what a change stands on. Whoever began before that waits too.
+#[tokio::test]
+async fn a_change_that_began_waits_once_it_stands_on_another() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let page = first_of(&desk, &task, "page").await?;
+    let begun = done(desk.start(&task, page).await?);
+    desk.store.fence(&begun.worker).await?;
+    assert!((desk.store.end_run(&begun.worker, Ending::Stopped, "", None)).await?);
+    assert_eq!(desk.phases(&task).await?[page].1, Status::Stopped);
+
+    approved(&desk, &task, &[("data", "nothing"), ("page", "data")]).await?;
+    let below = Refusal::PhaseBlocked(Blocker::ChangeBelow);
+    assert_eq!(why(desk.start(&task, page).await?), Some(below));
+    let data = builds(&desk, &task, "data").await?;
+    desk.store.report(repository(&task, &data, true)).await?;
+    done(desk.start(&task, page).await?);
+    Ok(())
+}
+
+/// The flag is about all of the task, so nobody says with it that something of it is merged.
+#[tokio::test]
+async fn a_yes_to_the_flag_says_of_no_change_that_it_is_merged() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let results = [
+        builds(&desk, &task, "data").await?,
+        builds(&desk, &task, "page").await?,
+    ];
+    done(desk.set(&task, Some("alarms"), &[]).await?.unwrap());
+    let says = async |result: &str| -> Result<_> {
+        let words = desk.plan(&task).await?.words;
+        let says = Says {
+            result: Some(result),
+            flag: Some("alarms"),
+            newest: words.iter().map(|word| word.at).max().unwrap_or(0),
+            point: Point::FlagEveryone,
+            reached: true,
+            note: "",
+        };
+        desk.store.say(tap(), &task, says).await
+    };
+    desk.store
+        .report(repository(&task, &results[1], true))
+        .await?;
+    let no = says(&results[1]).await?.unwrap_err();
+    assert_eq!(no, NotTheirs::NotMerged);
+    let merged = desk.plan(&task).await?.merged;
+    assert_eq!(merged.len(), 1, "{merged:?}");
+    desk.store
+        .report(repository(&task, &results[0], true))
+        .await?;
+    // The page of any of them can say it.
+    done(says(&results[0]).await?.expect("all of it is merged"));
+    let plan = desk.plan(&task).await?;
+    let owner = plan
+        .words
+        .iter()
+        .filter(|word| matches!(word.by, Speaker::Owner(_)));
+    let owner: Vec<_> = owner.map(|word| word.point).collect();
+    assert_eq!(owner, [Point::FlagSome, Point::FlagEveryone]);
+    assert_eq!(plan.stage, Stage::Done);
+    Ok(())
+}
+
+/// The flag is about all changes, so neither their order nor which of them is the last one says what counts.
+#[tokio::test]
+async fn the_last_word_about_the_flag_counts_in_every_order_of_the_changes() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let ab = [("data", "nothing"), ("page", "nothing")];
+    approved(&desk, &task, &ab).await?;
+    let mut results = Vec::new();
+    for (name, _) in ab {
+        let result = builds(&desk, &task, name).await?;
+        desk.store.report(repository(&task, &result, true)).await?;
+        results.push(result);
+    }
+    done(desk.set(&task, Some("alarms"), &[]).await?.unwrap());
+    done(desk.say(&task, Point::FlagEveryone, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+
+    approved(&desk, &task, &[ab[1], ab[0]]).await?;
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done, "only the order");
+    done(desk.say(&task, Point::FlagEveryone, false).await?.unwrap());
+    for order in [ab, [ab[1], ab[0]]] {
+        approved(&desk, &task, &order).await?;
+        assert_eq!(desk.plan(&task).await?.stage, Stage::OnItsWay);
+    }
+    // One of them is built again since, and nobody said yet that the flag is on for that.
+    done(desk.say(&task, Point::FlagEveryone, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+    let later = "UPDATE result_decisions SET turn=(SELECT last+1 FROM clock) WHERE result=?";
+    let later = sqlx::query(later).bind(&results[0]);
+    later.execute(&desk.raw).await?;
+    let words = desk.plan(&task).await?.words;
+    assert!(
+        words.iter().all(|word| word.point == Point::Merged),
+        "{words:?}"
+    );
+    Ok(())
+}
+
+/// It was one of two, so its page says of it alone whether it is merged, and that is the only way to say it.
+#[tokio::test]
+async fn a_yes_to_the_flag_merges_no_change_that_is_left_alone() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let ab = [("data", "nothing"), ("page", "nothing")];
+    approved(&desk, &task, &ab).await?;
+    let result = builds(&desk, &task, "data").await?;
+    approved(&desk, &task, &ab[..1]).await?;
+    done(desk.set(&task, Some("alarms"), &[]).await?.unwrap());
+    let said = desk.say(&task, Point::FlagEveryone, true).await?;
+    assert_eq!(said.unwrap_err(), NotTheirs::NotMerged);
+    assert!(desk.plan(&task).await?.merged.is_empty());
+    done(desk.say(&task, Point::Merged, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.merged, [result]);
+    done(desk.say(&task, Point::FlagEveryone, true).await?.unwrap());
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Done);
+    Ok(())
+}
+
+/// The owner read that one is still built, or that no pull request of it stays open.
+#[tokio::test]
+async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &THREE).await?;
+    let data = builds(&desk, &task, "data").await?;
+    let seen = writes(&desk, &task, &design(&THREE)).await?;
+    desk.store.report(repository(&task, &data, true)).await?;
+    let old = why(approve(&desk, &task, &seen, None).await?);
+    assert_eq!(old, Some(Refusal::Outdated), "it is merged already");
+
+    let watch = builds(&desk, &task, "watch").await?;
+    let seen = writes(&desk, &task, &design(&THREE[..2])).await?;
+    assert_eq!(
+        (&seen.merged, &seen.stay),
+        (&vec![format!("{task}-1")], &vec![])
+    );
+    let sent = |state: &str| {
+        format!(
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,line)
+            VALUES ('home','s1','{task}','{watch}','github','','',0,'','','','','','','','',1,'','',
+                {state},'{task}-3')"
+        )
+    };
+    sqlx::query(&sent("'half',NULL,NULL"))
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(desk.store.half_sendings("home").await?.len(), 1);
+    let old = why(approve(&desk, &task, &seen, None).await?);
+    assert_eq!(old, Some(Refusal::Outdated), "something of it may be there");
+    let halfway = writes(&desk, &task, &design(&THREE[..2])).await?;
+    assert_eq!(halfway.stay, [(format!("{task}-3"), None)]);
+    sqlx::query("UPDATE sendings SET state='opened', request_there='yes', number=8, stood='open'")
+        .execute(&desk.raw)
+        .await?;
+    let old = why(approve(&desk, &task, &halfway, None).await?);
+    assert_eq!(old, Some(Refusal::Outdated), "its pull request stays open");
+    let seen = writes(&desk, &task, &design(&THREE[..2])).await?;
+    assert_eq!(seen.stay, [(format!("{task}-3"), Some(8))]);
+    done(approve(&desk, &task, &seen, None).await?);
+
+    sqlx::query("UPDATE sendings SET state='half', request_there='no', number=NULL, stood=NULL")
+        .execute(&desk.raw)
+        .await?;
+    let half = desk.store.half_sendings("home").await?;
+    assert_eq!(half, [], "nobody finishes what the design left out");
+    Ok(())
+}
+
+/// The owner went on without the reviews of two changes. One is merged since, and the other one was taken
+/// out while its pull request was open.
+#[tokio::test]
+async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    sqlx::query("UPDATE phases SET read_only=1 WHERE position>1")
+        .execute(&desk.raw)
+        .await?;
+    approved(&desk, &task, &[("data", "nothing"), ("watch", "nothing")]).await?;
+    let mut results = vec![];
+    for name in ["data", "watch"] {
+        let first = first_of(&desk, &task, name).await?;
+        results.push(accepts(&desk, &task, &done(desk.start(&task, first).await?)).await?);
+        let lines = lines(&desk, &task).await?;
+        let line = lines.iter().find(|line| line.name.as_deref() == Some(name));
+        let rest = line.unwrap().rest.clone().unwrap();
+        done(desk.store.leave_out(tap(), &task, &rest).await?);
+    }
+    desk.store
+        .report(repository(&task, &results[0], true))
+        .await?;
+    sqlx::query(
+        "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            files,author,title,text,credit,at,sent_by,commit_id,state,line,request_there,number,stood)
+        VALUES ('home','x',?1,?2,'github','github.com','tide/timer',0,'main','b','','','','','','',1,
+            '','','opened',?1||'-2','yes',8,'open')",
+    )
+    .bind(&task)
+    .bind(&results[1])
+    .execute(&desk.raw)
+    .await?;
+    let followed = async || desk.store.open_sendings("home", &desk.project).await;
+    let has = async || -> Result<Vec<Option<String>>> {
+        // The page of a change that is out has none, so this asks what a merge counts for.
+        let sql = "SELECT (SELECT r.result FROM task_results r WHERE r.line=l.id)
+            FROM lines l WHERE l.task=? ORDER BY l.id";
+        sqlx::query_scalar(sql)
+            .bind(&task)
+            .fetch_all(&desk.raw)
+            .await
+    };
+
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    assert_eq!(
+        told(&desk, &task).await?,
+        ["1 data merged", "3 page", "2 watch out"]
+    );
+    let both = [Some(results[0].clone()), Some(results[1].clone()), None];
+    assert_eq!(has().await?, both);
+    // Only what is merged is left in the design, and that needs no yes again.
+    approved(&desk, &task, &[("data", "nothing")]).await?;
+    assert_eq!(has().await?, both);
+    let left = "SELECT id FROM left_out_now WHERE line=?1||'-2'";
+    let left: String = sqlx::query_scalar(left)
+        .bind(&task)
+        .fetch_one(&desk.raw)
+        .await?;
+    let back = desk.store.bring_back(tap(), &task, &left).await?;
+    assert_eq!(why(back), Some(Refusal::Outdated), "nobody works on it");
+    // The task is merged without it, and its pull request stays open.
+    assert_eq!(followed().await?.len(), 1);
+
+    // Somebody merged it in the meantime, so nothing of it is done again.
+    desk.store
+        .report(repository(&task, &results[1], true))
+        .await?;
+    assert!(followed().await?.is_empty());
+    approved(&desk, &task, &[("data", "nothing"), ("watch", "nothing")]).await?;
+    let now = ["1 data merged", "2 watch merged", "3 page out"];
+    assert_eq!(told(&desk, &task).await?, now);
+    assert_eq!(
+        desk.store
+            .task("home", &task)
+            .await?
+            .unwrap()
+            .summary
+            .plan
+            .stage,
+        Stage::Done
+    );
+    Ok(())
+}
+
+/// What stands outside of a change is for its own steps, and then for the owner. The same for the words of
+/// the owner to the one who built it.
+#[tokio::test]
+async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let first = done(desk.start(&task, 0).await?);
+    let receiver = Receiver {
+        generation: 1,
+        working: true,
+        outdates: None,
+    };
+    let note = (desk.store).note(tap(), &first.worker.phase, "The data only.", 1, receiver);
+    done(note.await?);
+    let result = accepts(&desk, &task, &first).await?;
+    for at in 1..3 {
+        accepts(&desk, &task, &done(desk.start(&task, at).await?)).await?;
+    }
+    let sql = "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,line)
+        VALUES ('home','s1',?1,?2,'github','','',0,'','','','','','','','',1,'','','opened','yes',7,'open',
+            ?1||'-1')";
+    let sent = sqlx::query(sql).bind(&task).bind(&result);
+    sent.execute(&desk.raw).await?;
+    let mut its = outside::letter("7", &task);
+    let address = Some("https://github.com/tide/timer/pull/7");
+    its.link = address;
+    let ids = outside::link(&desk.store, "home", its).await?;
+    sqlx::query("UPDATE sendings SET artifact=?")
+        .bind(&ids.artifact)
+        .execute(&desk.raw)
+        .await?;
+    let whose = "SELECT phase FROM link_phases WHERE artifact=?";
+    let whose: Option<String> = sqlx::query_scalar(whose)
+        .bind(&ids.artifact)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(whose, None, "the owner hears it");
+    // Somebody links it once more, under another kind and to a step of the other change.
+    let phases = desk
+        .store
+        .task("home", &task)
+        .await?
+        .unwrap()
+        .summary
+        .phases;
+    let mut again = outside::letter("seven", &task);
+    again.link = address;
+    (again.kind, again.about.phase) = ("card", Some(phases[3].id.as_str()));
+    let twin = outside::link(&desk.store, "home", again).await?.artifact;
+    let whose: Vec<Option<String>> = sqlx::query_scalar("SELECT phase FROM link_phases")
+        .fetch_all(&desk.raw)
+        .await?;
+    assert_eq!(
+        whose,
+        [None, None],
+        "it is the pull request of the first one"
+    );
+    let others = async |at: usize| desk.store.of_other_changes("home", &phases[at].id).await;
+    assert_eq!(others(0).await?, BTreeSet::new());
+    assert_eq!(others(3).await?, BTreeSet::from([ids.artifact, twin]));
+
+    let next = done(desk.start(&task, 3).await?);
+    let told = desk.store.told_before(&next.worker).await?;
+    assert!(told.is_empty(), "{told:?}");
+    let back = sqlx::query("UPDATE workers SET state='active' WHERE phase=?");
+    let back = back.bind(&first.worker.phase).execute(&desk.raw).await;
+    let back = back.unwrap_err().to_string();
+    assert!(back.contains("a worker of their own"), "{back}");
+    Ok(())
+}
+
+async fn starts_with_one_retry() -> Result<(Desk, String)> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let seen = writes(&desk, &task, &design(&THREE)).await?;
+    let phases = desk.phases(&task).await?;
+    let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
+    let from = desk.starts_from().await?;
+    let starts = ByItself {
+        account: "codex",
+        phases: &phases,
+        policy: order().policy,
+        signed_in: Some("Pat"),
+        before: StartsShown::default(),
+        asks: &orchard_store::Asks::NOTHING,
+        pause: desk.sees(&task).await?,
+        keep: false,
+        starts_from: &from,
+        tries: 1,
+    };
+    done(approve(&desk, &task, &seen, Some(starts)).await?);
+    Ok((desk, task))
+}
+
+/// Each change gets its own retry. A retry has priority over beginning the next change.
+#[tokio::test]
+async fn one_retry_for_each_change_is_neither_shared_nor_renewed() -> Result<()> {
+    let (desk, task) = starts_with_one_retry().await?;
+    let steps = desk.phases(&task).await?;
+    let store = &desk.store;
+    let again = async |at: usize| -> Result<()> {
+        let phase = &steps[at].0;
+        for turn in 0..2 {
+            let due = store.to_start("home").await?;
+            assert_eq!(due.len(), 1);
+            assert_eq!(&due[0].phase, phase);
+            let order = Order {
+                plan: desk.plan(&task).await?.version,
+                ..order()
+            };
+            let one = store
+                .start_approved("home", phase, "base", order, Some("Pat"))
+                .await?
+                .unwrap();
+            store.runs_for(&one.worker, "Pat").await?;
+            let no = Some(orchard_store::Reason::NoResult);
+            assert!(
+                store
+                    .end_run_for(&one.worker, Ending::Failed, no, "", None)
+                    .await?
+            );
+            store.confirm_stopped(&one.worker).await?;
+            let view = store.task("home", &task).await?.unwrap();
+            let tries = &view.summary.phases[at].tries;
+            assert_eq!((tries.used, tries.allowed), (turn, 1));
+            if turn == 1 {
+                assert_eq!(tries.all[0].n, 1);
+                assert!(!tries.is_due());
+            } else {
+                assert!(tries.is_due(), "{tries:?}");
+            }
+        }
+        Ok(())
+    };
+    again(0).await?;
+    let next = desk.plan(&task).await?.starts.unwrap();
+    assert_eq!(next.used, 0);
+    assert!(next.says.contains("once at most"), "{}", next.says);
+    again(6).await?;
+    assert!(store.to_start("home").await?.is_empty());
     Ok(())
 }

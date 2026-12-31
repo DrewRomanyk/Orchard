@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS commands (
 
 -- `by_use` is only there if the account is paid by use, and is a mark of all its settings. With
 -- another one `balanced` ends, because the owner said it of the earlier settings. `choice` goes up
--- whenever `balanced` or `by_use` changes, so a tap that comes late never counts.
+-- whenever `balanced` or `by_use` changes, so a tap that comes late never counts. `keeps` is the percent of
+-- its limit below which nothing new starts by itself, or NULL. It permits nothing.
 CREATE TABLE IF NOT EXISTS accounts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
     by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
     choice INTEGER NOT NULL DEFAULT 0,
+    keeps INTEGER CHECK (keeps BETWEEN 1 AND 99),
     PRIMARY KEY (space, id)
 ) STRICT;
 
@@ -236,6 +238,8 @@ CREATE TABLE IF NOT EXISTS phases (
         CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0)),
     designs INTEGER NOT NULL DEFAULT 0
         CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL)),
+    -- Set for whoever reads the logs of this one, which is no step of a task. See `log_readers`.
+    rollout TEXT,
     line TEXT,
     place INTEGER CHECK (place > 0),
     PRIMARY KEY (space, id),
@@ -476,6 +480,8 @@ CREATE TABLE IF NOT EXISTS workers (
     stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
     reviewed_by TEXT,
     undone_after INTEGER CHECK (undone_after >= generation),
+    -- Only a wait for disk space consults this. A worker already at work may finish.
+    paused_since_start INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     CHECK (stopped = 0 OR state <> 'active'),
@@ -499,6 +505,13 @@ WHEN new.state = 'active' AND EXISTS (SELECT 1 FROM phases p
     WHERE p.space = new.space AND p.id = new.phase)
 BEGIN
     SELECT RAISE(ABORT, 'an agent works on another change of this task');
+END;
+
+-- A worker that was fenced has no right to go on, so nothing makes it the second one later.
+CREATE TRIGGER IF NOT EXISTS a_worker_never_comes_back BEFORE UPDATE OF state, phase ON workers
+WHEN new.state = 'active' AND (new.phase <> old.phase OR old.state <> 'active')
+BEGIN
+    SELECT RAISE(ABORT, 'whoever goes on gets a worker of their own');
 END;
 
 -- Nor does anybody build before the owner approved a design, or design before they accepted the brief
@@ -638,11 +651,11 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
 -- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
--- something since Orchard asks for it. `held_versions` are all that were held there or in Orchard, so
--- nothing merges them by itself. `held_until` is there if a version can have come while it was held, and
--- the first look with a higher number than that is the last one to add its version. `drafted_again` is
--- the highest number that its kind ever said for how often it was made a draft again. All times are Unix
--- milliseconds.
+-- something since Orchard asks for it. `held_until` is there if a version can have come while it was held,
+-- and the first look with a higher number than that is the last one to add its version. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
+-- again. `newest_sent` is the last one of `sendings` whose commit a look found here since it went out. `addresses`
+-- has each one that this had before as a pull request, in small letters, because a repository can get another
+-- name. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -677,13 +690,57 @@ CREATE TABLE IF NOT EXISTS artifacts (
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
-    held_versions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions)),
     held_until INTEGER,
+    -- The first reading on which a merge tap can still count.
+    merge_after INTEGER NOT NULL DEFAULT 0,
     drafted_again INTEGER NOT NULL DEFAULT 0,
+    newest_sent TEXT,
+    addresses TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(addresses)),
+    source_at INTEGER,
+    -- Since when its source gives only states that may be from before.
+    older_since INTEGER,
+    -- An old answer after the hour could not settle a request.
+    older_held INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
     CHECK (gone = 0 OR why IS NOT NULL)
+) STRICT;
+
+-- Every address that this one ever had. `address` and `kind` are hashes. **A deleted one can still be in here,**
+-- and in `held_versions` and `needs_person` too: `artifact` is a hash of its kind and ID then, so nobody can read
+-- what that was, and it counts for others as if it was still there. If it comes back, it gets its new ID.
+CREATE TABLE IF NOT EXISTS artifact_addresses (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    address TEXT NOT NULL,
+    -- With the kind in it, SQLite needs no more than this index. Each has one kind only.
+    PRIMARY KEY (space, artifact, kind, address)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, kind, artifact);
+
+-- What is the same change: two of different kinds that ever had the same address, or that each had one with
+-- a third. That stays so, because nobody can tell which of them went elsewhere since. **Two of one kind never
+-- are,** because their kind gave them two IDs. A pair can be in it more than once. `b` is `a` itself if nothing is
+-- between them. Without statistics SQLite would begin with every address of the space, and `CROSS JOIN` keeps
+-- this order. A `UNION` would be read as a whole for each row outside of it.
+CREATE VIEW IF NOT EXISTS same_changes AS
+SELECT a.space, a.artifact, d.artifact AS other FROM artifact_addresses a
+CROSS JOIN artifact_addresses b ON b.space = a.space AND b.address = a.address
+    AND (b.artifact = a.artifact OR b.kind <> a.kind)
+CROSS JOIN artifact_addresses c ON c.space = b.space AND c.artifact = b.artifact
+CROSS JOIN artifact_addresses d ON d.space = c.space AND d.address = c.address
+    AND d.kind <> a.kind AND (b.artifact = a.artifact OR d.kind <> b.kind);
+
+-- The hash of each version seen under a hold, so a rule can never merge it. Even a version that
+-- looks like a hash is hashed when Orchard sees it.
+CREATE TABLE IF NOT EXISTS held_versions (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    version TEXT NOT NULL,
+    PRIMARY KEY (space, artifact, version)
 ) STRICT;
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
@@ -820,6 +877,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     runs TEXT,
     -- What its program was told besides the input.
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
+    -- The words of the rule that would have done it, if it only asks because the task came back.
+    rests TEXT,
     -- The project of its task was deleted, and another one still has the artifact.
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     -- It went to the owner because a person has to do it, so nothing but their tap does it.
@@ -827,6 +886,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     -- Which of the actions that the owner can keep for a person this one that waits for them is. Empty if
     -- nobody knows.
     does TEXT CHECK (json_valid(does)),
+    -- Somebody put its merge on hold while it ran, so it does not go on, also if that is over by now.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -878,6 +939,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     paused INTEGER,
     -- The change that the owner said is live, if the design names no place.
     is_live TEXT,
+    -- What an agent found in the logs, as long as the owner did not answer. The next right takes it over.
+    found TEXT,
     -- What it said the last time, and the numbers that this rests on.
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
@@ -917,6 +980,91 @@ CREATE TABLE IF NOT EXISTS rollout_moves (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout) WHERE closed = 0;
+
+-- Who gets the words of a log in a project. `provider` is the kind of its account, with the mark of its
+-- settings if that is paid by use. It holds for every flag there, until it is taken back.
+CREATE TABLE IF NOT EXISTS logs_go_to (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL)),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_logs_go_to ON logs_go_to (space, project, artifact, provider)
+    WHERE ended_at IS NULL;
+
+-- The agent that reads a log before each step of a flag, as the owner approved it. All of its runs are in
+-- `phase`. `waits_since` is since when only the logs keep the flag from going up.
+CREATE TABLE IF NOT EXISTS log_readers (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    account TEXT NOT NULL,
+    model TEXT,
+    effort TEXT,
+    waits_since INTEGER,
+    -- A step given to the owner stays there after they lift the setting.
+    kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0,1)),
+    PRIMARY KEY (space, rollout),
+    UNIQUE (space, phase),
+    FOREIGN KEY (space, rollout) REFERENCES rollouts (space, id),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
+-- Each try to hear what the logs say of one step, which is a share and since when it counts. Without a
+-- `generation` no agent started. Nobody answered yet while `says` is NULL. The logs themselves are
+-- nowhere here.
+CREATE TABLE IF NOT EXISTS log_readings (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    share REAL NOT NULL,
+    since INTEGER NOT NULL,
+    read_to INTEGER NOT NULL,
+    generation INTEGER,
+    says TEXT CHECK (says IN ('clear', 'found', 'cannot_tell')),
+    words TEXT NOT NULL DEFAULT '',
+    -- Since when it stands like this.
+    at INTEGER NOT NULL,
+    tries INTEGER NOT NULL,
+    PRIMARY KEY (space, rollout, number),
+    CHECK (generation IS NOT NULL OR says = 'cannot_tell'),
+    FOREIGN KEY (space, rollout) REFERENCES log_readers (space, rollout)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_reading_of_a_run ON log_readings (space, rollout, generation);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_reading ON log_readings (space, rollout) WHERE says IS NULL;
+
+-- An answer counts for one step and its time. Whoever changes these or turns the flag off stops the agent
+-- with that, and the Host ends its process like that of a Lead whose time is up.
+CREATE TRIGGER IF NOT EXISTS logs_of_another_step AFTER UPDATE OF ended, share, since, is_off ON rollouts
+WHEN (new.ended, new.share, new.since, new.is_off) IS NOT (old.ended, old.share, old.since, old.is_off) BEGIN
+    INSERT INTO run_deadlines (space, phase, generation, at)
+        SELECT w.space, w.phase, w.generation, unixepoch() FROM log_readers l
+        JOIN workers w ON w.space = l.space AND w.phase = l.phase AND w.state = 'active'
+        WHERE l.space = new.space AND l.rollout = new.id
+        ON CONFLICT DO UPDATE SET at = min(at, excluded.at);
+    UPDATE workers SET state = 'fenced' WHERE space = new.space AND state = 'active' AND phase =
+        (SELECT phase FROM log_readers WHERE space = new.space AND rollout = new.id);
+END;
+
+-- What an agent found in the logs waits for a yes to the next step, or for another share.
+CREATE TRIGGER IF NOT EXISTS found_is_answered AFTER UPDATE OF share, next ON rollouts
+WHEN new.share <> old.share OR new.next > old.next BEGIN
+    UPDATE rollouts SET found = NULL WHERE space = new.space AND id = new.id AND found IS NOT NULL;
+    UPDATE log_readers SET kept = 0 WHERE space = new.space AND rollout = new.id AND kept = 1;
+END;
 
 -- A draft is for the version that it was written for, and for a task that still has the artifact.
 CREATE TRIGGER IF NOT EXISTS drafts_of_other_version AFTER UPDATE OF version, gone ON artifacts
@@ -972,11 +1120,13 @@ CREATE TABLE IF NOT EXISTS drafts_known (
     PRIMARY KEY (space, mark)
 ) STRICT;
 
--- The same version later is not the one that the owner saw, because something else was there meanwhile.
-CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version ON artifacts
-WHEN new.version <> old.version BEGIN
-    UPDATE draft_yeses SET ended = 'changed'
-    WHERE space = new.space AND artifact = new.id AND ended IS NULL;
+-- With each look, because one that was found can go out again. While it is on its way nothing is said about it.
+CREATE TRIGGER IF NOT EXISTS artifacts_newest_sent AFTER UPDATE OF version ON artifacts BEGIN
+    UPDATE artifacts SET newest_sent = s.id
+    FROM (SELECT max(rowid) AS number, id FROM sendings
+        WHERE space = new.space AND commit_id = new.version AND state <> 'sending') s
+    WHERE space = new.space AND artifacts.id = new.id AND s.number > coalesce(
+        (SELECT k.rowid FROM sendings k WHERE k.space = new.space AND k.id = new.newest_sent), 0);
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_not_done AFTER UPDATE OF state ON artifact_actions
@@ -1056,20 +1206,25 @@ SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', '
 AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
         WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
     AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
-        OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
-            WHERE n.space = a.space AND n.ended_at IS NULL
-            AND (o.id = a.id OR lower(o.link) = lower(a.link)))
+        OR EXISTS (SELECT 1 FROM needs_person n
+            WHERE n.space = a.space AND n.ended_at IS NULL AND (n.artifact = a.id
+                OR n.artifact IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)))
         -- The same as `STILL_READ` in `holds.rs`.
         OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
             JOIN tasks t ON t.space = l.space AND t.id = l.task
-            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
+            WHERE o.space = a.space AND o.hold = 'yes' AND o.gone = 0
+            AND o.id IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)
+            AND l.ended IS NULL
             AND NOT EXISTS (SELECT 1 FROM archived_projects p
-                WHERE p.space = t.space AND p.project = t.project)))))
+                WHERE p.space = t.space AND p.project = t.project)
+            AND NOT EXISTS (SELECT 1 FROM drops d
+                WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL)))))
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
 WHERE r.replaced = 0 AND (r.state = 'no_answer'
-    OR (r.state = 'failed' AND r.stopped = 'last_try' AND a.gone = 0 AND a.version = r.version));
+    OR (r.state = 'failed' AND r.stopped = 'last_try'
+        AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
@@ -1113,6 +1268,110 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_action_rule ON action_rules
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_create_rule ON action_rules (space, project)
     WHERE ended_at IS NULL AND binds IS NOT NULL;
+
+-- What a rule only asks, because the task came back, rests on that rule, on its kind as the owner agreed to it and on
+-- what is different there for the owner. The same step that changes one of them takes the question back, so nobody
+-- says yes to words that count no more. The next look asks anew, with those that count then.
+-- A rule for another task or artifact changes nothing here, and neither does one that a narrower one comes before.
+CREATE TRIGGER IF NOT EXISTS asked_by_other_rule AFTER INSERT ON action_rules BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'Your rule is a different one now.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL AND action = new.action
+        AND (new.task IS NULL OR new.task = task) AND (new.artifact IS NULL OR new.artifact = artifact)
+        AND task IN (SELECT id FROM tasks WHERE space = new.space AND project = new.project)
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind)
+        AND NOT EXISTS (SELECT 1 FROM action_rules r WHERE r.space = new.space AND r.project = new.project
+            AND r.kind = new.kind AND r.action = new.action AND r.ended_at IS NULL AND r.binds IS NULL
+            AND (r.task IS NULL OR r.task = artifact_actions.task)
+            AND (r.artifact IS NULL OR r.artifact = artifact_actions.artifact)
+            AND (r.artifact IS NULL, r.task IS NULL) < (new.artifact IS NULL, new.task IS NULL));
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_by_ended_rule AFTER UPDATE OF ended_at ON action_rules
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'Your rule is a different one now.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL AND action = new.action
+        AND (new.task IS NULL OR new.task = task) AND (new.artifact IS NULL OR new.artifact = artifact)
+        AND task IN (SELECT id FROM tasks WHERE space = new.space AND project = new.project)
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind)
+        AND NOT EXISTS (SELECT 1 FROM action_rules r WHERE r.space = new.space AND r.project = new.project
+            AND r.kind = new.kind AND r.action = new.action AND r.ended_at IS NULL AND r.binds IS NULL
+            AND (r.task IS NULL OR r.task = artifact_actions.task)
+            AND (r.artifact IS NULL OR r.artifact = artifact_actions.artifact)
+            AND (r.artifact IS NULL, r.task IS NULL) < (new.artifact IS NULL, new.task IS NULL));
+END;
+
+-- The same for the right to open something. The two sentences are those of `CameBack::says`.
+CREATE TRIGGER IF NOT EXISTS asked_by_ended_right AFTER UPDATE OF ended_at ON action_rules
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL AND new.binds IS NOT NULL BEGIN
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT id FROM tasks WHERE space = new.space AND project = new.project)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_before_other_yes AFTER UPDATE OF ended_at ON kind_yes
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'What its kind does was decided anew.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind);
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT t.id FROM tasks t JOIN action_rules r ON r.space = t.space
+            AND r.project = t.project WHERE t.space = new.space AND r.kind = new.kind AND r.binds IS NOT NULL
+            AND r.ended_at IS NULL)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_before_override AFTER INSERT ON kind_overrides BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'What its kind does was decided anew.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind);
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT t.id FROM tasks t JOIN action_rules r ON r.space = t.space
+            AND r.project = t.project WHERE t.space = new.space AND r.kind = new.kind AND r.binds IS NOT NULL
+            AND r.ended_at IS NULL)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS asked_before_ended_override AFTER UPDATE OF ended_at ON kind_overrides
+WHEN new.ended_at IS NOT NULL AND old.ended_at IS NULL BEGIN
+    UPDATE artifact_actions SET rests = iif(by = 'rule', rests, ''), state = iif(by = 'rule', 'outdated', state),
+        why = iif(by = 'rule', 'What its kind does was decided anew.', why),
+        ended_at = iif(by = 'rule', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at)
+    WHERE space = new.space AND state = 'asks' AND rests IS NOT NULL
+        AND artifact IN (SELECT id FROM artifacts WHERE space = new.space AND kind = new.kind);
+    UPDATE create_wishes SET problem = iif(by <> 'rule' AND state = 'open',
+            'An agent asked for this while your rules rested, so it waits for you.', ''),
+        ended_by = iif(by = 'rule' AND state = 'open', 'rule', ended_by),
+        ended_at = iif(by = 'rule' AND state = 'open', CAST(unixepoch('subsec') * 1000 AS INTEGER), ended_at),
+        state = iif(by = 'rule' AND state = 'open', 'replaced', state)
+    WHERE space = new.space AND task IN (SELECT t.id FROM tasks t JOIN action_rules r ON r.space = t.space
+            AND r.project = t.project WHERE t.space = new.space AND r.kind = new.kind AND r.binds IS NOT NULL
+            AND r.ended_at IS NULL)
+        AND problem IN ('You took this task up again, so your rules ask you first.',
+            'You opened the initiative of this task again, so your rules ask you first.');
+END;
 
 -- What the last action rested on that happened by itself, or that the owner did where a rule could do
 -- it by itself, so that another version alone never repeats it. `last` is that action. It is `settled`
@@ -1216,8 +1475,8 @@ CREATE TABLE IF NOT EXISTS runs (
     reason TEXT CHECK (reason IN ('no_result', 'not_started', 'not_reached', 'limit', 'refused',
         'not_allowed', 'signed_out', 'connection', 'crashed', 'closed', 'lost')),
     -- The run with which the conversation of this one's agent began: itself, or an earlier one if the
-    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
-    -- in a thread and before this column.
+    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and before this
+    -- column. The runs of a Lead and in a thread had none before the owner could interrupt them.
     conversation INTEGER,
     -- The row of `phases` whose run that was, if it is not the one of this run. Then the agent of an
     -- earlier step goes on in this one.
@@ -1274,6 +1533,15 @@ CREATE TABLE IF NOT EXISTS finding_answers (
     FOREIGN KEY (space, review) REFERENCES results (space, id),
     FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
 ) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS an_answer_is_about_a_finding BEFORE INSERT ON finding_answers
+WHEN NOT EXISTS (SELECT 1 FROM design_reviews v JOIN results r
+    ON r.space = v.space AND r.phase = v.phase AND r.generation = v.generation
+    WHERE v.space = new.space AND v.task = new.task AND r.id = new.review
+    AND new.finding <= json_array_length(r.findings))
+BEGIN
+    SELECT RAISE(ABORT, 'no review of a design of this task has this finding');
+END;
 
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
 -- Orchard's private folder, and never here. `began` is the run with which it began.
@@ -1442,10 +1710,6 @@ CREATE TABLE IF NOT EXISTS results (
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     how_to_try TEXT CHECK (json_valid(how_to_try)),
-    -- The number of the setting in `needs_person` that kept pushing or opening for a person when this was
-    -- there already, once that setting ended. No draft opens by itself for it any more, and nothing of it
-    -- goes onto one. A number and no time, because a clock can go back.
-    draft_kept_by INTEGER,
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -1517,6 +1781,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     turn INTEGER,
+    -- The owner reserved publication of this result for a separate tap.
+    only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
@@ -1683,7 +1949,7 @@ AND r.publication = (SELECT max(b.number) FROM publications b
 AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = q.space AND x.task = q.task
     AND x.taken_up IS NULL);
 
--- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
+-- What a Lead was asked about tasks that are dropped now. Once they are taken up, it gets what it had read.
 CREATE VIEW IF NOT EXISTS resting_questions AS
 SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
 JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
@@ -1752,7 +2018,16 @@ SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS t
         AND n.out_by IS NOT NULL) AS is_out
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
+WHERE p.task IS NOT NULL AND p.designs = 0
+    AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = p.space AND x.phase = p.id)
+    AND NOT EXISTS (SELECT 1 FROM left_out_now o
+        WHERE o.space = p.space AND o.line = p.line AND o.position < p.position)
+    AND NOT EXISTS (SELECT 1 FROM phases earlier
+        WHERE earlier.space = p.space AND earlier.line = p.line AND earlier.position < p.position
+        AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = earlier.space AND x.phase = earlier.id)
+        AND NOT EXISTS (SELECT 1 FROM results a WHERE a.space = earlier.space AND a.phase = earlier.id
+            AND a.decision = 'accepted' AND a.superseded = 0))
+    AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.line = p.line AND l.position > p.position
@@ -1784,7 +2059,7 @@ CREATE TABLE IF NOT EXISTS joined (
 -- `files` are the latest save that counts, and `started_from` is where the work that counts began.
 -- `task_began` is where the first work on the whole change began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
-SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
+SELECT p.space, p.id AS phase, p.project, p.task, p.rollout, p.line, p.position,
     coalesce(p.place, p.position) AS place, p.redo_after,
     NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
         AND e.position < p.position AND e.line IS p.line
@@ -1850,20 +2125,44 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
+-- Of which changes the steps are at which the owner has an artifact, also under another kind or for another
+-- task. Without statistics SQLite would begin with every step, and `CROSS JOIN` keeps this order.
+CREATE VIEW IF NOT EXISTS linked_steps AS
+SELECT b.space, p.task, p.line, b.id AS artifact FROM artifacts b
+CROSS JOIN artifact_links k ON k.space = b.space AND k.ended IS NULL AND k.confirmed = 1 AND k.artifact IN
+    (SELECT b.id UNION ALL SELECT m.other FROM same_changes m WHERE m.space = b.space AND m.artifact = b.id)
+CROSS JOIN phases p ON p.space = k.space AND p.id = k.phase AND p.line IS NOT NULL;
+
+-- Of which changes a pull request is that Orchard did not open. This is apart from `changes_of_artifacts`,
+-- because SQLite would read a `UNION` of both as a whole for each row outside of it.
+CREATE VIEW IF NOT EXISTS linked_changes AS
+SELECT space, task, line, artifact FROM linked_steps k
+WHERE NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = k.space AND c.artifact = k.artifact);
+
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
--- one of its change that is not. NULL after the last one, and then the owner gets it, because the agent
--- of another change is about something else.
+-- one of its change that is not. That is one of those that it is the pull request of, also if somebody linked it
+-- to a step of another one, or else the one of the phase. NULL after the last one, and then the owner gets
+-- it, because the agent of another change is about something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
-        AND f.accepted = 0 AND f.left_out = 0),
+        AND f.accepted = 0 AND f.left_out = 0 AND (f.line IS NULL OR l.of IS NULL
+            OR f.line IN (SELECT value FROM json_each(l.of)))),
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
-        AND f.accepted = 0 AND f.left_out = 0 AND coalesce(f.line = (SELECT p.line FROM phases p
-            WHERE p.space = l.space AND p.id = l.phase), 1) ORDER BY f.position LIMIT 1)) AS phase
-FROM artifact_links l WHERE l.ended IS NULL;
+        AND f.accepted = 0 AND f.left_out = 0 AND iif(l.of IS NULL,
+            coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase), 1),
+            f.line IN (SELECT value FROM json_each(l.of)))
+        ORDER BY f.position LIMIT 1)) AS phase
+FROM (SELECT k.space, k.id, k.task, k.artifact, k.phase, coalesce(
+        (SELECT json_group_array(c.line) FROM changes_of_artifacts c
+            WHERE c.space = k.space AND c.task = k.task AND c.artifact = k.artifact HAVING count(*) > 0),
+        (SELECT json_group_array(c.line) FROM linked_steps c
+            WHERE c.space = k.space AND c.task = k.task AND c.artifact = k.artifact HAVING count(*) > 0)) AS of
+    FROM artifact_links k WHERE k.ended IS NULL) l;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
 -- yet, or ran as another command, still waits. `counts` is 0 if its row is about another command.
+-- Whoever designs changes no files, so no check says anything about their work.
 CREATE VIEW IF NOT EXISTS check_states AS
 SELECT f.space, f.project, f.task, f.phase, f.files, c.key AS place, c.value AS item,
     json_extract(c.value, '$[0]') AS name,
@@ -1876,7 +2175,8 @@ LEFT JOIN checks k ON k.space = f.space AND k.project = f.project AND k.files = 
     AND k.name = json_extract(c.value, '$[0]')
 LEFT JOIN check_commands m ON m.space = k.space AND m.project = k.project AND m.files = k.files
     AND m.name = k.name
-WHERE f.files IS NOT NULL;
+WHERE f.files IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = f.space AND p.id = f.phase AND p.designs = 1);
 
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
 -- `task` mean the whole space, such as an account. `project` can also be a thread or an artifact,
@@ -1956,6 +2256,22 @@ WHEN (new.ended, new.share, new.is_off, new.next, new.paused, new.is_live)
     INSERT INTO changes (space, project) SELECT space, project FROM tasks WHERE space=new.space AND id=new.task;
 END;
 
+CREATE TRIGGER IF NOT EXISTS log_readings_insert AFTER INSERT ON log_readings BEGIN
+    INSERT INTO changes (space, task) SELECT space, task FROM rollouts WHERE space=new.space AND id=new.rollout;
+END;
+
+CREATE TRIGGER IF NOT EXISTS log_readings_update AFTER UPDATE ON log_readings BEGIN
+    INSERT INTO changes (space, task) SELECT space, task FROM rollouts WHERE space=new.space AND id=new.rollout;
+END;
+
+CREATE TRIGGER IF NOT EXISTS logs_go_to_insert AFTER INSERT ON logs_go_to BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS logs_go_to_update AFTER UPDATE ON logs_go_to BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
@@ -2003,11 +2319,13 @@ CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON requests BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
--- What happens in a Lead's phase is a change of its project, and in a thread's one of the thread.
+-- What happens in a Lead's phase is a change of its project, in a thread's one of the thread, and
+-- where logs are read one of the flag's task.
 CREATE VIEW IF NOT EXISTS phase_owners AS
-SELECT p.space, p.id AS phase, coalesce(p.task, '') AS task,
-    iif(p.task IS NULL, coalesce(p.project, t.id, ''), '') AS project
-FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id;
+SELECT p.space, p.id AS phase, coalesce(p.task, r.task, '') AS task,
+    iif(coalesce(p.task, r.task) IS NULL, coalesce(p.project, t.id, ''), '') AS project
+FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id
+LEFT JOIN rollouts r ON r.space = p.space AND r.id = p.rollout;
 
 CREATE TRIGGER IF NOT EXISTS workers_insert AFTER INSERT ON workers BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
@@ -2790,6 +3108,50 @@ CREATE TABLE IF NOT EXISTS drops (
 
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
 
+-- The owner took this task up again at `at`, on the one clock, or opened its complete `initiative` again.
+-- Until they let their rules act for it once more, which takes the row away, a rule only asks them. If it came back more
+-- than once until then, `began` is the first time.
+CREATE TABLE IF NOT EXISTS resting_rules (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    began INTEGER NOT NULL,
+    initiative TEXT,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+
+-- What rules did not ask about when the owner let them act for the task again, so nobody saw it. Such a rule still asks
+-- while the artifact is the `same` as then for every look, or if it was `unread` then. A rule with a higher number than
+-- `rules` came later. What an override allows everywhere has no number, so it counts as from before. `seen` lists the
+-- actions that the owner did see, and `asked` those that a rule asked about since and that wait for the next such tap.
+-- With an empty `artifact` it is about opening this `line` for `result`, also as the action, and `sending` is one that no
+-- rule tries once more, and `opened` one that may have opened something by then which was not linked. Once it is, that
+-- artifact gets a row of its own.
+CREATE TABLE IF NOT EXISTS still_resting (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    initiative TEXT,
+    stands TEXT NOT NULL DEFAULT 'same' CHECK (stands IN ('same', 'unread', 'other')),
+    result TEXT,
+    sending TEXT,
+    opened TEXT,
+    rules INTEGER NOT NULL DEFAULT 0,
+    uncertain_through INTEGER,
+    seen TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(seen)),
+    asked TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asked)),
+    line TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, task, artifact, line),
+    CHECK ((artifact = '') = (line <> '')),
+    CHECK ((artifact = '') = (result IS NOT NULL)),
+    CHECK (artifact = '' OR sending IS NULL AND opened IS NULL),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+
 CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
     WHERE space = new.space AND task = new.task AND state = 'asks';
@@ -3044,6 +3406,20 @@ CREATE TRIGGER IF NOT EXISTS limit_choices_end AFTER UPDATE OF kind, by_use, bud
             OR (new.balanced = 0 AND old.balanced = 1));
 END;
 
+-- Only what can still matter to the plan when a project is deleted. A hit has its end
+-- and reset, a recovery its start and no reset. Neither names a project or run.
+CREATE TABLE IF NOT EXISTS plan_limits (
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    asked_model TEXT,
+    models TEXT CHECK (models IS NULL OR json_valid(models)),
+    at TEXT NOT NULL,
+    until_at INTEGER,
+    guessed INTEGER NOT NULL CHECK (guessed IN (0, 1)),
+    lighter INTEGER NOT NULL CHECK (lighter IN (0, 1)),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
 -- A run on a task that ended at the limit of its account while such a choice held. `next` is the
 -- generation that went on because of it, and it is written in the step that makes that worker.
 CREATE TABLE IF NOT EXISTS after_limits (
@@ -3060,6 +3436,8 @@ CREATE TABLE IF NOT EXISTS after_limits (
     -- The owner wants to be asked after all, for this run only.
     asked_by TEXT,
     next INTEGER,
+    -- The latest generation in an unbroken chain of interrupts, news and answers after next.
+    continued INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued > next)),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (choice) REFERENCES limit_choices (number),
@@ -3376,11 +3754,7 @@ WHEN new.was_draft = 1 AND new.link IS NOT NULL BEGIN
     WHERE space = new.space AND was_draft = 0 AND lower(link) = lower(new.link);
 END;
 
-CREATE TRIGGER IF NOT EXISTS drafts_marked_sent AFTER INSERT ON sendings BEGIN
-    UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND was_draft = 0 AND id IN
-        (SELECT id FROM artifacts_sent_as_drafts WHERE space = new.space AND task = new.task);
-END;
-
+-- A new row is no draft anywhere yet, or a commit onto one that is marked already.
 CREATE TRIGGER IF NOT EXISTS drafts_marked_known AFTER UPDATE OF artifact, number, is_draft ON sendings
 BEGIN
     UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND was_draft = 0 AND id IN
@@ -3394,18 +3768,21 @@ UNION SELECT a.space, s.task, a.id FROM artifacts a JOIN sendings s ON s.space =
     AND s.commit_id = a.version AND a.version <> '';
 
 -- What a task has outside. An artifact that is no longer linked counts too, because another task can have it,
--- and so does the same pull request under another kind.
+-- and so does the same pull request under another kind, also where only one of them knows its new address.
 CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
 SELECT space, task, artifact FROM linked_or_sent
-UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
-    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
-    JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
+UNION SELECT t.space, t.task, m.other FROM linked_or_sent t
+    JOIN same_changes m ON m.space = t.space AND m.artifact = t.artifact;
 
--- Of which changes an artifact is the pull request, also under another kind.
+-- Of which changes an artifact is the pull request, also under another kind. What Orchard sent and nobody linked
+-- yet is known by its address, and everything else by `same_changes`. Never one after the other: the address can
+-- lead to an entry that was the same as another pull request.
 CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
 SELECT s.space, s.task, s.line, b.id AS artifact FROM sendings s
-JOIN artifacts a ON a.space = s.space AND a.id = s.artifact
-JOIN artifacts b ON b.space = a.space AND (b.id = a.id OR lower(b.link) = lower(a.link));
+JOIN artifacts b ON b.space = s.space AND (b.id = s.artifact
+    OR b.id IN (SELECT m.other FROM same_changes m WHERE m.space = s.space AND m.artifact = s.artifact)
+    OR s.artifact IS NULL AND lower(b.link) = lower('https://' || s.host || '/' || s.repository || '/pull/'
+        || coalesce(s.number, s.onto)));
 
 -- The owner opened the work again, so their yes was to something else than what comes now. The pull
 -- request of another change of this task is still what they saw. Another task that has it says nothing
@@ -3417,8 +3794,12 @@ WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
             WHERE p.space = new.space AND p.id = new.phase
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_new_design AFTER INSERT ON publications BEGIN
@@ -3435,8 +3816,12 @@ WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
             WHERE t.space = new.space AND t.task = new.task
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_dropped AFTER INSERT ON drops BEGIN
@@ -3505,6 +3890,18 @@ CREATE TRIGGER IF NOT EXISTS drops_update AFTER UPDATE ON drops BEGIN
         WHERE space = new.space AND id = new.task;
 END;
 
+CREATE TRIGGER IF NOT EXISTS resting_rules_insert AFTER INSERT ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_update AFTER UPDATE ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_delete AFTER DELETE ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
+END;
+
 CREATE TRIGGER IF NOT EXISTS members_insert AFTER INSERT ON members BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
@@ -3513,6 +3910,101 @@ END;
 CREATE TRIGGER IF NOT EXISTS members_delete AFTER DELETE ON members BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
     INSERT INTO changes (space, task) VALUES (old.space, old.task);
+END;
+
+-- The owner ended a run at work so that the same agent goes on with their words first. The row is the
+-- right to start that one run, and it is used up once: `started` is the run that began with it. It ends
+-- unused as soon as anything else happens there, and then the words wait like all others. Whose account,
+-- choices and sign-in it is for stands with the run. `message` is the delivery of a note, or the number
+-- of a message to a Lead or in a thread.
+CREATE TABLE IF NOT EXISTS interrupts (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    message INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    started INTEGER CHECK (started > generation),
+    ended TEXT CHECK (ended IN ('stopped', 'paused', 'dropped', 'new_design', 'lead_changed',
+        'refreshed', 'changed', 'overtaken', 'taken_back', 'limit', 'signed_in', 'not_confirmed', 'too_late',
+        'edits', 'not_same', 'refused', 'gone_back')),
+    -- Orchard's own sentence for the owner, where `ended` alone does not say it.
+    says TEXT NOT NULL DEFAULT '',
+    -- The same moment on the one clock. Empty for one from before that was written down.
+    turn INTEGER,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    CHECK (started IS NULL OR ended IS NULL)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_interrupt ON interrupts (space, phase)
+    WHERE started IS NULL AND ended IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_insert AFTER INSERT ON interrupts BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_update AFTER UPDATE ON interrupts BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+-- Whoever begins there otherwise has the words by then. The start that uses the right says so before.
+CREATE TRIGGER IF NOT EXISTS interrupts_overtaken AFTER INSERT ON workers BEGIN
+    UPDATE interrupts SET ended = 'overtaken' WHERE space = new.space AND phase = new.phase
+        AND started IS NULL AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_paused AFTER INSERT ON pauses BEGIN
+    UPDATE interrupts SET ended = 'paused' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_held AFTER INSERT ON pause_words WHEN new.goes_on = 0 BEGIN
+    UPDATE interrupts SET ended = 'paused' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_dropped AFTER INSERT ON drops BEGIN
+    UPDATE interrupts SET ended = 'dropped' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_designed AFTER INSERT ON publications BEGIN
+    UPDATE interrupts SET ended = 'new_design' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_left_out AFTER INSERT ON left_out BEGIN
+    UPDATE interrupts SET ended = 'changed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_undone AFTER UPDATE OF redo_after ON phases BEGIN
+    UPDATE interrupts SET ended = 'changed' WHERE space = new.space AND phase = new.id
+        AND started IS NULL AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_lead_changed
+AFTER UPDATE OF lead_account, lead_model, lead_effort ON projects
+WHEN old.lead_account IS NOT new.lead_account OR old.lead_model IS NOT new.lead_model
+    OR old.lead_effort IS NOT new.lead_effort BEGIN
+    UPDATE interrupts SET ended = 'lead_changed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.id AND task IS NULL);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_refreshed AFTER INSERT ON lead_marks
+WHEN new.what = 'refreshed' BEGIN
+    UPDATE interrupts SET ended = 'refreshed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.project AND task IS NULL);
 END;
 
 -- A task from before there were plans waits for nothing, and what it reached by then is no news. One

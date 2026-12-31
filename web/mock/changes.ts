@@ -6,12 +6,12 @@ import { isFinished } from "../src/ui/words.ts";
 
 /** Where a change stands and what it waits for, as `how_it_stands` in the Host's `show.rs`. */
 export function changeNow(task: T.Task, change: T.TaskChange, merged: string[]): T.TaskChange {
-  if (change.state === "out") return change;
+  if (change.out) return change;
   const steps = task.phaseDetails.filter(({ id }) => change.phaseIds.includes(id));
   const result = steps.findLast(({ status }) => status === "done")?.result?.id;
   const sent = change.pullRequest;
   const below = task.changes!.find(({ id }) => id === change.standsOn);
-  const is = (state: T.ChangeState, says: string): T.TaskChange => ({ ...change, state, says });
+  const is = (state: T.ChangeState, says: string): T.TaskChange => ({ ...change, state, says, stage: state === "merged" ? "done" : state === "accepted" ? "on_its_way" : "open" });
   if (steps.every(isFinished)) {
     if (result !== undefined && merged.includes(result)) return is("merged", "Merged.");
     const first = below && below.state !== "merged" ? ` “${below.title}” has to be merged before it.` : "";
@@ -43,7 +43,7 @@ export function several(mock: Mock): T.Task {
   task.phaseDetails = [...data, ...own, ...watch];
   const ids = (all: T.Phase[]) => all.map(({ id }) => id);
   const [last] = data.slice(-1);
-  const change = (n: number, title: string, phases: T.Phase[], more: Partial<T.TaskChange> = {}): T.TaskChange => ({ id: `${task.id}-${n}`, title, state: "waits", says: "", phaseIds: ids(phases), ...more });
+  const change = (n: number, title: string, phases: T.Phase[], more: Partial<T.TaskChange> = {}): T.TaskChange => ({ id: `${task.id}-${n}`, title, state: "waits", stage: "open", says: "", phaseIds: ids(phases), ...more });
   task.changes = [
     change(1, "Refuse them in the data", data, { pullRequest: {
       shown: { id: "sent-data", tries: 1 }, state: "opened", stands: "merged", resultId: last!.result!.id, work: last!.result!.commit, host: upstream.host, repository: upstream.repository, base: "next",

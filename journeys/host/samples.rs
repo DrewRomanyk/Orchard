@@ -32,6 +32,13 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        interrupted: None,
+        hears: Some(Hears {
+            why_not: None,
+            told_at: Some(s(AT)),
+            not_told: Some(s("The agent takes no more messages in this run.")),
+            not_told_at: Some(s(AT)),
+        }),
         models: None,
     }
 }
@@ -62,6 +69,11 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        interrupted: Some(Interrupted {
+            goes_on: false,
+            why: Some(s("You stopped it.")),
+        }),
+        hears: None,
         models: Some(vec![Model {
             name: s("gpt-6.3-astra"),
             answered: false,
@@ -69,6 +81,8 @@ pub fn ended(ending: Ending) -> Run {
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
+            goes_along: None,
+            taken_by: Some(2),
         }),
         ..run()
     }
@@ -248,7 +262,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             generation: 1,
         }),
         steered: match decision {
-            None => Some(SteeredWord::NotYet),
+            None => Some(SteeredWord::Unknown),
             Some(ResultVerdict::Accepted) => None,
             Some(ResultVerdict::SentBack) => Some(SteeredWord::Yes),
         }
@@ -327,7 +341,7 @@ pub fn full_phase() -> Phase {
             outdated: Some(true),
             has_it: None,
         }],
-        blocked_by: Some(s("Its design is not approved.")),
+        blocked_by: Some(s("Its brief is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
                 "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
@@ -464,10 +478,6 @@ pub fn summary() -> TaskSummary {
             id: s("p-1"),
             name: s("Build"),
             status,
-            unseen: (status == PhaseStatus::Working).then(|| Unseen {
-                since: s(AT),
-                why: s("The plugin t3-code cannot see this agent now."),
-            }),
             no_room: (status == PhaseStatus::Working).then(|| {
                 s("The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there \
                    is room.")
@@ -641,6 +651,24 @@ pub fn initiative() -> Initiative {
             unchecked: vec![warned("“Alarms” was done when Orchard last looked.")],
             waited_for_by: vec![s("t-3")],
         },
+        rules_rest: vec![rules_rest()],
+    }
+}
+
+pub fn rules_rest() -> RulesRest {
+    RulesRest {
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        since: 7,
+        because: s("You took this task up again, so your rules ask you first."),
+        then: vec![RuleWould {
+            id: s("x-1"),
+            title: s("Merge"),
+            changes: Some(s("The pull request is merged.")),
+            artifact_id: Some(s("a-1")),
+            on: Some(s("Quiet hours")),
+            still_asks: Some(true),
+        }],
     }
 }
 
@@ -742,7 +770,7 @@ pub fn needs_person(action: KeptAction) -> NeedsPerson {
         title: s("Merge a pull request"),
         here: Some(KeptHere {
             number: 3,
-            by: s("Drew"),
+            by: s("Owner"),
             at: s(AT),
         }),
         above: Some(kept_for_person(KeptAt::Space)),
@@ -784,6 +812,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         change: ChangeFacts::default(),
         changes: None,
         names_changes: None,
+        rules_rest: None,
         drafts: None,
         drafted_by: None,
         came_from: None,
@@ -810,6 +839,7 @@ pub fn designing() -> Designing {
         revision,
         by: s("Drew"),
         at: s(AT),
+        accepted: 1,
         for_brief: wrote.is_some(),
         reviews: vec![run("p-0")],
         wrote,
@@ -828,6 +858,7 @@ pub fn designing() -> Designing {
         }),
         design: Some(text(3)),
         review_again: Some(s("p-0")),
+        needs_review: Some(s("p-0")),
     }
 }
 
@@ -956,6 +987,7 @@ pub fn runs_now(task: Option<&str>) -> RunsNow {
         task_id: task.map(s),
         thread_id: None,
         title: task.map(|_| s("Quiet hours")),
+        waits: None,
     }
 }
 
@@ -968,6 +1000,7 @@ pub fn thread_runs_now() -> RunsNow {
         task_id: None,
         thread_id: Some(s("h-1")),
         title: Some(s("Why is the export slow?")),
+        waits: None,
     }
 }
 
@@ -987,18 +1020,36 @@ pub fn pausing() -> Pausing {
         title: s("Alarms on the watch"),
         phase_id: s("p-2"),
         name: s("Build"),
+        generation: 3,
         account_id: s("codex"),
         after_limit: detail.map(|_| true),
         detail: detail.map(s),
     };
     Pausing {
         newest: 2,
-        running: vec![runs_now(Some("t-1")), runs_now(None)],
+        running: vec![
+            runs_now(Some("t-1")),
+            RunsNow {
+                waits: Some(true),
+                ..runs_now(None)
+            },
+        ],
         starts: vec![
             start(None),
             start(Some("Codex has reached its limit for now.")),
         ],
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
+    }
+}
+
+pub fn allowing() -> Allowing {
+    let Pausing {
+        starts, goes_on, ..
+    } = pausing();
+    Allowing {
+        starts,
+        goes_on,
+        later: true,
     }
 }
 
@@ -1018,7 +1069,25 @@ pub fn archiving() -> Archiving {
             url: s("https://github.com/tide/timer/pull/12"),
         }],
         waited_for_by: vec![other("t-7", "Alarms on the watch")],
-        half_sent: vec![other("t-2", "Bells")],
+        half_sent: vec![UnfinishedRequest {
+            task_id: s("t-2"),
+            title: s("Bells"),
+            shown: SendingShown {
+                id: s("s1"),
+                tries: 2,
+            },
+            state: SendingState::Half,
+        }],
+        flags: vec![WatchedFlag {
+            task_id: s("t-3"),
+            title: s("Ringing"),
+            id: s("r1"),
+            artifact_id: s("a1"),
+            flag: s("loud"),
+            revision: 4,
+            shown: s("shown"),
+            share: Some(s("20%")),
+        }],
     }
 }
 
@@ -1036,6 +1105,49 @@ pub fn archived_project() -> ArchivedProject {
         pause: 4,
         at: s(AT),
         by: s("Drew"),
+    }
+}
+
+pub fn clearable(is: Clears) -> Clearable {
+    Clearable {
+        is,
+        id: s("p1"),
+        of: s("Tide"),
+        bytes: 1_200_000_000,
+        version: 1_797_000_000_000,
+    }
+}
+
+pub fn storage() -> Storage {
+    let uses = StorageOf::ALL.iter();
+    Storage {
+        folder: s("/home/owner/.local/share/orchard"),
+        is_measuring: false,
+        is_clearing: false,
+        could_not_measure: false,
+        disk: Some(DiskNow {
+            free: 210_000_000_000,
+            whole: 500_000_000_000,
+            reserve: 10_000_000_000,
+        }),
+        measured: Some(Measured {
+            at: s(AT),
+            uses: uses
+                .map(|is| StorageUse {
+                    is: *is,
+                    bytes: 1_000_000,
+                })
+                .collect(),
+            is_short: false,
+            clearable: vec![clearable(Clears::Downloads), clearable(Clears::Copy)],
+        }),
+        cleared: Some(Cleared {
+            at: s(AT),
+            gone: 2,
+            bytes: 1_200_000_000,
+            later: 1,
+            stayed: 1,
+        }),
     }
 }
 
@@ -1086,6 +1198,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
 
 pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
+        lead_acts: true,
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
     }
@@ -1357,8 +1470,10 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
         change_id: full.then(|| s("t-1-2")),
+        unreviewed: full.then_some(Unreviewed::Changed),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
+        is_design: full.then_some(true),
     }
 }
 
@@ -1368,7 +1483,7 @@ pub fn empty_inbox() -> Inbox {
         sorted: Sorted::Blocking,
         lines: vec![],
         asks: vec![],
-        plugins: 0,
+        left_runs: 0,
         kinds: vec![],
         leads: vec![],
         proposals: vec![],
@@ -1454,6 +1569,14 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
     }
 }
 
+pub fn keeps_rest(can: bool) -> KeepsRest {
+    KeepsRest {
+        percent: can.then_some(20),
+        locked: (!can).then(|| s("Its tool does not tell Orchard what is left. So what you approved beforehand starts \
+                 there however little that is.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1462,14 +1585,18 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         available,
         asking: None,
         reach: s("Its worktree"),
+        extra_access: (kind == AccountKind::Antigravity)
+            .then(|| s("Commands can use the shared temporary folder.")),
         pays: s("Your plan"),
+        billed: Billed::Plan,
         budget,
         starts,
         at_limit: (available || starts == Starts::Balanced)
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
+        keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         cannot: Cannot {
-            steer: s("It takes no words while it works."),
-            interrupt: s("Orchard cannot do this yet."),
+            steer: Some(s("It takes no words while it works.")),
+            interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
@@ -1477,16 +1604,6 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             guessed: false,
         }),
         plugin: available.then(|| s("t3-code")),
-        confirmed_at: available.then(|| s(AT)),
-        risk: available.then(|| Risk {
-            says: s(
-                "T3 Code closes the agent's thread, but can't prove that every program it \
-                     started has ended.",
-            ),
-            number: 3,
-            accepted_at: Some(s("2026-07-28T09:12:00Z")),
-        }),
-        lost: available.then(lost_run),
         kept: available.then(kept_answer),
         needs_restart: None,
         by_use: available.then(|| PaidByUse {
@@ -1498,11 +1615,16 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
     }
 }
 
-pub fn lost_run() -> LostRun {
-    LostRun {
+pub fn left_run() -> LeftRun {
+    LeftRun {
         phase_id: s("p1"),
         generation: 2,
-        says: s("Nobody can confirm whether that agent has ended."),
+        says: s("Orchard started the agent of Build of \"Quiet hours\" through T3 Code."),
+        since: s(AT),
+        folder: s("/Users/drew/.orchard/work/p1-2"),
+        account: s("Codex in T3 Code"),
+        plugin: Some(s("/Users/drew/orchard/runners/t3-code")),
+        notes: Some(s("/Users/drew/.orchard/private/plugin-notes/p1-2")),
     }
 }
 
@@ -1510,7 +1632,6 @@ pub fn models() -> Models {
     Models {
         models: vec![model(), only_a_name()],
         why: None,
-        cut_by: None,
     }
 }
 
@@ -1596,26 +1717,18 @@ pub fn refused(what: FolderKind) -> Refused {
     }
 }
 
+pub fn workflow_use() -> WorkflowUse {
+    WorkflowUse {
+        workflow: "engineering/build-a-change".into(),
+        tasks: 3,
+        earlier: 1,
+    }
+}
+
 pub fn bundles() -> Bundles {
     Bundles {
         refused: all(FolderKind::ALL, refused),
         attached: vec![bundle()],
-    }
-}
-
-pub fn plugins() -> Plugins {
-    Plugins {
-        refused: vec![refused(FolderKind::Runner)],
-        missing: vec![missing_plugin()],
-        attached: vec![plugin()],
-    }
-}
-
-pub fn missing_plugin() -> MissingPlugin {
-    MissingPlugin {
-        id: s("workshop"),
-        name: s("workshop"),
-        folder: s("/Users/drew/runners/workshop"),
     }
 }
 
@@ -1725,59 +1838,6 @@ pub fn draft() -> Draft {
     }
 }
 
-pub fn plugin() -> Plugin {
-    Plugin {
-        id: s("t3-code"),
-        name: s("t3-code"),
-        version: s("0.1.0"),
-        description: s("Starts agents in T3 Code"),
-        folder: s("/Users/drew/orchard/runners/t3-code"),
-        reach: s("This program runs as you."),
-        data: s("/Users/drew/.orchard/private/plugins/t3-code"),
-        command: s("/usr/bin/node /Users/drew/orchard/runners/t3-code/runner.mjs"),
-        environment: vec![s("HOME")],
-        needs: s("n1"),
-        changed: vec![s("Its files are others.")],
-        holds_agent: true,
-        accounts: vec![PluginAccount {
-            theirs: s("codex-abc"),
-            name: s("Codex through t3-code"),
-            product: s("T3 Code"),
-            pays: s("The plugin says: your ChatGPT plan"),
-            reach: s("Everything that you can"),
-            about: s("Data goes to OpenAI."),
-            notes: vec![s("It may go on by itself.")],
-            shown: s("f1"),
-            tool: Some(s("0.50.0")),
-            why: Some(s("T3 Code is signed out.")),
-            account: Some(s("plugin-t3-code")),
-            confirmed_at: Some(s("2026-12-23T09:30:00Z")),
-            changed: Some(s("Who pays has changed.")),
-            room: Some(closed_room()),
-        }],
-        agreed_at: Some(s("2026-12-23T09:00:00Z")),
-        yes_at: Some(s("2026-12-23T09:00:00Z")),
-        sign_in: Some(s("ORCHARD_PLUGIN_DATA=/private node sign-in.mjs")),
-        why: Some(s("It took too long.")),
-        blocked: Some(s("runner.json is missing.")),
-    }
-}
-
-pub fn closed_room() -> ClosedRoom {
-    ClosedRoom {
-        command: s("/opt/agent/host --in-a-room"),
-        readable: vec![RoomPath {
-            path: s("/home/drew/.codex/auth.json"),
-            sign_in: Some(s("Your sign-in to Codex is in here.")),
-        }],
-        servers: vec![RoomServer {
-            name: s("agents.example.com:443"),
-            place: s("This server is in your own network."),
-        }],
-        warnings: vec![s("Whoever runs this server can steer the program.")],
-    }
-}
-
 pub fn pack() -> Pack {
     Pack {
         from: PackFrom::Orchard,
@@ -1867,7 +1927,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "YesAfterDraft",
-            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
+            json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
         ),
         ("HoldMerge", json!({"requestId": "1"})),
         ("EndHold", json!({"requestId": "1", "number": 7})),
@@ -1880,7 +1940,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
+            "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
@@ -1922,11 +1984,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "HandleNews",
             json!({"requestId": "1", "news": [7], "send": true}),
         ),
-        ("AgreeToPlugin", json!({"requestId": "1", "needs": "n1"})),
-        (
-            "TakeBackYes",
-            json!({"requestId": "1", "at": AT, "stops": [{"phaseId": "p", "generation": 3}]}),
-        ),
+        ("Looked", json!({"requestId": "1", "generation": 2})),
         (
             "StartThread",
             json!({"requestId": "1", "text": "Why is the export slow?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
@@ -1935,7 +1993,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4}),
+            "generation": 2, "working": false, "newest": 4, "interrupt": true, "steer": true}),
         ),
         (
             "SeeThread",
@@ -1952,23 +2010,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
         (
+            "ClearStorage",
+            json!({"requestId": "1", "of": [{"is": "downloads", "id": "p1", "version": 7}]}),
+        ),
+        (
             "LetDraft",
             json!({"requestId": "1", "allow": true, "choice": 0}),
         ),
         ("OpenedDraft", json!({"requestId": "1"})),
         ("ThrowAwayDraft", json!({"requestId": "1"})),
-        (
-            "ConfirmAccount",
-            json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
-        ),
-        (
-            "AcceptLost",
-            json!({"requestId": "1", "run": {"phaseId": "p1", "generation": 2}}),
-        ),
-        (
-            "AcceptRisk",
-            json!({"requestId": "1", "accept": false, "number": 3}),
-        ),
         ("AskTool", json!({"requestId": "1"})),
         (
             "SetStarts",
@@ -1980,13 +2030,18 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SetBudget",
-            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+            json!({"requestId": "1", "budget": "no_limit", "was": "left",
+            "starts": [{"phaseId": "p", "approval": 4}], "goesOn": [{"phaseId": "p2", "generation": 3}], "later": true}),
         ),
         (
             "SetAtLimit",
             json!({"requestId": "1", "number": 2, "holds": true,
             "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
                 "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
+            "SetKeeps",
+            json!({"requestId": "1", "percent": 20, "was": 10}),
         ),
         (
             "NewProject",
@@ -2064,20 +2119,21 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true}),
+            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true, "accepted": 1}),
         ),
         (
             "AcceptBrief",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "text": "# d", "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 0}}),
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
-            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
-            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null}], "out": ["t-3"], "leftOut": ["l"]},
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
+            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
+                "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
             "drafts": {"says": "s", "shown": "mark"},
@@ -2094,7 +2150,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
+            "reader": {"accountId": "a", "asks": asks()}}),
+        ),
+        (
+            "LetLogsGo",
+            json!({"requestId": "1", "artifactId": "x", "accountId": "a", "yes": true}),
         ),
         (
             "LetMove",
@@ -2117,7 +2178,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "FreshProject",
-            json!({"name": "Bells", "folder": "/code/bells"}),
+            json!({"name": "Bells", "folder": "/code/bells", "checkout": {"git": "/code/bells/.git", "base": "main", "checks": []}}),
+        ),
+        (
+            "CreateFolder",
+            json!({"requestId": "1", "name": "Bells", "folder": "/code/bells"}),
+        ),
+        (
+            "Checkout",
+            json!({"git": "/r/.git", "base": "main", "checks": [{"name": "test", "command": ["true"]}],
+            "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
             "NewAim",
@@ -2183,6 +2253,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "shown": {"id": "s", "tries": 1}, "problem": "n"}),
         ),
         (
+            "LetRulesAct",
+            json!({"requestId": "1", "tasks": [{"taskId": "t", "since": 7, "then": ["x"]}]}),
+        ),
+        (
+            "RestShown",
+            json!({"taskId": "t", "since": 7, "then": ["x"]}),
+        ),
+        (
             "TakeUpTask",
             json!({"requestId": "1", "publication": 1, "resultId": "r",
             "opens": {"id": "i", "version": 2}}),
@@ -2216,9 +2294,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenRequest", json!({"id": "q", "version": 2})),
         ("SeenWorker", json!({"phaseId": "p", "generation": 3})),
         ("SeenSave", json!({"phaseId": "p", "number": 3})),
+        ("SeenDesign", json!({"revision": 3, "review": "r2"})),
         (
             "PauseProject",
-            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}],
+            "waits": [{"phaseId": "p", "generation": 3}]}),
         ),
         (
             "ArchiveProject",
@@ -2236,7 +2316,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
-        ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        (
+            "InPause",
+            json!({"requestId": "1", "pause": 1, "pace": 2, "waits": [{"phaseId": "p", "generation": 3}]}),
+        ),
         (
             "AlwaysNeedsPerson",
             json!({"requestId": "1", "action": "merge"}),
@@ -2250,19 +2333,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
-            "asks": {"model": "big", "effort": "high"}, "keep": true}),
+            "asks": {"model": "big", "effort": "high"}, "keep": true, "design": 3}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9", "design": 3,
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
             "Reopen",
             json!({"requestId": "1", "resultId": "r", "publication": 1, "undoes": ["r2"],
             "closes": [{"id": "q", "version": 2}], "saves": [{"phaseId": "p", "number": 3}],
-            "opens": {"id": "i", "version": 2}, "leftOut": "l", "note": "n"}),
+            "opens": {"id": "i", "version": 2}, "leftOut": "l",
+            "design": {"revision": 3, "review": "r2"}, "note": "n"}),
         ),
         (
             "ResultDecision",
@@ -2298,7 +2382,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
-            "working": true, "outdates": "r"}),
+            "working": true, "outdates": "r", "interrupt": true, "steer": true}),
         ),
         (
             "ChangeWords",
@@ -2307,6 +2391,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ChangeNote",
             json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
+        ),
+        (
+            "InterruptWith",
+            json!({"requestId": "1", "message": "1", "was": "n", "generation": 1}),
+        ),
+        (
+            "InterruptWithNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "generation": 1, "publication": 1}),
         ),
         (
             "AddBranch",
@@ -2328,8 +2420,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
-            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true, "steer": true}),
         ),
         (
             "RefreshLead",
@@ -2340,8 +2433,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
-            "drafts": {"says": "s", "shown": "mark"},
-            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}],
+            "drafts": {"says": "s", "shown": "mark"}}),
         ),
         (
             "UsualAgent",
@@ -2752,11 +2845,13 @@ pub fn task_change(state: ChangeState) -> TaskChange {
     TaskChange {
         id: s("t-1-2"),
         title: s("Quiet hours on the phone"),
+        stage: TaskStage::Open,
         state,
         says: s("Its result waits for you"),
         phase_ids: vec![s("p-4"), s("p-5")],
         facts: change_facts(),
         stands_on: Some(s("t-1-1")),
+        out: Some(true),
     }
 }
 
@@ -2767,7 +2862,12 @@ pub fn named_changes() -> NamedChanges {
             id: s("t-1-3"),
             title: s("Quiet hours on the watch"),
             says: s("Its pull request stays open, and nobody works on it."),
+            pull_request: Some(8),
+            unfinished: Some(true),
         }],
+        if_starts: Some(s(
+            "What you let start by itself counts for the new change too.",
+        )),
         wrong: Some(s("Two changes are called “phone”.")),
     }
 }
@@ -2779,6 +2879,8 @@ pub fn named_change() -> NamedChange {
         says: s("goes on"),
         id: Some(s("t-1-2")),
         stands_on: Some(s("Quiet hours in the settings")),
+        anew: Some(true),
+        merged: Some(true),
     }
 }
 
@@ -2806,6 +2908,7 @@ pub fn full_task() -> Task {
         change: change_facts(),
         changes: Some(vec![task_change(ChangeState::Yours)]),
         names_changes: Some(named_changes()),
+        rules_rest: Some(rules_rest()),
         drafts: Some(AllowsDrafts {
             number: 1,
             says: s("As soon as the work of this task is handed in, Orchard opens it."),
@@ -2845,8 +2948,48 @@ pub fn rollout_plan() -> RolloutPlan {
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),
-        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",false]")),
+        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
+        again: Some(s("o-1")),
+        logs: Some(plan_logs()),
+    }
+}
+
+pub fn plan_logs() -> PlanLogs {
+    PlanLogs {
+        artifact_id: s("a-4"),
+        title: s("shop.log"),
+        agents: vec![log_agent()],
+    }
+}
+
+pub fn log_agent() -> LogAgent {
+    LogAgent {
+        account_id: s("claude"),
+        gets_them: false,
+        why_not: Some(s("It never starts without your tap.")),
+    }
+}
+
+pub fn log_reading(says: LogsWere) -> LogReading {
+    LogReading {
+        share: s("10%"),
+        says,
+        at: s(AT),
+        words: Some(s("Many orders have no address.")),
+    }
+}
+
+pub fn rollout_logs() -> RolloutLogs {
+    RolloutLogs {
+        artifact_id: s("a-4"),
+        title: s("shop.log"),
+        account_id: s("codex"),
+        used: 2,
+        most: 6,
+        gets_them: true,
+        readings: vec![log_reading(LogsWere::Found)],
+        asks: Some(asks()),
     }
 }
 
@@ -2904,9 +3047,11 @@ pub fn rollout(state: RolloutState) -> Rollout {
         shown: s("[4,2,0.0,true]"),
         can: RolloutDoes::ALL.to_vec(),
         since: Some(s(AT)),
+        next_at: Some(s(AT)),
         asks: Some(rollout_asks()),
         not_enough: Some(s("orders that were made have to be sent again")),
         kept: Some(kept_for_person(KeptAt::Project)),
+        logs: Some(rollout_logs()),
     }
 }
 
@@ -2966,6 +3111,7 @@ pub fn kind() -> Kind {
         finds: vec![KindFinds {
             says: s("The full path of its file"),
             example: s("/home/kim/shop/new-menu.switch.json"),
+            starts: vec![s("/")],
         }],
         fields: vec![
             field("percent", "People who get it", FieldType::Number, &[]),
@@ -3135,6 +3281,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
+        theirs: s("/home/kim/shop/new-menu.switch.json"),
         kind: s("Switch in a file"),
         title: s("New menu"),
         state,
@@ -3146,6 +3293,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         unseen: 2,
         icon: Some(s("switch")),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/new")),
         version: Some(s("9c1d")),
         acts_as: Some(s("kim")),
         read_at: Some(s(AT)),
@@ -3202,6 +3350,8 @@ pub fn made_by() -> MadeBy {
 pub fn would_act() -> WouldAct {
     WouldAct {
         by_itself: vec![acts_then()],
+        lead: vec![merges()],
+        worker: vec![acts_then()],
     }
 }
 
@@ -3210,7 +3360,6 @@ fn merges() -> ActsThen {
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
-        asks: Some(true),
         who: None,
     }
 }
@@ -3220,7 +3369,6 @@ pub fn acts_then() -> ActsThen {
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
-        asks: None,
         who: None,
     }
 }
@@ -3307,12 +3455,12 @@ pub fn artifact() -> Artifact {
             link: Some(s("https://shop.test/deployments/7")),
         }],
         data: s("{\"history\":[5,10]}"),
+        rules_rest: vec![rules_rest()],
         panel: Some(PanelAt {
             address: s("p1"),
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
-        place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
@@ -3327,12 +3475,14 @@ pub fn artifact() -> Artifact {
             ],
         }),
         hold: Some(MergeHold {
+            stop_at: Some(s("https://example.org/changes/7")),
             unknown: false,
             under_way: true,
             own: Some(OwnHold {
                 number: 7,
                 by: s("Kim"),
                 at: s(AT),
+                on: Some(s("The card")),
             }),
             there: Some(s("the label “hold”, set by lee")),
         }),
@@ -3468,7 +3618,11 @@ pub fn may_draft() -> MayDraft {
         shown: Some(s("mark")),
         why: Some(s("GitHub does not answer.")),
         after_yes: Some(true),
-        kept: Some(kept_for_person(KeptAt::Initiative)),
+        kept: Some(KeptForPerson {
+            action: KeptAction::Push,
+            says: s("Pushing a commit always needs a person in “Shop”."),
+            ..kept_for_person(KeptAt::Project)
+        }),
     }
 }
 

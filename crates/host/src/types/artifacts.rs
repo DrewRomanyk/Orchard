@@ -70,16 +70,13 @@ pub struct InputValue {
 
 /// What a rule of the owner lets happen without asking them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ActsThen {
     pub action: Id,
     pub title: String,
     /// Stands for exactly what it does there, so a yes is one to that.
     pub shown: String,
-    /// The owner keeps it for a person there, so it asks them first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asks: Option<bool>,
     /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -286,7 +283,7 @@ sent! {
         artifact_id: Id,
     }
 
-    struct KindFinds { says: String, example: String, }
+    struct KindFinds { says: String, example: String, starts: Vec<String>, }
 
     struct KindEntry { name: String, title: String, }
 
@@ -430,6 +427,8 @@ sent! {
     struct ArtifactSummary {
         id: Id,
         kind_id: Id,
+        /// The kind's own ID of it.
+        theirs: Id,
         /// The title of its kind.
         kind: String,
         title: String,
@@ -449,6 +448,8 @@ sent! {
         ;
         icon: String,
         link: String,
+        /// Where it is, as its kind says it.
+        place: String,
         version: String,
         /// The account under which an action appears there. Say it in each question.
         acts_as: String,
@@ -481,6 +482,8 @@ sent! {
         contains: Vec<ChangeThere>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
+        /// Its tasks that came back and for which a rule would do something now.
+        rules_rest: Vec<RulesRest>,
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
@@ -489,8 +492,6 @@ sent! {
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
         /// before is not in the news.
         began_again_at: String,
-        /// Where it is, as its kind says it.
-        place: String,
         /// It was here before. What is different for the owner at `place` lets nobody act until they
         /// confirm it with `ConfirmPlace`.
         place_before: String,
@@ -508,10 +509,12 @@ sent! {
     struct MergeHold {
         /// Nobody can tell now whether somebody holds it where it is. Nothing merges then.
         unknown: bool,
-        /// It is being merged: its source does that by itself now, or Orchard asked for it. No hold in
-        /// Orchard stops that any more.
+        /// It can still be merged: its source does that by itself now, or Orchard asked for it, also at an
+        /// earlier version. No hold in Orchard stops that any more.
         under_way: bool,
         ;
+        /// The address that reported a queue entry, which can be different from this card.
+        stop_at: String,
         /// The owner set it in Orchard.
         own: OwnHold,
         /// What holds it where it is and who set that, in words of others, or which other artifact in
@@ -523,6 +526,10 @@ sent! {
         number: i64,
         by: String,
         at: String,
+        ;
+        /// The title of the other artifact on which the owner set it, if that is not this one. It is the same
+        /// change, and the hold ends there. Empty if the project of that one is deleted.
+        on: String,
     }
 
     struct AfterDraft {
@@ -662,16 +669,22 @@ sent! {
         action: String,
     }
 
-    /// What rules of the owner let happen by itself at an artifact as soon as it is linked to a task.
-    struct WouldAct { by_itself: Vec<ActsThen>, }
+    /// What rules of the owner allow at an artifact as soon as it is linked to a task.
+    struct WouldAct {
+        by_itself: Vec<ActsThen>,
+        /// What the owner's rules let the Lead trigger without asking.
+        lead: Vec<ActsThen>,
+        /// What the owner's rules let a worker trigger without asking.
+        worker: Vec<ActsThen>,
+    }
 
     /// The same, for the page of the task.
     struct TaskArtifact {
         link_id: Id,
         artifact: ArtifactSummary,
-        /// What the owner has to look at, oldest first. After the last phase that is all news.
+        /// Updates that need the owner, oldest first.
         held: Vec<ArtifactNews>,
-        /// What the next agent gets.
+        /// Other pending updates, including observations during a rollout.
         waiting: Vec<ArtifactNews>,
         /// After ten batches in a row that went by themselves, the owner is asked again.
         asks_again: bool,
@@ -915,6 +928,8 @@ received! {
         request_id: RequestId,
         /// `ArtifactSummary.version` on screen. The yes is for that one alone.
         version: String,
+        /// A hold that came after this reading ends the tap, even if it has since been lifted.
+        reading: Option<i64>,
         /// `AfterDraft.again` on screen. The yes ends once it was a draft more often.
         again: i64,
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
@@ -969,6 +984,10 @@ received! {
         phase_id: Option<Id>,
         /// `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now.
         by_itself: Option<Vec<ActsThen>>,
+        /// `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now.
+        lead: Option<Vec<ActsThen>>,
+        /// `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now.
+        worker: Option<Vec<ActsThen>>,
     }
 
     /// Also confirms a link that an agent made.

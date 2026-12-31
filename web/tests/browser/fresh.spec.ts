@@ -1,3 +1,4 @@
+// Guards nothing
 import type { Page } from "@playwright/test";
 import { expect, MOST, test } from "./orchard.ts";
 
@@ -29,8 +30,9 @@ const state = async (page: Page) => ({
   allowed: await allowed(page), size: await large(page), shift: await held(page), mouse: await mouse(page), steps: await page.evaluate(() => history.length < 10),
   kept: await page.evaluate(() => Object.keys(localStorage)), mark: await page.evaluate(() => "mark" in window), tabs: page.context().pages().length,
   dark: await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches), cookies: (await page.context().cookies()).length,
+  name: await page.evaluate(() => window.name),
 });
-const NEW = { allowed: "prompt", size: "16px", shift: false, mouse: [0, 0], steps: true, kept: [], mark: false, tabs: 1, dark: false, cookies: 0 };
+const NEW = { allowed: "prompt", size: "16px", shift: false, mouse: [0, 0], steps: true, kept: [], mark: false, tabs: 1, dark: false, cookies: 0, name: "" };
 
 test("the page of a test begins like a new one", async ({ page, orchard }) => {
   await page.goto(orchard.url);
@@ -52,11 +54,19 @@ const LEAVES: Record<string, (page: Page) => Promise<unknown>> = {
     await page.route("**/*", () => {});
     await Promise.all([page.waitForRequest("**/*"), page.evaluate(() => history.back())]);
   },
-  "scripts, a size, colors and another tab": async (page) => {
+  "scripts, a size and colors": async (page) => {
     await page.addInitScript(() => Object.assign(window, { mark: true }));
     await page.setViewportSize({ width: 500, height: 500 });
     await page.emulateMedia({ colorScheme: "dark" });
+  },
+  // Only a page that is thrown away loses its name.
+  "a page with another tab": async (page) => {
+    await page.evaluate(() => { window.name = "old"; });
     await page.context().newPage();
+  },
+  "a page whose other tab is closed": async (page) => {
+    await page.evaluate(() => { window.name = "old"; });
+    await (await page.context().newPage()).close();
   },
 };
 for (const [what, leave] of Object.entries(LEAVES)) {

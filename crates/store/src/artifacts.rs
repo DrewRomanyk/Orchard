@@ -20,9 +20,10 @@ use crate::{
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
+    came_back,
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
-    holds::read_hold,
+    holds::{self, STILL_READ},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -118,6 +119,8 @@ pub enum Kept {
     Kept { reading: i64, news: usize },
     /// One that began later was kept already, so this one changed nothing.
     Late,
+    /// Its source answered with a state that may be older, and nothing of that answer counts.
+    Older,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +137,8 @@ pub struct ArtifactView {
     /// it yet.
     pub reading: i64,
     pub version: String,
+    /// A program can report a hold before another reading replaces the fields.
+    pub held_at_source: bool,
     /// What the last reading knew.
     pub fields: Values,
     /// There are older entries that nobody read.
@@ -287,11 +292,12 @@ impl Store {
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
     /// until what failed there is asked for again. What waits for its answer needs no task at all. An
-    /// archived project needs nothing.
+    /// archived project needs nothing. Whatever says whether somebody holds the same change is there as
+    /// long as that is, or a word from long ago would hold it.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
-            WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
+            "WITH needed AS (SELECT a.id FROM artifacts a
+            WHERE a.space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
             OR EXISTS (SELECT 1 FROM artifact_links l
@@ -310,8 +316,12 @@ impl Store {
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
-                    AND j.project=t.project)))
-            ORDER BY coalesce(asked_at,0), id"
+                    AND j.project=t.project))))
+            SELECT o.id, o.kind, o.theirs, o.version, o.asked_at, o.not_before FROM artifacts o
+            WHERE o.space=?1 AND (o.id IN (SELECT id FROM needed) OR o.hold IS NOT 'none'
+                AND o.id IN (SELECT s.other FROM needed n JOIN same_changes s
+                    ON s.space=?1 AND s.artifact=n.id) AND {STILL_READ})
+            ORDER BY coalesce(o.asked_at,0), o.id"
         ))
         .bind(space)
         .bind(now - STAYS)
@@ -378,6 +388,16 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
         if look <= before.try_get("kept")? {
+            if let Seen::Reading(reading) = seen {
+                holds::observe(
+                    &mut tx,
+                    space,
+                    id,
+                    holds::Observation::Reading(reading, kind.merge.as_ref()),
+                )
+                .await?;
+                tx.commit().await?;
+            }
             return Ok(Kept::Late);
         }
         let before = Before {
@@ -391,22 +411,59 @@ impl Store {
             why_since: before.try_get("why_since")?,
             row: before,
         };
+        let older = match seen {
+            // Other files of the type can mean another time.
+            Seen::Reading(look) if before.digest == kind.digest => {
+                let known = Known {
+                    version: before.version.clone(),
+                    source_at: before.row.try_get("source_at")?,
+                    ..Known::default()
+                };
+                known.may_be_after(&look.reading)
+            }
+            _ => false,
+        };
+        // A wait on it ends first, or it would go on without the news that nobody gets. And an old state
+        // never says how something went that was asked for here.
+        let long = older && before.only_older_for_long(now)?;
+        let held = long && requests_outside::needs_answer(&mut tx, (space, id), now).await?;
+        let refused =
+            older && (!long || held || artifact_links::is_waited_for(&mut tx, space, id).await?);
+        if refused && let Seen::Reading(reading) = seen {
+            holds::observe(
+                &mut tx,
+                space,
+                id,
+                holds::Observation::Reading(reading, kind.merge.as_ref()),
+            )
+            .await?;
+        }
+        let seen = match refused {
+            true => Seen::Unknown(OLDER, None),
+            false => seen,
+        };
         let (reading, all, own) = match seen {
             Seen::Reading(now_read) => {
-                keep_reading(&mut tx, space, id, &before, kind, now_read, now).await?
+                let is = (&before, older);
+                keep_reading(&mut tx, space, id, is, kind, now_read, now).await?
             }
             Seen::Unknown(why, not_before) => {
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
                 // One that is gone stays gone until somebody can read it again.
                 sqlx::query(
                     "UPDATE artifacts SET why=iif(gone=1,why,?1),
-                    why_since=coalesce(why_since,?2), not_before=?3 WHERE space=?4 AND id=?5",
+                    why_since=min(coalesce(why_since,?2),?2), not_before=?3,
+                    older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since),
+                    older_held=older_held OR ?7
+                    WHERE space=?4 AND id=?5",
                 )
                 .bind(why)
                 .bind(now)
                 .bind(not_before)
                 .bind(space)
                 .bind(id)
+                .bind(refused)
+                .bind(held)
                 .execute(&mut *tx)
                 .await?;
                 if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
@@ -422,7 +479,7 @@ impl Store {
                 let reading = before.number + i64::from(!before.gone);
                 sqlx::query(
                     "UPDATE artifacts SET why=?1, why_since=iif(gone=1,why_since,?2), gone=1,
-                    not_before=NULL, reading=?3, changed_at=iif(gone=1,changed_at,?2)
+                    not_before=NULL, older_since=NULL, older_held=0, reading=?3, changed_at=iif(gone=1,changed_at,?2)
                     WHERE space=?4 AND id=?5",
                 )
                 .bind(why)
@@ -432,6 +489,9 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+                if !before.gone {
+                    holds::mark_if_held(&mut tx, space, id).await?;
+                }
                 requests_outside::unread(&mut tx, (space, id), before.began(now)?, now).await?;
                 (reading, news, vec![])
             }
@@ -462,7 +522,10 @@ impl Store {
         }
         tx.commit().await?;
         let news = all.len();
-        Ok(Kept::Kept { reading, news })
+        Ok(match refused {
+            true => Kept::Older,
+            false => Kept::Kept { reading, news },
+        })
     }
 
     /// The owner had the news of this artifact on screen, up to this one.
@@ -498,7 +561,16 @@ struct Before {
     why_since: Option<i64>,
 }
 
+pub const OLDER: &str =
+    "Its source answered with a state that may be from before, so the last one stays.";
+
 impl Before {
+    /// Then its clock went back, or it gives no time any more. Its state is taken without news.
+    fn only_older_for_long(&self, now: i64) -> Result<bool> {
+        let since: Option<i64> = self.row.try_get("older_since")?;
+        Ok(since.is_some_and(|since| since + UNREADABLE <= now))
+    }
+
     /// When the look began that is kept now.
     fn began(&self, now: i64) -> Result<i64> {
         Ok(self
@@ -512,7 +584,7 @@ async fn keep_reading(
     tx: &mut SqliteConnection,
     space: &str,
     id: &str,
-    before: &Before,
+    (before, older): (&Before, bool),
     kind: &OfKind,
     look: &Look,
     now: i64,
@@ -524,12 +596,14 @@ async fn keep_reading(
         true => None,
         false => Some(Known {
             version: before.version.clone(),
+            source_at: row.try_get("source_at")?,
             fields: before.known.clone(),
             entries: texts(tx, space, id).await?,
             none_of_more: row.try_get("none_of_more")?,
         }),
     };
-    let anew = !first && before.digest != kind.digest;
+    let other_files = !first && before.digest != kind.digest;
+    let anew = other_files || older;
     let events: Vec<Event> = kind.events.iter().map(|one| one.event.clone()).collect();
     let reading = &look.reading;
     let (next, mut news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
@@ -569,7 +643,7 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18, contains=?19
+        parts=?18, contains=?19, source_at=?20, older_since=NULL, older_held=0
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
@@ -583,7 +657,7 @@ async fn keep_reading(
     .bind(&look.data)
     .bind(&kind.digest)
     .bind(now)
-    .bind(anew)
+    .bind(other_files)
     .bind(next.none_of_more)
     .bind(space)
     .bind(id)
@@ -591,23 +665,31 @@ async fn keep_reading(
     .bind(place.before)
     .bind(parts)
     .bind(contains)
+    .bind(next.source_at)
     .execute(&mut *tx)
     .await?;
+    came_back::looked(tx, space, id, !same, older).await?;
     let read = ReadAs {
         kind,
         theirs: (&before.kind, row.try_get("theirs")?),
         before: &before.known,
         now: &reading.fields,
-        version: &reading.version,
-        link: look.link.as_deref(),
+        versions: (&before.version, &reading.version),
+        links: (row.try_get("link")?, look.link.as_deref()),
         first,
     };
     keep_drafted(tx, (space, id), read).await?;
-    read_hold(tx, (space, id, before.look), kind, &reading.fields).await?;
+    let at = (space, id, before.look);
+    holds::read_hold(tx, at, kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    Ok((number, news, own))
+    let kept = sqlx::query_scalar("SELECT reading FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+    Ok((kept, news, own))
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.
@@ -794,11 +876,7 @@ async fn tell(
         {
             continue;
         }
-        let named = link.awaits(&one.event);
-        let how = match named {
-            true => How::Wake,
-            false => link.how(&one.event).unwrap_or(suggests),
-        };
+        let how = link.how(&one.event, suggests);
         if how != How::Observe {
             let wakes = how == How::Wake && !older;
             let free = one.closed || action.is_some();
@@ -866,10 +944,10 @@ async fn views(
     let rows = sqlx::query(&format!(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
-            (SELECT count(*) FROM actions_for_owner x WHERE x.space=a.space AND x.artifact=a.id)
-            AS asks, {HAS_YES} AS draft_yes
+            (SELECT count(*) FROM actions_for_owner o JOIN artifact_actions x ON x.space=o.space AND x.id=o.id
+                WHERE o.space=a.space AND o.artifact=a.id AND NOT {}) AS asks, {HAS_YES}
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
-        ORDER BY a.changed_at DESC, a.id"
+        ORDER BY a.changed_at DESC, a.id", crate::artifact_actions::asked_twice!()
     ))
     .bind(space)
     .bind(id)
@@ -894,6 +972,7 @@ async fn views(
             acts_as: row.try_get("acts_as")?,
             reading: row.try_get("reading")?,
             version: row.try_get("version")?,
+            held_at_source: row.try_get::<Option<&str>, _>("hold")? == Some("yes"),
             fields: values(row.try_get("fields")?)?,
             more: row.try_get("more")?,
             data: row.try_get("data")?,

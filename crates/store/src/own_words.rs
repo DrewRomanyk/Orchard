@@ -9,8 +9,12 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     drafts,
+    interrupts::{Interrupting, give, reworded},
+    leads::end_overdue,
+    pauses::For,
     talk::Talk,
     values::{PhaseFacts, json},
+    workers::{Worker, is_active},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +89,145 @@ pub struct NewWords<'a> {
     pub says: Option<&'a str>,
 }
 
+/// Words that wait already, and the run at work that ends for them.
+#[derive(Clone, Copy, Debug)]
+pub struct WaitingWords<'a> {
+    pub of: OwnWords<'a>,
+    /// Its number in the talk, or its delivery.
+    pub message: i64,
+    /// As it was on screen.
+    pub was: &'a str,
+    pub generation: i64,
+}
+
+impl<'a> OwnWords<'a> {
+    fn touches(self) -> (&'static str, &'a str, Touches<'a>) {
+        match self {
+            Self::Lead(id) => ("lead", id, Touches::Project(id)),
+            Self::Thread(id) => ("thread", id, Touches::NoWork),
+            Self::Note { phase, .. } => ("phase", phase, Touches::Phase(phase)),
+        }
+    }
+
+    fn approval(self) -> Option<i64> {
+        match self {
+            Self::Note { publication, .. } => Some(publication),
+            _ => None,
+        }
+    }
+
+    /// The words of this message and what became of it.
+    async fn find(
+        self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        message: i64,
+    ) -> Result<Option<(String, Fate)>> {
+        match self {
+            Self::Lead(id) => in_talk(tx, space, Talk::Lead, id, message).await,
+            Self::Thread(id) => in_talk(tx, space, Talk::Thread, id, message).await,
+            Self::Note { phase, .. } => in_phase(tx, space, phase, message).await,
+        }
+    }
+
+    /// Whether the approval on screen is still the one of now. Other words need none.
+    async fn is_approved(self, tx: &mut SqliteConnection, space: &str) -> Result<bool> {
+        let Self::Note { phase, publication } = self else {
+            return Ok(true);
+        };
+        let facts = PhaseFacts::read(tx, space, phase).await?;
+        Ok(facts.is_some_and(|facts| facts.publication == publication))
+    }
+
+    /// Where the agent works that gets them, and for which project.
+    async fn place(
+        self,
+        tx: &mut SqliteConnection,
+        space: &str,
+    ) -> Result<Option<(String, Option<String>)>> {
+        sqlx::query_as(match self {
+            Self::Lead(_) => {
+                "SELECT p.id, j.id FROM projects j JOIN phases p ON p.space=j.space
+                AND p.project=j.id AND p.task IS NULL
+                WHERE j.space=? AND j.id=? AND j.lead_account IS NOT NULL"
+            }
+            Self::Thread(_) => "SELECT phase, NULL FROM threads WHERE space=? AND id=?",
+            Self::Note { .. } => "SELECT id, project FROM phases WHERE space=? AND id=?",
+        })
+        .bind(space)
+        .bind(self.touches().1)
+        .fetch_optional(tx)
+        .await
+    }
+}
+
 impl Store {
+    /// The agent at work ends here and goes on once with words that wait for it already, see
+    /// [`Store::start_interrupted`]. The Host still has to end its process, as with [`Store::stop`]. The
+    /// words stay the same message, so nobody reads them twice.
+    pub async fn interrupt_with_waiting(
+        &self,
+        tap: Tap<'_>,
+        words: WaitingWords<'_>,
+        now: Interrupting<'_>,
+    ) -> Result<Tapped<Worker>> {
+        let WaitingWords {
+            of,
+            message,
+            was,
+            generation,
+        } = words;
+        let (kind, id, touches) = of.touches();
+        let approval = of.approval();
+        let what = json(&(
+            ("interrupt-with", kind, id, message),
+            (was, generation, approval),
+        ));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
+            return Ok(earlier.into());
+        }
+        let Some((phase, project)) = of.place(&mut tx, tap.space).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        if !matches!(of, OwnWords::Note { .. })
+            && end_overdue(&mut tx, tap.space, Some(&phase)).await?.fenced
+        {
+            tx.commit().await?;
+            return Ok(Refusal::Outdated.into());
+        }
+        let Some((says, fate)) = of.find(&mut tx, tap.space, message).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        match fate.state {
+            FateState::Waits if fate.may_change => {}
+            FateState::Waits | FateState::TakenBack => return Ok(Refusal::Outdated.into()),
+            _ => return Ok(Refusal::AlreadyGiven.into()),
+        }
+        if says != was || !of.is_approved(&mut tx, tap.space).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        let worker = Worker {
+            space: tap.space.into(),
+            phase,
+            generation,
+        };
+        let start = match of {
+            OwnWords::Lead(project) => For::Lead(project),
+            OwnWords::Thread(_) => For::Thread,
+            OwnWords::Note { phase, .. } => For::Phase(phase),
+        };
+        if !is_active(&mut tx, &worker).await? {
+            return Ok(Refusal::Outdated.into());
+        }
+        if let Err(why) = give(&mut tx, tap, &worker, message, start, now).await? {
+            return Ok(why.into());
+        }
+        tap.record(&mut tx, &what, id, project.as_deref()).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(worker))
+    }
+
     /// The owner changes what they wrote, or takes it back, as long as no agent got it. Handing over
     /// and this are each one change of the data, so an agent gets the old words or the new ones, and
     /// never words that were taken back. It starts nothing, and it undoes nothing that the words did
@@ -98,26 +240,14 @@ impl Store {
             says,
         } = change;
         let says = says.map(str::trim);
-        let (kind, id, touches) = match of {
-            OwnWords::Lead(id) => ("lead", id, Touches::Project(id)),
-            OwnWords::Thread(id) => ("thread", id, Touches::NoWork),
-            OwnWords::Note { phase, .. } => ("phase", phase, Touches::Phase(phase)),
-        };
-        let approval = match of {
-            OwnWords::Note { publication, .. } => Some(publication),
-            _ => None,
-        };
+        let (kind, id, touches) = of.touches();
+        let approval = of.approval();
         let what = json(&("change-words", kind, id, message, was, says, approval));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
             return Ok(earlier.into());
         }
-        let found = match of {
-            OwnWords::Lead(_) => in_talk(&mut tx, tap.space, Talk::Lead, id, message).await?,
-            OwnWords::Thread(_) => in_talk(&mut tx, tap.space, Talk::Thread, id, message).await?,
-            OwnWords::Note { .. } => in_phase(&mut tx, tap.space, id, message).await?,
-        };
-        let Some((now, fate)) = found else {
+        let Some((now, fate)) = of.find(&mut tx, tap.space, message).await? else {
             return Ok(Refusal::Missing.into());
         };
         match fate.state {
@@ -139,13 +269,17 @@ impl Store {
         }
         match (of, says) {
             (OwnWords::Note { phase, publication }, says) => {
-                let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
-                if facts.is_none_or(|facts| facts.publication != publication) {
+                if !of.is_approved(&mut tx, tap.space).await? {
                     return Ok(Refusal::Outdated.into());
                 }
-                if let Some(says) = says {
-                    note_again(&mut tx, tap, phase, message, (says, publication)).await?;
-                }
+                let now = match says {
+                    Some(says) => {
+                        let words = (says, publication);
+                        Some(note_again(&mut tx, tap, phase, message, words).await?)
+                    }
+                    None => None,
+                };
+                reworded(&mut tx, tap.space, phase, message, now).await?;
                 sqlx::query("UPDATE deliveries SET state='withdrawn' WHERE space=? AND id=?")
                     .bind(tap.space)
                     .bind(message)
@@ -218,10 +352,15 @@ async fn reword(
                 .await?;
         }
         None => {
-            sqlx::query(&format!("UPDATE {table} SET answer=seq WHERE seq=?"))
-                .bind(message)
-                .execute(&mut *tx)
-                .await?;
+            let (space, phase): (String, Option<String>) = sqlx::query_as(&format!(
+                "UPDATE {table} SET answer=seq WHERE seq=? RETURNING space, phase"
+            ))
+            .bind(message)
+            .fetch_one(&mut *tx)
+            .await?;
+            if let Some(phase) = phase {
+                reworded(tx, &space, &phase, message, None).await?;
+            }
             if talk == Talk::Lead {
                 // What came with it was not handed over then, nor wished for, nor is anything about it.
                 for with in [
@@ -293,7 +432,7 @@ async fn note_again(
     phase: &str,
     delivery: i64,
     (says, publication): (&str, i64),
-) -> Result<()> {
+) -> Result<i64> {
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO events(space,artifact,kind,revision,key,value,required,author,at)
         SELECT e.space, e.artifact, e.kind, ?, e.key, ?, e.required, ?, e.at
@@ -306,20 +445,19 @@ async fn note_again(
     .bind(delivery)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
+    sqlx::query_scalar(
         "INSERT INTO deliveries(space,phase,seq,state,first)
-        SELECT space, ?, ?, 'pending', coalesce(first,id) FROM deliveries WHERE id=?",
+        SELECT space, ?, ?, 'pending', coalesce(first,id) FROM deliveries WHERE id=? RETURNING id",
     )
     .bind(phase)
     .bind(seq)
     .bind(delivery)
-    .execute(tx)
-    .await?;
-    Ok(())
+    .fetch_one(tx)
+    .await
 }
 
-/// The key of a note that says why the owner decided something. It is on record with the decision, so it
-/// stays as it is.
+/// Earlier notes gave this key to a decision. New ones name the result itself. Either way a
+/// nonempty key keeps the owner from changing words already on record with a decision.
 pub(crate) const DECIDED: &str = "decided";
 
 /// Data from before Orchard wrote down when an agent got a message. What an agent can have got
