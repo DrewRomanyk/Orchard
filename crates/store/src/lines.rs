@@ -74,8 +74,17 @@ pub(crate) async fn place(
     (space, artifact): (&str, &str),
     version: &str,
 ) -> Result<(Place, String)> {
-    type Row = (String, bool, Option<String>, Option<String>, bool, bool);
-    let rows: Vec<Row> = sqlx::query_as(
+    type Row = (
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        bool,
+        bool,
+        bool,
+    );
+    let as_sent = crate::holds::AS_SENT;
+    let rows: Vec<Row> = sqlx::query_as(&format!(
         "WITH own AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2
             -- Nobody linked it yet.
             UNION SELECT s.line FROM sendings s WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>''
@@ -87,12 +96,15 @@ pub(crate) async fn place(
         SELECT it.task, it.out_by IS NOT NULL, b.id, b.title, it.built_on IS NOT NULL,
             EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space AND t.line=s.line
                 AND t.files=s.files WHERE s.space=it.space AND s.line=b.id AND s.commit_id=it.built_on
-                AND s.state='opened' AND s.later IS NULL)
+                AND {as_sent}),
+            EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space AND t.line=s.line
+                AND s.result=t.result WHERE s.space=it.space AND s.line=b.id
+                AND s.state='opened' AND s.later IS NULL AND s.stood='merged' AND s.as_sent=0)
         -- Revising a design cannot remove a commit that already went into the upper pull request.
         FROM it LEFT JOIN lines b ON b.space=it.space AND b.task=it.task AND b.id<>it.id
             AND (b.id=it.stands_on OR EXISTS (SELECT 1 FROM sendings lower
-                WHERE lower.space=it.space AND lower.line=b.id AND lower.commit_id=it.built_on))",
-    )
+                WHERE lower.space=it.space AND lower.line=b.id AND lower.commit_id=it.built_on))"
+    ))
     .bind(space)
     .bind(artifact)
     .bind(version)
@@ -102,12 +114,14 @@ pub(crate) async fn place(
         true => Some(Board::read(tx, space).await?),
         false => None,
     };
+    let words = board.as_ref().map(Board::words).unwrap_or_default();
+    let look = board.as_ref().map(|board| board.look(&words));
     let places = rows
         .into_iter()
-        .map(|(task, is_out, below, title, brings, same)| {
-            let merged = |below| {
-                let board = board.as_ref();
-                board.is_some_and(|board| board.merged_lines(&task).contains(below))
+        .map(|(task, is_out, below, title, brings, same, other)| {
+            let merged = |below: &String| {
+                look.as_ref()
+                    .is_some_and(|look| look.merged_for_order(&task, below, other))
             };
             let place = Place::of(is_out, below.as_ref().map(merged), brings.then_some(same));
             (place, title.unwrap_or_default())

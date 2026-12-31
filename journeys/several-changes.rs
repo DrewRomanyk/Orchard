@@ -832,6 +832,7 @@ async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
     done(desk.store.reopen(tap(), &last, undoes, "Again").await?);
     assert_eq!(desk.phases(&task).await?[3].1, Status::Working);
     accepts(&desk, &task, &page).await?;
+    assert_eq!(desk.phases(&task).await?[4].1, Status::Ready);
     Ok(())
 }
 
@@ -1496,5 +1497,21 @@ async fn one_retry_for_each_change_is_neither_shared_nor_renewed() -> Result<()>
     assert!(next.says.contains("once at most"), "{}", next.says);
     again(6).await?;
     assert!(store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_step_waits_once_its_change_stands_on_an_open_one() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let page = first_of(&desk, &task, "page").await?;
+    accepts(&desk, &task, &done(desk.start(&task, page).await?)).await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "data")]).await?;
+    let next = why(desk.start(&task, page + 1).await?);
+    assert!(
+        matches!(next, Some(Refusal::PhaseBlocked(Blocker::ChangeBelow))),
+        "{next:?}"
+    );
     Ok(())
 }

@@ -857,13 +857,20 @@ impl<'a> Look<'a> {
 
     /// Whether this change of the task is merged, as far as the repository or GitHub said last.
     pub fn is_merged(&self, task: &str, line: &str) -> bool {
+        self.merged_for_order(task, line, false)
+    }
+
+    /// A pull request merged with another commit no longer holds up a tap above it.
+    /// That does not establish that the accepted work is in the base branch.
+    pub fn merged_for_order(&self, task: &str, line: &str, other_commit: bool) -> bool {
         let (Some(known), Some(now)) = (self.board.find(task), self.find(task)) else {
             return false;
         };
         let result = known.result_of(line);
         result.is_some_and(|result| {
             let at_github = known.sent.get(result) == Some(&Sent::Merged);
-            now.is_merged(result) || at_github && !now.owner_says_not_merged(result)
+            now.is_merged(result)
+                || (at_github || other_commit) && !now.owner_says_not_merged(result)
         })
     }
 

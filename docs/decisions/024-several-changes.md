@@ -35,14 +35,14 @@ The steps of a change are the steps of the workflow once more, and the same agen
 - **The lowest change that can go on does,** so what is sent back comes before what is new.
 - **A yes to start holds for the steps of every change that the design names,** also for those that come with that tap, and the page says so there. Each change has the tries that the owner chose, because one that failed often says nothing about the next.
 - **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too, and Orchard asks the place that shows it about the merge of each one. The owner can say of one change that it is merged, whatever became of the others, and a yes to the flag says that of none, also once only one of them is left in the design. What was said about the flag stays when a design puts the changes into another order, and ends once a later result of one is accepted.
-- **A change that stands on another begins only on a merge that can be seen now.** An earlier look does not do, nor a word of the owner alone, because the code has to be in the branch that the agent starts from. The later no of the owner wins over what GitHub said. Work that had begun waits as well, if another version of the design puts it on a change that is still open.
 - **News of a pull request** go to the steps of its change. Once they are done, the owner hears them. The agent of another change hears neither these nor what was written for the steps of the last one.
 
 ## On top of each other
 
 A change can need the work of another one. Then it stands on that one.
 
-- **It begins on accepted work.** Nobody waits for a merge to build on, and nobody builds on what no person or right accepted. Work that began goes on if the change below is sent back.
+- **It begins on accepted work.** Nobody waits for a merge to build on, and nobody builds on what no person or right accepted. Work that began under this design goes on if the change below is sent back. If a new design adds a dependency, even a later step waits for the lower change to be accepted.
+- **After a reported merge the base branch must contain the work.** An earlier look or the owner's word alone cannot establish what the agent will start from. A later no from the owner takes precedence over GitHub's report.
 - **Its commit is on top of the one that was sent of the change below,** so nothing goes along that is not in a pull request already. As long as that one is not there, nothing of this one is sent.
 - **Its pull request is for the branch of the project,** never for the branch of the change below. What somebody merges by hand into that branch would else never reach the project. Until the lower one is merged it shows both, and says so in its first line.
 - **They merge from the bottom.** Orchard merges none whose lower one is open, also not on the owner's tap, because the lower one would go along without its own checks and yes.

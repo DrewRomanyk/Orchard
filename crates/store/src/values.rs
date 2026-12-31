@@ -128,12 +128,12 @@ pub(crate) const FACTS: &str =
     f.proposed";
 
 /// A reported merge and an accepted but unmerged result are two different starting points.
-fn below(row: &SqliteRow, look: Option<&Look<'_>>, first: bool, generation: i64) -> Result<Below> {
+fn below(row: &SqliteRow, look: Option<&Look<'_>>, first: bool) -> Result<Below> {
     let Some(line) = row.try_get::<Option<&str>, _>("stands_on")? else {
         return Ok(Below::Usual);
     };
     let task: &str = row.try_get("task")?;
-    if !first || generation > 0 && row.try_get("began_here")? {
+    if row.try_get("began_here")? {
         return Ok(Below::Usual);
     }
     let Some(look) = look else {
@@ -147,7 +147,8 @@ fn below(row: &SqliteRow, look: Option<&Look<'_>>, first: bool, generation: i64)
         });
     }
     Ok(if row.try_get::<Option<&str>, _>("below")?.is_some() {
-        Below::Accepted
+        // Later steps still build on the work already accepted on their own change.
+        if first { Below::Accepted } else { Below::Usual }
     } else {
         Below::WaitForWork
     })
@@ -188,7 +189,7 @@ impl PhaseFacts {
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
-            below: below(row, look, is_first, generation)?,
+            below: below(row, look, is_first)?,
             elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never

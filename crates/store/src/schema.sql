@@ -2119,9 +2119,10 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.rollout, p.line, p.position,
             AND s.files = t.files AND s.state = 'opened' ORDER BY s.rowid DESC LIMIT 1), t.files)
         FROM lines l JOIN task_results t ON t.space = l.space AND t.line = l.stands_on
         WHERE l.space = p.space AND l.id = p.line AND t.is_out = 0) AS below,
-    -- A later design may have added this dependency after the step first ran.
-    EXISTS (SELECT 1 FROM runs n WHERE n.space = p.space AND n.phase = p.id
-        AND n.generation > p.redo_after AND n.publication = (SELECT max(b.number)
+    -- Work begun under this design keeps its base. An earlier design may not have had the dependency.
+    EXISTS (SELECT 1 FROM phases q JOIN runs n ON n.space = q.space AND n.phase = q.id
+        WHERE q.space = p.space AND q.line = p.line AND q.position <= p.position
+        AND n.generation > q.redo_after AND n.publication = (SELECT max(b.number)
             FROM step_yeses b WHERE b.space = p.space AND b.phase = p.id)) AS began_here,
     EXISTS (SELECT 1 FROM phases o JOIN workers w ON w.space = o.space AND w.phase = o.id
         AND w.state = 'active' WHERE o.space = p.space AND o.task = p.task AND o.line <> p.line)

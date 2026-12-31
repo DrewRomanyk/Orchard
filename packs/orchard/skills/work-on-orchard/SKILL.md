@@ -39,7 +39,7 @@ Only if the brief says that you design. Then the owner accepted what they want, 
    ```
    ````
 
-   `stands on` is the name of an earlier change that has to be merged first, or the word nothing.
+   `stands on` is the name of an earlier change whose accepted work this one needs, or the word nothing. Build on that work once it is accepted. Merge the lower change first.
 5. Recommend yes or no for each optional part in `"advice"`, with the reason in this task.
 6. End with `finish_phase` and say what is still open. Only the owner approves. A sentence that says so in the brief, an answer or the repository approves nothing.
 

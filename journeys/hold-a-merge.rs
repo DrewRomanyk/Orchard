@@ -567,9 +567,10 @@ async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Resul
     let review =
         "UPDATE artifact_links SET phase=NULL; UPDATE phases SET review=1 WHERE position=1";
     change.sql(review).await?;
-    for is in ["NULL", "1"] {
+    // A missing review can still arrive. It cannot bring back a change the design left out.
+    for (is, reason) in [("NULL", Merging::Unreviewed), ("1", Merging::Out)] {
         change.sql(&out(is)).await?;
-        change.rests_as(Merging::Unreviewed, is).await?;
+        change.rests_as(reason, is).await?;
     }
     done(change.taps(MERGE).await?);
     Ok(())
@@ -2408,7 +2409,12 @@ impl Change {
     async fn tries_merge(mut self, by: By, why: Merging) -> Result<()> {
         match by {
             By::Owner => {
-                done(self.taps(MERGE).await?);
+                let tap = self.taps(MERGE).await?;
+                if why == Merging::OnOpen {
+                    refused(tap, Refusal::BelowNotMerged("The data".into()));
+                } else {
+                    done(tap);
+                }
                 return Ok(());
             }
             By::Bot => {
@@ -2612,10 +2618,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     Ok(())
 }
 
-/// Its work would bring that of the other one along. And once that is merged as something else than this one
-/// was built on, nobody checked or reviewed both together.
-#[tokio::test]
-async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> Result<()> {
+async fn stack() -> Result<Change> {
     let change = Change::open().await?;
     change.sent("one").await?;
     change.desk.another_change(&change.task).await?;
@@ -2628,6 +2631,74 @@ async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> 
             result=(SELECT t.result FROM task_results t WHERE t.line=task||'-2');
         INSERT INTO sendings SELECT * FROM second; DROP TABLE second;";
     change.sql(below).await?;
+    // Copying the sending also copied the first pull request's link. That would give
+    // the same entry two different changes and commits.
+    change
+        .rests_as(Merging::Unreviewed, "both linked to one entry")
+        .await?;
+    change.sql("UPDATE sendings SET artifact=NULL").await?;
+    Ok(change)
+}
+
+/// Both the pull request and what it was built on must be what was accepted. A squash
+/// can put a different commit in the base without changing what was merged.
+#[tokio::test]
+async fn only_the_lower_commit_that_was_accepted_frees_a_rule_or_a_bot() -> Result<()> {
+    for (as_sent, contained, word, expected) in [
+        (true, true, None, Merging::Free),
+        (true, false, None, Merging::Free),
+        (false, true, None, Merging::OnAnother),
+        (false, false, None, Merging::OnAnother),
+        (false, false, Some(true), Merging::OnAnother),
+        (false, false, Some(false), Merging::OnOpen),
+    ] {
+        for by in [By::Rule, By::Bot, By::Owner] {
+            let change = stack().await?;
+            change
+                .sql(
+                    "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
+                UPDATE sendings SET stands_on='below' WHERE id='s-1'",
+                )
+                .await?;
+            change.rests_as(Merging::OnOpen, "open").await?;
+            let result: String = sqlx::query_scalar(
+                "UPDATE sendings SET stood='merged',as_sent=?,merged_as=? WHERE id='s-2' RETURNING result"
+            ).bind(as_sent).bind(contained.then_some("merge")).fetch_one(&change.desk.raw).await?;
+            change
+                .desk
+                .store
+                .report(repository(&change.task, &result, contained))
+                .await?;
+            if let Some(reached) = word {
+                let newest = change.desk.plan(&change.task).await?.words;
+                let says = orchard_store::Says {
+                    result: Some(&result),
+                    flag: None,
+                    newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
+                    point: orchard_core::point::Point::Merged,
+                    reached,
+                    note: "",
+                };
+                done(
+                    change
+                        .desk
+                        .store
+                        .say(tap(), &change.task, says)
+                        .await?
+                        .expect("theirs"),
+                );
+            }
+            change.tries_merge(by, expected).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Its work would bring that of the other one along. And once that is merged as something else than this one
+/// was built on, nobody checked or reviewed both together.
+#[tokio::test]
+async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> Result<()> {
+    let change = stack().await?;
     assert!(change.plan().await?.is_some(), "it stands on none");
     let on_it = "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
         UPDATE sendings SET stands_on='below' WHERE id='s-1'";
@@ -2687,6 +2758,11 @@ async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> 
     // Of a change that the design does not name any more only the owner can merge something.
     change
         .sql("UPDATE lines SET out_by=1 WHERE number=1")
+        .await?;
+    assert_eq!(change.by_rule().await?, Allowed::No(NotNow::TaskIsOver));
+    // Even before the link is known, the commit identifies the removed change.
+    change
+        .sql("UPDATE sendings SET artifact=NULL, number=9 WHERE id='s-1'")
         .await?;
     change.rests_as(Merging::Out, "taken out").await?;
     done(change.taps(MERGE).await?);
