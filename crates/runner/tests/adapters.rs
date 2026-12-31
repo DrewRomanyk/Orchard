@@ -2569,6 +2569,8 @@ fn a_tool_says_whether_its_answer_is_definite() {
         "Error: unavailable",
         "Could not list models",
         "Gemini sign in failed",
+        "Not logged in",
+        "Authentication required",
         "Please sign in",
     ] {
         assert_eq!(

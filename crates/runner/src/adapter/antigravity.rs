@@ -481,6 +481,10 @@ fn lists_models(text: &str) -> bool {
         if [
             "sign in",
             "signed out",
+            "not signed in",
+            "not logged in",
+            "login required",
+            "authentication required",
             "error",
             "failed",
             "could not",
