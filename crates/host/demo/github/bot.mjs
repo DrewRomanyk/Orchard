@@ -67,6 +67,8 @@ function goOn({ jobs }) {
     const runs = runsOf(jobs, name);
     const job = runs.at(-1);
     if (!job || job.conclusion) continue;
+    // A page test must be able to hold the merge before the second look ends the job.
+    if (name === JOB && statSync(new URL("../../keep-bot-running", import.meta.url), { throwIfNoEntry: false })) continue;
     const ends = name === JOB ? PULLS[job.pull].ends : ["SUCCESS"];
     if (job.seen) job.conclusion = ends[Math.min(runs.length, ends.length) - 1];
     job.seen = true;
