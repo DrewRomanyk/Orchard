@@ -1,4 +1,6 @@
 // Guards room, leaves, rights, tap: a token goes to the gateway that was confirmed and is never written down
+// Runs with: accounts
+// In Orchard: no, A local port
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
 

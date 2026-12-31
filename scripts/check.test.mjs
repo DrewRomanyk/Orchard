@@ -7,6 +7,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
+import { isPlayed } from "./failed-pages.mjs";
 import { fileURLToPath } from "node:url";
 import { staysInOneWorker } from "./budget.mjs";
 import { GROUP } from "./places.mjs";
@@ -197,6 +198,11 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
   assert(isQuick || existsSync(result), stdout + stderr);
   const began = readFileSync(log, "utf8").trim().split("\n");
   rmSync(log);
+  // At GitHub nobody finds the pictures of a step that failed-pages.mjs does not know. What is marked for a Mac never runs there.
+  for (const line of began.filter(one => !one.includes("--grep @mac"))) {
+    const [, folder = "again"] = / test:(?:browser|panel) .*--output test-results\/([\w-]+)/.exec(line) ?? [];
+    assert(folder === "again" || isPlayed(folder), `failed-pages.mjs names no step ${folder}`);
+  }
   const { passed, ...written } = isQuick ? {} : JSON.parse(readFileSync(result, "utf8"));
   rmSync(plan);
   rmSync(result, { force: true });
@@ -231,7 +237,13 @@ test("a result names every step and every file of tests, and which of them faile
   const files = { "crates/core/src/lib.rs": { ran: 1, failed: [] }, "journeys/one-tap.rs": { ran: 2, failed: ["it_breaks"] } };
   const spec = (file, ok) => ({ title: file, specs: [], suites: [{ title: "group", specs: [{ title: "a tap", ok, file }] }] });
   const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [spec("ask.spec.ts", true), spec("asks.spec.ts", false)] };
-  const { status, passed, failed, commit, what } = run([["rust-tests.mjs --at-once", 1, { isWhole: true, files }], ["test:browser", 1, page], ["uv run", 1]]);
+  // Where those of the panel would lie nobody can look. That says nothing, and the steps after it still run.
+  mkdirSync(join(root, "web/test-results"), { recursive: true });
+  writeFileSync(join(root, "web/test-results/Browser-test-panel"), "x");
+  mkdirSync(join(root, "web/test-results/Browser-test-browser/asks"), { recursive: true });
+  const { status, passed, failed, commit, what, said } = run([["rust-tests.mjs --at-once", 1, { isWhole: true, files }], ["test:browser", 1, page], ["test:panel", 1], ["uv run", 1]]);
+  rmSync(join(root, "web/test-results"), { recursive: true });
+  assert.deepEqual(said.match(/^What Playwright kept .*$/gm), ["What Playwright kept of the failed tests is in web/test-results/Browser-test-browser, until the next check."]);
   assert.deepEqual([status, commit, what, Object.keys(passed)], [1, head(), "the whole", [head()]]);
   const has = passed[head()];
   for (const name of ["Web", "Rust: lint", "Browser: test:host", "crates/core/src/lib.rs", "web/tests/browser/ask.spec.ts"]) assert(has.includes(name), name);
@@ -973,13 +985,16 @@ test("page tests that one worker has to play one after the other stay in one par
   rmSync(join(root, `web/tests/${added}.spec.ts`));
 });
 
+const SHOW = "crates/host/src/orchard/show.rs";
+
 test("the parts of a divided check run together exactly what the whole one runs", () => {
   const page = (file, title, line, project) => ({ file: `tests/${file}.spec.ts`, title, line, project });
   const lists = ["decisions", "app", "journey", "artifacts"].flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page(`browser/${name}`, `${name} ${line}`, line, project))))
     .concat([1, 2].map(line => page("host/thread", `thread ${line}`, line, "desktop")), page("host/stranger", "stranger", 1, "desktop"));
   const all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists };
   const rust = at => [["rust-tests.mjs", 0, { isWhole: true, files: {}, share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [], untried: [] } }]];
-  appendFileSync(join(root, "crates/host/src/show.rs"), "\n");
+  assert(existsSync(join(root, SHOW)), SHOW);
+  appendFileSync(join(root, SHOW), "\n");
   appendFileSync(join(root, "web/src/ui/parts.tsx"), "\n");
   try {
     const whole = runWith(more, [["rust-tests.mjs", 0, { isWhole: true, files: {} }]], "--quick", "HEAD");
@@ -1028,8 +1043,8 @@ test("a divided check plays Orchard as a service for what can break it, and any 
   };
   try {
     for (const file of ["docs/orchard.service", "journeys/as-a-service.rs", "journeys/program/mod.rs", "crates/runner/src/guard.rs", "crates/runner/src/guard/own.rs", "crates/runner/src/below.rs", "crates/runner/src/group.rs", "crates/runner/src/leash/linux.rs", "crates/runner/src/limits.rs", "scripts/github/ready.sh", "crates/host/src/worker.rs"]) assert(has(file), file);
-    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/port.rs", "crates/host/src/show.rs", "web/src/screens/Home.tsx"]) assert(!has(file), file);
-    assert(has("crates/host/src/show.rs", "--strict", "data"), "it is among all that guards the data");
+    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/port.rs", SHOW, "web/src/screens/Home.tsx"]) assert(!has(file), file);
+    assert(has(SHOW, "--strict", "data"), "it is among all that guards the data");
     appendFileSync(join(root, "crates/runner/src/guard.rs"), "\n");
     const { status, said } = runWith({}, [], "--quick", "HEAD", "--part", "lint", "--tell", plan);
     assert.equal(status, 0, said);

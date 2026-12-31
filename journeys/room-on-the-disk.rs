@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a full disk ends no work badly, and what waited starts once and only as approved
+// Runs with: room, data
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Orchard never fills the owner's disk, and never ends work badly because there is no room. The real
 //! `orchard` program with real processes. Only the disk is played: a file says how much of it is free.
 #![cfg(unix)]

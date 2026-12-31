@@ -1,4 +1,6 @@
 // Guards room, rights, data: a later run keeps every limit, and what nobody keeps is gone
+// Runs with: accounts
+// In Orchard: no, A local port, and Codex. Without Codex it leaves out the one test that needs it.
 //! How each tool begins a conversation, goes on with it and removes it. What Orchard relies on in the
 //! real Codex is tried against a server in the place of its model. Without Codex that test says so.
 

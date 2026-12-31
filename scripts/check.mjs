@@ -180,6 +180,14 @@ const sideOf = one => one.side ?? (isOfPages(one) ? pagesOn : othersOn);
 const freeFor = one => [othersOn, pagesOn].find(side => steps.every(other =>
   isOfNone(other) ? !(running.has(other) && other.side === side) : sideOf(other) !== side || other.last && !one.last || other.is && !running.has(other)));
 const reports = join(target_directory, "check");
+/** Whether something lies in a folder. One that nobody can read has nothing to show, and no reason to end the check. */
+const hasSome = (folder) => {
+  try {
+    return readdirSync(folder).length > 0;
+  } catch {
+    return false;
+  }
+};
 /** A short name stays as it is. A long one ends with a number of its own, so that two that begin alike stay apart. */
 const fileOf = (name) => {
   const plain = name.replaceAll(/[^\w-]+/g, "-");
@@ -331,7 +339,7 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
+if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/failed-pages.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs", "scripts/github/mac.test.mjs"])]);
 else leftOut.push("The tests of scripts/merge.mjs, lane.mjs and github");
 if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
 if (withMac) {
@@ -709,6 +717,9 @@ function run(one) {
     if (one.is === "FAIL") one.tests = failedTests(said);
     if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
     else if (one.is === "FAIL") console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
+    // On a computer of GitHub's nobody gets there, and parts.mjs says where they are.
+    const left = `web/test-results/${fileOf(one.name)}`;
+    if (one.is === "FAIL" && one.isPlaywright && !part && hasSome(join(cwd, left))) console.log(`What Playwright kept of the failed tests is in ${left}, until the next check.`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;

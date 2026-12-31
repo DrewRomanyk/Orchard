@@ -1,4 +1,6 @@
 // Guards rights, tap, data: nothing starts by itself in a paused project, also after a crash
+// Runs with: rights, start
+// In Orchard: yes
 //! The owner pauses a project, and nothing in it starts by itself until it goes on, except for tasks
 //! that they choose. Each case runs over real connections to one SQLite file. The Host, its Leads and
 //! workers are stand-ins.

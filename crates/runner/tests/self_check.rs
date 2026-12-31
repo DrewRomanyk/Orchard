@@ -1,4 +1,6 @@
 // Guards nothing
+// Runs with: none
+// In Orchard: no, The network, and to start a sandbox. Only started by hand.
 //! Runs the checks that `docs/first-tasks` gives to Orchard's own project, as the Host would: each
 //! through run-checks, in the check sandbox without any port, in new folders with a clean copy of
 //! the last commit. Before that it prepares the downloads with the commands from the same page.

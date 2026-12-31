@@ -1,5 +1,5 @@
 #!/bin/bash
-# light <command>: runs a small job beside others, in one of six places. While a check runs in the lane
+# light [--no-wait] <command>: runs a small job beside others, in one of six places. While a check runs in the lane
 # or less than 7 GB of memory is available there are three, and below 5 GB only one. Waits if all are taken, and
 # whoever came first is first.
 #   scripts/light mise exec -- cargo test --locked -p orchard-host --test sign-in
@@ -7,8 +7,15 @@
 # workspace belong behind heavy.lock, and a whole check in the lane.
 # While a check runs in the lane, see lane.mjs, it keeps to the processors that the lane leaves free.
 # It ends with 73 and does nothing if the disk is too full, which stopped this computer twice.
-[ $# -gt 0 ] || { echo "Usage: light <command>" >&2; exit 2; }
+# With --no-wait, 75 means the command never began because the places or the gate were busy.
+now=no
+if [ "${1:-}" = --no-wait ]; then now=yes; shift; fi
+[ $# -gt 0 ] || { echo "Usage: light [--no-wait] <command>" >&2; exit 2; }
 here=$HOME/.cache/orchard
+busy() {
+  echo "light: busy, so nothing ran" >&2
+  exit 75
+}
 room() {
   local used free
   read -r used free < <(df --output=used,avail -BG / | tail -1 | tr -d G)
@@ -43,9 +50,11 @@ take() {
   allowed
   n=
   for one in 1 2 3 4 5 6; do
-    exec 7>"$here/light-$one.lock"
-    if ! flock -n 7; then held=$((held + 1))
-    elif [ "$one" -le 2 ] || [ "$one" -le "$most" ]; then exec 9>&7; n=$one
+    exec 7>"$here/light-$one.lock" || exit 1
+    if flock -n -E 75 7; then
+      if [ "$one" -le 2 ] || [ "$one" -le "$most" ]; then exec 9>&7 || exit 1; n=$one; fi
+    elif [ "$?" -eq 75 ]; then held=$((held + 1))
+    else exit 1
     fi
     exec 7>&-
   done
@@ -56,9 +65,17 @@ take() {
 room
 if ! inside; then
   # Only the first one looks for a place, and the others wait at the gate in their order.
-  exec 8>"$here/light-gate.lock"
-  flock -n 8 || { echo "light: others came first, so this waits" >&2; flock 8 || exit 1; }
-  until take; do sleep 0.2 8>&-; done
+  exec 8>"$here/light-gate.lock" || exit 1
+  flock -n -E 75 8 || {
+    [ "$?" -eq 75 ] || exit 1
+    [ "$now" = no ] || busy
+    echo "light: others came first, so this waits" >&2
+    flock 8 || exit 1
+  }
+  until take; do
+    [ "$now" = no ] || busy
+    sleep 0.2 8>&-
+  done
   exec 8>&-
   room
   echo "light: place $n, of $most now" >&2
@@ -78,4 +95,8 @@ child=$!
 trap 'kill -TERM $child 2>/dev/null' TERM INT HUP
 wait $child; code=$?
 while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
+if [ "$now" = yes ] && [ "$code" -eq 75 ]; then
+  echo "light: the command ran and failed with 75" >&2
+  exit 1
+fi
 exit $code

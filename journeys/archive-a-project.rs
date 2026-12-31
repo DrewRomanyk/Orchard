@@ -1,4 +1,6 @@
 // Guards rights, data: nothing starts in an archived project, and nothing of it is lost
+// Runs with: rights
+// In Orchard: yes
 //! The owner archives a project and brings it back. Nothing of it is deleted, and until
 //! it is back nothing in it starts or changes. Each case runs over real connections to one SQLite
 //! file. The Host, its Lead and workers are stand-ins.

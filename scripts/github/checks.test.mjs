@@ -3,7 +3,7 @@
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -186,7 +186,7 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
   assert.doesNotMatch(text, /on purpose|fine too/);
 });
 
-test("next never passes with a test that failed once, and its report begins with what is real", () => {
+test("main never passes with a test that failed once, and its report begins with what is real", () => {
   const once = report([GOOD, ["once", "Rust: the tests", "test result: FAILED. 1 passed; 1 failed;"]], { runs: "the whole" });
   assert.equal(judge({ code: 0, log: once, runs: "the whole" }).state, "failure");
   const of = verdict => judge({ code: 1, log: report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", `\nThe verdict: FAILED: ${verdict}\nRed\n\nWhat ran:`), runs: "the whole" });
@@ -198,7 +198,7 @@ test("next never passes with a test that failed once, and its report begins with
   assert.match(text, /^The verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\n== Rust: the tests/);
 });
 
-test("the job leaves what failed by chance on next for merge.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
+test("the job leaves what failed by chance on main for merge.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
   const again = [{ file: "a.rs", name: "it --> breaks", is: "held" }];
   const say = (outcome, issues) => {
@@ -222,7 +222,7 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   assert.match(two.stdout, /Nobody could read which tests failed by chance/);
 }));
 
-test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
+test("main gets the whole and a pull request the quick check, with all of an area that its text names", () => {
   assert.deepEqual(choose({ merge_group: {} }), { branch: TRUNK, runs: "the whole", flags: ["--browser", "--row"], leaves: true });
   assert.deepEqual(choose(PRIVATE), { branch: TRUNK, runs: "the whole", flags: ["--browser"], leaves: true });
   const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
@@ -232,31 +232,30 @@ test("next gets the whole and a pull request the quick check, with all of an are
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
-  for (const [ref, is] of [["next", "refs/remotes/origin/next"], ["main", "refs/remotes/origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
+  for (const ref of [TRUNK, "--whole", undefined]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], ORIGINS);
 });
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
-  // `next` was the one of the repository before this.
-  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), ["next", TRUNK], event);
+  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), [TRUNK], event);
   assert(text.includes(` +refs/heads/${TRUNK}:${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
   assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
 });
 
-test("the workflow fetches the trunk where next is there, and where it is gone", () => inside(({ root, env }) => {
+test("the workflow fetches the trunk and ignores other branches", () => inside(({ root, env }) => {
   const line = /^ +(git .* fetch .*) "\$SHA"$/m.exec(readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"))[1], git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd, encoding: "utf8", env }).trim();
-  for (const branches of [[TRUNK], [TRUNK, "next"]]) {
+  for (const branches of [[TRUNK], [TRUNK, "another"]]) {
     const [from, copy] = ["from", "copy"].map(name => join(root, `${name}-${branches.length}`));
     git(root, "init", "--quiet", "-b", TRUNK, from);
     git(from, "commit", "--quiet", "--allow-empty", "-m", "Begin");
-    if (branches.length > 1) git(from, "branch", "next");
+    if (branches.length > 1) git(from, "branch", "another");
     git(root, "init", "--quiet", copy);
     git(copy, "remote", "add", "origin", from);
     const { status, stderr } = spawnSync("bash", ["-c", line], { cwd: copy, env, encoding: "utf8" });
     assert.equal(status, 0, stderr);
-    assert.deepEqual(git(copy, "for-each-ref", "--format=%(refname)").split("\n"), branches.map(name => `refs/remotes/origin/${name}`));
+    assert.deepEqual(git(copy, "for-each-ref", "--format=%(refname)").split("\n"), [ORIGINS]);
   }
 }));
 
@@ -304,8 +303,8 @@ test("each push and the label get one check, and nothing else gets or stops one"
     // A fork that is gone has no repository.
     for (const fork of ["c/b", null]) assert.deepEqual([runsOn, name, kind].map(one => one(from(fork), ...given.slice(1))), ["ubuntu-latest", "Not checked, because it comes from a fork", "fork"], why);
   }
-  const push = [{ event_name: "push", repository: "a/b", ref_name: "next", run_id: "own", event: {} }, [], () => false];
-  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], ["next", "Check", "check", "orchard-whole"]);
+  const push = [{ event_name: "push", repository: "a/b", ref_name: TRUNK, run_id: "own", event: {} }, [], () => false];
+  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], [TRUNK, "Check", "check", "orchard-whole"]);
 });
 
 test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
@@ -580,7 +579,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
   }
 
   const BRANCH = "a\"b'$(touch owned);`touch owned` & c | $HOME";
-  /** Runs both steps in a copy with the scripts, where `check` stands for check.mjs. */
+  /** Runs all three steps in a copy with the scripts, where `check` stands for check.mjs. */
   const job = (check, { branch = BRANCH, cutAfter } = {}) => inside(async ({ root, write, read, env }) => {
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
@@ -594,9 +593,9 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
     write("check", check);
     write("summary", "");
-    mkdirSync(join(root, "temp"));
-    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7",
-      GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") };
+    mkdirSync(join(root, "home/work/temp"), { recursive: true });
+    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2",
+      GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "home/work/temp") };
     const step = async (what, until) => {
       const child = spawn(process.execPath, ["scripts/github/checks.mjs", what], { cwd: repo, env: given, stdio: ["ignore", "pipe", "inherit"] });
       let said = "";
@@ -606,7 +605,10 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       if (until) child.kill("SIGINT");
       return { code: await ends, said };
     };
-    const first = await step("run", cutAfter), second = await step("say");
+    const place = join(root, "home/work/failed-pages"), first = await step("run", cutAfter), second = await step("say"), early = lstatSync(place, { throwIfNoEntry: false })?.isDirectory() ?? false, said = read("said"), summary = read("summary");
+    write("summary", "");
+    const third = { ...await step("kept"), summary: read("summary") };
+    assert.equal(read("said"), said, "the last step asks GitHub nothing");
     assert.equal(existsSync(join(repo, "owned")), false);
     const [flags, secrets, temporary] = read("asked").split("\n");
     assert.deepEqual([flags, secrets], [`--verbose --quick ${ORIGINS} --browser`, ""]);
@@ -614,7 +616,8 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     // It says the result once, and otherwise only reads the issues.
     const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
     assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
-    return { first, second, status, summary: read("summary"), left: read("home/left") };
+    const kept = lstatSync(place, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(place) : [];
+    return { first, second, third, status, summary, left: read("home/left"), kept, early };
   });
 
   test("a check that passed says so at the commit", async () => {
@@ -631,6 +634,28 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });
+  test("a check says where the pictures of failed page tests are, and ends the same without them", async () => {
+    const leaves = mode => `mkdir -p web/test-results/Browser-test-host/a; cd web/test-results/Browser-test-host/a; echo x > trace.zip; for one in $(seq 30); do echo x > test-failed-$one.png; done; chmod ${mode} *`;
+    // Also one that failed and then passed in all tries.
+    for (const [lines, code] of [[[BAD], 1], [[GOOD], 0]]) {
+      const of = after => job(`cat <<'END'\n${quick(lines)}\nEND\n${after}; exit ${code}`);
+      const its = await of(leaves(644)), without = await of(leaves(0)), nowhere = await of(`${leaves(644)}; echo x > "$HOME/work/failed-pages"`), nothing = await of("true");
+      assert.equal(its.kept.length, 1);
+      assert.match(its.kept[0], /^\d{4}-\d\d-\d\d-[0-9a-f]{7}-7-2$/);
+      assert.match(its.third.summary, new RegExp(`for 7 days: the folder ~/work/failed-pages/${its.kept[0]} on the computer that ran this`), "everybody can read it, so it has no folder of the owner's");
+      assert.match(its.third.said, /^::stop-commands::(\S+)\nPictures and traces .*\n::\1::\n$/);
+      assert.match(without.third.summary, /^31 more files found no room there or could not be read\.$/m);
+      assert.match(nowhere.third.summary, /^What failed page tests left could not be kept: E/m);
+      assert.deepEqual([nothing.third.said, nothing.third.summary, nothing.kept], ["", "", []]);
+      assert.deepEqual([its, without, nowhere, nothing].map(one => one.third.code), [0, 0, 1, 0]);
+      // Not one of them is copied before the status stands, so nothing that happens then can delay or lose it.
+      for (const one of [its, without, nowhere, nothing]) assert.deepEqual([one.second.code, /state=\w+/.exec(one.status)[0], one.early], [code, code ? "state=failure" : "state=success", false]);
+    }
+  });
+  test("what lies there is kept only if this check came to its end", async () => {
+    const { third, kept } = await job(`mkdir -p web/test-results/Browser-test-browser/a; echo x > web/test-results/Browser-test-browser/a/trace.zip; echo ready > "$HOME/left"; sleep 30`, { cutAfter: "home/left" });
+    assert.deepEqual([third.code, third.said, kept], [0, "", []]);
+  });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
     const { second, status } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);
     assert.equal(second.code, 1);
@@ -642,4 +667,44 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(status, /state=error\n-f\ndescription=No result: it was stopped or cut before its end\n/);
     assert(!existsSync(`/proc/${left.trim()}`), left);
   });
+});
+
+test("The only branch the check takes as a base is the trunk", () => {
+  const event = ofPull("change");
+  event.pull_request.base = { ref: "next" };
+  assert.equal(choose(event).flags[1], ORIGINS);
+});
+
+test("The runner refuses to start without a readable hook and room to start bash", { skip: !isLinux && "The service is on Linux" }, () => inside(({ root, write, env }) => {
+  const unit = readFileSync(join(ROOT, "scripts/github/orchard-checks.service"), "utf8");
+  const hook = /^Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=(.*)$/m.exec(unit)[1].replace("%h", env.HOME);
+  const check = () => [...unit.matchAll(/^ExecStartPre=(.*)$/gm)].every(([, command]) => {
+    const [program, ...args] = command.replaceAll("%h", env.HOME).split(" ");
+    return spawnSync(program, args, { env }).status === 0;
+  });
+  assert.equal(check(), false, "missing");
+  const file = hook.slice(root.length + 1);
+  write(file, "");
+  assert.equal(check(), false, "empty");
+  write(file, "if\n");
+  assert.equal(check(), false, "broken");
+  write(file, readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"));
+  assert.equal(check(), true);
+  assert(Number(/^LimitNOFILE=(\d+)$/m.exec(unit)?.[1]) >= 1024);
+}));
+
+test("The hook reads the worker's name and spares systemd and process one", () => {
+  const source = readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8");
+  const end = /^end\(\) \{[^]*?^\}/m.exec(source)[0].replaceAll("$PPID", "$parent");
+  for (const [parent, name, signal] of [[7, "systemd", ""], [1, "init", ""], [7, "worker", "-KILL 7"], [7, "", "-KILL 7"]]) {
+    const script = `isAllowed=; parent=${parent}; kill() { echo "$*"; }; read() { builtin read "$@" <<< "${name}"; };\n${end.replace('"/proc/$parent/comm"', '"/dev/null"')}\nend`;
+    assert.match(end, /read -r name < "\/proc\/\$parent\/comm"/);
+    assert.equal(execFileSync("bash", ["-c", script], { encoding: "utf8" }).trim(), signal, name);
+  }
+});
+
+test("The hook must have let the first step run before even the result can run", () => {
+  const workflow = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
+  assert.match(workflow, /- name: Say what happens\n +id: announced/);
+  assert.deepEqual([...workflow.matchAll(/^ +if: (.*always\(\).*)$/gm)].map(([, one]) => one), ["always() && steps.announced.outcome == 'success' && env.KIND == 'check'"]);
 });

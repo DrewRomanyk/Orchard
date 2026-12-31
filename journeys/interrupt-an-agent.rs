@@ -1,4 +1,6 @@
 // Guards rights, tap, data: one tap starts the same agent once at most, for this account and person, and loses no words
+// Runs with: start
+// In Orchard: yes
 //! The owner interrupts an agent at work and gives it their words first: one tap starts the same agent
 //! once more, and only if nothing else happened in between. Here is what the store keeps of that, over
 //! real connections to one SQLite file. The Host and its agents are stand-ins, and
