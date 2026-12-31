@@ -2295,6 +2295,7 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
         ("approval needs a person", None),
         ("news needs a person", None),
         ("paused", None),
+        ("waits for another task", None),
         ("archived", None),
         ("dropped", None),
         ("finished", None),
@@ -2304,6 +2305,7 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
         ("goes on now", None),
         ("B stuck", None),
         ("B needs a person", None),
+        ("B paused", None),
         ("B runs", None),
         ("B at its limit", Some(900)),
         ("both at their limits", Some(900)),
@@ -2392,7 +2394,13 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
                         .await?,
                 );
             }
-            "paused" | "archived" => {
+            "waits for another task" => {
+                let other = desk.ready("Bells").await?;
+                done(desk.set(&task, None, &[on(&other)]).await?.unwrap());
+                let phases = desk.phases(&task).await?;
+                assert!(matches!(phases[0].1, Status::Blocked(_)));
+            }
+            "paused" | "B paused" | "archived" => {
                 desk.by_hand(
                     "INSERT INTO pauses(space,project,at,by)
                     SELECT space,id,1,'Kim' FROM projects",
@@ -2418,6 +2426,10 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
             .store
             .accounts_with_waits("home", |_| Some(current.into()), |_| None)
             .await?;
+        if case == "waits for another task" {
+            let view = desk.store.task("home", &task).await?.unwrap();
+            assert_eq!(waits.ask(&view.summary.phases[0]), None);
+        }
         if moved {
             let view = desk.store.task("home", &task).await?.unwrap();
             let now = &view.summary.phases[0];
@@ -2979,5 +2991,30 @@ async fn each_name_needs_its_own_success_for_approvals_and_interrupts() -> Resul
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reset_read_for_one_worker_says_nothing_about_its_replacement() -> Result<()> {
+    let desk = desk().await?;
+    let task = desk.ready("Alarms").await?;
+    let first = desk.starts_as(&task, "team").await?;
+    let until = desk.soon().await?;
+    desk.hits(&first, until).await?;
+    let (_, waits) = desk
+        .store
+        .accounts_with_waits("home", |_| Some("team".into()), |_| None)
+        .await?;
+    let then = desk.store.task("home", &task).await?.unwrap();
+    assert_eq!(
+        waits.ask(&then.summary.phases[0]),
+        Some(orchard_store::AskAfterLimit::At(until))
+    );
+
+    let second = done(desk.start_on(&task, 0, "codex-2", &Asks::NOTHING).await?);
+    assert_eq!(second.worker.phase, first.phase);
+    assert_eq!(second.worker.generation, first.generation + 1);
+    let now = desk.store.task("home", &task).await?.unwrap();
+    assert_eq!(waits.ask(&now.summary.phases[0]), None);
     Ok(())
 }

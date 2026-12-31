@@ -234,6 +234,22 @@ test("going on without Review sends the displayed effects and ignores merge prog
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { effects: [merge.fact, open.fact] } });
 });
 
+test("a merge that needs this acceptance is not listed as happening anyway", async ({ page, orchard }) => {
+  const task = changed(orchard);
+  const merge = {
+    fact: { kind: "merge" as const, target: "a7@head", later: false, then: [{ action: "merge", shown: "rule", conditions: [] }] },
+    says: "Your acceptance counts as the review. Orchard will merge it automatically.",
+  };
+  task.afterEnding = { endsWith: task.phaseDetails[0]!.result!.id, accept: [merge], onlyAccept: [merge], send: [], sendDraft: [], hasWork: true, nothing: "Accepting sends nothing." };
+  await orchard.open("tasks/t-index");
+  const part = await more(page, `${NAME}…`);
+  await expect(part.getByRole("list", { name: "After you go on" })).toContainText(merge.says);
+  await expect(part.getByText("Happens anyway")).toHaveCount(0);
+  await expect(part.getByText("Accepting sends nothing.")).toHaveCount(0);
+  await part.getByRole("button", { name: NAME }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { effects: [merge.fact] } });
+});
+
 test("going on without Review waits for another look when a right changes", async ({ page, orchard }) => {
   const task = changed(orchard);
   task.afterEnding = { endsWith: task.phaseDetails[0]!.result!.id, accept: [], onlyAccept: [], send: [], sendDraft: [], hasWork: false, nothing: "Accepting sends nothing." };

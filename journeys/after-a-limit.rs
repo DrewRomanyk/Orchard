@@ -979,6 +979,9 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     let waiting = account(&orchard, STAND_IN)["waitingAtLimit"].clone();
     assert_eq!(waiting[0]["taskId"], task);
     assert_eq!(waiting[0]["why"], "19% left, you keep 20%");
+    let item = row(&orchard, &task);
+    assert_eq!(item["section"], "needs_you", "{item}");
+    assert_eq!(item["detail"], why);
     assert!(waiting[0]["until"].is_string());
     stays_with(&orchard, &project, &task, 0);
     // The owner's own tap asks nobody.
@@ -1755,4 +1758,35 @@ fn a_start_on_another_account_never_waits_for_the_old_reset() {
         }
         orchard.stop();
     }
+}
+
+#[test]
+fn a_pause_keeps_the_time_to_ask_but_only_counts_the_step_once_it_is_due() {
+    let (place, orchard, project) = world();
+    let task = limited(&orchard, &project, "Alarms");
+    let at = implement(&orchard, &task)["asksAt"].clone();
+    assert!(at.is_string());
+    orchard.tap(
+        &format!("/api/projects/{project}/pause"),
+        &json!({ "newest": 0 }),
+    );
+    let phase = implement(&orchard, &task);
+    assert_eq!(phase["asksAt"], at);
+    assert!(phase.get("limitIsOver").is_none());
+    assert_eq!(orchard.get("/api/inbox")["paused"], json!([]));
+    assert_eq!(row(&orchard, &task)["section"], "waiting");
+    assert!(account(&orchard, STAND_IN)["waitingAtLimit"].is_null());
+
+    two_hours_later(&place);
+    let phase = implement(&orchard, &task);
+    assert!(phase.get("asksAt").is_none());
+    assert_eq!(phase["limitIsOver"], true);
+    assert_eq!(row(&orchard, &task)["section"], "paused");
+    assert_eq!(
+        orchard.get("/api/inbox")["paused"],
+        json!([{"projectId": project, "questions": 0, "others": 1}])
+    );
+    assert!(account(&orchard, STAND_IN)["waitingAtLimit"].is_null());
+    assert_eq!(ran(&orchard, &task), 1);
+    orchard.stop();
 }

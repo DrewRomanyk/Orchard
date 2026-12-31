@@ -3696,6 +3696,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
         since: Some(s(AT)),
         until: Some(s(AT)),
         next_at: Some(s(AT)),
+        retry_waits: None,
         stopped: Some(AskedStop::LastTry),
         happened_to: Some(s("9c1e")),
     }
