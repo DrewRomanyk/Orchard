@@ -3761,11 +3761,15 @@ UNION SELECT a.space, s.task, a.id FROM artifacts a JOIN sendings s ON s.space =
     AND s.commit_id = a.version AND a.version <> '';
 
 -- What a task has outside. An artifact that is no longer linked counts too, because another task can have it,
--- and so does the same pull request under another kind, also where only one of them knows its new address.
+-- and so does the same pull request under another kind. For taking a yes away, the same commit is
+-- enough even when the addresses never matched. It never gives the other entry a right.
 CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
 SELECT space, task, artifact FROM linked_or_sent
 UNION SELECT t.space, t.task, m.other FROM linked_or_sent t
-    JOIN same_changes m ON m.space = t.space AND m.artifact = t.artifact;
+    JOIN same_changes m ON m.space = t.space AND m.artifact = t.artifact
+UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.version <> ''
+    JOIN artifacts b ON b.space = a.space AND b.version = a.version;
 
 -- Of which changes an artifact is the pull request, also under another kind. What Orchard sent and nobody linked
 -- yet is known by its address, and everything else by `same_changes`. Never one after the other: the address can

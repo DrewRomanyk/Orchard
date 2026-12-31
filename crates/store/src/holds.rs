@@ -738,6 +738,9 @@ pub fn merges(kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
     what_it_is(kind, action, says).contains(&Action::Merge)
 }
 
+/// The commit that still counts for the change. A newer sending or another push gives no right.
+pub(crate) const AS_SENT: &str = "s.state='opened' AND s.later IS NULL AND s.as_sent=1";
+
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
 async fn in_orchard(
     tx: &mut SqliteConnection,
@@ -747,13 +750,15 @@ async fn in_orchard(
     let own =
         hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
-    let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(
+    let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(&format!(
         "WITH matching AS (SELECT s.task,s.line,s.files,s.artifact=?2 AS here FROM sendings s
-                WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>'' AND s.state='opened'),
+                WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>'' AND {AS_SENT}),
             sent AS (SELECT DISTINCT task,line,files FROM matching WHERE here
                 OR NOT EXISTS (SELECT 1 FROM matching WHERE here)),
             -- Unidentified commits can carry objections but never approval or passing checks.
-            unclear AS (SELECT 1 WHERE (SELECT count(DISTINCT line) FROM sent)>1),
+            unclear AS (SELECT 1 WHERE (SELECT count(DISTINCT line) FROM sent)>1
+                OR EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2
+                    AND NOT EXISTS (SELECT 1 FROM matching m WHERE m.line=c.line))),
             foreign_one AS (SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM matching WHERE here)),
             states AS (SELECT c.state FROM sent s JOIN phases p ON p.space=?1 AND p.line=s.line
                 JOIN check_states c ON c.space=?1 AND c.phase=p.id AND c.files=s.files),
@@ -777,8 +782,8 @@ async fn in_orchard(
             EXISTS (SELECT 1 FROM words WHERE word='findings' AND NOT by_owner OR decision='sent_back'),
             EXISTS (SELECT 1 FROM words WHERE by_owner) AND NOT EXISTS (SELECT 1 FROM foreign_one),
             EXISTS (SELECT 1 FROM asked) AND NOT EXISTS (SELECT 1 FROM foreign_one),
-            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear UNION ALL SELECT 1 FROM unclear)",
-    )
+            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear UNION ALL SELECT 1 FROM unclear)"
+    ))
     .bind(space)
     .bind(artifact)
     .bind(version)
