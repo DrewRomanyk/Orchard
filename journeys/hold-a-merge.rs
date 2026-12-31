@@ -1031,6 +1031,15 @@ async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> 
     change.sql(&linked).await?;
     change.rests_as(Merging::OnOpen, "linked").await?;
     refused(change.taps(MERGE).await?, open());
+    // A later design can take out the dependency. Its work still went into this commit.
+    change
+        .sql("UPDATE lines SET stands_on=NULL WHERE number=1")
+        .await?;
+    change
+        .rests_as(Merging::OnOpen, "the same work is still there")
+        .await?;
+    refused(change.taps(MERGE).await?, open());
+    change.sql(on_it).await?;
     // Also not with a commit that somebody else put on top.
     change.reads(&good("two")).await?;
     change.rests_as(Merging::OnOpen, "another commit").await?;

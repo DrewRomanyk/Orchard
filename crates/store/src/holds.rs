@@ -6,7 +6,7 @@
 
 use orchard_core::{
     artifact::Values,
-    merging::{HeldThere, InOrchard, Merging, Place, held_there},
+    merging::{HeldThere, InOrchard, Merging, held_there},
     needs_person::Action,
 };
 use sqlx::{Result, SqliteConnection};
@@ -435,5 +435,5 @@ pub(crate) async fn stops_tap(
         return Ok(held);
     }
     let (place, title) = place(tx, (space, artifact), &version).await?;
-    Ok((place == Place::OnOpen).then_some(Refusal::BelowNotMerged(title)))
+    Ok(place.stops_tap().then_some(Refusal::BelowNotMerged(title)))
 }

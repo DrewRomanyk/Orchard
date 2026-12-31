@@ -55,6 +55,23 @@ pub enum Place {
     Out,
 }
 
+impl Place {
+    /// Check the current dependency and any commit already brought along. None means there is no such dependency.
+    pub fn of(out: bool, below_merged: Option<bool>, same_commit: Option<bool>) -> Self {
+        match (out, below_merged, same_commit) {
+            (_, Some(false), _) => Self::OnOpen,
+            (true, _, _) => Self::Out,
+            (_, _, Some(false)) => Self::OnAnother,
+            _ => Self::Free,
+        }
+    }
+
+    /// Only an open dependency would merge another change without its own decision.
+    pub fn stops_tap(self) -> bool {
+        self == Self::OnOpen
+    }
+}
+
 /// Whether somebody holds it at its source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldThere {
@@ -121,10 +138,11 @@ impl Merging {
             _ if here.hold_unknown => return Self::HoldUnknown,
             HeldThere::No | HeldThere::NoSuch => {}
         }
-        match here.place {
-            Place::OnOpen => return Self::OnOpen,
-            Place::Out => return Self::Out,
-            Place::Free | Place::OnAnother => {}
+        if here.place.stops_tap() {
+            return Self::OnOpen;
+        }
+        if here.place == Place::Out {
+            return Self::Out;
         }
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
@@ -213,6 +231,19 @@ mod tests {
     fn it_merges_only_from_the_bottom_and_as_it_was_built() {
         let kind = kind();
         let at = |place, held| InOrchard { place, held, ..ALL };
+        for (out, merged, same, expected) in [
+            (false, None, None, Place::Free),
+            (false, Some(true), Some(true), Place::Free),
+            (false, Some(false), Some(true), Place::OnOpen),
+            (true, Some(false), Some(false), Place::OnOpen),
+            (true, Some(true), Some(true), Place::Out),
+            (false, Some(true), Some(false), Place::OnAnother),
+            (false, None, Some(false), Place::OnAnother),
+        ] {
+            let actual = Place::of(out, merged, same);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.stops_tap(), expected == Place::OnOpen);
+        }
         for (place, why) in [
             (Place::Free, Merging::Free),
             (Place::OnOpen, Merging::OnOpen),

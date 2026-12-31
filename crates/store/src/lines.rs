@@ -133,8 +133,12 @@ pub(crate) async fn place(
             FROM own JOIN lines l ON l.space=?1 AND l.id=own.line)
         SELECT it.task, it.out_by IS NOT NULL, b.id, b.title, it.built_on IS NOT NULL,
             EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space AND t.line=s.line
-                AND t.files=s.files WHERE s.space=it.space AND s.line=b.id AND s.commit_id=it.built_on)
-        FROM it LEFT JOIN lines b ON b.space=it.space AND b.id=it.stands_on",
+                AND t.files=s.files WHERE s.space=it.space AND s.line=b.id AND s.commit_id=it.built_on
+                AND s.state='opened' AND s.later IS NULL)
+        -- Revising a design cannot remove a commit that already went into the upper pull request.
+        FROM it LEFT JOIN lines b ON b.space=it.space AND b.task=it.task AND b.id<>it.id
+            AND (b.id=it.stands_on OR EXISTS (SELECT 1 FROM sendings lower
+                WHERE lower.space=it.space AND lower.line=b.id AND lower.commit_id=it.built_on))",
     )
     .bind(space)
     .bind(artifact)
@@ -152,12 +156,7 @@ pub(crate) async fn place(
                 let board = board.as_ref();
                 board.is_some_and(|board| board.merged_lines(&task).contains(below))
             };
-            let place = match &below {
-                Some(below) if !merged(below) => Place::OnOpen,
-                _ if is_out => Place::Out,
-                Some(_) if brings && !same => Place::OnAnother,
-                _ => Place::Free,
-            };
+            let place = Place::of(is_out, below.as_ref().map(merged), brings.then_some(same));
             (place, title.unwrap_or_default())
         });
     // Two changes can have one pull request, and then what stops one of them stops it.
