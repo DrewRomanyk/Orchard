@@ -28,7 +28,7 @@ export function ChecksReminder({ choice }: { choice: Choice }) {
     box?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "center" });
   };
-  return <button type="button" className="link justify-self-center" onClick={show}>The checks may accept steps.</button>;
+  return <button type="button" className="link justify-self-center px-1! after:inset-x-0!" onClick={show}>The checks may accept steps.</button>;
 }
 
 /** It stands beside the tap that gives it. Without a step that this is about, nothing is asked. */
