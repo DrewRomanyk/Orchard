@@ -164,14 +164,12 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
     if matches!(
         next,
         Next::Stands(Why::Shows | Why::Deleting | Why::FlagUnknown)
-    ) {
-        if let Some(at) = end
-            .places
-            .iter()
-            .position(|p| p.runs == Runs::No { before: true })
-        {
-            return says_next(one, end, Next::Stands(Why::TakenBack(at)));
-        }
+    ) && let Some(at) = end
+        .places
+        .iter()
+        .position(|p| p.runs == Runs::No { before: true })
+    {
+        return says_next(one, end, Next::Stands(Why::TakenBack(at)));
     }
     let says = says_next(one, end, next);
     let old_code_runs = matches!(
