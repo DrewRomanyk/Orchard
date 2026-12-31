@@ -42,6 +42,8 @@ pub struct Now<'a> {
     pub person: Option<&'a str>,
     /// The model that the last conversation had, if the tool knows more than [`Conversation::model`].
     pub had: Option<&'a str>,
+    /// The Host checks a choice for an unknown model against this tool’s list before launch.
+    pub lists_models: bool,
 }
 
 /// What an agent has in its conversation from the runs before.
@@ -232,7 +234,7 @@ impl Store {
                     was_stuck: last.try_get::<Option<bool>, _>("was_stuck")? == Some(true),
                     length: last.try_get("length")?,
                 }),
-                own.try_get("keep_model")?,
+                now.lists_models || own.try_get("keep_model")?,
             ),
             None if worker.generation == 1 => Agent::First,
             // From before Orchard kept any. No step before it has an agent either then.

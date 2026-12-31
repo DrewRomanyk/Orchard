@@ -1164,6 +1164,12 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
+        if talk.goes_on
+            && talk.model.is_none()
+            && let Some(model) = asked
+        {
+            self.note_conversation_model(worker, model).await;
+        }
         let default = self.note_default(worker, account, kind, (asked, talk.model.clone()));
         let ended = self.watch(worker, kind, run, events, told).await?;
         // watch captured the choice and time before this wait. A lost lookup leaves the

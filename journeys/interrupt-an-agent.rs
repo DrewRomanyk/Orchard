@@ -70,6 +70,7 @@ fn soon() -> Until {
 
 const KIM: Now<'_> = Now {
     keeps: true,
+    lists_models: false,
     person: Some("kim"),
     had: Some("best"),
 };

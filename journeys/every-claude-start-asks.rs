@@ -283,10 +283,11 @@ impl World {
 case "$*" in
   auth*) exec cat "$here/who";;
   *--replay-user-messages*) ;;
-  *--input-format*) exit 1;; # It is asked for its models.
+  *--input-format*) [ -f "$here/models" ] || exit 1
+    read -r line; cat "$here/models"; cat; exit 0;;
 esac
 printf '%s\0' "$PWD" "$CLAUDE_CODE_TMPDIR" "$@" > "$here/launch"
-echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
+[ -f "$here/silent" ] || echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
 sh '{agent}' claude
 if [ -e "$here/limit" ]; then
   echo "{{\"type\":\"rate_limit_event\",\"rate_limit_info\":{{\"status\":\"rejected\",\"resetsAt\":$(($(date +%s) + 3600))}}}}"
@@ -842,6 +843,136 @@ fn a_yes_from_before_starts_what_it_names_and_nothing_else() {
     }
 }
 
+fn ask_where(world: &World, task: &str) {
+    let ask = json!({
+        "kind": "clarification", "goal": "Test it", "situation": "One file.",
+        "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
+        "options": [
+            {"label":"Beside the code","consequence":"The cases stay close to the change."},
+            {"label":"In tests","consequence":"The cases stay together."}
+        ],
+    });
+    world.asks(task, BUILD, "request_help", &ask);
+}
+
+const FULL: &str = "claude-opus-5-6";
+
+fn forget_model(world: &World) {
+    let place = world.place();
+    place.sql("UPDATE conversations SET model=NULL");
+    place.rows("DELETE FROM run_models");
+    fs::write(place.path("tools/silent"), "").unwrap();
+    let list =
+        json!({"type":"control_response","response":{"response":{"models":[{"value":FULL}]}}});
+    fs::write(place.path("tools/models"), format!("{list}\n")).unwrap();
+}
+
+fn same_with_choice(world: &World, task: &str, step: &str, way: &str) {
+    world.until_began(&[CLAUDE, CLAUDE]);
+    let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
+    assert!(launch.contains("--resume\0"), "{way}: {launch:?}");
+    assert!(
+        launch.contains("--model\0claude-opus-5-6\0"),
+        "{way}: {launch:?}"
+    );
+    // The tool can write its arguments before the Host returns from starting it.
+    world.host().until(task, step, |_| {
+        world
+            .place()
+            .number("SELECT count(*) FROM conversations WHERE model IS NOT NULL")
+            == Some(1)
+    });
+    assert_eq!(
+        world.place().rows("SELECT model FROM conversations"),
+        [FULL],
+        "{way}"
+    );
+}
+
+#[test]
+fn the_next_step_keeps_the_conversation_with_the_approved_full_name() {
+    let world = World::new();
+    let host = world.host();
+    let task = host.add_task_with(&world.project, "Quiet hours", "engineering/fix-a-bug");
+    world.starts(&task, "Reproduce", CLAUDE);
+    world.until_began(&[CLAUDE]);
+    world.is_done(&task, "Reproduce");
+    forget_model(&world);
+    let shown = host.until(&task, "Fix", |p| p["baseCommit"].is_string());
+    let (path, mut body) = by_itself(host, &shown, STAND_IN, &["Fix"]);
+    let id = &phase(&shown, "Fix")["id"];
+    body["agents"] = json!([{
+        "phaseId":id,"accountId":CLAUDE,"signedIn":host.signed_in(CLAUDE),"asks":{"model":FULL}
+    }]);
+    body["choices"] = json!([{"phaseId":id,"accountId":CLAUDE,"source":"same","model":FULL}]);
+    for choice in [Value::Null, json!("claude-opus-4-1")] {
+        let mut invalid = body.clone();
+        invalid["agents"][0]["asks"]["model"] = choice.clone();
+        invalid["choices"][0]["model"] = choice;
+        host.refused(&path, &invalid);
+        assert_eq!(world.runs(), Some(1));
+    }
+    host.tap(&path, &body);
+    same_with_choice(&world, &task, "Fix", "approved");
+}
+
+#[test]
+fn choosing_a_listed_model_fills_the_gap_in_the_same_conversation() {
+    for way in ["continue", "repeat", "restart", "limit", "answer"] {
+        let mut world = World::new();
+        if way == "limit" {
+            world.scripts("limit 3600");
+        }
+        let task = world.task("Quiet hours");
+        let host = world.host();
+        let shown = host.until(&task, BUILD, |p| p["baseCommit"].is_string());
+        let (path, mut body) = start(&shown, BUILD);
+        host.choose(&mut body, CLAUDE);
+        if matches!(way, "answer" | "repeat") {
+            body["asks"] = json!({"model":FULL});
+        }
+        host.tap(&path, &body);
+        world.until_began(&[CLAUDE]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        if way == "answer" {
+            ask_where(&world, &task);
+        }
+        world.ends();
+        let status = if way == "answer" { "asks" } else { "stopped" };
+        host.until_status(&task, BUILD, status);
+        if way == "limit" {
+            world.place().sql(
+                "UPDATE runs SET limited_until=limited_until-7200,
+                ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+            );
+        }
+        forget_model(&world);
+        if way != "continue" {
+            world.again();
+        }
+        let host = world.host();
+        let shown = host.until_status(&task, BUILD, status);
+        if way == "answer" {
+            let (path, mut body) = answer_and_go_on(host, &shown);
+            host.choose(&mut body["continues"], CLAUDE);
+            body["continues"]["asks"] = json!({"model":FULL});
+            host.tap(&path, &body);
+        } else {
+            let (path, mut body) = resume(&shown, BUILD);
+            host.choose(&mut body, CLAUDE);
+            for asks in [Value::Null, json!({"model":"claude-opus-4-1"})] {
+                body["asks"] = asks;
+                let (_, why) = host.refused(&path, &body);
+                assert!(why.contains("Choose a model"), "{way}: {why}");
+                assert_eq!(world.runs(), Some(1));
+            }
+            body["asks"] = json!({"model":FULL});
+            host.tap(&path, &body);
+        }
+        same_with_choice(&world, &task, BUILD, way);
+    }
+}
+
 #[test]
 fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
     for way in ["answer", "interrupt", "restart", "limit"] {
@@ -863,15 +994,7 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
         let (_, hold) = world.hold();
         match way {
             "answer" => {
-                let ask = json!({
-                    "kind": "clarification", "goal": "Test it", "situation": "One file.",
-                    "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
-                    "options": [
-                        {"label":"Beside the code","consequence":"The cases stay close to the change."},
-                        {"label":"In tests","consequence":"The cases stay together."}
-                    ],
-                });
-                world.asks(&task, BUILD, "request_help", &ask);
+                ask_where(&world, &task);
                 world.ends();
                 host.until_status(&task, BUILD, "asks");
             }

@@ -26,6 +26,7 @@ use sqlx::Result;
 
 const PHASE: &str = "build";
 const ME: Now<'_> = Now {
+    lists_models: false,
     keeps: true,
     person: Some("me"),
     had: None,

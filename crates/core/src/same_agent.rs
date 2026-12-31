@@ -184,7 +184,7 @@ pub fn next_with_model(last: Option<Facts<'_>>, keep: bool) -> Agent {
     let model = match (last.chosen.0, now) {
         // By itself the tool can take another one today, so the old one has to be named to it.
         (None, None) => last.had.is_none().then_some(Why::UnknownModel),
-        (None, Some(_)) if keep && last.had.is_none() => None,
+        (_, Some(_)) if keep && last.had.is_none() => None,
         (_, Some(now)) if last.had.is_some() => (last.had != Some(now)).then_some(Why::OtherModel),
         // The page sends the full name, also of what was left to the tool or had a short name then.
         (then, now) => {

@@ -130,6 +130,10 @@ impl Orchard {
             keeps,
             person: person.as_deref(),
             had: had.as_deref(),
+            lists_models: matches!(
+                adapter.kind(),
+                orchard_runner::Kind::Codex | orchard_runner::Kind::Claude
+            ),
         };
         let decided = self.store.decide_agent(worker, now, || is_to_end(told));
         let Some(decided) = decided.await? else {
@@ -182,6 +186,7 @@ impl Orchard {
             keeps: true,
             person: talk.person.as_deref(),
             had: None,
+            lists_models: false,
         };
         self.anew(worker, adapter, (Why::Stuck, now), told).await
     }
@@ -197,6 +202,7 @@ impl Orchard {
             keeps: true,
             person: None,
             had: None,
+            lists_models: false,
         };
         self.anew(worker, adapter, (Why::UnknownPerson, now), told)
             .await
