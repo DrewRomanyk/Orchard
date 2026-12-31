@@ -140,10 +140,9 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
     while stuck().is_null() {
         thread::sleep(Duration::from_millis(40));
     }
-    assert!(
-        text(&stuck()).starts_with("Decide first what"),
-        "{}",
-        stuck()
+    assert_eq!(
+        stuck(),
+        "Implement. Decide first what Stand-in may spend. Until then nothing starts by itself on it."
     );
     // Another default for new tasks changes nothing of what the owner approved, neither now nor at its runs.
     let default = format!("/api/projects/{project}/agent");
