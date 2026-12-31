@@ -75,6 +75,8 @@ Once [a draft of the work](014-publishing.md) is there, the checks at its place 
 | Nothing runs any more, and one was skipped, neutral or never there, or there is none at all | After ten quiet minutes the project's own checks decide, and Orchard names those that did not run |
 | The commit cannot get there without the owner, or nothing can tell how they stand | The owner is asked |
 
+Orchard counts each named job for the same commit, workflow and event separately. A skipped job leaves the last answer in place. One still running must finish. If a job only ever skipped, Orchard names it among those that did not run.
+
 **Why one that does not run stops nothing.** Many projects run their large checks only once a pull request is no draft any more, and this repository is one of them. Orchard opens only drafts, so asking then would ask at every task, and nobody would read it after the third time. The project's own checks passed on the same files, and whatever the place demands still has to pass before the merge, where nothing changes.
 
 - **Never without the project's own checks.** They have to pass on exactly that commit, or the owner is asked.

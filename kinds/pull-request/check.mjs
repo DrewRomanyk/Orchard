@@ -8,18 +8,25 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
-import { apart, countedOn, notPassed } from "./checks.mjs";
+import { apart, checksOf, countedOn, notPassed, outcome } from "./checks.mjs";
 
-// A quiet run is no answer to the preceding one on the same commit.
-for (const last of ["SKIPPED", "NEUTRAL"]) {
-  for (const first of ["FAILURE", "CANCELLED", null, "SUCCESS"]) {
+// Each name has its own history, including when the other jobs of the workflow pass.
+for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
+  for (const first of ["FAILURE", "CANCELLED", null, "SKIPPED", "SUCCESS"]) {
     const suite = (runNumber, conclusion) => ({ conclusion, workflowRun: { event: "pull_request", runNumber, workflow: { databaseId: 9, name: "Linux" } } });
-    const nodes = [suite(1, first), suite(2, last)];
-    const jobs = nodes.map((checkSuite) => ({ checkSuite, status: checkSuite.conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion: checkSuite.conclusion, name: "Test" }));
+    const job = (checkSuite, name, conclusion) => ({ checkSuite, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, name });
     for (const conclusion of [last, "SUCCESS"]) {
-      const suites = { nodes: [nodes[0], suite(2, conclusion)], pageInfo: { hasNextPage: false } };
-      const answer = countedOn(suites, jobs);
-      assert.deepEqual(answer.stopped, first === "SUCCESS" ? [] : ["Linux"], [last, first, conclusion].join(" "));
+      const nodes = [suite(1, first), suite(2, conclusion)];
+      const jobs = [job(nodes[0], "Test", first), job(nodes[1], "Test", last), job(nodes[1], "Build", "SUCCESS")];
+      const result = countedOn({ nodes, pageInfo: { hasNextPage: false } }, jobs);
+      const { checks } = checksOf(result.checks, [], [{ name: "Test", app: null }]);
+      const fields = apart(checks, result.stopped, result.whole);
+      const expected = last === "SUCCESS" && first !== null ? "SUCCESS" : first;
+      assert.equal(fields.checks_running, expected === null ? 1 : 0);
+      assert.equal(fields.checks_stopped, expected === "CANCELLED" ? "Test" : "");
+      assert.equal(fields.checks_failed, expected === "FAILURE" ? "Test" : "");
+      assert.equal(fields.checks_not_run, expected === "SKIPPED" ? "Test" : "");
+      assert.equal(outcome(checks, true), expected === null ? "waiting" : expected === "SUCCESS" ? "passed" : expected === "SKIPPED" ? "passed_some_skipped" : "failed");
     }
   }
 }
@@ -154,9 +161,9 @@ const FAULTS = [
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
   ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
-  ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
+  ["old-run.json", "checks.mjs", "newest(run(check), runs.filter(({ event }) => event === run(check).event))", "true"],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
-  ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
+  ["old-run.json", "checks.mjs", "EVENTS.includes(run(check)?.event)", "!!run(check)"],
   ["old-run.json", "checks.mjs", "!silent.length && ", ""],
   ["waits-for-a-yes.json", "look.mjs", "tip?.oid === pr.headRefOid ? tip.checkSuites : null", "pr.statusCheckRollup ? tip.checkSuites : { nodes: [], pageInfo: { hasNextPage: false } }"],
   ["waits-for-a-yes.json", "checks.mjs", "silent.filter(({ conclusion }) => conclusion)", "silent"],
@@ -314,6 +321,27 @@ async function fourAtOnce(all, run) {
 const { token } = JSON.parse(readFileSync(join(HERE, "kind.json"), "utf8"));
 assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name gh gives the token of its default server");
 await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
+{
+  const [step] = read("old-run.json").steps;
+  const pr = step.outside[0].body.data.node;
+  const [previous, current] = pr.tip.nodes[0].commit.checkSuites.nodes;
+  previous.conclusion = "FAILURE";
+  current.conclusion = "SUCCESS";
+  const jobs = pr.statusCheckRollup.contexts.nodes;
+  jobs[0].conclusion = "FAILURE";
+  jobs.push({ ...jobs[1], name: "safety", conclusion: "SKIPPED" });
+  pr.mergeStateStatus = "CLEAN";
+  const [{ reading }] = await play(step);
+  assert.equal(reading.fields.checks, "failed");
+  assert.equal(reading.fields.checks_ended_well, false);
+  assert.equal(reading.fields.not_passed, "safety");
+  assert.equal(reading.fields.checks_failed, "safety");
+  assert(reading.data.checks.some((job) => job.name === "safety" && job.required && job.state === "failed"));
+  const merge = read("merge.json").steps[9];
+  merge.outside = [merge.outside[0], ...step.outside];
+  const [answer] = await play(merge);
+  assert.match(answer.refused, /did not name them: safety/);
+}
 for (const action of ["merge", "comment"]) {
   const step = read(`${action}.json`).steps[0];
   step.ask.account = "first";

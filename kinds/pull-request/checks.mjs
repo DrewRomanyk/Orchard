@@ -39,29 +39,29 @@ const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && ot
 export function countedOn(suites, contexts) {
   const counted = (suites?.nodes ?? []).filter(({ workflowRun }) => EVENTS.includes(workflowRun?.event));
   const runs = counted.map(({ workflowRun }) => workflowRun);
-  // A later run that did no work cannot settle the last run that did.
-  const skipped = new Set(counted.filter(({ conclusion, workflowRun: one }) => {
-    if (OUTCOMES[conclusion] === "skipped") return true;
-    if (conclusion !== "SUCCESS") return false;
-    const jobs = contexts.filter((check) => run(check) && sameWorkflow(run(check), one) && run(check).runNumber === one.runNumber);
-    return jobs.length > 0 && jobs.every((job) => OUTCOMES[job.conclusion] === "skipped");
-  }));
-  const unanswered = [...skipped].filter((suite) => {
-    const one = suite.workflowRun;
-    const same = counted.filter(({ workflowRun: other }) => sameWorkflow(one, other) && one.event === other.event);
-    if (!newest(one, same.map(({ workflowRun }) => workflowRun))) return false;
-    const earlier = same.filter((other) => other.workflowRun.runNumber < one.runNumber && !skipped.has(other))
-      .sort((a, b) => b.workflowRun.runNumber - a.workflowRun.runNumber)[0];
-    return earlier && OUTCOMES[earlier.conclusion] !== "passed";
-  });
+  const selected = new Map();
+  const jobs = contexts.filter((check) => EVENTS.includes(run(check)?.event));
+  const key = (check) => JSON.stringify([run(check).workflow.databaseId, run(check).event, check.checkSuite.app?.databaseId, called(check)]);
+  for (const same of Map.groupBy(jobs, key).values()) {
+    const latest = same.filter((check) => newest(run(check), runs.filter(({ event }) => event === run(check).event)));
+    const current = latest.some((check) => newest(run(check), runs));
+    // A skipped job leaves the previous answer in place. A job still running can give another answer yet.
+    const done = same.filter((check) => check.status === "COMPLETED" && OUTCOMES[check.conclusion] !== "skipped");
+    const last = Math.max(...done.map((check) => run(check).runNumber));
+    const idle = !done.length && same.every((one) => one.status === "COMPLETED");
+    for (const check of same) {
+      const running = check.status !== "COMPLETED";
+      const answered = done.includes(check) && run(check).runNumber === last;
+      const missing = !latest.length && check.conclusion === "SUCCESS";
+      if (running || (answered && !missing) || (idle && latest.includes(check))) selected.set(check, current);
+    }
+  }
   const silent = counted.filter(({ conclusion, workflowRun: one }) => newest(one, runs) && !["passed", "skipped"].includes(OUTCOMES[conclusion])
     && !contexts.some((check) => run(check) && sameWorkflow(run(check), one) && run(check).runNumber === one.runNumber));
   return {
-    // A failure for another event stays, but only the newest run of all can meet a requirement.
-    checks: contexts.filter((check) => !run(check) || (EVENTS.includes(run(check).event) && newest(run(check), runs.filter(({ event }) => event === run(check).event))))
-      .map((check) => ({ ...check, current: !run(check) || newest(run(check), runs) })),
-    stopped: [...unanswered, ...silent.filter(({ conclusion }) => conclusion)].map(({ workflowRun: one }) => one.workflow.name),
-    whole: !unanswered.length && !silent.length && suites?.pageInfo.hasNextPage === false,
+    checks: contexts.filter((check) => !run(check) || selected.has(check)).map((check) => ({ ...check, current: selected.get(check) ?? true })),
+    stopped: silent.filter(({ conclusion }) => conclusion).map(({ workflowRun: one }) => one.workflow.name),
+    whole: !silent.length && suites?.pageInfo.hasNextPage === false,
   };
 }
 
