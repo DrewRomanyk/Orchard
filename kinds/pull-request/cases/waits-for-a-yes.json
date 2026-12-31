@@ -73,7 +73,7 @@
                           "pageInfo": { "hasNextPage": false },
                           "nodes": [
                             {
-                              "conclusion": "ACTION_REQUIRED",
+                              "updatedAt": "2026-12-01T09:06:00Z", "conclusion": "ACTION_REQUIRED",
                               "workflowRun": {
                                 "runNumber": 3,
                                 "event": "pull_request",
@@ -81,7 +81,7 @@
                               }
                             },
                             {
-                              "conclusion": "ACTION_REQUIRED",
+                              "updatedAt": "2026-12-01T09:07:00Z", "conclusion": "ACTION_REQUIRED",
                               "workflowRun": {
                                 "runNumber": 4,
                                 "event": "pull_request",
@@ -294,7 +294,7 @@
                           "pageInfo": { "hasNextPage": false },
                           "nodes": [
                             {
-                              "conclusion": null,
+                              "updatedAt": "2026-12-01T09:06:00Z", "conclusion": null,
                               "workflowRun": {
                                 "runNumber": 3,
                                 "event": "pull_request",
@@ -302,7 +302,7 @@
                               }
                             },
                             {
-                              "conclusion": null,
+                              "updatedAt": "2026-12-01T09:07:00Z", "conclusion": null,
                               "workflowRun": {
                                 "runNumber": 4,
                                 "event": "pull_request",
@@ -380,10 +380,10 @@
               "draft": false,
               "was_draft": false,
               "drafts_again": 0,
-              "checks": null,
-              "checks_ended_well": null,
+              "checks": "waiting",
+              "checks_ended_well": false,
               "not_passed": null,
-              "checks_running": null,
+              "checks_running": 2,
               "checks_failed": null,
               "checks_stopped": null,
               "checks_not_run": null,

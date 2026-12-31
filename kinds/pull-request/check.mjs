@@ -31,6 +31,62 @@ for (const last of ["SKIPPED", "NEUTRAL", "SUCCESS"]) {
   }
 }
 
+// A workflow can be between jobs or end without ever showing one.
+{
+  const states = ["queued", "between", "waiting", "stopped", "not_started", "active", "cancelled", "failed", "passed", "skipped"];
+  const at = (n) => `2026-12-01T09:0${n}:00Z`;
+  function attempt(state, runNumber, event, time) {
+    const conclusion = {
+      waiting: "ACTION_REQUIRED", stopped: "CANCELLED", not_started: "STARTUP_FAILURE",
+      cancelled: "CANCELLED", failed: "FAILURE", passed: "SUCCESS", skipped: "SKIPPED",
+    }[state] ?? null;
+    const status = conclusion ? "COMPLETED" : state === "queued" ? "QUEUED" : "IN_PROGRESS";
+    const suite = { conclusion, status, updatedAt: at(time), workflowRun: { workflow: { databaseId: 7, name: "CI" }, event, runNumber } };
+    const jobs = [];
+    if (state === "between") jobs.push({ name: "Build", checkSuite: suite, status: "COMPLETED", conclusion: "SUCCESS", completedAt: at(time) });
+    if (["active", "cancelled", "failed", "passed", "skipped"].includes(state)) {
+      jobs.push({ name: "Unit", checkSuite: suite, status, conclusion, startedAt: at(time - 1), completedAt: conclusion && at(time) });
+    }
+    return { suite, jobs };
+  }
+  for (const name of ["Unit", "Build"]) {
+    const a = attempt("cancelled", 1, "push", 2);
+    const b = attempt("active", 2, "push", 4);
+    a.jobs[0].completedAt = a.suite.updatedAt = at(5);
+    b.jobs[0].name = name;
+    const result = countedOn({ nodes: [a.suite, b.suite], pageInfo: { hasNextPage: false } }, [...a.jobs, ...b.jobs]);
+    const { checks } = checksOf(result.checks, [], []);
+    const fields = apart(checks, result.stopped, result.whole, result.running);
+    assert.equal(fields.checks_running, 1);
+    assert.equal(fields.checks_stopped, name === "Unit" ? "" : "Unit");
+  }
+  const unfinished = (state) => ["queued", "between", "active"].includes(state);
+  const silent = (state) => ["waiting", "stopped", "not_started"].includes(state);
+  const answered = (state) => ["cancelled", "failed", "passed"].includes(state);
+  for (const first of states) for (const last of states) {
+    for (const same of [true, false]) for (const required of [true, false]) for (const again of [true, false]) {
+      const a = attempt(first, again ? 2 : 1, "push", 2);
+      const b = attempt(last, again ? 1 : 2, same ? "push" : "pull_request", 4);
+      const result = countedOn({ nodes: [b.suite, a.suite], pageInfo: { hasNextPage: false } }, [...b.jobs, ...a.jobs]);
+      const { checks } = checksOf(result.checks, [], required ? [{ name: "Unit", app: null }] : []);
+      const fields = apart(checks, result.stopped, result.whole, result.running);
+      const why = JSON.stringify({ first, last, same, required, again });
+      const newer = same && answered(last);
+      const waiting = unfinished(first) || unfinished(last);
+      const stopped = silent(last) || (silent(first) && !newer);
+      const cancelled = last === "cancelled" || (first === "cancelled" && !newer && !(same && last === "active"));
+      const failed = last === "failed" || (first === "failed" && !newer);
+      assert.equal(fields.checks_running > 0, waiting, why);
+      assert.equal(!!fields.checks_stopped?.includes("CI"), stopped, why);
+      assert.equal(!!fields.checks_stopped?.includes("Unit"), cancelled, why);
+      assert.equal(!!fields.checks_failed, failed, why);
+      if (waiting || failed || stopped || cancelled) assert(!outcome(checks, result.whole)?.startsWith("passed"), why);
+      if (last === "passed" && same && !unfinished(first)) assert.equal(outcome(checks, result.whole), "passed", why);
+      if (last === "skipped" && first === "skipped" && required) assert.equal(fields.checks_not_run, "Unit", why);
+    }
+  }
+}
+
 const HERE = import.meta.dirname;
 const TOKENS = { "api.github.com": "a-recorded-token", "git.cafe.example": "of-the-cafe" };
 const read = (name) => JSON.parse(readFileSync(join(HERE, "cases", name), "utf8"));
@@ -341,6 +397,35 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
   merge.outside = [merge.outside[0], ...step.outside];
   const [answer] = await play(merge);
   assert.match(answer.refused, /did not name them: safety/);
+}
+{
+  const [step] = read("old-run.json").steps;
+  const pr = step.outside[0].body.data.node;
+  const [one] = pr.tip.nodes[0].commit.checkSuites.nodes;
+  const jobs = pr.statusCheckRollup.contexts.nodes;
+  pr.mergeStateStatus = "CLEAN";
+  jobs[1].name = "safety";
+  one.updatedAt = jobs[0].completedAt = "2026-12-01T09:06:00Z";
+  one.conclusion = jobs[0].conclusion = "FAILURE";
+  const fields = async () => (await play(step))[0].reading.fields;
+  assert.equal((await fields()).checks_failed, "safety");
+  jobs.shift();
+  one.conclusion = "CANCELLED";
+  const stopped = await fields();
+  assert.equal(stopped.checks_stopped, "CI");
+  assert(!stopped.checks_ended_well);
+  one.conclusion = null;
+  const queued = await fields();
+  assert.equal(queued.checks_running, 1);
+  assert.equal(queued.checks, "waiting");
+  assert.equal(queued.checks_ended_well, false);
+  one.conclusion = "CANCELLED";
+  one.updatedAt = "2026-12-01T09:04:00Z";
+  assert.equal((await fields()).checks, "passed");
+  jobs[0].conclusion = "SKIPPED";
+  const skipped = await fields();
+  assert.equal(skipped.checks_stopped, "CI");
+  assert(!skipped.checks_ended_well);
 }
 for (const action of ["merge", "comment"]) {
   const step = read(`${action}.json`).steps[0];

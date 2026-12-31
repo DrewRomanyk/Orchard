@@ -60,8 +60,8 @@
                 "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
                   "pageInfo": { "hasNextPage": false },
                   "nodes": [
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } },
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                    { "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } },
+                    { "updatedAt": "2026-12-01T09:05:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
                   ]
                 } } }] },
                 "statusCheckRollup": {
@@ -278,8 +278,8 @@
                 "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
                   "pageInfo": { "hasNextPage": false },
                   "nodes": [
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "push", "workflow": { "databaseId": 7, "name": "CI" } } },
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                    { "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "push", "workflow": { "databaseId": 7, "name": "CI" } } },
+                    { "updatedAt": "2026-12-01T09:05:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
                   ]
                 } } }] },
                 "statusCheckRollup": {
@@ -508,8 +508,8 @@
                 "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
                   "pageInfo": { "hasNextPage": false },
                   "nodes": [
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 3, "event": "workflow_dispatch", "workflow": { "databaseId": 7, "name": "CI" } } },
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                    { "updatedAt": "2026-12-01T09:06:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 3, "event": "workflow_dispatch", "workflow": { "databaseId": 7, "name": "CI" } } },
+                    { "updatedAt": "2026-12-01T09:05:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
                   ]
                 } } }] },
                 "statusCheckRollup": {
@@ -726,8 +726,8 @@
                 "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
                   "pageInfo": { "hasNextPage": false },
                   "nodes": [
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } },
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                    { "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } },
+                    { "updatedAt": "2026-12-01T09:05:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
                   ]
                 } } }] },
                 "statusCheckRollup": {
@@ -925,8 +925,8 @@
                 "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
                   "pageInfo": { "hasNextPage": false },
                   "nodes": [
-                    { "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } },
-                    { "conclusion": "ACTION_REQUIRED", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
+                    { "updatedAt": "2026-12-01T09:04:00Z", "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } },
+                    { "updatedAt": "2026-12-01T09:05:00Z", "conclusion": "ACTION_REQUIRED", "workflowRun": { "runNumber": 2, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }
                   ]
                 } } }] },
                 "statusCheckRollup": {

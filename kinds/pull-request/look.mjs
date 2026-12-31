@@ -9,7 +9,7 @@ const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository c
 const ASKED = "__typename ... on Actor { login } ... on Team { combinedSlug }";
 
 // Of the commit itself. The rollup has them too, but there is none while every workflow waits for somebody's yes.
-const SUITES = "checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion workflowRun { runNumber event workflow { databaseId name } } } }";
+const SUITES = "checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion updatedAt workflowRun { runNumber event workflow { databaseId name } } } }";
 const contexts = (after) => `statusCheckRollup {
     contexts(first: 100${after}) { ${PAGE} nodes {
       ... on CheckRun { name status conclusion isRequired(pullRequestId: $id) detailsUrl url startedAt completedAt
@@ -256,7 +256,7 @@ export async function look(host, id, room, follow = [], why = false) {
   const files = await whole(host, id, pr, hidden, "files", MOST_FILES);
   const tip = pr.tip?.nodes?.[0]?.commit;
   const head = countedOn(tip?.oid === pr.headRefOid ? tip.checkSuites : null, await whole(host, id, pr, hidden, "checks"));
-  const test = pr.potentialMergeCommit ? countedOn(pr.potentialMergeCommit.checkSuites, await whole(host, id, pr, hidden, "testChecks")) : { checks: [], stopped: [], whole: true };
+  const test = pr.potentialMergeCommit ? countedOn(pr.potentialMergeCommit.checkSuites, await whole(host, id, pr, hidden, "testChecks")) : { checks: [], stopped: [], running: 0, whole: true };
   const requirements = requirementsOf(pr.baseRef, hidden);
   const { checks, clear } = checksOf(head.checks, test.checks, requirements.required);
   // A job that only reports about a merge says nothing about the content, unless GitHub demands it.
@@ -267,7 +267,8 @@ export async function look(host, id, room, follow = [], why = false) {
   // GitHub knows of one that did not pass, or still makes the test merge.
   const unsettled = pr.state === "OPEN" && (status === "UNSTABLE" || pr.mergeable === "UNKNOWN");
   const complete = clear && requirements.whole && head.whole && test.whole;
-  const allChecks = outcome(counted, complete && !unsettled);
+  const between = head.running + test.running;
+  const allChecks = outcome(counted, complete && !unsettled) ?? (between ? "waiting" : null);
   // Unstable is no riddle if one of those that are seen explains it.
   const seen = complete && !(unsettled && (pr.mergeable === "UNKNOWN" || counted.every(isFine)));
   const withoutWord = known("opinions", known("asked", true)) && await withoutApproval(host, id, asked, opinions, pr.headRefOid);
@@ -315,7 +316,7 @@ export async function look(host, id, room, follow = [], why = false) {
       ...drafts(pr, known),
       checks: checksNow,
       checks_ended_well: checksNow && checksNow.startsWith("passed"),
-      ...apart(counted, [...head.stopped, ...test.stopped], seen && known("potentialMergeCommit", known("statusCheckRollup", true)) === true),
+      ...apart(counted, [...head.stopped, ...test.stopped], seen && known("potentialMergeCommit", known("statusCheckRollup", true)) === true, between),
       not_passed: notPassed(counted) || (status === "UNSTABLE" ? "one that GitHub does not show" : null),
       merge: pr.state === "OPEN" ? MERGE[status] ?? null : null,
       review: known("reviewDecision", DECISIONS[pr.reviewDecision] ?? "not_needed"),

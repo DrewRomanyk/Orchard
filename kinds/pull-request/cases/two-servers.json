@@ -108,7 +108,7 @@
                   },
                   "nodes": [
                     {
-                      "conclusion": null,
+                      "updatedAt": "2026-12-01T09:04:00Z", "conclusion": null,
                       "workflowRun": {
                         "runNumber": 1,
                         "event": "pull_request",
@@ -311,7 +311,7 @@
                   },
                   "nodes": [
                     {
-                      "conclusion": null,
+                      "updatedAt": "2026-12-01T09:04:00Z", "conclusion": null,
                       "workflowRun": {
                         "runNumber": 1,
                         "event": "pull_request",
