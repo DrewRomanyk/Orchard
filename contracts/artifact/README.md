@@ -234,7 +234,7 @@ A field says how a number is now. Whoever rests something on it needs to know ho
 "measured": { "highest": 0.08, "lowest": 0.01, "samples": 812, "from": "2026-12-25T08:00:00Z", "until": "2026-12-26T07:59:00Z" }
 ```
 
-- **`highest`, `lowest` and `samples` are about the whole time that was asked for,** with everything that is known of it. `samples` is how much was measured, such as requests, because 0 errors of 3 requests say nothing.
+- **`highest`, `lowest` and `samples` are about the whole time that was asked for,** with everything that is known of it. `samples` is how much was measured, such as requests, because 0 errors of 3 requests say nothing. Count only samples known to fall within the requested time. If the first interval may have begun earlier, leave all samples from that interval out of the count, including lines with the same end time. Keep its values in the extremes so a crossed limit still turns the flag off.
 - **`from` and `until` are the last part of it in which nothing is missing.** If the source writes a number each minute, a missing minute is a gap, and the part begins after it. `until` is the end of what the source knows, and not the time of now.
 - **Leave `measured` out if you do not know it for sure.** That is unknown and never good.
 - Whether a number is good is no matter of the kind. It never hears of a limit.
