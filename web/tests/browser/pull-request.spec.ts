@@ -1049,3 +1049,13 @@ for (const where of ["local", "send", "open", "automatic"] as const) {
     }[where]);
   });
 }
+
+test("an opened draft no longer offers to stop publication", async ({ page, orchard }) => {
+  mergeable(orchard);
+  const sent = orchard.mock.task("t-index").pullRequest!;
+  Object.assign(sent, { wish: "wish-9", draft: true, beforeYes: true });
+  await orchard.open("tasks/t-index");
+  await expect(card(page)).toContainText("One index");
+  await expect(card(page)).not.toContainText("Stops it before it is open");
+  await expect(card(page).getByRole("button", { name: "Decline" })).toHaveCount(0);
+});
