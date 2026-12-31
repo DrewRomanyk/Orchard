@@ -505,7 +505,6 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const can = checksAccept.length > 0;
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
-  const requestChecks = changers.length > 0 && (can && accepts || tries > 0);
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
   const suggestions = [...new Set(wants.flatMap(({ from, agent }) => (from === "Lead" && agent ? [agent.accountId] : [])))];
   // Also one that cannot start anything now, because it can by the time of the tap.
@@ -514,6 +513,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const builds = (some: ProposalLine[]) => some.some((line) => line.approves && !line.isBrief && line.workflow.phases.some((phase) => !phase.readOnly));
   // Of the whole list, so that leaving out a task is no news about this.
   const drafts = useDrafts(project.upstream && builds(list.tasks) ? paths.read.mayDraftList(project.id) : undefined);
+  const requestChecks = !!(drafts.on && drafts.can && !drafts.kept) && changers.length > 0 && (can && accepts || tries > 0);
   const shown = useShown(known && accounts && !drafts.loads ? {
     list: { number, tasks: list.tasks, checks }, leaves: left.map(({ key }) => key), from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
     usual, takes: Object.fromEntries(all.map(({ line, takes }) => [line.key, takes])), agent: project.agent, pause: pauseFor(project), drafts: drafts.facts,

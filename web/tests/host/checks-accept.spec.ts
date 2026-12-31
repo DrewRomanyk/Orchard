@@ -48,7 +48,8 @@ test("the owner says yes once, and is asked only about the review", async ({ pag
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(files);
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText(earlier);
   await expect(page.getByRole("main")).not.toContainText("There may be more.");
-  expect(yes(orchard)).toMatchObject({ startsItself: { checksAccept: true, requestChecks: true } });
+  expect(yes(orchard)).toMatchObject({ startsItself: { checksAccept: true } });
+  expect(yes(orchard)).not.toHaveProperty("startsItself.requestChecks");
   for (const name of ["Implement", "Verify"]) await expect(await made(page, name)).toContainText("Accepted by Orchard, because every check passed");
   const task = page.url();
   await page.goto(`${orchard.url}#/needs-you`);

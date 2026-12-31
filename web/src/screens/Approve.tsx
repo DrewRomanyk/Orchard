@@ -16,7 +16,7 @@ import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
-import { ChecksReminder } from "./ChecksAccept.tsx";
+import { ChecksReminder, RequestChecks } from "./ChecksAccept.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, DESIGNS, isHeld, LEFT_OUT, leftOut, olderOf, undecided, yesFor } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
@@ -112,9 +112,9 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const optional = chosenFor();
   const on = steps.filter((step) => isOn(optional, step));
   const phases = unfinished(task).filter(({ id }) => steps.some((step) => step.id === id));
-  const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
-  const known = commandsOf({ task, project, projectUnread });
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
+  const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)), undefined, !!(drafts.on && drafts.can && !drafts.kept));
+  const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   // The Host says it of the newest text, which can be a brief.
   const untouched = revision === latest.number ? task.design.untouched : undefined;
@@ -227,8 +227,9 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
       <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
-         above={(running.length > 0 || ticked.length > 0 || (begins && chosen.checksAccept)) && <>
+         above={(running.length > 0 || ticked.length > 0 || (begins && (chosen.checksAccept || chosen.requestChecks))) && <>
            {begins && chosen.checksAccept && <ChecksReminder choice={itself.accepts.choice} />}
+           {begins && chosen.requestChecks && <RequestChecks />}
            <Stops running={running} /><StaysHere ticked={ticked} /></>}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}

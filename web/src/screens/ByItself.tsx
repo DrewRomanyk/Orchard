@@ -111,7 +111,7 @@ export function whyNotStarting(project: Project | undefined, chosen: Chosen, acc
 }
 
 /** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. Without a new design, the agent of the `first` of them can go on. */
-export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase) {
+export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase, opens = false) {
   const { task, project } = view;
   const [not, leaveOut] = useState<Id[]>([]);
   const [tries, setTries] = useState(MOST);
@@ -129,7 +129,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const can = steps.some((step) => step.byChecks);
   const checksAccept = can && accepts;
   const changes = pending.some((step) => phaseIds.includes(step.id) && ("after" in step || !step.readOnly));
-  const chosen: Chosen = { accountId: agent.accountId, phaseIds, tries, checksAccept, requestChecks: changes && (checksAccept || tries > 0) };
+  const chosen: Chosen = { accountId: agent.accountId, phaseIds, tries, checksAccept, requestChecks: opens && changes && (checksAccept || tries > 0) };
   return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { choice, on: accepts, set: setAccepts, steps, commands } };
 }
 
@@ -223,7 +223,7 @@ export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "p
   const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);
-  const itself = useStarting(view, phases, task.phaseDetails.find((p) => p.id === phases[0]?.id));
+  const itself = useStarting(view, phases, task.phaseDetails.find((p) => p.id === phases[0]?.id), !!(project?.upstream && task.drafts));
   const { chosen, agent: { draft, takes, picked, keeps, receipt }, usual, sure, not, leaveOut } = itself;
   const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, takes, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
     ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
