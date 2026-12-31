@@ -186,9 +186,9 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Design to approve. No review is complete");
   await page.goto(task);
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
-  await acceptsEach(page);
   await expect(step(page, "Review the design"), "nobody said yet that they do without it").toHaveText(/, later$/);
   await button(page, "Approve without a review").click();
+  await acceptsEach(page);
   await button(page, WITHOUT).click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(step(page, "Review the design")).toHaveText(/, left out$/);
