@@ -73,21 +73,24 @@ test("words of an agent beside an address, and a title from outside, cannot pass
 
 test("a tap opens the thing beside the page, and what Orchard cannot show leads outside", async ({ page, orchard }) => {
   orchard.mock.artifacts.fill();
-  orchard.mock.artifacts.deploys().links = [];
-  const last = await leadSays(page, orchard, `${PULL}\n\n${PLACE}\n\n${orchard.url}#/tasks/t-late`, false);
+  const destination = orchard.url.replace("orchard.localhost", "127.0.0.1") + "look.js";
+  Object.assign(orchard.mock.artifacts.deploys(), { links: [], link: destination });
+  const last = await leadSays(page, orchard, `${PULL}\n\n${destination}\n\n${orchard.url}#/tasks/t-late`, false);
   const outside = chip(last, /^Deployment/);
-  await expect(outside).toHaveAttribute("href", PLACE);
-  // An address outside is a stranger's, so nothing opens before the owner read the whole of it, whichever way they tap.
-  const tabs: unknown[] = [];
-  page.context().on("page", (tab) => tabs.push(tab));
+  await expect(outside).toHaveAttribute("href", destination);
+  await expect(outside).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(last.getByText(destination, { exact: true })).toBeVisible();
+  const original = page.url();
   for (const how of phone() ? [{}] : [{}, { button: "middle" }, { modifiers: ["ControlOrMeta"] }] as const) {
+    const opened = page.context().waitForEvent("page");
     await outside.click(how as object);
-    await expect(asksFirst(page)).toContainText(PLACE);
-    await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("rel", "noopener noreferrer");
-    await page.keyboard.press("Escape");
+    const tab = await opened;
+    await expect(tab).toHaveURL(destination);
+    expect(await tab.evaluate(() => [window.opener, document.referrer])).toEqual([null, ""]);
+    await tab.close();
+    await expect(page).toHaveURL(original);
     await expect(asksFirst(page)).toHaveCount(0);
   }
-  expect(tabs).toEqual([]);
   await chip(last, /^Pull request #482/).click();
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=artifact\.t-pays\.art-pull$/);
   await page.goBack();
@@ -140,14 +143,13 @@ test("the menu of a chip opens it here or outside, and copies its address", asyn
   const last = await leadSays(page, orchard, `Look at ${PULL}`);
   const pull = chip(last, /^Pull request/);
   await openMenu(page, pull);
-  await expect(menu(page).getByRole("menuitem")).toHaveText(["Open in the panel", "Open outside…", "Copy link"]);
+  await expect(menu(page).getByRole("menuitem")).toHaveText(["Open in the panel", "Open outside", "Copy link"]);
   await tapRow(entry(page, "Copy link"));
   await expect(menu(page)).toHaveCount(0);
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PULL);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL((await pull.getAttribute("href"))!, page.url()).href);
   await openMenu(page, pull);
-  await tapRow(entry(page, "Open outside…"));
-  await expect(asksFirst(page)).toContainText(PULL);
-  await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
+  await expect(entry(page, "Open outside")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(entry(page, "Open outside")).toHaveAttribute("href", PULL);
   await page.keyboard.press("Escape");
   await expect(asksFirst(page)).toHaveCount(0);
   await openMenu(page, pull);
@@ -161,7 +163,7 @@ test("without a clipboard the address stands in the menu", async ({ page, orchar
   const last = await leadSays(page, orchard, `Look at ${PULL}`);
   await openMenu(page, chip(last, /^Pull request/));
   await tapRow(entry(page, "Copy link"));
-  await expect(menu(page).getByRole("status")).toContainText(PULL);
+  await expect(menu(page).getByRole("status")).toContainText(orchard.url + "#/projects/prj-orchard?panel=artifact.t-pays.art-pull");
 });
 
 test("a task, a thread and a project have the same menu in the sidebar", async ({ page, orchard }) => {
@@ -351,17 +353,16 @@ test("a menu does not outlive its page, also not for whoever comes back", async 
   await expect(entry(page, "Settle")).toBeVisible();
 });
 
-test("an address that changes while the page asks about it opens the one that the owner read", async ({ page, orchard }) => {
+test("an open menu keeps the address the owner read", async ({ page, orchard }) => {
   const last = await leadSays(page, orchard, `Look at ${PULL}`);
   await openMenu(page, chip(last, /^Pull request/));
-  await tapRow(entry(page, "Open outside…"));
-  await expect(asksFirst(page)).toContainText(PULL);
+  await expect(entry(page, "Open outside")).toHaveAttribute("rel", "noopener noreferrer");
   await reads(page, "/api/artifacts", () => {
     orchard.mock.artifacts.all.get("art-pull")!.link = "https://github.example/other/place/pull/9";
     orchard.mock.changed();
   });
-  await expect(asksFirst(page)).toContainText(PULL);
-  await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
+  await expect(menu(page)).toContainText(PULL);
+  await expect(entry(page, "Open outside")).toHaveAttribute("href", PULL);
 });
 
 for (const how of ["Close", "Escape", "going back"]) test(`while the page still looks what is under way, ${how} archives nothing`, async ({ page, orchard }) => {

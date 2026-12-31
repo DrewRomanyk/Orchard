@@ -469,6 +469,19 @@ test("Open stands at the end of every row, also beside its own buttons, and is n
 });
 
 const LATE = "Refuse late saves";
+test("the Home row accepts exactly the effects it shows", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const task = orchard.mock.task("t-late");
+  const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "tide/timer#42 — It is in the merge queue." };
+  task.afterAcceptance = { accept: [merge], onlyAccept: [merge], sendDraft: [], send: [], hasWork: false, nothing: "Accepting sends nothing." };
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result.getByRole("list", { name: "Happens anyway" })).toContainText(merge.says);
+  await result.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(result.getByRole("status")).toHaveText("Accepted");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", effects: [merge.fact] });
+});
+
 test("a result with nothing against it is accepted with one tap", async ({ page, orchard }) => {
   plain(orchard.mock);
   await orchard.open();
@@ -517,7 +530,15 @@ test("what a reviewer found is read before the yes, with its weight and its plac
   await expect(lines.filter({ hasText: "A save gets lost." })).toHaveText(/^What the reviewer found: crates\/store\/src\/saves\.rs:42\s*Blocks A save gets lost\.$/);
   await expect(lines.filter({ hasText: "A word is wrong." })).toHaveText(/^General\s*Small A word is wrong\.$/);
   await expect(result).not.toContainText("Stopped it twice.");
+  const path = "crates/store/src/saves.rs";
+  const file = result.getByRole("link", { name: path, exact: true });
+  const panel = "changes.t-late.t-late-build.a41f09c2be70~" + JSON.stringify({ from: "3934f32c11de", to: "a41f09c2be70", file: path });
+  await expect(file).toHaveAttribute("href", (new URL(page.url()).hash || "#/") + "?" + new URLSearchParams({ panel }));
   await audit(page);
+  await file.click();
+  await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All files" })).toBeVisible();
+  await expect(page.locator("details:visible").filter({ has: page.getByRole("link", { name: path, exact: true }) })).toContainText("phase.worker_may_write(save.worker)?;");
   expect(orchard.sent()).toEqual([]);
 });
 

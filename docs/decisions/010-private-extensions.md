@@ -4,7 +4,7 @@
 
 ## Why
 
-Somebody may need things that can never be in this repository: links to internal tools, their own workflows and their own way to run agents. They should keep these in a private repository, attach it to an unchanged Orchard, and update both separately.
+Somebody may need things that can never be in this repository: links to internal tools, workflows and skills. They should keep these in a private repository, attach it to an unchanged Orchard, and update both separately.
 
 ## Decision
 
@@ -23,20 +23,20 @@ Somebody may need things that can never be in this repository: links to internal
 
 ## What a bundle can never do
 
-| | A pack | A program: kind, runner or extension |
+| | A pack | An artifact type or extension |
 |---|---|---|
-| **Runs** | Nothing. But its skills steer agents that have tools, and only the owner can judge them. The page shows each one word for word, with whose words they are. | As the owner, without a closed room |
+| **Runs** | Nothing. But its skills steer agents that have tools, and only the owner can judge them. The page shows each one word for word, with whose words they are. | As the owner, without a sandbox |
 | **Approve, accept, answer or decide** | Never. A workflow can [suggest that the Lead decides](012-who-decides.md). It counts once the owner confirmed it for a project. | No format has a word for it. What a program says is a report. |
 | **Start work in Orchard** | No. A workflow waits for a tap. | No. [Decision 003](003-dispatch.md) says what may start. |
-| **Loosen a rule** | No. Its files have no settings, and an unknown field is refused. | A runner can: it puts the sandbox around the agent and says which account pays, and Orchard has only its word. The others cannot. |
+| **Loosen a rule** | No. Its files have no settings, and an unknown field is refused. | No. The Host decides what each report allows. |
 | **Pass for a part of Orchard** | Not by the name of a pack or skill. A workflow can still be titled like one of Orchard's, so the page shows the pack beside it. | The page always says whose words it shows |
 | **Read the owner's sign-in to Orchard** | Not by itself. The sandbox of an agent closes that folder. | **It could,** because it runs as the owner, and then do all of the above |
 
 So a pack needs the trust that one gives to a text for agents, and a program the trust that one gives to Orchard itself: run only what you trust, from a folder that no worker can change.
 
-## If programs get a closed room
+## Limiting where a program can send data
 
-Weighed on 2026-12-23 for programs that get a token, and not built. A room is worth little if the program can still send the token anywhere.
+Weighed on 2026-12-23 for programs that get a token, and not built. A sandbox is worth little if the program can still send the token anywhere.
 
 | | A tunnel to named hosts | A gate that asks itself |
 |---|---|---|
@@ -45,7 +45,7 @@ Weighed on 2026-12-23 for programs that get a token, and not built. A room is wo
 | What it still allows | Every page and every action on these hosts | What the token allows on these addresses |
 | Works with | Every program that can use a proxy | Only programs written for it, and only sign-ins that Orchard knows |
 
-**Pick: the tunnel,** because the format stays as it is. It is built well only if these fail, on a Mac and on Linux: another host, the same host on another port, an address by number, a name that leads back to this computer, Orchard's own port, a lookup of a name past the door, and another program that uses the door. The trial comes first. The command that gives the token needs a room too, one that closes Orchard's own folder, or `["cat", "<Orchard's key>"]` would hand the program what its room closes.
+**Pick: the tunnel,** because the format stays as it is. It is built well only if these fail, on a Mac and on Linux: another host, the same host on another port, an address by number, a name that leads back to this computer, Orchard's own port, a lookup of a name past the door, and another program that uses the door. The trial comes first. The command that supplies the token would also need a sandbox. Otherwise the program could ask it to read Orchard's own key.
 
 Until then the page says that the program can reach everything, because a list of hosts that nothing enforces would be a promise that is not true.
 
@@ -64,6 +64,6 @@ Until then the page says that the program can reach everything, because a list o
 
 ## Next
 
-A bundle brings folders of kinds in the format of 018. They take the place of its present `kinds` and `connectors`, whose two formats `orchard check-bundle` still accepts and nothing will ever run. Runners and extensions follow, each with the yes of its own contract.
+A bundle would bring folders of artifact types in the format of 018. They would replace `kinds` and `connectors`, which `orchard check-bundle` still accepts but Orchard never runs. Extensions would need separate approval. Orchard refuses a bundle that lists `runners`.
 
 **What would change this:** bundles from people the owner does not know. Then a signature is needed.

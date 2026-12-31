@@ -111,6 +111,6 @@ Not taken: to refuse bots that take no version, because then no company with suc
 ## What it does not do
 
 - **No webhooks.** Orchard is no public address. It looks every minute or so while a task is open, and at once when somebody asks.
-- **No kind runs somewhere else.** A closed room for programs like [the one for agents](006-who-runs-agents.md) would be worth more than each promise here. It is not built.
+- **No kind runs somewhere else.** Orchard does not sandbox these programs.
 - **No list of kinds to install from.** The owner names a folder, and Orchard copies it. It is a copy because agents write in the folder of a kind that somebody works on. An update waits as a second copy, and only the yes in the database says which one runs. So a crash never leaves half of an update in force.
 - **A moment is no gate.** A kind hears that a result is ready and can propose something. It cannot hold it up. What has to be true before a result counts is a [check](007-checks-and-releases.md).

@@ -156,6 +156,25 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
+    add(
+        "AcceptanceAction",
+        vec![json(&acceptance_effect().fact.then[0])],
+    );
+    add("AcceptanceFact", vec![json(&acceptance_effect().fact)]);
+    add(
+        "AcceptanceEffect",
+        vec![
+            json(&acceptance_effect()),
+            json(&AcceptanceEffect {
+                rules: None,
+                ..acceptance_effect()
+            }),
+        ],
+    );
+    add(
+        "AfterAcceptance",
+        vec![json(&full.after_acceptance), json(&full.after_ending)],
+    );
     add("LeftOut", vec![json(&full.left_out)]);
     let free = NeedsPerson {
         here: None,
@@ -220,6 +239,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         next_at: None,
         asks: None,
         not_enough: None,
+        end: None,
         kept: None,
         logs: None,
         ..rollout(RolloutState::Waits)
@@ -269,6 +289,27 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "RolloutAsks",
         vec![json(&rollout_asks()), json(&only_there)],
     );
+    let end_waits = FlagEnd {
+        until: None,
+        at: None,
+        tells: None,
+        reads: None,
+        names: None,
+        delete: None,
+        ..flag_end(StepIs::Now, PlaceIs::Unknown)
+    };
+    let end_steps = all(StepIs::ALL, |is| json(&flag_end(is, PlaceIs::Runs)));
+    add("FlagEnd", [vec![json(&end_waits)], end_steps].concat());
+    let end_places = all(PlaceIs::ALL, |is| {
+        json(&flag_end(StepIs::Now, is).places.remove(0))
+    });
+    add("EndPlace", end_places);
+    let deletes = flag_end(StepIs::Now, PlaceIs::Runs).delete.unwrap();
+    let harmless = DeleteFlag {
+        risk: None,
+        ..flag_end(StepIs::Now, PlaceIs::Runs).delete.unwrap()
+    };
+    add("DeleteFlag", vec![json(&deletes), json(&harmless)]);
     add("PlanLogs", vec![json(&plan_logs())]);
     let can = LogAgent {
         why_not: None,
@@ -599,6 +640,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Codex was not found.".into()),
         ..account(codex, Budget::Left, Starts::Ask, false)
     });
+    accounts[0].waiting_at_limit = Some(vec![limit_wait()]);
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);
     let unknown = Models {
@@ -635,7 +677,26 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..what_is_left().limits[0].clone()
     };
     let resets = what_is_left().limits[1].clone();
-    add("LeftOf", vec![json(&alone), json(&resets)]);
+    let unknown = LeftOf {
+        key: None,
+        of: None,
+        name: None,
+        used: None,
+        total: None,
+        unit: None,
+        left: None,
+        used_up: None,
+        resets: None,
+        pace: None,
+    };
+    add("LeftOf", vec![json(&alone), json(&resets), json(&unknown)]);
+    let reserve = LimitWait {
+        model: None,
+        until: None,
+        why: Some("5% left, you keep 10%".into()),
+        ..limit_wait()
+    };
+    add("LimitWait", vec![json(&limit_wait()), json(&reserve)]);
     let over = what_is_left().limits[0].pace.clone();
     add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
@@ -1187,6 +1248,7 @@ fn the_host_reads_what_the_client_sends() {
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "LetLogsGo" => reads::<LetLogsGo>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
+            "EndFlag" => reads::<EndFlag>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),

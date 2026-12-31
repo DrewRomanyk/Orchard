@@ -21,7 +21,7 @@ export const COVERS = "font-semibold text-foreground no-underline outline-none a
 export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode; standalone?: boolean }
 
 const KIND: Partial<Record<InboxItem["kind"], string>> = {
-  question: "Question", result: "Result", accept_brief: "Brief", approve_design: "Approval", start: "Start", continue: "Continue", stopped: "Stopped", branch: "Branch", pull_request: "Pull request", wish: "Pull request", to_open: "Pull request", to_settle: "Pull request", rollout: "Flag", action: "To send", news: "Updates",
+  question: "Question", result: "Result", accept_brief: "Brief", approve_design: "Approval", start: "Start", continue: "Continue", stopped: "Stopped", branch: "Branch", pull_request: "Pull request", wish: "Pull request", to_open: "Pull request", to_merge: "Merge", to_settle: "Pull request", rollout: "Flag", action: "To send", news: "Updates",
 };
 
 const STANDALONE = new Set<InboxItem["kind"]>(["accept_brief", "approve_design", "branch", "stopped", "continue", "start"]);
@@ -35,7 +35,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.kind === "news" ? updateWords(item.title) : item.title)} />;
     const about = item.kind === "question" || item.kind === "action" ? <>{item.questions !== undefined && `${count(item.questions, "question")}: `}<Inert text={item.title} /></>
       : item.kind === "news" ? <News item={item} />
-      : item.kind === "result" || item.kind === "to_open" || item.kind === "to_settle" ? <Inert text={item.detail} />
+      : item.kind === "result" || item.kind === "to_open" || item.kind === "to_merge" || item.kind === "to_settle" ? <Inert text={item.detail} />
       : item.kind === "approve_design" && item.unreviewed ? `${itemWord(item)}. ${item.unreviewed === "changed" ? "Changed since the review" : "No review is complete"}`
       : item.kind === "accept_brief" || item.kind === "approve_design" ? itemWord(item)
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>

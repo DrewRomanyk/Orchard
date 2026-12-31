@@ -1834,6 +1834,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "tasks" => json!({ "taskId": "t99", "since": 1, "then": [] }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
+        "effects" => json!({"kind":"draft","target":"other","later":true,"then":[]}),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
@@ -1879,7 +1880,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     }
     let Some(right) = right else {
         // The page names what would start or go on as a list, and leaves it out if that is nothing.
-        let is_list = ["starts", "goesOn"].contains(&field);
+        let is_list = ["starts", "goesOn", "effects"].contains(&field);
         return vec![if is_list { json!([one]) } else { one }];
     };
     match right {
@@ -2262,8 +2263,27 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
     shop::taps(&orchard, &paused["rollouts"][0], "go_on");
     shop.passes(shop::HOUR, 0.4);
     let asks = shop::until_state(&orchard, &task, "asks");
+    // It is good again before it goes on, or it would go off once more.
+    shop.passes(3 * shop::DAY, 0.0);
     let (path, yes) = (shop::flag_path(&asks), shop::tap_on(&asks, "yes"));
     taps.tap("POST /api/rollouts/:id", &path, &yes);
+
+    // Everyone gets it, and then the owner keeps it.
+    for share in ["10%", "100%"] {
+        shop::until_seen(&orchard, &task, |one| {
+            one["share"] == share && one["moves"][0]["seen"] == true
+        });
+        shop.passes(shop::DAY, 0.01);
+    }
+    // What the card shows is complete once the Host searched the code for the name of the flag.
+    let done = shop::until_seen(&orchard, &task, |one| {
+        one["state"] == "done" && one["end"]["names"].is_array()
+    });
+    let keep =
+        json!({ "does": "keep", "shown": done["end"]["keepShown"], "why": "Support needs it." });
+    let route = "POST /api/rollouts/:id/end";
+    let kept = taps.tap(route, &format!("{path}/end"), &keep);
+    assert_eq!(kept["rollouts"][0]["end"]["kept"], true, "{kept}");
     *left = taps.left;
 }
 
@@ -5513,13 +5533,20 @@ esac
     assert!(began.elapsed() < Duration::from_secs(5));
 
     let limit = json!({ "window": "weekly", "remaining_fraction": 0.11 });
-    let groups = json!([{ "name": "Gemini Models", "buckets": [limit] }]);
+    let empty = json!({ "window": "5h", "remaining_fraction": 0.0 });
+    let fraction = json!({ "name": "Last half", "remaining_fraction": 0.005 });
+    let groups = json!([{ "name": "Gemini Models", "buckets": [limit, empty, fraction] }]);
     let command = json!({ "name": "usage", "data": { "groups": groups } });
     let answer = json!({ "status": "SUCCESS", "command": command }).to_string();
     fs::write(home.join("new"), answer).unwrap();
     fs::rename(home.join("new"), home.join("answer")).unwrap();
     until("it was read", &|| left()["reading"] == false);
-    assert_eq!(left()["limits"][0]["left"], 11);
+    let shown = left()["limits"].clone();
+    for (index, (percent, used_up)) in [(11, false), (0, true), (0, false)].into_iter().enumerate()
+    {
+        assert_eq!(shown[index]["left"], percent, "{shown}");
+        assert_eq!(shown[index]["usedUp"], used_up, "{shown}");
+    }
     assert_eq!(readings().len(), 1);
 
     // Somebody else can be signed in by now, so nothing of it counts any more.

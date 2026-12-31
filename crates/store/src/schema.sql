@@ -697,6 +697,8 @@ CREATE TABLE IF NOT EXISTS artifact_links (
     at INTEGER NOT NULL,
     batches INTEGER NOT NULL DEFAULT 0,
     ended INTEGER,
+    -- A merge or a gap can concern just one task using a shared deployment.
+    deploy_after INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
@@ -803,6 +805,11 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What Orchard gave last, and what the last look read. Nobody could read it if that is NULL.
     share REAL NOT NULL CHECK (share BETWEEN 0 AND 100),
     seen REAL,
+    -- Whether that is what the design says, and not another variant. If it is not, nobody counts as having it.
+    as_agreed INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1)),
+    -- The interpretation of this look, and which fields of this kind show the agreed variant.
+    seen_look INTEGER,
+    expects TEXT,
     since INTEGER NOT NULL,
     read_to INTEGER NOT NULL,
     is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),
@@ -857,6 +864,94 @@ CREATE TABLE IF NOT EXISTS rollout_moves (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout) WHERE closed = 0;
+
+-- The Host knows this from the kind before a first reply. Losing the kind must
+-- not make a deployment disappear from a wait.
+CREATE TABLE IF NOT EXISTS deployment_kinds (
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (space, kind)
+) STRICT;
+
+-- A flag need not have a schedule. A deployment can be shared by several schedules.
+-- A reply on its way when the Host stopped or the task came back cannot count.
+CREATE TABLE IF NOT EXISTS flag_sources (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    is_flag INTEGER NOT NULL,
+    after_look INTEGER NOT NULL DEFAULT 0,
+    look INTEGER,
+    share REAL,
+    PRIMARY KEY (space, artifact),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id) ON DELETE CASCADE
+) STRICT;
+
+-- What is left to do once everyone has a flag: out of the code, live without it, and gone at its source.
+-- One for each rollout whose design wants that, from its approval on. The task is not done before it is
+-- over. Rollouts of tasks that were done before Orchard knew this have none, so those stay done.
+CREATE TABLE IF NOT EXISTS flag_ends (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    -- Since when everyone has it, also while the last step goes on. NULL before that, and while somebody gets
+    -- something else.
+    since INTEGER,
+    -- What was read of the flag since somebody last asked about its end, as texts of its fields. It is written in
+    -- the step that keeps a reading, so nobody misses that somebody turned it back for a moment.
+    readings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings)),
+    -- When the owner let an agent take it out of the code, and the accepted result from before.
+    begun INTEGER,
+    begun_by TEXT,
+    was TEXT,
+    -- The result of that change once it is merged, and its commit. That is '' if nobody saw which.
+    result TEXT,
+    merged TEXT,
+    -- How often somebody had said by then that this result is not merged. After one more, what the owner said
+    -- about it counts no more, also if it is merged again.
+    noes INTEGER NOT NULL DEFAULT 0,
+    -- The last absence, and the last look begun before a decision, attempt, deployment or return.
+    -- Only a later look is current. Older data has no proof of absence.
+    gone_look INTEGER,
+    after_look INTEGER NOT NULL DEFAULT 0,
+    -- The places where it ran at some time.
+    ran TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ran)),
+    -- The owner said that it runs, because no place can say so.
+    is_live INTEGER NOT NULL DEFAULT 0 CHECK (is_live IN (0, 1)),
+    -- The files that still have its name. NULL if nobody could look.
+    names TEXT CHECK (json_valid(names)),
+    -- What the page showed the last time. A tap has to bring back exactly this.
+    shown TEXT NOT NULL DEFAULT '',
+    over TEXT CHECK (over IN ('gone', 'kept', 'replaced')),
+    over_at INTEGER,
+    over_by TEXT,
+    why TEXT,
+    PRIMARY KEY (space, rollout),
+    CHECK ((over IS NULL) = (over_at IS NULL)),
+    CHECK ((begun IS NULL) = (was IS NULL)),
+    CHECK (merged IS NULL OR begun IS NOT NULL),
+    CHECK (over IS NOT 'kept' OR (why <> '' AND over_by IS NOT NULL)),
+    FOREIGN KEY (space, rollout) REFERENCES rollouts (space, id)
+) STRICT;
+
+-- Each time that somebody tapped to delete a flag. It is saved before anything is sent.
+CREATE TABLE IF NOT EXISTS flag_deletes (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, rollout, number),
+    FOREIGN KEY (space, rollout) REFERENCES flag_ends (space, rollout),
+    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+-- Nobody but the owner deletes a flag, whatever a rule or a right says. The store asks for a tap, and
+-- this holds even if somebody forgets that there.
+CREATE TRIGGER IF NOT EXISTS only_the_owner_deletes BEFORE INSERT ON flag_deletes
+WHEN NOT EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space = new.space AND x.id = new.action
+    AND x.by = 'owner' AND x.decided_by IS NOT NULL AND x.rule IS NULL AND x.proposed_by IS NULL
+    AND x.moment IS NULL) BEGIN
+    SELECT RAISE(ABORT, 'only the owner deletes a flag');
+END;
 
 -- Who gets the words of a log in a project. `provider` is the kind of its account, with the mark of its
 -- settings if that is paid by use. It holds for every flag there, until it is taken back.
@@ -2117,6 +2212,13 @@ CREATE TRIGGER IF NOT EXISTS rollouts_update AFTER UPDATE OF ended, share, is_of
 WHEN (new.ended, new.share, new.is_off, new.next, new.paused, new.is_live)
     IS NOT (old.ended, old.share, old.is_off, old.next, old.paused, old.is_live) BEGIN
     INSERT INTO changes (space, project) SELECT space, project FROM tasks WHERE space=new.space AND id=new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS flag_ends_update AFTER UPDATE ON flag_ends
+WHEN (new.since IS NULL, new.begun, new.merged, new.is_live, new.shown, new.over)
+    IS NOT (old.since IS NULL, old.begun, old.merged, old.is_live, old.shown, old.over) BEGIN
+    INSERT INTO changes (space, project) SELECT t.space, t.project FROM tasks t
+        JOIN rollouts r ON r.space=t.space AND r.task=t.id WHERE r.space=new.space AND r.id=new.rollout;
 END;
 
 CREATE TRIGGER IF NOT EXISTS log_readings_insert AFTER INSERT ON log_readings BEGIN

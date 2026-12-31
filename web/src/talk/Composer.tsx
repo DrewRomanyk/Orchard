@@ -180,7 +180,7 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
       {told !== undefined && !busy && <p className="px-2 text-sm touch:pb-2">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
       {lost?.text === text ? <p role="status" className="px-2 text-sm">{lost.why}</p> : ways?.says && <p role="status" className="px-2 text-sm">{ways.says}</p>}
       <div {...ways?.clicks} onClickCapture={(event) => { lose(undefined); ways?.clicks.onClickCapture(event); }} className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
-        <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
+        <div className="flex min-w-0 flex-1 basis-24 flex-wrap items-center gap-x-2 text-sm text-muted-foreground [&_.truncate_.inert]:whitespace-nowrap"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
         {children}
       </div>
     </div>

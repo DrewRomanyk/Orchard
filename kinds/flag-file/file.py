@@ -49,6 +49,7 @@ def patch(text, edits):
             obj = token[0] == "{"
             token = next(tokens)
             i = 0
+            comma = None
             while token[0] not in ("}", "]"):
                 member = token.start()
                 key = json.loads(token[0]) if obj else i
@@ -66,7 +67,8 @@ def patch(text, edits):
                     if token[0] == ",":
                         changes.append((member, token.end(), ""))
                     else:
-                        changes.append((comma, len(text[:token.start()].rstrip()), ""))
+                        first = member if comma is None else comma
+                        changes.append((first, len(text[:token.start()].rstrip()), ""))
                 if token[0] == ",":
                     comma = token.start()
                     token = next(tokens)

@@ -306,16 +306,21 @@ impl Store {
         task: &str,
         shown: Approve<'_>,
     ) -> Result<Tapped<Published>> {
-        self.approve_with_links(tap, task, shown, &Default::default())
-            .await
+        self.approve_after(tap, task, shown, &Default::default(), "[]", |_| {
+            std::future::ready(true)
+        })
+        .await
     }
 
-    pub async fn approve_with_links(
+    /// Compare the effects of making an earlier result final before committing the tap.
+    pub async fn approve_after<F: Future<Output = bool>>(
         &self,
         tap: Tap<'_>,
         task: &str,
         shown: Approve<'_>,
         links: &crate::ApprovalLinks,
+        effects: &str,
+        agrees: impl FnOnce(Option<(String, Option<crate::ToCreate>)>) -> F,
     ) -> Result<Tapped<Published>> {
         let space = tap.space;
         let closes: BTreeSet<_> = shown.closes.iter().map(|(id, v)| (&**id, *v)).collect();
@@ -346,10 +351,16 @@ impl Store {
                 0 => String::new(),
                 accepted => json(&("accepted", accepted)),
             };
+        let what = if effects == "[]" {
+            what
+        } else {
+            json(&(what, effects))
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
+        let before = crate::wishes::whole(&mut tx, space, task).await?;
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
@@ -480,6 +491,10 @@ impl Store {
         }
         if let Some(right) = shown.drafts {
             draft_rights::give(&mut tx, tap, task, right).await?;
+        }
+        let ending = crate::wishes::ending(&mut tx, space, task, before).await?;
+        if !agrees(ending).await {
+            return Ok(Refusal::EffectsChanged.into());
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;

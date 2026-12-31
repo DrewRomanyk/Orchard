@@ -9,7 +9,7 @@ use std::{
 
 use futures_util::future;
 use orchard_core::{
-    artifact::{Input, Measured, Measurement, Type, Value, Values},
+    artifact::{Input, Measured, Measurement, Value, Values},
     effective::Effective,
     rollout::{
         self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Says,
@@ -51,7 +51,7 @@ const IN_ONE_GO: usize = 8;
 
 /// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
 /// of the flag, and a kind may take minutes.
-const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
+pub(super) const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
 
 /// How much of a text from outside stands in a sentence of Orchard.
 const MOST_QUOTED: usize = 200;
@@ -72,7 +72,7 @@ pub(super) fn quoted(text: &str) -> String {
 }
 
 /// How the kind of a flag does what a schedule says.
-struct Way {
+pub(super) struct Way {
     share: orchard_core::artifact::ByShare,
     with: Values,
     shows: BTreeMap<String, String>,
@@ -81,7 +81,7 @@ struct Way {
 }
 
 impl Way {
-    fn for_store(&self) -> store::Way<'_> {
+    pub fn for_store(&self) -> store::Way<'_> {
         store::Way {
             share: &self.share,
             with: &self.with,
@@ -90,7 +90,7 @@ impl Way {
     }
 }
 
-fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
+pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
     let title = &known.kind.title;
     if let Some(why) = known.why_not() {
         return Err(why);
@@ -119,7 +119,7 @@ fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, 
                 "The schedule says “with: {name}”, and the kind {title} asks for no such thing."
             )
         })?;
-        let read = value_of(input, value);
+        let read = input.schedule_value(value);
         let read =
             read.ok_or_else(|| format!("“{}” at this flag cannot be “{value}”.", input.title))?;
         with.insert(name.clone(), read);
@@ -143,19 +143,6 @@ fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, 
         set,
         digest,
     })
-}
-
-fn value_of(input: &Input, text: &str) -> Option<Value> {
-    let value = match input.of {
-        Type::Number => Value::Number(text.parse().ok().filter(|n: &f64| n.is_finite())?),
-        Type::YesNo => Value::YesNo(match text {
-            "yes" => true,
-            "no" => false,
-            _ => return None,
-        }),
-        _ => Value::Text(text.into()),
-    };
-    input.takes(&value).then_some(value)
 }
 
 /// One flag of a design with everything that the owner's yes to it is about.
@@ -975,6 +962,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
             })
         }),
         not_enough: one.schedule.not_enough.clone(),
+        end: None,
         kept: (one.needs.as_ref())
             .filter(|_| one.ended.is_none())
             .map(super::needs_person::kept),
@@ -1224,7 +1212,7 @@ impl Orchard {
     }
 
     /// Which look it was. `None` if nobody could look.
-    async fn look_at_flag(
+    pub(super) async fn look_at_flag(
         &self,
         turn: &OwnedMutexGuard<()>,
         all: &AllKinds,
@@ -1502,6 +1490,7 @@ impl Orchard {
                 }
                 task.rollouts.push(shown);
             }
+            self.with_flag_ends(&mut task, &all).await?;
         }
         Ok(task)
     }
@@ -1698,6 +1687,7 @@ mod tests {
             publication: 1,
             flag: "a1".into(),
             flag_title: "menu".into(),
+            flag_source: "/shop/flags.json#menu".into(),
             place: None,
             numbers: vec!["a2".into()],
             schedule: Schedule::read(LINES).unwrap(),

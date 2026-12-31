@@ -37,6 +37,7 @@ switch-file/
 | `measures` | Optional, `true`. Each one is a number that its source kept, and the kind can say [how it was over a time](#a-number-over-a-time). |
 | `logs` | Optional, `true`. Each one is a log that its source kept, and the kind can hand over [its text of a time](#a-log-of-a-time). |
 | `share` | Optional. How the kind gives something [to a share of the people](#a-share-of-the-people), and to nobody. |
+| `ends` | Optional. How the kind [deletes one for good](#deleting-one-for-good) that everyone has. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
 | `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If that fails, the kind runs without `ORCHARD_TOKEN`, so say in plain words what it cannot do then, and name the server in the command if it has several sign-ins. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
@@ -68,6 +69,7 @@ For a rule, Orchard checks again and saves the operation and decision time toget
 | `did_it` | the same as `act` | `did`, `did_not`, `unsure` |
 | `moment` | `moment`, and `artifact` with `id` and `version` | `proposals`, which can be empty |
 | `create` | `place`, `commit` with `id`, `branch` and `base`, `input`, `operation` | `did` with `made`, `refused`, `unsure`. Only a kind with `creates` gets it. |
+| `end` | `artifact` with `id` and `version`, `operation` | `did`, `refused`, `unsure`. Only a kind with [`ends`](#deleting-one-for-good) gets it. |
 
 **Only a kind that says so in `kind.json` gets or gives more:**
 
@@ -273,6 +275,26 @@ A flag, a traffic split or an audience can give something to a part of the peopl
 - If `set` has more inputs, whoever uses it has to say them once. Give such an input `startsWith` with the field that shows it, then Orchard notices when somebody changed it.
 - Both actions do it at once. One that only [asks for it](#an-action-whose-outcome-comes-later) says nothing about when.
 - Orchard uses it for [a flag that opens by a schedule](../rollout/README.md). The kind never hears of a schedule.
+
+## Deleting one for good
+
+A flag that everyone has is in nobody's way until somebody deletes it, and nobody can undo that. So it is no action:
+
+```json
+"ends": {
+  "title": "Delete the flag",
+  "says": "Takes the flag and its rule away.",
+  "changes": "The flag is no longer there.",
+  "protects": "Orchard checks that nobody changed it since you looked.",
+  "reads": "reads_today"
+}
+```
+
+- **Only a tap of the owner for exactly this one asks for it.** It stands beside `actions` and never among them, so no rule, agent, Lead, moment, panel, override or workflow can name it. No action of a kind with `ends` can be called `end`, and no setting makes one of this.
+- The question is `end`, with the artifact in the version that the owner saw, and an `operation`. If it is another version now, the answer is `refused`.
+- **The kind always has to answer [`did_it`](#the-program) for it,** with `"action":"end"` and no input, because after a lost answer Orchard asks what happened and never sends it again. Only a receipt for that operation proves who deleted it. If the flag is absent without a receipt, or the source cannot be read, answer `unsure`.
+- `reads` names the field of the type `number` with how often it is still read, such as during the last day. Say in the title of the field what is counted. Orchard deletes nothing that is read, and nothing of which this number is missing now. **A kind that can never know it leaves `reads` out.** The page then says that nobody can tell.
+- It needs `share`. [The end of a flag](../rollout/README.md#the-end-of-a-flag) says what has to be so before.
 
 ## News for a task
 
@@ -787,6 +809,6 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
 - An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against what its looks have read and what is not known to be gone.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
-- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`. With `measures` it needs `measured` once, and once a time of which it knows nothing, without it. With `logs` it needs a whole log, one that is not whole, and once a time of which it knows nothing, without it.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, for `ends` both and a `did_it` with and without a deletion (a source without receipts can answer `unsure` after a deletion if the preceding step did it for that ID, version and operation, with no intervening file changes), and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`. With `measures` it needs `measured` once, and once a time of which it knows nothing, without it. With `logs` it needs a whole log, one that is not whole, and once a time of which it knows nothing, without it.
 
 A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

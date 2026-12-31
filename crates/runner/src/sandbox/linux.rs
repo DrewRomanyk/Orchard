@@ -25,9 +25,8 @@ use crate::{
     git::{command::output_within, remove, unique},
     in_room::Inside,
     leash::lifeline,
-    limits::InRoom,
     run::GuardCommand,
-    way_out::{DOOR, Secret, WayOut},
+    way_out::{Secret, WayOut},
 };
 
 const SHELL: &str = "/bin/sh";
@@ -330,58 +329,6 @@ fn system(way: Way, hosts: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// An agent brings a sandbox of its own for its commands, so it needs what a check does not get:
-/// it may make namespaces, and its process list is not closed to changes. It has terminals, all of
-/// them its own.
-const AGENT: &str = "--unshare-user --unshare-all --cap-drop ALL --new-session";
-
-const AGENT_OWN: &str = "--proc /proc --dev /dev --perms 1777 --tmpfs /tmp";
-/// What an agent does for its commands, to see whether that works.
-const SECOND_ROOM: &str = "--unshare-all --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true";
-
-/// The outer half stays when everything is asked to stop, so that the agent has its time to end.
-fn agent(
-    shown: &[(&'static str, &Path)],
-    door: &Path,
-    sandbox: &Sandbox,
-    folder: &Path,
-    with_parent: Option<&str>,
-) -> Vec<PathBuf> {
-    let mut all: Vec<PathBuf> = ["-c", OPEN_FILTER_AND_STAY, "sh"].map(Into::into).into();
-    let filter = &sandbox.how.written.agents_filter;
-    all.extend([filter.clone(), sandbox.program.clone()]);
-    all.extend(AGENT.split(' ').map(PathBuf::from));
-    all.extend(
-        ["--seccomp", "9"]
-            .into_iter()
-            .chain(with_parent)
-            .map(PathBuf::from),
-    );
-    all.extend(programs(&sandbox.how.written.hosts));
-    // Before the folders, because one of them can lie in there.
-    all.extend(AGENT_OWN.split(' ').map(PathBuf::from));
-    all.extend(folders(shown, &sandbox.private, Way::Whole));
-    all.extend(["--ro-bind".into(), door.into(), DOOR.into()]);
-    all.extend(ending(Way::Whole).map(PathBuf::from));
-    all.extend(["--chdir".into(), folder.into(), "--".into()]);
-    all
-}
-
-/// The program that builds the room, its arguments, and what each path in it was made of.
-pub(super) fn agent_command(
-    shown: &[(&'static str, &Path)],
-    door: &Path,
-    sandbox: &Sandbox,
-    folder: &Path,
-) -> Result<(PathBuf, Vec<PathBuf>, Ids)> {
-    let ids: Result<_> = shown
-        .iter()
-        .map(|(_, path)| Ok(((*path).into(), at(path)?)))
-        .collect();
-    let args = agent(shown, door, sandbox, folder, Some(WITH_PARENT));
-    Ok((SHELL.into(), args, ids?))
-}
-
 /// For a tool that Orchard runs with its own sandbox, only another network. It keeps the process
 /// list, so the guard goes on seeing everything below it.
 /// In a session of its own, or it could write a command into the terminal that Orchard runs in.
@@ -409,45 +356,16 @@ pub(super) fn tool_command(sandbox: &Sandbox, folder: &Path) -> (PathBuf, Vec<Pa
     (SHELL.into(), all)
 }
 
-/// Builds such a room and a second one in it, as an agent does. `helper` starts the program in every
-/// room, once somebody has taken over its ports. Here they lead nowhere. It ends by itself, like
-/// [`try_out`].
-pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
-    if sandbox.how.way != Way::Whole {
-        return refused("this container does not let it have a process list of its own.");
-    }
-    let program = helper.program.canonicalize()?;
-    let shown = [sandbox.program.as_path(), &program].map(|path| ("--ro-bind", path));
-    let around = |door: &Path| agent(&shown, door, sandbox, Path::new("/"), None);
-    let processes = Some(InRoom::now()?);
-    try_inside(sandbox, helper, around, Some(DOOR), processes, SECOND_ROOM)
-}
-
-/// For the network of [`tool_command`].
+/// Try the tool's network and a second network inside it, as the tool does for its commands.
 pub(super) fn try_tool(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> {
-    let around = |_: &Path| tool_command(sandbox, Path::new("/")).1;
-    try_inside(sandbox, helper, around, None, None, SECOND_NETWORK)
-}
-
-/// `door` is where the folder with the socket is in there, if not at its own path.
-fn try_inside(
-    sandbox: &Sandbox,
-    helper: &GuardCommand,
-    around: impl Fn(&Path) -> Vec<PathBuf>,
-    door_inside: Option<&str>,
-    processes: Option<InRoom>,
-    second: &str,
-) -> Result<()> {
     let door = sandbox.private.join(format!("door-{}", unique()));
     fs::create_dir(&door)?;
     let inside = Inside {
-        made_of: vec![],
-        door: door_inside.map_or(&*door, Path::new).into(),
+        door: door.clone(),
         ports: vec![],
         reads: false,
-        processes,
     };
-    let output = ask_inside(sandbox, helper, around(&door), &door, &inside, second);
+    let output = ask_inside(sandbox, helper, &inside);
     remove(&door)?;
     let output = output?;
     if output.status.success() {
@@ -476,14 +394,8 @@ fn no_second(said: &str, setting: &dyn Fn(&str) -> Option<String>) -> String {
     )
 }
 
-fn ask_inside(
-    sandbox: &Sandbox,
-    helper: &GuardCommand,
-    around: Vec<PathBuf>,
-    door: &Path,
-    inside: &Inside,
-    second: &str,
-) -> Result<Output> {
+fn ask_inside(sandbox: &Sandbox, helper: &GuardCommand, inside: &Inside) -> Result<Output> {
+    let (_, around) = tool_command(sandbox, Path::new("/"));
     let secret = Secret::new()?;
     let (name, value) = secret.variable();
     let mut command = crate::guard::own::command(SHELL);
@@ -493,12 +405,12 @@ fn ask_inside(
         .args(&helper.args)
         .arg(serde_json::to_string(inside).unwrap_or_default())
         .arg(&sandbox.program)
-        .args(second.split(' '))
+        .args(SECOND_NETWORK.split(' '))
         .env_clear()
         .env(name, value)
         .current_dir("/");
     let files = WayOut::files(&BTreeMap::new(), None)?;
-    let _way_out = WayOut::open(door, BTreeMap::new(), None, None, files, secret)?;
+    let _way_out = WayOut::open(&inside.door, BTreeMap::new(), None, files, secret)?;
     // If it takes too long, dropping this ends the inner half with all that is in there.
     let _held = lifeline(&mut command)?;
     output_within("Bubblewrap", command, TRY, &[])
@@ -543,7 +455,6 @@ fn at(path: &Path) -> Result<Id> {
 
 /// The disk and the number on it.
 pub(crate) type Id = (u64, u64);
-pub(crate) type Ids = Vec<(PathBuf, Id)>;
 
 pub(crate) fn id(facts: &fs::Metadata) -> Id {
     (facts.dev(), facts.ino())
@@ -729,9 +640,6 @@ mod tests {
             .collect();
         let same = SYSTEM.iter().chain(&SETTINGS).chain(&SERVERS);
         let same = same.chain(&DEVICES).copied();
-        for line in [AGENT, AGENT_OWN, SECOND_ROOM] {
-            assert!(script.contains(line), "{line} is missing");
-        }
         for word in same
             .chain([WITH_PARENT])
             .chain(flags().filter(|word| *word != "9"))

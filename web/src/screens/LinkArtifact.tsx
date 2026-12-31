@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
@@ -17,7 +17,7 @@ import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
 import { actsChanged, ActsThen, leadChanged, workerChanged } from "./ActsThen.tsx";
 import { KindIcon } from "./Artifact.tsx";
-import { OpenLink, OpenOutside } from "./OpenLink.tsx";
+import { Address, OpenOutside } from "./OpenLink.tsx";
 
 // One shared panel for linking an artifact: live local kind recognition while typing, a guided choice without
 // an address, and a plain statement of what linking actually allows before the tap (answered by the Host).
@@ -507,7 +507,6 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
   const title = kind?.title ?? one.kindId;
   const role = draft.role ?? `The ${title.toLowerCase()} of this task`;
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
-  const [outside, openOutside] = useState<string>();
   const address = openableAddress(one.link);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
@@ -515,14 +514,13 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
         <span className="mt-0.5 inline-flex shrink-0"><KindIcon icon={kind?.icon} /></span>
         <div className="min-w-0 flex-1">
           <p className="font-semibold wrap-anywhere"><Inert text={one.title} /></p>
-          <p className="text-sm text-muted-foreground"><Inert text={title} />, <Where text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p>
+          <p className="text-sm text-muted-foreground"><Inert text={title} />, {address ? <Address url={address} /> : <Where text={one.link ?? one.theirs} />}</p>
         </div>
         <span className="flex shrink-0 items-center gap-1">
-          {address !== undefined && <OpenOutside address={address} about={one.title} onOpen={openOutside} />}
+          {address !== undefined && <OpenOutside address={address} about={one.title} />}
           {back && <Button type="button" variant="ghost" size="sm" className="shrink-0 touch:min-h-touch" onClick={back}>Change</Button>}
         </span>
       </div>
-      <OpenLink url={outside} close={() => openOutside(undefined)} />
       {there ? <Button data-open="" variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...draft, role: e.target.value })} />}</Field>
