@@ -17,7 +17,10 @@ use orchard_runner::{
     Attempt, CheckRoom, Commit, GuardCommand, Network, Project, Sandbox, mise_trust,
 };
 use orchard_store::{CheckOn, CheckState, NextCheck, OUTPUT_BYTES, ProjectCheck};
-use tokio::time::sleep;
+use tokio::{
+    sync::Notify,
+    time::{sleep, timeout},
+};
 
 use super::{
     Orchard, Reply, SPACE, blocking,
@@ -143,6 +146,7 @@ pub struct Now {
     pub since: String,
     stop: Arc<AtomicBool>,
     by_owner: bool,
+    retry: Option<Arc<Notify>>,
 }
 
 impl Now {
@@ -196,6 +200,12 @@ impl Orchard {
     /// Runs whatever waits in this project. Returns at once.
     pub(super) fn check(&self, project: &str) {
         let Some(turn) = self.checks.busy.begins(project) else {
+            if let Some(retry) = lock(&self.checks.now)
+                .get(project)
+                .and_then(|now| now.retry.as_ref())
+            {
+                retry.notify_one();
+            }
             return;
         };
         let project = project.to_owned();
@@ -237,14 +247,6 @@ impl Orchard {
         let Some(attempt) = self.store.start_check(on, &next.phase).await? else {
             return Ok(true);
         };
-        let Some(check) = self.store.command_of(on, attempt).await? else {
-            // Replaced already, so this changes nothing. Otherwise it must not wait for ever.
-            let why = "Orchard does not know the command of this check.";
-            let unknown = CheckState::Unknown;
-            return self
-                .record_check(on, attempt, Outcome::Ended(unknown, why.into()))
-                .await;
-        };
         let stop = Arc::new(AtomicBool::new(false));
         let now = Now {
             task: (task.summary.id, task.summary.title),
@@ -254,17 +256,34 @@ impl Orchard {
             since,
             stop: stop.clone(),
             by_owner: false,
+            retry: None,
         };
         lock(&self.checks.now).insert(project.id.clone(), now);
-        let ran = check.clone();
         self.changed();
         // The store tells only the tasks with this commit, but the others wait for it.
         self.tell_project(&project.id);
         fault::point("check started");
-        let running = self.run_while_wanted(on, attempt, check, &stop, room);
-        let outcome = running.await;
-        // It counts as running until its end is stored, so that a stop meanwhile is not refused.
-        let kept = self.keep_outcome(on, attempt, &ran, outcome).await;
+        let command = if fault::fails("check command") {
+            Err(orchard_store::Error::PoolTimedOut)
+        } else {
+            self.store.command_of(on, attempt).await
+        };
+        let kept = match command {
+            Ok(Some(check)) => {
+                let running = self.run_while_wanted(on, attempt, check.clone(), &stop, room);
+                let outcome = running.await;
+                self.keep_outcome(on, attempt, &check, outcome).await
+            }
+            missing => {
+                drop(room);
+                let why = match missing {
+                    Err(error) => crate::types::Refusal::from(error).message,
+                    _ => "Orchard does not know the command of this check.".into(),
+                };
+                self.record_check(on, attempt, Outcome::Ended(CheckState::Unknown, why))
+                    .await
+            }
+        };
         lock(&self.checks.now).remove(&project.id);
         let kept = kept?;
         if kept {
@@ -339,9 +358,14 @@ impl Orchard {
     // A wake must never turn a failed write into another launch.
     async fn record_check(&self, on: CheckOn<'_>, attempt: i64, outcome: Outcome) -> Reply<bool> {
         let mut closing = self.closing.subscribe();
-        let mut delay = LOOK;
+        let retry = Arc::new(Notify::new());
+        if let Some(now) = lock(&self.checks.now).get_mut(on.project) {
+            now.retry = Some(retry.clone());
+        }
+        let mut delay = fault::limit("retry result", LOOK);
         loop {
             fault::point("check ended");
+            let last = self.is_closing();
             let by_owner = lock(&self.checks.now)
                 .get(on.project)
                 .is_some_and(|now| now.by_owner);
@@ -361,7 +385,26 @@ impl Orchard {
                     .await
                     .map(|_| ())
             };
-            match save.await {
+            // A store write can wait longer than the Host gives all work to close.
+            // Re-read Stop once and bound the last attempt, even if closing interrupted a write.
+            if last {
+                return match timeout(Duration::from_secs(2), save).await {
+                    Ok(Ok(())) => Ok(true),
+                    Ok(Err(error)) => Err(error.into()),
+                    Err(_) => {
+                        eprintln!(
+                            "Closing before check {} of {} could be saved.",
+                            on.name, on.project
+                        );
+                        Ok(false)
+                    }
+                };
+            }
+            let saved = tokio::select! {
+                saved = save => saved,
+                _ = closing.wait_for(|closing| *closing) => continue,
+            };
+            match saved {
                 Ok(()) => return Ok(true),
                 Err(why) => eprintln!(
                     "Could not save check {} of {}, will retry: {why}",
@@ -370,7 +413,8 @@ impl Orchard {
             }
             tokio::select! {
                 () = sleep(delay) => delay = (delay * 2).min(Duration::from_secs(30)),
-                _ = closing.wait_for(|closing| *closing) => return Ok(false),
+                () = retry.notified() => {},
+                _ = closing.wait_for(|closing| *closing) => {},
             }
         }
     }
@@ -452,6 +496,9 @@ impl Orchard {
             return false;
         };
         one.by_owner = true;
+        if let Some(retry) = &one.retry {
+            retry.notify_one();
+        }
         one.stop.store(true, Ordering::SeqCst);
         true
     }
