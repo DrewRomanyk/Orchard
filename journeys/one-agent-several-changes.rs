@@ -77,7 +77,10 @@ fn one_agent_builds_the_second_change_on_the_accepted_work_of_the_first() {
     assert!(task.get("changes").is_none(), "one until it is approved");
     let names = &task["namesChanges"]["changes"];
     assert_eq!(names[0]["says"], "Goes on with the work so far");
-    assert_eq!(names[1]["says"], "New");
+    assert_eq!(
+        names[1]["says"],
+        "New, after “Quiet hours in the data” is accepted"
+    );
     assert_eq!(names[1]["standsOn"], "Quiet hours in the data");
     let path = format!("/api/tasks/{id}/approve");
     let blind = approval(&task);
@@ -529,7 +532,10 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
     assert!(task.get("changes").is_none(), "one until it is approved");
     let names = &task["namesChanges"]["changes"];
     assert_eq!(names[0]["says"], "Goes on with the work so far");
-    assert_eq!(names[1]["says"], "New");
+    assert_eq!(
+        names[1]["says"],
+        "New, after “Quiet hours in the data” is accepted"
+    );
     assert_eq!(names[1]["standsOn"], "Quiet hours in the data");
     let path = format!("/api/tasks/{id}/approve");
     let blind = approval(&task);
@@ -647,6 +653,12 @@ fn the_words_for_each_change_match_what_a_tap_does() {
             assert_eq!(
                 before["namesChanges"]["ifStarts"],
                 "What you let start by itself counts for the new change too."
+            );
+        }
+        if name == "Stack" {
+            assert_eq!(
+                before["namesChanges"]["changes"][1]["says"],
+                "New, after “Quiet hours in the data” is accepted"
             );
         }
         seen["changes"] = read_changes(&before);

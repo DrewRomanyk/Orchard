@@ -76,8 +76,8 @@ export function NamedInDesign({ of: { changes, out, ifStarts }, word, starts }: 
     <>
       <p>This {word} names {changes.length === 1 ? "one change" : `${changes.length} changes`}{changes.length > 1 && ", each with a pull request of its own. One agent builds them after each other"}:</p>
       <ol className="list-decimal pl-5.5">
-        {changes.map(({ name, title, says, standsOn }) => (
-          <li key={name}><Inert text={title} />. <span className="text-muted-foreground">{says}{standsOn !== undefined && <>, after <Inert text={`“${standsOn}”`} /> is accepted</>}.</span></li>
+        {changes.map(({ name, title, says }) => (
+          <li key={name}><Inert text={title} />. <span className="text-muted-foreground"><Inert text={says} />.</span></li>
         ))}
       </ol>
       {starts && ifStarts && <p className="note">{ifStarts}</p>}

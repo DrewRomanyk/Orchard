@@ -59,7 +59,10 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
         NamedChange {
             name: one.name.clone(),
             title: one.title.clone(),
-            says: says.into(),
+            says: match below {
+                Some((_, title)) => format!("{says}, after “{title}” is accepted"),
+                None => says.into(),
+            },
             anew: named.starts_anew(line.as_ref()).then_some(true),
             merged: there
                 .is_some_and(|there| named.merged.contains(&there.id))

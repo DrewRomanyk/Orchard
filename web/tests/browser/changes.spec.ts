@@ -47,7 +47,7 @@ function takesOut({ mock }: Orchard) {
     ifStarts: "What you let start by itself counts for the new change too.",
     changes: [
       { name: "data", title: data!.title, says: "Merged already", id: data!.id, merged: true },
-      { name: "watch", title: watch!.title, says: "Stays", id: watch!.id, standsOn: data!.title },
+      { name: "watch", title: watch!.title, says: `Stays, after “${data!.title}” is accepted`, id: watch!.id, standsOn: data!.title },
       { name: "mail", title: "Say it in the mail", says: "New", anew: true },
     ],
     out: [{ id: page!.id, title: page!.title, says: "Nobody works on it any more. Pull request #8 stays open at GitHub until somebody closes it there.", pullRequest: 8 }],
