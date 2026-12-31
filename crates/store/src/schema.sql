@@ -1343,6 +1343,7 @@ CREATE TABLE IF NOT EXISTS runs (
     aside_ref TEXT,
     asked_model TEXT,
     asked_effort TEXT,
+    approved_by INTEGER,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
     -- Why it ended without what it was for, see `Reason` in runs.rs. NULL if the owner or Orchard's

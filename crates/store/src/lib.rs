@@ -87,7 +87,8 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{
-    ByItself, GoesOnView, SignIn, StartsByItself, StartsShown, StartsView, StepAgent, ToStart,
+    ByItself, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown, StartsView, StepAgent,
+    ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -560,6 +561,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
+        ("runs", "approved_by", "INTEGER"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
         ("beforehand", "answers", "TEXT"),

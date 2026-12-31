@@ -26,6 +26,8 @@ pub(super) struct Step<'a> {
     /// A stored yes, including an explicit choice of an account that names nobody.
     pub payer: Option<Option<&'a str>>,
     pub same: bool,
+    /// Only a retained conversation of this tool and this sign-in can attest its model.
+    pub conversation: Option<Option<&'a str>>,
     pub paused: bool,
     pub limited: bool,
 }
@@ -37,6 +39,7 @@ pub(super) struct Resolved {
     pub tool: AccountKind,
     pub pays: Billed,
     pub same: bool,
+    pub recorded: bool,
     pub source: &'static str,
     pub may_spend: bool,
     /// A paused project and an unfunded step may be approved, but cannot run yet.
@@ -144,6 +147,17 @@ pub(super) fn resolve_start(
         When::Tap => Moment::Start,
     };
     let mut payer = available(account);
+    // A direct tap can use a confirmed login whose tool omits the team. It
+    // supplies no evidence for an approval that can start later.
+    if at == When::Tap
+        && account.available
+        && account.kept.is_none()
+        && account.asking != Some(true)
+        && account.plugin.is_none()
+        && step.payer.flatten().is_none()
+    {
+        payer = Payer::Same;
+    }
     if payer == Payer::Same
         && let Some(expected) = step.payer
         && expected != account.signed_in.as_deref()
@@ -165,14 +179,19 @@ pub(super) fn resolve_start(
             effort: None,
         })
     };
-    if step.same && asked.model.is_none() {
+    let recorded =
+        !proposal && asked.model.is_none() && step.conversation.is_some() && payer == Payer::Same;
+    if recorded {
+        asked.model = step.conversation.flatten().map(str::to_owned);
+    }
+    if (step.same || recorded) && asked.model.is_none() {
         return Err(Wait {
-            why: format!("Choose a model for {name}."),
+            why: orchard_core::beforehand::choose_model(name),
             model: Some(Model::Unreadable),
             attempted: None,
         });
     }
-    if proposal && !step.same {
+    if proposal {
         let found = match &asked.model {
             Some(model) => offered(list, model),
             None => list.iter().find(|one| one.is_default == Some(true)),
@@ -186,6 +205,14 @@ pub(super) fn resolve_start(
         .as_deref()
         .map_or(Model::Known, |m| model_state(account, list, m));
     let model = match (at, model) {
+        (_, Model::Unreadable) if recorded => Model::Known,
+        (_, Model::Missing | Model::Alias) if recorded => {
+            return Err(Wait {
+                why: orchard_core::beforehand::choose_model(name),
+                model: Some(Model::Unreadable),
+                attempted: None,
+            });
+        }
         (When::Tap, _) => Model::Known,
         (When::Legacy(_), Model::Alias | Model::Unreadable) => Model::Legacy,
         _ => model,
@@ -203,6 +230,15 @@ pub(super) fn resolve_start(
     } else {
         name
     };
+    if payer == Payer::SignedOut
+        && !proposal
+        && let Some(why) = &account.why
+    {
+        return Err(Wait {
+            why: why.clone(),
+            ..stop(why)
+        });
+    }
     if let Some(why) = decision.reason(moment, &account.name, target) {
         return Err(Wait {
             model: match decision {
@@ -233,7 +269,8 @@ pub(super) fn resolve_start(
         tool: account.kind,
         person: account.signed_in.clone(),
         pays: account.billed,
-        same: step.same,
+        same: step.same || recorded,
+        recorded,
         source: if suggestion.is_some() {
             "workflow"
         } else {
@@ -260,18 +297,46 @@ impl Orchard {
     pub(super) async fn resolve_bound(&self, bound: Bound<'_>, at: When) -> Reply<Resolved> {
         let (view, position) = self.phase_in_task(bound.phase).await?;
         let name = &view.summary.phases[position].name;
+        let previous = view.phases[position].same_agent.as_ref();
+        let conversation = if let Some(last) = previous
+            && bound.asks.model.is_none()
+            && last.account == bound.account.id
+            && last.person.is_some()
+            && last.person == self.signed_in_now(bound.account).await?
+        {
+            Some(last.model.as_deref())
+        } else {
+            None
+        };
+        self.resolve_named(name, bound, at, false, conversation)
+            .await
+    }
+
+    pub(super) async fn resolve_named(
+        &self,
+        name: &str,
+        bound: Bound<'_>,
+        at: When,
+        paused: bool,
+        conversation: Option<Option<&str>>,
+    ) -> Reply<Resolved> {
         let id = &bound.account.id;
         let agent = Agent {
             account_id: id.clone(),
             asks: asks::shown(bound.asks),
         };
         let current = self.tools.show(bound.account, &[]);
-        let list = if *bound.asks == orchard_store::Asks::NOTHING {
+        let mut asks = bound.asks.clone();
+        if asks.model.is_none() {
+            asks.model = conversation.flatten().map(str::to_owned);
+        }
+        let list = if asks == orchard_store::Asks::NOTHING
+            || (at == When::Tap && conversation.is_none())
+        {
             vec![]
         } else {
             let orchard = self.clone();
             let account = current.clone();
-            let asks = bound.asks.clone();
             blocking(move || {
                 orchard
                     .tools
@@ -286,8 +351,10 @@ impl Orchard {
             name,
             own: Some(&agent),
             payer: Some(bound.person),
+            paused,
             limited: bound.limited,
             same: bound.same,
+            conversation,
             ..Step::default()
         };
         let decision = resolve_start(held, at, &[(current, list)]).map_err(|wait| {
@@ -348,6 +415,141 @@ mod tests {
                 is_default: Some(true),
             }],
         )
+    }
+
+    #[test]
+    fn the_host_names_the_same_wait_as_the_page() {
+        let original = claude();
+        for moment in [
+            Moment::Approve,
+            Moment::Start,
+            Moment::Retry,
+            Moment::Answer,
+        ] {
+            for who in ["in", "out", "unknown", "other", "removed"] {
+                for model in ["known", "short", "unreadable", "missing", "old"] {
+                    let (mut account, mut list) = original.clone();
+                    match who {
+                        "out" => account.available = false,
+                        "unknown" => account.asking = Some(true),
+                        "other" => account.signed_in = Some("second".into()),
+                        _ => {}
+                    }
+                    let requested = match model {
+                        "short" | "old" => "opus",
+                        "missing" => "claude-opus-4",
+                        _ => "claude-opus-5",
+                    };
+                    if model == "unreadable" {
+                        list.clear();
+                    }
+                    let choice = Agent {
+                        account_id: account.id.clone(),
+                        asks: Some(Asks {
+                            model: Some(requested.into()),
+                            effort: None,
+                        }),
+                    };
+                    let accounts = if who == "removed" {
+                        vec![]
+                    } else {
+                        vec![(account, list)]
+                    };
+                    let check = |when, paused| {
+                        resolve_start(
+                            Step {
+                                name: "Build",
+                                own: Some(&choice),
+                                payer: Some(Some("first")),
+                                paused,
+                                ..Step::default()
+                            },
+                            when,
+                            &accounts,
+                        )
+                    };
+                    let old = model == "old" && moment != Moment::Approve;
+                    let (preview, launch) = if old {
+                        (When::Legacy(moment), When::Legacy(moment))
+                    } else if moment == Moment::Approve {
+                        (When::Confirm, When::Confirm)
+                    } else {
+                        (When::Resume(moment), When::Approved(moment))
+                    };
+                    let prediction = check(preview, matches!(preview, When::Resume(_)));
+                    let start = check(launch, false);
+                    assert_eq!(prediction, start, "{moment:?} {who} {model}");
+                    assert_eq!(start.is_ok(), who == "in" && (old || model == "known"));
+                    if let Err(wait) = start {
+                        assert!(wait.why.contains("Build"), "{wait:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_same_conversation_can_attest_its_model_without_a_list() {
+        let (account, mut list) = claude();
+        let old = "claude-opus-5";
+        let mut choice = Agent {
+            account_id: account.id.clone(),
+            asks: None,
+        };
+        for moment in [Moment::Start, Moment::Retry, Moment::Answer] {
+            for picked in [false, true] {
+                choice.asks = picked.then(|| Asks {
+                    model: Some(old.into()),
+                    effort: None,
+                });
+                for kept in [false, true] {
+                    for shows in ["known", "unreadable", "removed"] {
+                        list[0].stands_for = Some(
+                            if shows == "removed" {
+                                "claude-opus-6"
+                            } else {
+                                old
+                            }
+                            .into(),
+                        );
+                        let offers = if shows == "unreadable" {
+                            vec![]
+                        } else {
+                            list.clone()
+                        };
+                        let accounts = [(account.clone(), offers)];
+                        let resolve = |when, payer| {
+                            resolve_start(
+                                Step {
+                                    name: "Build",
+                                    own: Some(&choice),
+                                    payer: Some(Some(payer)),
+                                    conversation: kept.then_some(Some(old)),
+                                    ..Step::default()
+                                },
+                                when,
+                                &accounts,
+                            )
+                        };
+                        let result = resolve(When::Approved(moment), "first");
+                        assert_eq!(result, resolve(When::Resume(moment), "first"));
+                        assert!(resolve(When::Approved(moment), "other").is_err());
+                        if picked && shows != "known" {
+                            assert!(result.is_err());
+                        } else if !picked && kept && shows == "removed" {
+                            assert_eq!(result.unwrap_err().why, "Choose a model for Build.");
+                        } else {
+                            let outcome = result.unwrap();
+                            assert_eq!(outcome.recorded, !picked && kept);
+                            assert_eq!(
+                                outcome.agent.asks.and_then(|a| a.model).as_deref(),
+                                (picked || kept).then_some(old)
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

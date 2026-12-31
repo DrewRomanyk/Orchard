@@ -72,7 +72,7 @@ impl Orchard {
             asks: &one.asks,
             person: one.signed_in.as_deref(),
             limited: one.limited,
-            same: false,
+            same: one.same_model,
         };
         self.resolve_bound(bound, at).await.map(|_| ())
     }

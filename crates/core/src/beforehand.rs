@@ -116,6 +116,10 @@ pub enum Decision {
     Refuse(Model),
 }
 
+pub fn choose_model(step: &str) -> String {
+    format!("Choose a model for {step}.")
+}
+
 /// One decision for a new approval, the dispatcher and every view of the same start.
 pub fn decide(at: Moment, payer: Payer, model: Model) -> Decision {
     match payer {

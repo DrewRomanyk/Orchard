@@ -3421,6 +3421,12 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
         .start_approved("home", &phases[0].0, "base", order(), Some("first"))
         .await?
         .unwrap();
+    let terms = store.launch_terms(&built.worker).await?;
+    assert_eq!(terms.exact, Some(true));
+    assert_eq!(terms.account, "codex");
+    assert_eq!(terms.person.as_deref(), Some("first"));
+    assert_eq!(terms.asks, Asks::NOTHING);
+    assert!(!terms.limited && !terms.paused && !terms.same && !terms.answer);
     desk.finish(&built).await?;
     let next = store.to_start("home").await?.remove(0);
     assert_eq!(next.account, "other");
@@ -3468,6 +3474,56 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
         "{}",
         ended.says
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_same_model_waits_until_the_model_is_known() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Quiet hours").await?;
+    let all = desk.phases(&task).await?;
+    let phases = [(all[0].0.clone(), 0)];
+    let from = desk.starts_from().await?;
+    let agent = orchard_store::StepAgent {
+        same_model: true,
+        phase: phases[0].0.clone(),
+        account: "codex".into(),
+        policy: order().policy,
+        signed_in: Some("first".into()),
+        asks: Asks::NOTHING,
+    };
+    done(
+        desk.store
+            .start_by_itself(
+                tap(),
+                &task,
+                StartsByItself {
+                    starts: ByItself {
+                        checks_accept: None,
+                        agents: &[agent],
+                        account: "codex",
+                        phases: &phases,
+                        policy: order().policy,
+                        signed_in: Some("first"),
+                        before: StartsShown::default(),
+                        asks: &Asks::NOTHING,
+                        pause: PauseShown::default(),
+                        keep: false,
+                        starts_from: &from,
+                        tries: 0,
+                    },
+                    publication: 1,
+                    newest: 1,
+                    plan: 0,
+                },
+            )
+            .await?,
+    );
+    let shown = desk.plan(&task).await?.starts.unwrap();
+    assert!(shown.waiting);
+    assert_eq!(shown.says, "Choose a model for Implement.");
+    assert_eq!(shown.same_models, [phases[0].0.clone()]);
+    assert!(desk.store.to_start("home").await?.is_empty());
     Ok(())
 }
 

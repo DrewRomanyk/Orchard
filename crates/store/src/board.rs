@@ -903,6 +903,12 @@ impl<'a> Look<'a> {
                 .collect(),
             number: one.number,
             account: one.default.account.clone(),
+            same_models: one
+                .agents
+                .iter()
+                .filter(|(_, a)| a.same_model)
+                .map(|(phase, _)| phase.clone())
+                .collect(),
             agents: one
                 .agents
                 .iter()

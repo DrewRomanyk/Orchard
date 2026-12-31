@@ -115,6 +115,7 @@ pub struct StartsView {
     /// The possible retry, followed by unstarted steps, in dispatch order.
     pub upcoming: Vec<Upcoming>,
     pub agents: Vec<(String, Agent)>,
+    pub same_models: Vec<String>,
     pub number: i64,
     pub account: String,
     pub by: String,
@@ -151,9 +152,23 @@ pub struct GoesOnView {
     pub ended: Option<Ended>,
 }
 
+/// The run handed to the Host and the limits that hold now, including after a wait for disk space.
+pub struct LaunchTerms {
+    pub account: String,
+    pub asks: Asks,
+    pub person: Option<String>,
+    pub exact: Option<bool>,
+    pub answer: bool,
+    pub same: bool,
+    pub automatic: bool,
+    pub limited: bool,
+    pub paused: bool,
+}
+
 /// A phase that may start or go on now, because the owner said so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToStart {
+    pub same_model: bool,
     pub exact_models: bool,
     /// Resume may start this only after the comparison of the preceding step.
     pub after_files: bool,
@@ -186,6 +201,7 @@ pub struct ToStart {
 
 #[derive(Clone)]
 pub(crate) struct ApprovedAgent {
+    pub same_model: bool,
     pub account: String,
     pub name: String,
     pub kind: AccountKind,
@@ -250,6 +266,9 @@ impl Beforehand {
 
     pub(crate) fn waiting(&self, at: Moment, step: &str) -> Option<String> {
         let agent = self.on(self.lost.as_deref()?);
+        if agent.same_model && agent.asks.model.is_none() {
+            return Some(orchard_core::beforehand::choose_model(step));
+        }
         self.decision(at).reason(at, &agent.name, step)
     }
 
@@ -405,6 +424,43 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
+    pub async fn launch_terms(&self, worker: &Worker) -> Result<LaunchTerms> {
+        let mut tx = self.0.begin().await?;
+        let row = sqlx::query(
+            "SELECT r.account, r.asked_model, r.asked_effort, w.automatic, b.exact_models,
+            b.answers IS NOT NULL AS answer, s.keep_model IS NOT NULL AS same_model,
+            CASE WHEN s.agent IS NOT NULL THEN s.person WHEN b.number IS NOT NULL THEN b.signed_in
+                ELSE r.signed_in END AS person,
+            EXISTS (SELECT 1 FROM pauses x WHERE x.space=p.space AND x.project=p.project
+                AND x.ended_at IS NULL) AS paused
+            FROM runs r JOIN workers w USING(space,phase,generation)
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            LEFT JOIN beforehand b ON b.space=r.space AND b.number=r.approved_by
+            LEFT JOIN beforehand_phases s ON s.number=b.number AND s.phase=r.phase
+            WHERE r.space=? AND r.phase=? AND r.generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        let account: String = row.try_get("account")?;
+        let person: Option<String> = row.try_get("person")?;
+        let asks = Asks::from(&row)?;
+        let limited = limits(&mut *tx, &worker.space, 0).await?;
+        Ok(LaunchTerms {
+            limited: limited.holds(&account, person.as_deref(), asks.model.as_deref()),
+            account,
+            asks,
+            person,
+            exact: row.try_get("exact_models")?,
+            answer: row.try_get("answer")?,
+            same: row.try_get("same_model")?,
+            automatic: row.try_get("automatic")?,
+            paused: row.try_get("paused")?,
+        })
+    }
+
     /// The phases that may start now without another tap. The Host starts each with
     /// [`Store::start_approved`], which looks at everything again.
     pub async fn to_start(&self, space: &str) -> Result<Vec<ToStart>> {
@@ -536,6 +592,13 @@ impl Store {
             }
         };
         if let Ok(handed) = &handed {
+            sqlx::query("UPDATE runs SET approved_by=? WHERE space=? AND phase=? AND generation=?")
+                .bind(one.number)
+                .bind(space)
+                .bind(phase)
+                .bind(handed.worker.generation)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("UPDATE beforehand_phases SET keep_model=? WHERE number=? AND phase=? AND keep_model IS NOT NULL")
                 .bind(handed.worker.generation).bind(one.number).bind(phase).execute(&mut *tx).await?;
             if let Some(no) = &again {
@@ -695,6 +758,7 @@ pub(crate) async fn ready(
             let agent = one.on(&phase);
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                same_model: agent.same_model,
                 exact_models: one.exact_models,
                 after_files,
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
@@ -794,6 +858,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                 let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
                 let agent = one.on(&phase.id);
                 all.push(ToStart {
+                    same_model: agent.same_model,
                     exact_models: one.exact_models,
                     after_files: false,
                     needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
@@ -1257,7 +1322,7 @@ async fn select(
         let tries: i64 = row.try_get("tries")?;
         // Only a yes with tries asks further, because this is read for every task again and again.
         let phases = sqlx::query(
-            "SELECT p.id, p.position, b.follows, b.unidentified, b.agent, b.person, b.model, b.effort,
+            "SELECT p.id, p.position, b.follows, b.unidentified, b.agent, b.person, b.model, b.effort, b.keep_model IS NOT NULL AS same_model,
             a.name, a.kind, a.budget NOT IN ('not_set','spent') AS may_spend, EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id AND w.generation>b.follows) AS begun,
             ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
@@ -1301,6 +1366,7 @@ async fn select(
                 agents.insert(
                     phase.id.clone(),
                     ApprovedAgent {
+                        same_model: step.try_get("same_model")?,
                         account,
                         name: step.try_get("name")?,
                         kind: kind_named(step.try_get("kind")?),
@@ -1315,7 +1381,13 @@ async fn select(
             }
             let started: bool = step.try_get("begun")?;
             let paused: i64 = step.try_get("unidentified")?;
-            if lost.is_none() && paused != 0 && (!started || (!phase.over && used < tries)) {
+            let needs_model = agents
+                .get(&phase.id)
+                .is_some_and(|a| a.same_model && a.asks.model.is_none());
+            if lost.is_none()
+                && (paused != 0 || needs_model)
+                && (!started || (!phase.over && used < tries))
+            {
                 lost = Some(phase.id.clone());
                 uncertain = paused == 2;
             }
@@ -1329,6 +1401,7 @@ async fn select(
             number,
             exact_models: row.try_get("exact_models")?,
             default: ApprovedAgent {
+                same_model: false,
                 account: row.try_get("account")?,
                 name: row.try_get("name")?,
                 kind: kind_named(row.try_get("kind")?),

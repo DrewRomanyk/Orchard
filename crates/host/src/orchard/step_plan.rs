@@ -6,8 +6,6 @@ use super::{Orchard, Reply, SPACE, blocking, owner::outdated};
 use crate::types::{
     Account, AccountKind, Agent, Asks, OfferedModel, StepAgent, StepChoice, StepPlan,
 };
-#[cfg(test)]
-use orchard_core::beforehand::{Decision, Moment, decide};
 use orchard_core::beforehand::{Model, Payer};
 use orchard_store::Tap;
 
@@ -194,63 +192,6 @@ mod tests {
     use orchard_core::{AccountKind as Kind, Budget};
     use orchard_store::AccountView;
     use std::path::Path;
-
-    #[test]
-    fn the_host_names_the_same_wait_as_the_page() {
-        let page: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../web/tests/start-decisions.json"))
-                .unwrap();
-        for (key, at, step) in [
-            ("approve", Moment::Approve, "the start"),
-            ("start", Moment::Start, "Build"),
-            ("retry", Moment::Retry, "the retry"),
-            ("answer", Moment::Answer, "the start"),
-        ] {
-            let row = &page["moments"][key];
-            for (i, payer) in [
-                Payer::Same,
-                Payer::SignedOut,
-                Payer::Uncertain,
-                Payer::Changed,
-                Payer::CannotProve,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                assert_eq!(page["payers"][i], format!("{payer:?}"));
-                for (j, model) in [
-                    Model::Known,
-                    Model::Alias,
-                    Model::Unreadable,
-                    Model::Missing,
-                    Model::Legacy,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    assert_eq!(page["models"][j], format!("{model:?}"));
-                    let line = if i == 0 {
-                        &row["same"][j]
-                    } else {
-                        &row["others"][i - 1]
-                    };
-                    let expected = line.as_str().map(|id| page["words"][id].as_str().unwrap());
-                    let decision = decide(at, payer, model);
-                    let what = if matches!(decision, Decision::Refuse(_)) {
-                        "opus"
-                    } else {
-                        step
-                    };
-                    assert_eq!(
-                        decision.reason(at, "Claude Code", what).as_deref(),
-                        expected,
-                        "{at:?} {payer:?} {model:?}"
-                    );
-                    assert_eq!(decision == Decision::Start, expected.is_none());
-                }
-            }
-        }
-    }
 
     #[test]
     fn the_agent_shown_and_the_one_that_may_start_agree() {

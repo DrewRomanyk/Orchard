@@ -3619,12 +3619,18 @@ fn a_paused_project_asks_no_tool_in_the_background() {
         orchard.add_task(&project, title);
         sleep(Duration::from_millis(500));
     }
+    assert_eq!(calls(), before, "nothing asked in the background");
     let shown = orchard.get(&pause);
     assert_eq!(shown["starts"][0]["title"], "Alarms");
     assert_eq!(shown["starts"][0]["detail"], Value::Null);
     let question = orchard.task(&bells)["requests"][0].clone();
     assert_eq!(question["with"], "owner", "{question:#}");
-    assert_eq!(calls(), before);
+    assert_eq!(
+        calls(),
+        format!("{before}login\n"),
+        "Resume checks the stale sign-in"
+    );
+    let before = calls();
 
     let starts = json!([{ "phaseId": shown["starts"][0]["phaseId"], "approval": 1 }]);
     let on = format!("/api/projects/{project}/go-on");
@@ -3747,7 +3753,7 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     let stuck = |task: &str| orchard.task(task)["startsItself"]["stuck"].clone();
     orchard.accept(&bells, "Implement", true);
     until("the owner reads why", || stuck(&bells).is_string());
-    assert_eq!(text(&stuck(&bells)), gone("six"));
+    assert_eq!(text(&stuck(&bells)), format!("Verify. {}", gone("six")));
     assert_eq!(run(&orchard, &bells), Value::Null);
     assert_eq!(lists(), before + 1);
     // Each change here is a reason to look again, and none to ask the tool. Not even whether the
@@ -3761,7 +3767,7 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     for task in [&bells, &chimes] {
-        assert_eq!(text(&stuck(task)), gone("six"));
+        assert_eq!(text(&stuck(task)), format!("Verify. {}", gone("six")));
         assert_eq!(run(&orchard, task), Value::Null);
     }
     assert_eq!(calls(), before);
