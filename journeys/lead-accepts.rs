@@ -18,10 +18,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Accepts, Approve, Asked, Asking, ByItself, ChangesShown, CheckOn, CheckState, Choice, Decide,
-    Finished, LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Offered,
-    Order, ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase,
-    SetWhoAccepts, Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict,
-    Wording, Worker, Yes,
+    Finished, LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Order,
+    ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts,
+    Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 

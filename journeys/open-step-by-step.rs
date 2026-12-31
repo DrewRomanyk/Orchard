@@ -2152,6 +2152,7 @@ async fn a_flag_left_behind_is_shown_beside_those_of_a_newer_approval() -> Resul
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
     assert!(matches!(approved, Tapped::Done(_)), "{approved:?}");

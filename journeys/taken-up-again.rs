@@ -19,8 +19,9 @@ use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{AccountKind, Budget, phase::Status, wait::Step};
 use orchard_store::{
-    Aim, Allows, Approve, Batch, Clock, Completing, Ending, LeadStarted, LinkIds, NewWait, Refusal,
-    Running, Saving, Store, TakingUp, Tap, Tapped, Undoes, Waiting, WaitsFor, Worker,
+    Aim, Allows, Approve, Batch, ChangesShown, Clock, Completing, Ending, LeadStarted, LinkIds,
+    NewWait, Refusal, Running, Saving, Store, TakingUp, Tap, Tapped, Undoes, Waiting, WaitsFor,
+    Worker,
 };
 use outside::Letter;
 use sqlx::Result;
@@ -424,7 +425,7 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                 host_looks(store).await?;
                 assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
             }
-            let rest = store.task("home", task).await?.unwrap().rest;
+            let rest = only_line(store, task).await?.rest;
             let rest = rest.expect("the rest only reads");
             done(store.leave_out(tap(), task, &rest).await?);
             host_looks(store).await?;
@@ -434,7 +435,7 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                 let asks = store.news_for_owner("home").await?.len();
                 assert_eq!(asks, usize::from(event == "signed"));
             }
-            let left = store.task("home", task).await?.unwrap().left_out;
+            let left = only_line(store, task).await?.left_out;
             let left = left.unwrap().id;
             match way {
                 Returns::BroughtBack => done(store.bring_back(tap(), task, &left).await?),
@@ -465,6 +466,7 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                         drafts: None,
                         optional: &[],
                         rollouts: &[],
+                        changes: ChangesShown::default(),
                     };
                     done(store.approve(tap(), task, shown).await?);
                 }
@@ -546,6 +548,7 @@ async fn goes_back_with(way: Returns) -> Result<()> {
                     drafts: None,
                     optional: &[],
                     rollouts: &[],
+                    changes: ChangesShown::default(),
                 };
                 done(store.approve(tap(), task, shown).await?);
                 APPROVED
@@ -619,9 +622,9 @@ async fn what_an_ended_wait_missed_starts_no_other_agent() -> Result<()> {
                 desk.take_up(&task).await?;
             }
             Over::LeftOut | Over::CameMeanwhile => {
-                let rest = store.task("home", &task).await?.unwrap().rest.unwrap();
+                let rest = only_line(store, &task).await?.rest.unwrap();
                 done(store.leave_out(tap(), &task, &rest).await?);
-                let shown = store.task("home", &task).await?.unwrap().left_out;
+                let shown = only_line(store, &task).await?.left_out;
                 left = Some(shown.unwrap().id);
                 if over == Over::CameMeanwhile {
                     later.news_comes(store).await?;
@@ -979,6 +982,7 @@ async fn allowing_an_account_lets_no_newer_agent_of_a_named_phase_go_on() -> Res
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(store.approve(tap(), &first.task, another).await?);
     let run = done(desk.start_with(&first.task, 0, 2).await?).worker;
