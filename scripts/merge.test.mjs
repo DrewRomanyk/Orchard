@@ -120,6 +120,9 @@ beforeEach(() => {
   write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n");
   execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")]);
   execFileSync("git", ["init", "--quiet", "-b", "trunk", repo]);
+  // Detached maintenance can still write after a push or fetch while afterEach removes the repository (#287).
+  git("--git-dir", join(root, "origin"), "config", "maintenance.auto", "false");
+  git("config", "maintenance.auto", "false");
   git("config", "user.name", "Somebody");
   git("config", "user.email", "somebody@example.test");
   git("remote", "add", "origin", join(root, "origin"));
@@ -138,6 +141,15 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const env = () => ({ ...process.env, HOME: home, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) });
+test("the temporary repositories leave no automatic maintenance running at cleanup, also on a Mac", () => {
+  const trace = join(root, "trace");
+  const options = { cwd: repo, env: { ...env(), GIT_TRACE2_EVENT: trace } };
+  execFileSync("git", ["push", "--quiet", "origin", "HEAD:refs/heads/another"], options);
+  execFileSync("git", ["fetch", "--quiet", "origin"], options);
+  const events = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert(!events.some(one => one.event === "child_start" && one.argv.includes("maintenance") && one.argv.includes("--auto")));
+});
+
 const AS_A_MAC = ["--import", 'data:text/javascript,Object.defineProperty(process, "platform", { value: "darwin" })'];
 function run(...args) {
   const { status, stdout, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", ...args], { cwd: repo, env: env(), encoding: "utf8" });
