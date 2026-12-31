@@ -1,5 +1,6 @@
 // Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
+import cases from "../merge-cases.json" with { type: "json" };
 import { amid } from "./typing.ts";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
 import { asItFades, audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, reads, rested, sidebar, standing, step, tapRow, test } from "./orchard.ts";
@@ -1023,4 +1024,160 @@ test("what waits to be sent leaves the filled button to another decision of the 
   mock.changed(["t-pays"], ["prj-orchard"]);
   await expect(page.getByRole("main").getByRole("button", { name: /^Continue/ }).first()).toBeVisible();
   await expect(read).not.toHaveClass(filled);
+});
+
+for (const where of ["local", "send", "open", "automatic", "offline", "waiting", "merging"] as const) {
+  test(`final acceptance describes the next action for ${where} work`, async ({ page, orchard }) => {
+    const task = accepted(orchard);
+    if (where === "local") delete orchard.mock.project(task.projectId).upstream;
+    const last = task.phaseDetails.at(-1)!;
+    if (where === "offline") {
+      orchard.mock.wouldSend = "GitHub could not be reached.";
+    }
+    if (where === "open" || where === "automatic" || where === "waiting" || where === "merging") {
+      if (where === "waiting") task.merging = "It merges by itself once a reviewer approves.";
+      if (where === "merging") task.merging = "The merge is in progress.";
+      if (where === "automatic") task.merging = "GitHub can merge it automatically.";
+      const pr = orchard.mock.artifacts.get(mergeable(orchard));
+      Object.assign(task.pullRequest!, { beforeYes: true, work: last.result!.commit });
+      pr.fields.push({ name: "auto_merge", title: "Automatic merge", type: "yes_no", value: where === "automatic" });
+      orchard.mock.artifacts.changed(pr);
+    }
+    task.stage = "open";
+    last.status = "result";
+    delete last.result!.decision;
+    delete last.result!.offer;
+    last.result!.gaps = [];
+    const next = {
+      local: "Merge the change yourself after accepting.",
+      send: "Orchard will try to send the change to GitHub.",
+      open: "The pull request stays open.",
+      automatic: "GitHub can merge it automatically.",
+      offline: cases.opening.find((one) => one.right && !one.reachable)!.before.replace("{task}", task.shortName),
+      waiting: "It merges by itself once a reviewer approves.",
+      merging: "The merge is in progress.",
+    }[where];
+    task.afterAcceptance = {
+      accept: task.merging || where === "offline" ? [{ fact: { kind: task.merging ? "merge" : "open", target: "tide/timer", later: false, then: [] }, says: next }] : [],
+      nothing: where === "send" || task.merging ? "Accepting sends nothing." : next,
+      sendDraft: [],
+      send: [{ fact: { kind: "send", target: "tide/timer", later: false, then: [] }, says: "Orchard will try to send the change to GitHub." }],
+      onlyAccept: task.merging ? [{ fact: { kind: "merge", target: "tide/timer", later: false, then: [] }, says: next }] : [],
+      hasWork: !!task.pullRequest,
+    };
+    await orchard.open("tasks/t-index");
+    await expect(dock(page).getByText(next, { exact: true })).toBeInViewport();
+  });
+}
+
+test("an opened draft no longer offers to stop publication", async ({ page, orchard }) => {
+  mergeable(orchard);
+  const sent = orchard.mock.task("t-index").pullRequest!;
+  Object.assign(sent, { wish: "wish-9", draft: true, beforeYes: true });
+  await orchard.open("tasks/t-index");
+  await expect(card(page)).toContainText("One index");
+  await expect(card(page)).not.toContainText("Stops it before it is open");
+  await expect(card(page).getByRole("button", { name: "Decline" })).toHaveCount(0);
+});
+
+test("a delivered branch is history after the merge", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-index");
+  const last = task.phaseDetails.at(-1)!;
+  task.plan.merged = [last.result!.id];
+  last.delivery = { branch: "already-landed", state: "delivered" };
+  await orchard.open("tasks/t-index");
+  await expect(card(page)).toContainText("already-landed");
+  await expect(card(page)).not.toContainText("Merging is up to you");
+});
+
+test("the pull request counts the whole change even after a read-only review", async ({ page, orchard }) => {
+  const pr = orchard.mock.artifacts.get(mergeable(orchard));
+  orchard.mock.world.changes.set(orchard.mock.task("t-index").phaseDetails.at(-1)!.result!.commit, []);
+  pr.fields = pr.fields.filter(({ name }) => name !== "files");
+  pr.fields.push({ name: "files", title: "Changed files", type: "number", value: 17 });
+  orchard.mock.artifacts.changed(pr);
+  await orchard.open("tasks/t-index");
+  await expect(page.getByRole("region", { name: /One index #7/ })).toContainText("17 files");
+});
+
+test("a passing check on a linked pull request does not change what Accept does", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const last = task.phaseDetails.at(-1)!;
+  last.status = "result";
+  delete last.result!.decision;
+  delete last.result!.offer;
+  last.result!.gaps = [];
+  const show = (row: typeof cases.linked[number]) => {
+    const merges = row.effect === "merges" ? [{ fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: row.before }] : [];
+    task.afterAcceptance = { accept: merges, nothing: row.before, sendDraft: merges, send: merges, onlyAccept: merges, hasWork: false };
+    orchard.mock.changed([task.id], [task.projectId]);
+  };
+  show(cases.linked[1]!);
+  await orchard.open("tasks/t-index");
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(dock(page)).toContainText(cases.linked[1]!.before);
+  await expect(accept).toBeEnabled();
+  show(cases.linked[2]!);
+  await expect(dock(page)).toContainText(cases.linked[2]!.before);
+  await expect(accept).toBeEnabled();
+  show(cases.linked[3]!);
+  await expect(accept).toBeDisabled();
+  await expect(dock(page)).toContainText("what accepting does");
+});
+
+for (const change of ["time", "draft", "destination", "automatic merge", "second request"] as const) {
+  test(`Accept waits for another look after a change of ${change}`, async ({ page, orchard }) => {
+    const task = accepted(orchard);
+    delete orchard.mock.project(task.projectId).upstream;
+    task.stage = "open";
+    const last = task.phaseDetails.at(-1)!;
+    last.status = "result";
+    delete last.result!.decision;
+    delete last.result!.offer;
+    last.result!.gaps = [];
+    const opening = { fact: { kind: "open" as const, target: "tide/timer/main", later: false, then: [] }, says: "Can open a pull request in tide/timer." };
+    const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "The merge of #42 is in progress." };
+    const before = change === "time" ? { ...opening, fact: { ...opening.fact, later: true }, says: "It waits for the project to go on." }
+      : change === "automatic merge" ? { ...opening, fact: { ...opening.fact, then: [{ action: "merge", shown: "merge-v1", conditions: [] }] }, says: "Opens and merges a pull request." }
+      : change === "draft" ? { ...opening, fact: { ...opening.fact, kind: "draft" as const }, says: "It can open a draft." }
+      : { ...opening, fact: { ...opening.fact, target: "tide/clock/main" }, says: "It can open a pull request in tide/clock." };
+    task.afterAcceptance = { accept: change === "second request" ? [merge] : [merge, before], sendDraft: [], send: [], onlyAccept: [merge], nothing: "Accepting sends nothing.", hasWork: false };
+    await orchard.open("tasks/t-index");
+    const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+    await expect(accept).toBeEnabled();
+    task.afterAcceptance.accept = [merge, opening];
+    orchard.mock.changed([task.id]);
+    await expect(accept).toBeDisabled();
+    await expect(dock(page)).toContainText("what accepting does");
+    await expect(dock(page).getByRole("list", { name: "After you accept" })).toContainText(opening.says);
+    await expect(dock(page).getByRole("list", { name: "Happens anyway" })).toContainText(merge.says);
+    await expect(dock(page).getByText(merge.says, { exact: true })).toBeInViewport();
+    await expect(dock(page).getByText(opening.says, { exact: true })).toBeInViewport();
+  });
+}
+
+test("a stale acceptance shows the new list and keeps the result for another look", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const last = task.phaseDetails.at(-1)!;
+  last.status = "result";
+  delete last.result!.decision;
+  delete last.result!.offer;
+  last.result!.gaps = [];
+  const fact = { kind: "draft" as const, target: "tide/timer/main", later: true, then: [] };
+  task.afterAcceptance = { accept: [{ fact, says: "Opens a draft when the project goes on." }], sendDraft: [], send: [], onlyAccept: [], nothing: "Accepting sends nothing.", hasWork: false };
+  await orchard.open("tasks/t-index");
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeEnabled();
+  await expect(dock(page)).toContainText("Opens a draft when the project goes on.");
+  // No event reaches this page before the POST.
+  task.afterAcceptance.accept = [{ fact: { ...fact, later: false }, says: "Opens a draft now." }];
+  await accept.click();
+  await expect(page.getByText("This changed. Look again.", { exact: true })).toBeVisible();
+  await expect(dock(page)).toContainText("Opens a draft now.");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
+  expect(last.result!.decision).toBeUndefined();
 });

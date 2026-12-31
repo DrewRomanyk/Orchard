@@ -141,7 +141,12 @@ finish
     let done = orchard.until_checked(&task, BUILD);
     let (path, mut back) = decide(&done, BUILD, "send_back");
     back["note"] = note.into();
+    back["requestId"] = json!("note-on-result");
     let sent = orchard.tap(&path, &back);
+    assert_eq!(
+        phase(&sent, BUILD)["waiting"][0]["receipt"],
+        "note-on-result"
+    );
     assert_eq!(said(&sent, "waiting"), std::slice::from_ref(&noted));
     assert!(said(&sent, "takenUp").is_empty());
 
@@ -426,6 +431,30 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// A reviewer that predates the question about the design still has to give its word.
+#[test]
+fn a_clear_review_without_a_scope_keeps_the_scope_unknown() {
+    let read = r#"call finish_phase {"summary": "Read it", "gaps": []}"#;
+    let (place, orchard, _, task) = a_task(&format!("write bells.txt Quiet.\n{read}\nfinish\n"));
+    place.script("verify", &format!("{read}\nfinish\n"));
+    let clear = r#"call finish_phase {"summary": "Read it", "gaps": [], "review": "clear"}"#;
+    place.script("review", &format!("{read}\n{clear}\nfinish\n"));
+    for name in [BUILD, "Verify"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.until_checked(&task, name);
+        orchard.accept(&task, name, true);
+    }
+    orchard.start_phase(&task, "Review");
+    let done = orchard.until_status(&task, "Review", "result");
+    let review = phase(&done, "Review");
+    let expected = json!({ "word": "clear", "generation": 1, "scope": "unknown" });
+    assert_eq!(review["result"]["review"], expected);
+    let log = orchard.log_text(review);
+    assert!(log.contains("`review` is missing"), "{log}");
+    orchard.stop();
+}
+
 /// It is what the reviewer says, so the page gets it with the run that said it.
 #[test]
 fn a_review_ends_with_a_word_that_fits_what_it_found() {
@@ -446,6 +475,9 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         assert_eq!(brief["review"], Value::Null);
         let why = finish(&now, Some("clear"), &[]).unwrap_err();
         assert!(why.contains("Leave `review` out"), "{why}");
+        let given = json!({ "summary": "Done", "gaps": [], "outside": ["A dark mode"] });
+        let why = call(&place, &now, "finish_phase", &given).unwrap_err();
+        assert!(why.contains("Leave `scope` and `outside` out"), "{why}");
         // Said before anything about the place, which is wrong too.
         let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
         let given = json!({ "summary": "Done", "gaps": [], "findings": list });
@@ -476,7 +508,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
     assert_eq!(phase(&now, "Review")["status"], "working");
     finish(&review, Some("findings"), &["It rings at night"]).unwrap();
     let done = orchard.until_status(&task, "Review", "result");
-    let expected = json!({ "word": "findings", "generation": 1 });
+    let expected = json!({ "word": "findings", "generation": 1, "scope": "unknown" });
     assert_eq!(phase(&done, "Review")["result"]["review"], expected);
     orchard.stop();
 }
@@ -1784,6 +1816,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
+        "endsYes" => json!(true),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -1800,6 +1833,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "tasks" => json!({ "taskId": "t99", "since": 1, "then": [] }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
+        "effects" => json!({"kind":"draft","target":"other","later":true,"then":[]}),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
@@ -1845,7 +1879,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     }
     let Some(right) = right else {
         // The page names what would start or go on as a list, and leaves it out if that is nothing.
-        let is_list = ["starts", "goesOn"].contains(&field);
+        let is_list = ["starts", "goesOn", "effects"].contains(&field);
         return vec![if is_list { json!([one]) } else { one }];
     };
     match right {
@@ -2220,8 +2254,27 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
     shop::taps(&orchard, &paused["rollouts"][0], "go_on");
     shop.passes(shop::HOUR, 0.4);
     let asks = shop::until_state(&orchard, &task, "asks");
+    // It is good again before it goes on, or it would go off once more.
+    shop.passes(3 * shop::DAY, 0.0);
     let (path, yes) = (shop::flag_path(&asks), shop::tap_on(&asks, "yes"));
     taps.tap("POST /api/rollouts/:id", &path, &yes);
+
+    // Everyone gets it, and then the owner keeps it.
+    for share in ["10%", "100%"] {
+        shop::until_seen(&orchard, &task, |one| {
+            one["share"] == share && one["moves"][0]["seen"] == true
+        });
+        shop.passes(shop::DAY, 0.01);
+    }
+    // What the card shows is complete once the Host searched the code for the name of the flag.
+    let done = shop::until_seen(&orchard, &task, |one| {
+        one["state"] == "done" && one["end"]["names"].is_array()
+    });
+    let keep =
+        json!({ "does": "keep", "shown": done["end"]["keepShown"], "why": "Support needs it." });
+    let route = "POST /api/rollouts/:id/end";
+    let kept = taps.tap(route, &format!("{path}/end"), &keep);
+    assert_eq!(kept["rollouts"][0]["end"]["kept"], true, "{kept}");
     *left = taps.left;
 }
 
@@ -2643,12 +2696,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         (
             format!("/api/links/{}", text(&link["id"])),
             link["number"].clone(),
-            link["byItself"].clone(),
+            link,
         )
     };
-    let (path, number, by_itself) = link(&menu);
+    let (path, number, shown) = link(&menu);
     let seen = json!({"number": number, "role": "The switch of the menu", "wants": [],
-        "byItself": by_itself});
+        "byItself": shown["byItself"], "lead":shown["lead"], "worker":shown["worker"]});
     taps.tap("POST /api/links/:id", &path, &seen);
     outside.change("new-menu", |switch| switch["on"] = false.into());
     switch::look(&orchard, &menu);
@@ -4413,7 +4466,10 @@ hang
         let (status, said) = orchard.refused(&path, &write(&text, 0, 0));
         assert!(status == 400 && said.contains(why), "{said}");
     }
-    let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
+    let mut ask = write("What is left?", 0, 0);
+    ask["requestId"] = json!("first-question");
+    let wrote = orchard.tap(&path, &ask);
+    assert_eq!(wrote[0]["receipt"], "first-question");
     // A quick program can have read it already.
     let state = text(&wrote[0]["state"]);
     assert!(["waits", "with_lead"].contains(&state), "{state}");
@@ -5389,7 +5445,10 @@ fn a_host_that_starts_trusts_no_old_reading_and_no_newer_data() {
     }
     orchard.stop();
 
-    place.rows("PRAGMA user_version = 99");
+    place.rows(&format!(
+        "PRAGMA user_version = {}",
+        orchard_store::VERSION + 1
+    ));
     let said = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
         .args(["serve", "--port", "0", "--data"])
         .arg(place.data())
@@ -5445,13 +5504,20 @@ esac
     assert!(began.elapsed() < Duration::from_secs(5));
 
     let limit = json!({ "window": "weekly", "remaining_fraction": 0.11 });
-    let groups = json!([{ "name": "Gemini Models", "buckets": [limit] }]);
+    let empty = json!({ "window": "5h", "remaining_fraction": 0.0 });
+    let fraction = json!({ "name": "Last half", "remaining_fraction": 0.005 });
+    let groups = json!([{ "name": "Gemini Models", "buckets": [limit, empty, fraction] }]);
     let command = json!({ "name": "usage", "data": { "groups": groups } });
     let answer = json!({ "status": "SUCCESS", "command": command }).to_string();
     fs::write(home.join("new"), answer).unwrap();
     fs::rename(home.join("new"), home.join("answer")).unwrap();
     until("it was read", &|| left()["reading"] == false);
-    assert_eq!(left()["limits"][0]["left"], 11);
+    let shown = left()["limits"].clone();
+    for (index, (percent, used_up)) in [(11, false), (0, true), (0, false)].into_iter().enumerate()
+    {
+        assert_eq!(shown[index]["left"], percent, "{shown}");
+        assert_eq!(shown[index]["usedUp"], used_up, "{shown}");
+    }
     assert_eq!(readings().len(), 1);
 
     // Somebody else can be signed in by now, so nothing of it counts any more.

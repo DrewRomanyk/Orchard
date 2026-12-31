@@ -59,10 +59,10 @@ pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance
     and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
     ## Scope\n\nNew cases live beside the code.\n";
 
-/// A review that found nothing.
+/// A review that found nothing, and nothing outside the design.
 pub const CLEAR: &str = r#"
 call take_messages {}
-call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "handled": "$ids"}
+call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "scope": "inside", "handled": "$ids"}
 finish
 "#;
 
@@ -1410,6 +1410,17 @@ pub fn seen_checks(phase: &Value) -> Vec<Value> {
     checks.map(seen).collect()
 }
 
+pub fn effects(task: &Value, choice: &str) -> Value {
+    Value::Array(
+        task["afterAcceptance"][choice]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|one| one["fact"].clone())
+            .collect(),
+    )
+}
+
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
     let body = json!({
@@ -1417,6 +1428,7 @@ pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
         "checks": seen_checks(phase),
+        "effects": effects(task, if decision == "only_accept" { "onlyAccept" } else { decision }),
         "decision": decision,
     });
     (format!("/api/phases/{}/result", text(&phase["id"])), body)
@@ -1454,17 +1466,13 @@ pub fn told_as(
 ) -> Result<String, String> {
     let (id, generation) = (text(&phase["id"]), &phase["run"]["generation"]);
     let run = format!("private/runs/{id}-{generation}");
-    // A run in a closed room has the second one.
-    let paths = ["secret/token", "for-room/token"].map(|token| place.data().join(&run).join(token));
+    let path = place.data().join(run).join("secret/token");
     let began = Instant::now();
-    let path = loop {
-        if let Some(path) = paths.iter().find(|path| path.is_file()) {
-            break path;
-        }
+    while !path.is_file() {
         assert!(began.elapsed().as_secs() < 20, "no run");
         sleep(Duration::from_millis(30));
-    };
-    let run = orchard_host::RunFile::read(path).unwrap();
+    }
+    let run = orchard_host::RunFile::read(&path).unwrap();
     tool_reply(&run, "worker", tool, given, call)
 }
 

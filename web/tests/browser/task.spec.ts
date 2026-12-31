@@ -1211,8 +1211,9 @@ test("the word of a review stands with who said it, and not as a check", async (
   const [review, task] = orchard.mock.phase("t-index-review");
   await orchard.open("tasks/t-index?phase=t-index-review");
   const result = page.getByRole("region", { name: "Result of Review" });
-  await expect(result).toContainText("The review says: clear. It says that nothing has to be repaired before going on.");
-  await expect(result).toContainText("Claude Code said this. Nobody said which model. It is no check of Orchard.");
+  await expect(result).toContainText("Review complete. No repairs needed.");
+  await expect(result).toContainText("It says that the change stayed inside what you approved.");
+  await expect(result).toContainText("Claude Code said this. Nobody said which model. This review does not count as a test.");
   await expect(result.getByRole("listitem").filter({ hasText: "clear" })).toHaveCount(0);
 
   // A later run is no answer to who said it.
@@ -1220,8 +1221,9 @@ test("the word of a review stands with who said it, and not as a check", async (
   review.run = { ...review.run!, generation: 2, accountId: "acc-codex" };
   review.result = { ...review.result!, gaps: ["The third command fails."], review: { word: "findings", generation: 1 } };
   await page.reload();
-  await expect(result).toContainText("The review says: findings.");
-  await expect(result).toContainText("Claude Code said this. Model: opus-made-up. It is no check of Orchard.");
+  await expect(result).toContainText("Review complete. See findings.");
+  await expect(result).toContainText("It did not say whether the change stayed inside what you approved.");
+  await expect(result).toContainText("Claude Code said this. Model: opus-made-up. This review does not count as a test.");
   await expect(result).toContainText("What the review found or could not check");
   await audit(page);
 
@@ -1233,7 +1235,7 @@ test("the word of a review stands with who said it, and not as a check", async (
 
   // The made-up Host ends a review with a word, as the real one does.
   orchard.mock.finish(review, task);
-  expect(review.result!.review).toEqual({ word: "clear", generation: 2 });
+  expect(review.result!.review).toEqual({ word: "clear", generation: 2, scope: "inside" });
 });
 
 test("a result says if somebody else wrote to its agent, and blocks nothing", async ({ page, orchard }) => {
@@ -1484,4 +1486,71 @@ test("a run says which model worked, in the details and among the workers so far
   await expect(main.getByRole("heading", { name: "2 workers so far" })).toBeVisible();
   await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
   await audit(page);
+});
+
+test("file links keep the exact comparison across tabs and Back", async ({ page, context, orchard }) => {
+  const path = "old #1 ? % +..~/新.ts";
+  const files = orchard.mock.world.changes.get("t-late-build")!;
+  files[0]!.path = path;
+  await orchard.open("tasks/t-late?panel=changes.t-late.t-late-build");
+  const panel = beside(page, "Changes");
+  const link = panel.getByRole("link", { name: path, exact: true });
+  await expect(link).toBeVisible();
+  const first = page.url();
+  const exact = new URL((await link.getAttribute("href"))!, first).href;
+  expect(exact).toContain("a41f09c2be70");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await link.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(exact);
+  if (wide()) for (const how of [{ button: "middle" as const }, { modifiers: ["ControlOrMeta" as const] }]) {
+    const opened = context.waitForEvent("page");
+    await link.click(how);
+    const tab = await opened;
+    await expect(tab).toHaveURL(exact);
+    await expect(beside(tab, "Changes").getByRole("link", { name: path })).toBeVisible();
+    await tab.close();
+    await expect(page).toHaveURL(first);
+  }
+  await link.press("Enter");
+  await expect(page).toHaveURL(exact);
+  await expect(panel).toContainText("tx.insert_save");
+  await expect(panel).not.toContainText("late-save.png");
+  await page.reload();
+  await expect(panel).toContainText("tx.insert_save");
+  await page.goBack();
+  await expect(page).toHaveURL(first);
+  await expect(panel).toContainText("late-save.png");
+  await link.click();
+  await expect(page).toHaveURL(exact);
+  files[1]!.path = path;
+  await page.reload();
+  await expect(panel).toContainText("More than one file");
+  await expect(panel).not.toContainText("tx.insert_save");
+  files.splice(0, 2);
+  await page.reload();
+  await expect(panel).toContainText("This file is not in this comparison");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a commit opens only its own save and a names-only path never borrows a patch", async ({ page, orchard }) => {
+  const hash = "a41f09c2be70";
+  await page.route("**/changes?of=" + hash, async (route) => {
+    const got = await route.fetch();
+    await route.fulfill({ json: { ...await got.json(), more: [{ path: "left behind.md", added: 0, removed: 18 }] } });
+  });
+  await orchard.open("tasks/t-late");
+  const link = page.locator(`a[href$="changes.t-late.t-late-build.${hash}"]`).filter({ has: page.locator("code") }).first();
+  await expect(link).toBeVisible();
+  await link.click();
+  const panel = beside(page, "Changes");
+  await panel.getByText("1 more file changed").click();
+  await panel.getByRole("link", { name: "left behind.md" }).click();
+  await expect(panel).toContainText("Only the name is available.");
+  await expect(panel).not.toContainText("tx.insert_save");
+  await page.route("**/changes?of=" + hash, (route) => route.fulfill({ json: { of: hash, to: hash, from: "another", files: [], more: [] } }));
+  await page.reload();
+  await expect(panel).toContainText("This comparison is no longer available");
+  await expect(panel).not.toContainText("tx.insert_save");
+  expect(orchard.sent()).toEqual([]);
 });

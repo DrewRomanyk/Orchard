@@ -946,12 +946,17 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
         assert!(std::time::Instant::now() < deadline, "{now:#}");
         std::thread::sleep(std::time::Duration::from_millis(40));
     };
+    let messages = format!("/api/threads/{id}/messages");
+    assert!(orchard.get(&messages)[0]["receipt"].is_string());
     let away = format!("/api/threads/{id}/away");
     let put =
         json!({ "newest": answered["newest"], "generation": 1, "working": false, "away": true });
     orchard.tap(&away, &put);
     orchard.stop();
     let as_before = [
+        "ALTER TABLE deliveries DROP COLUMN receipt",
+        "ALTER TABLE lead_messages DROP COLUMN receipt",
+        "ALTER TABLE thread_messages DROP COLUMN receipt",
         "DROP TRIGGER threads_away_update",
         "ALTER TABLE threads_away DROP COLUMN back",
         "ALTER TABLE threads_away DROP COLUMN until",
@@ -964,6 +969,9 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
 
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{older}")].into());
+    let talk = orchard.get(&messages);
+    assert_eq!(talk[0]["text"], "Is it?");
+    assert!(talk[0].get("receipt").is_none());
     assert_eq!(thread(&orchard)["place"], "settled");
     let tomorrow = std::time::SystemTime::UNIX_EPOCH
         .elapsed()
@@ -977,6 +985,10 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
 
     went_back(&place, &[], &format!("{older}\n"));
     assert_eq!(number(&place), older);
+    for table in ["deliveries", "lead_messages", "thread_messages"] {
+        let columns = format!("SELECT name FROM pragma_table_info('{table}') WHERE name='receipt'");
+        assert!(place.rows(&columns).is_empty());
+    }
     let kept = place.rows("SELECT id FROM threads_away");
     assert_eq!(kept, [&*id]);
     let columns = place.rows("SELECT name FROM pragma_table_info('threads_away')");
@@ -1460,7 +1472,8 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         "{why}"
     );
     is_as_before();
-    for typed in ["\n", "99\n", "no\n"] {
+    let missing = format!("{}\n", orchard_store::VERSION + 1);
+    for typed in ["\n", &missing, "no\n"] {
         let left = go_back(&place, &[], typed, "");
         let said = String::from_utf8(left.stdout).unwrap();
         assert!(left.status.success(), "{said}");
@@ -1521,7 +1534,10 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let why = not_back(&place, &[&older.to_string()], "");
     assert!(why.contains("There is no copy"), "{why}");
 
-    place.rows("PRAGMA user_version = 99");
+    place.rows(&format!(
+        "PRAGMA user_version = {}",
+        orchard_store::VERSION + 1
+    ));
     let why = not_back(&place, &[&older.to_string()], "");
     let data = place.data().canonicalize().unwrap();
     let whose = format!("/orchard' go-back --data {}", data.display());
@@ -1913,4 +1929,55 @@ fn going_back_restores_the_rollouts_from_before_missing_numbers() {
     went_back(&place, &[], &format!("{previous}\n"));
     assert_eq!(number(&place), previous);
     assert_eq!(columns(), old);
+}
+
+#[test]
+fn going_back_before_flag_ends_restores_the_rollout_schema() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let today = number(&place);
+    let previous = make_older(&place);
+    for change in [
+        "DROP TRIGGER only_the_owner_deletes",
+        "DROP TRIGGER flag_ends_update",
+        "DROP TABLE flag_deletes",
+        "DROP TABLE flag_ends",
+        "DROP TABLE flag_sources",
+        "DROP TABLE deployment_kinds",
+        "ALTER TABLE artifact_links DROP COLUMN deploy_after",
+        "ALTER TABLE rollouts DROP COLUMN seen_look",
+        "ALTER TABLE rollouts DROP COLUMN expects",
+        "ALTER TABLE rollouts DROP COLUMN as_agreed",
+    ] {
+        place.rows(change);
+    }
+    let schema = || {
+        place.rows(
+            "SELECT sql FROM sqlite_schema WHERE name IN
+            ('artifact_links','rollouts','flag_ends','flag_sources','deployment_kinds','flag_deletes','flag_ends_update','only_the_owner_deletes')
+            ORDER BY name",
+        )
+    };
+    let old = schema();
+    assert_eq!(old.len(), 2);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert_eq!(number(&place), today);
+    assert_eq!(schema().len(), 8);
+    assert!(
+        place
+            .rows("SELECT as_agreed,seen_look,expects FROM rollouts")
+            .is_empty()
+    );
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(schema(), old);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
 }

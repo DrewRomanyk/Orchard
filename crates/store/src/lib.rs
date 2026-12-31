@@ -21,6 +21,7 @@ mod drops;
 mod events;
 mod favorites;
 mod findings;
+mod flag_ends;
 mod home;
 mod host;
 mod identities;
@@ -66,15 +67,15 @@ mod workers;
 
 pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
-    RuleView, RulesFor, ToActFor,
+    RuleQuestions, RuleView, RulesFor, ToActFor,
 };
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
 };
 pub use artifact_actions::{
-    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    SentYes, Wanted, WantedAction,
+    ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
+    Made as MadeArtifact, NewAction, SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
@@ -108,6 +109,9 @@ pub use favorites::Favorite;
 pub use findings::{
     ChangeReview, FindingAnswer, FindingBecame, FindingChoice, FindingChosen, ReviewedFinding,
     Sends,
+};
+pub use flag_ends::{
+    DeleteNow, EndLooked, EndPlace, EndTap, EndView, FlagOver, NewDelete, ReadsIn, TriedToDelete,
 };
 pub use home::{Ranks, Step};
 pub use host::{
@@ -239,7 +243,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 91; // events before a wait
+pub const VERSION: i64 = 96; // end-of-a-flag
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -320,11 +324,19 @@ impl Store {
     /// again. Only for a Host that starts and has the data for itself, or it would take this away
     /// from the one that runs.
     pub async fn forget_reads(&self) -> Result<()> {
-        self.change(sqlx::query(
-            "UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'",
-        ))
-        .await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
+            SELECT a.space,a.id,EXISTS(SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id),a.looks
+            FROM artifacts a WHERE a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space) OR EXISTS (
+                SELECT 1 FROM rollouts r WHERE r.space=a.space AND (r.artifact=a.id OR r.place=a.id))
+                OR EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id)
+            ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
+        ).execute(&mut *tx).await?;
+        tx.commit().await
     }
 
     pub async fn close(self) {
@@ -674,6 +686,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
         ("artifact_actions", "runs", "TEXT"),
+        ("artifact_actions", "settled_by", "TEXT"),
         ("artifact_actions", "rests", "TEXT"),
         (
             "artifact_actions",
@@ -736,6 +749,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("action_rules", "turn", "INTEGER"),
         ("result_decisions", "turn", "INTEGER"),
+        ("result_decisions", "pending_send", "TEXT"),
         (
             "result_decisions",
             "only_accept",
@@ -753,10 +767,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "how_to_try",
             "TEXT CHECK (json_valid(how_to_try))",
         ),
+        // What a review from before did not say stays unknown.
+        (
+            "results",
+            "outside",
+            "TEXT CHECK (json_type(outside) = 'array')",
+        ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
+        ("deliveries", "receipt", "TEXT"),
+        ("lead_messages", "receipt", "TEXT"),
+        ("thread_messages", "receipt", "TEXT"),
         ("deliveries", "given", "TEXT"),
         ("deliveries", "first", "INTEGER"),
         ("lead_messages", "given", "TEXT"),
@@ -814,6 +837,23 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        // Nobody looks at one again that ended, so what counted for it goes on counting.
+        (
+            "rollouts",
+            "as_agreed",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1))",
+        ),
+        (
+            "flag_ends",
+            "readings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings))",
+        ),
+        ("rollouts", "seen_look", "INTEGER"),
+        ("rollouts", "expects", "TEXT"),
+        ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag_ends", "gone_look", "INTEGER"),
+        ("flag_ends", "after_look", "INTEGER NOT NULL DEFAULT 0"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
@@ -834,6 +874,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_scope = known
+        .get("results")
+        .is_some_and(|columns| !columns.contains("outside"));
+    let older_actions = known
+        .get("artifact_actions")
+        .is_some_and(|columns| !columns.contains("settled_by"));
     for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
         if let Some(there) = known.get_mut(table)
@@ -951,7 +997,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner','open_actions','action_attempts')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -960,10 +1006,34 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
     }
+    // Asked by the table and not by the version, so the number of this change can be any.
+    let knows_ends =
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='flag_ends')";
+    let knows_ends: bool = sqlx::query_scalar(knows_ends).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if !knows_ends {
+        flag_ends::from_before(&mut tx).await?;
+        rollouts::restore_expectations(&mut tx).await?;
+    }
+    if older_actions {
+        // An older Host allowed a plain tap after a refused retry. Touch only
+        // matching questions: even an unchanged row reports a change.
+        tx.execute(
+            "WITH settled AS MATERIALIZED (
+                SELECT x.space, x.id, (SELECT y.id FROM action_attempts y
+                    WHERE y.space=x.space AND y.artifact=x.artifact AND y.action=x.action
+                        AND y.input=x.input AND y.went_through
+                        AND (y.attempted,y.turn) > (x.attempted,x.turn)
+                    ORDER BY y.attempted,y.turn LIMIT 1) AS later
+                FROM action_attempts x WHERE x.state='unsure')
+            UPDATE artifact_actions AS a SET settled_by=s.later FROM settled s
+            WHERE s.later IS NOT NULL AND a.space=s.space AND a.id=s.id",
+        )
+        .await?;
+    }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
         "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN
@@ -999,6 +1069,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     if version < DESIGN_REVIEW {
         briefs::open_older_reviews(&mut tx).await?;
+    }
+    if before_scope {
+        lead_accepts::before_scope(&mut tx).await?;
     }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

@@ -213,10 +213,10 @@ test("by default nobody asks before the reset, and the owner can go on earlier",
   delete phase.asksAt;
   phase.limitIsOver = true;
   orchard.mock.changed();
-  await expect(next).toContainText("The limit has reset. You can continue now.");
+  await expect(next).toContainText("That limit no longer applies. You can continue now.");
   await expect(next).not.toContainText("Orchard asks you at");
   await orchard.open("needs-you");
-  await expect(page.getByRole("main")).toContainText("The limit of Codex has reset. Continue when you want.");
+  await expect(page.getByRole("main")).toContainText("The limit of Codex no longer applies. Continue when you want.");
 });
 
 test("a moment that nobody named is no promise", async ({ page, orchard }) => {

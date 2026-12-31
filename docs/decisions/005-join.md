@@ -70,9 +70,10 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
 | `POST /api/tasks/:id/accept-brief` | `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` | `revision` `withoutReview` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `effects` | `revision` `withoutReview` |
 | `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
+| `POST /api/rollouts/:id/end` | `shown`, after the Host looked again | `does`, and `why` to keep the flag |
 | `POST /api/tasks/:id/log-readers` | `artifactId` | `accountId` `yes` |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
@@ -85,7 +86,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, `interrupt`, which only ends an agent that was at work on screen and still is, and `steer`, which only tells an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/notes/interrupt` | `message` `was` `generation` `publication` | |
-| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `effects` (the whole list for this choice, including what can follow) `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
 | `POST /api/previews/stop` | `previewId` | |
@@ -110,7 +111,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
-| `POST /api/artifacts` | `byItself` `lead` `worker` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
+| `POST /api/artifacts` | `byItself` `lead` `worker` `endsYes` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
@@ -118,8 +119,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input`, and `byItself`, which is compared only if the action ends a draft |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
-| `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
-| `POST /api/links/:id/unlink` | `number` | |
+| `POST /api/links/:id` | `number` `byItself` `lead` `worker` `endsYes` | `role` `wants` `phaseId` |
+| `POST /api/links/:id/unlink` | `number` `endsYes` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `asks`, `accountId`, which has to be the one of the agent at work if there is one, `interrupt`, which only ends an agent that was at work on screen and still is, `steer`, which only tells an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
@@ -152,7 +153,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 | `POST /api/tasks/:id/let-rules-act` | `tasks`, each with when it came back and every question that stands there | |
 | `POST /api/initiatives/:id/let-rules-act` | `tasks`, the same | |
-| `POST /api/tasks/:id/leave-out` | `rest` | |
+| `POST /api/tasks/:id/leave-out` | `rest` `effects` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
 | `POST /api/tasks/:id/pull-request` | `sends` `instead` `wish` | `title` `text` `draft` |
 | `POST /api/tasks/:id/wish/decline` | `wish` | |
@@ -272,7 +273,7 @@ To set it up, prepare a trusted clone at `~/.local/share/orchard-nightly` with t
 - **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each. Only a strict change of their area gets those, and the quick check says so.
 - **It ends after some ten minutes,** also with a change that touches much. On 2026-12-28 five of eight took 17 to 39, one of them 28 for repeats alone. So the rest runs only as far as the time goes, by what each test took on that computer. What the change itself touched runs in any case, also if that takes longer, because a check without it would say too little about the change.
 - **It never says "passed" of something that did not run.** It names what found no time, with counts, and how many new tests it repeated.
-- **Of the last ten faults** that a check found by that day, this one would surely find seven where they came from, and two more if Cargo builds quickly. One, in `run-in-a-room`, only the whole finds.
+- **Of the last ten faults** that a check found by that day, this one would surely find seven where they came from, and two more if Cargo builds quickly. Only the whole suite would have found the tenth.
 - **The price:** a failure of a test far from the change is found only after the merge. The report then says whether it is real, and which test it was.
 
 **New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. The branch repeats what it brings, as far as its time goes, and names the rest. New tests come first and those that only use something changed last, because the first are likeliest to fail now and then.
@@ -319,8 +320,8 @@ To set it up, prepare a trusted clone at `~/.local/share/orchard-nightly` with t
 - **A check is divided into parts that run at once,** because such a computer has only 4 processors, and 2 in a private repository. Each part makes the same choice as the whole check and runs its share, by [how long each test takes](../../scripts/weights.json). Cargo builds once, and the others run what it built. The build and the longest part after it say how long a check takes.
 - **Only the last job, `Result`, says that a check passed,** and it goes by the plan and not by the marks of the jobs. Each part puts down its commit, all the tests that it knows and those that it ran. A part that is missing, was cut, ran another commit or compared with another state of `main` is no result, and neither is a test that no part ran. GitHub itself counts a skipped job as good. The words of the status `Linux` come from the same function as on the owner's computers, so `merge.mjs` reads both alike.
 - **A check that is started again starts whole.** GitHub keeps what an earlier attempt of the same run left, so a part that was good the first time and one that was good the second time could make a green of two reds. `Result` therefore reads only its own attempt. Whoever starts single jobs again gets no result.
-- **A test that such a computer cannot do never counts as run.** It passes and only says "Not tried", and then the status does not say "all of start", for example, so `merge.mjs` refuses a strict change of that. Whatever a script or a plugin skipped is named with its reason among what was left out. One test of [`light`](../../scripts/light) is always there, because it needs 16 processors. So only the whole suite of `main` finds a fault in that.
-- **[`ready.sh`](../../scripts/github/ready.sh) switches off Ubuntu's limit for namespaces,** which the tests of the closed room need. It refuses any computer that stays. The narrower way of [the guide](../start-on-linux.md#one-sandbox-inside-another) was not enough for the tests that play a network (2026-12-28).
+- **A test that such a computer cannot do never counts as run.** It passes and only says "Not tried", and then the status does not say "all of start", for example, so `merge.mjs` refuses a strict change of that. Whatever a script skipped is named with its reason among what was left out. One test of [`light`](../../scripts/light) is always there, because it needs 16 processors. So only the whole suite of `main` finds a fault in that.
+- **[`ready.sh`](../../scripts/github/ready.sh) switches off Ubuntu's limit for namespaces,** which the sandbox tests need. It refuses any computer that stays. The narrower way of [the guide](../start-on-linux.md#one-sandbox-inside-another) was not enough for the tests that play a network (2026-12-28).
 - **Only these computers play Orchard as a service,** because its tests make units of whoever runs them, and here nobody owns the systemd. They have a part of their own, and only that one gets a systemd, so that no other test finds more here than on a computer without one. If it is missing, the part is red and says why. The whole of `main` always has it, and a pull request if it touches these tests, `docs/orchard.service`, the guard beside a worker or what else guards the data. A computer has to be one of GitHub's to begin that part. Any other names it among what it left out, and does not say that all that guards the data ran. So if the repository is private again and the owner's computers check pull requests, no strict change of the data merges by its quick check until somebody decides who plays these tests then.
 - **The newest `main` gets its whole run there too,** beside the one on the owner's computer, which goes on. It runs through the same parts and the same last job. Many passes at once found three faults of tests in an hour, and one after the other would have shown one in half an hour (2026-12-28).
   - **Pull requests go first,** because GitHub gives its 56 places in the order of asking and knows no order of its own. So a whole run waits up to ten minutes while a check of a pull request finds no computer, and then takes at most 8 places. One runs at a time, and of those that wait only the newest stays.
@@ -353,7 +354,7 @@ To set it up, prepare a trusted clone at `~/.local/share/orchard-nightly` with t
 
 **A builder can play single tests on a computer of GitHub, and nothing that decides a merge knows of it.** The lead asked for this on 2026-12-28, when about 25 jobs of builders waited for six places while GitHub had free ones between two checks. [`try.mjs`](../../scripts/try.mjs) starts it and [`try.yml`](../../.github/workflows/try.yml) runs it.
 
-- **No word of it sounds like a pass.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`.
+- **The mark belongs to main.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`. The run summary and the local command say how the tests went under “Try (no check)”. The command exits with 1 if a test failed.
 - **Only the scripts of `main` read what somebody asks for.** All else comes from the branch, as in a check: the tests, the build, and the `mise.toml` that chooses the tools. The order may name files of tests, plain names, how often and which project. The script looks at it before it sends it, and once more where it runs, because whoever may write here can send something else. It stands in no line for a shell, but `pnpm` hands the names of a page's tests to one, in quotes. So the list of letters that a name may have stays short.
 - **It has the least rights:** it may read what is public, and GitHub lets only somebody start it who may write. No test gets its token. The step that gets the tools has it, and reads the branch's `mise.toml`, but it opens nothing that is not public. The job may use no store of GitHub (`cache-mode: none`), because it runs for `main` and could else write there what a later run of `main` reads.
 - **A check goes first.** With the queue empty, four singles and two whole tries of three Linux jobs each used only ten computers. Now [the workflow](../../.github/workflows/try.yml) has 16 places for singles. Each of the two whole tries can play four parts beside the build and six more after it. These limits let a whole try start its page tests early and leave room for one group and five Macs beside both whole tries. Singles and whole tries count each other before starting. A group reserves its space even before it lists its jobs.

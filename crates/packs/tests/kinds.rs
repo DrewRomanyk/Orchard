@@ -32,6 +32,10 @@ fn read(path: &Path) -> Value {
 
 /// A copy of the example that a test can change.
 fn example() -> TempDir {
+    copy_kind(&contract().join("example"))
+}
+
+fn copy_kind(source: &Path) -> TempDir {
     fn copy(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -46,7 +50,7 @@ fn example() -> TempDir {
         }
     }
     let folder = TempDir::new().unwrap();
-    copy(&contract().join("example"), folder.path());
+    copy(source, folder.path());
     folder
 }
 
@@ -103,6 +107,16 @@ fn the_kind_of_a_flag_in_a_file_fits() {
 }
 
 #[test]
+#[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
+fn a_look_at_another_operation_cannot_stand_for_a_lost_answer() {
+    let folder = copy_kind(&contract().join("../../kinds/flag-file"));
+    change(&folder, "cases/end.json", |case| {
+        case["steps"][4]["ask"]["operation"] = json!("another");
+    });
+    assert!(why(&folder).contains("`did_it` for `end` after it happened"));
+}
+
+#[test]
 fn the_other_kinds_of_orchard_fit() {
     for kind in ["log-file", "number-file", "pull-request"] {
         fits(kind);
@@ -126,6 +140,40 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
         }
     }
     assert!(tried > 10);
+}
+
+/// What deletes it for good stands beside the actions, so nobody who names an action can reach it.
+#[test]
+fn the_way_to_delete_it_is_no_action_and_no_action_can_take_its_name() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["share"] = json!({"field": "percent", "set": {"action": "set_percent", "input": "percent"},
+            "off": {"when": [{"field": "percent", "atMost": 0}], "action": "set_percent",
+                "input": {"percent": 0}}});
+        kind["ends"] = json!({"title": "Delete it", "says": "Takes it away.",
+            "changes": "It is gone.", "protects": "Nothing."});
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    assert!(kind.ends.is_some());
+    assert!(kind.action("end").is_none(), "only the owner's tap has it");
+    assert!(kind.actions.iter().all(|one| one.name != "end"));
+
+    change(&folder, "kind.json", |kind| {
+        let mut other = kind["actions"][0].clone();
+        other["name"] = "end".into();
+        kind["actions"].as_array_mut().unwrap().push(other);
+    });
+    let refused = Kind::load(folder.path()).unwrap_err();
+    assert!(
+        refused
+            .why
+            .contains("cannot have an action with the name end")
+    );
+    // Without a way to delete it that name is one like any other.
+    change(&folder, "kind.json", |kind| {
+        kind.as_object_mut().unwrap().remove("ends");
+    });
+    assert!(Kind::load(folder.path()).unwrap().action("end").is_some());
 }
 
 #[test]

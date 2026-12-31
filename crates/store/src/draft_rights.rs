@@ -42,6 +42,11 @@ const COUNT: &str = "a.ended_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space AND t.project=p.project
         WHERE t.space=a.space AND t.id=a.task AND p.number>a.pause)";
 
+// The owner's acceptance can be for a later phase than the draft, even when the files are the same.
+const OWNER_SENDS: &str =
+    "EXISTS (SELECT 1 FROM task_results t JOIN result_decisions d USING(space,result)
+    WHERE t.space=a.space AND t.task=a.task AND d.pending_send IS NOT NULL)";
+
 /// The project is paused since before the right was given, so it waits until the project goes on.
 const PAUSED: &str = "EXISTS (SELECT 1 FROM pauses p JOIN tasks t ON t.space=p.space
     AND t.project=p.project WHERE t.space=a.space AND t.id=a.task AND p.ended_at IS NULL)";
@@ -124,6 +129,7 @@ pub(crate) async fn due(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
+    after_pause: bool,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
         "SELECT p.project, p.task, r.id AS result, r.files, a.number
@@ -134,7 +140,8 @@ pub(crate) async fn due(
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
-        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
+        WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND (?3 OR NOT {PAUSED})
+        AND NOT {OWNER_SENDS}
         AND NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.task=p.task
             AND f.is_first=1 AND f.started_from IS r.files)
         AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=a.space AND n.task=a.task
@@ -149,6 +156,7 @@ pub(crate) async fn due(
     ))
     .bind(space)
     .bind(task)
+    .bind(after_pause)
     .fetch_all(tx)
     .await?;
     let one = |row: &sqlx::sqlite::SqliteRow| {
@@ -158,6 +166,7 @@ pub(crate) async fn due(
             result: row.try_get("result")?,
             rule: Gives::Design(row.try_get("number")?),
             wish: None,
+            required_how: None,
             is_new: true,
             came_back: None,
             needs: None,
@@ -175,7 +184,8 @@ pub(crate) async fn rests(
     number: i64,
 ) -> Result<Option<Stops>> {
     let found: Option<(bool, bool)> = sqlx::query_as(&format!(
-        "SELECT {COUNT}, {PAUSED} FROM draft_rights a WHERE a.space=? AND a.task=? AND a.number=?"
+        "SELECT {COUNT} AND NOT {OWNER_SENDS}, {PAUSED} FROM draft_rights a
+        WHERE a.space=? AND a.task=? AND a.number=?"
     ))
     .bind(space)
     .bind(task)

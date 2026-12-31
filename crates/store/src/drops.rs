@@ -92,6 +92,9 @@ impl Store {
         let cut_off = cancel(&mut tx, tap, task, at, note, None).await?;
         settle(&mut tx, space, &[task], New::DROPPED).await?;
         let project = project_of(&mut tx, space, task).await?;
+        if let Some(project) = &project {
+            crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
+        }
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(cut_off))
@@ -138,11 +141,15 @@ impl Store {
         .bind(task)
         .execute(&mut *tx)
         .await?;
+        crate::flag_ends::changed(&mut tx, space, Some(task), None).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         artifact_links::ends_waits(&mut tx, space, task, None, DROPPED).await?;
         came_back::rest(&mut tx, space, task, at).await?;
         starts_no_lead(&mut tx, space, task).await?;
+        if let Some(project) = &project {
+            crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
+        }
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

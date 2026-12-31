@@ -491,6 +491,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
     -- wrote that down.
     given TEXT,
+    receipt TEXT,
     -- The delivery whose place this one took, because the owner gave a note other words. Always the
     -- first of them.
     first INTEGER,
@@ -696,6 +697,8 @@ CREATE TABLE IF NOT EXISTS artifact_links (
     at INTEGER NOT NULL,
     batches INTEGER NOT NULL DEFAULT 0,
     ended INTEGER,
+    -- A merge or a gap can concern just one task using a shared deployment.
+    deploy_after INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
@@ -742,6 +745,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     entry TEXT,
     made TEXT,
     again_of TEXT,
+    -- Before retries kept the first question open, an ordinary tap could settle it.
+    settled_by TEXT,
     reading INTEGER,
     done INTEGER,
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
@@ -767,6 +772,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
 
 CREATE INDEX IF NOT EXISTS actions_by_artifact ON artifact_actions (space, artifact);
 
+CREATE INDEX IF NOT EXISTS retries_of_action ON artifact_actions (space, again_of)
+    WHERE again_of IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, proposed_by)
     WHERE proposed_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
@@ -797,6 +804,11 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What Orchard gave last, and what the last look read. Nobody could read it if that is NULL.
     share REAL NOT NULL CHECK (share BETWEEN 0 AND 100),
     seen REAL,
+    -- Whether that is what the design says, and not another variant. If it is not, nobody counts as having it.
+    as_agreed INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1)),
+    -- The interpretation of this look, and which fields of this kind show the agreed variant.
+    seen_look INTEGER,
+    expects TEXT,
     since INTEGER NOT NULL,
     read_to INTEGER NOT NULL,
     is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),
@@ -851,6 +863,94 @@ CREATE TABLE IF NOT EXISTS rollout_moves (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout) WHERE closed = 0;
+
+-- The Host knows this from the kind before a first reply. Losing the kind must
+-- not make a deployment disappear from a wait.
+CREATE TABLE IF NOT EXISTS deployment_kinds (
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (space, kind)
+) STRICT;
+
+-- A flag need not have a schedule. A deployment can be shared by several schedules.
+-- A reply on its way when the Host stopped or the task came back cannot count.
+CREATE TABLE IF NOT EXISTS flag_sources (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    is_flag INTEGER NOT NULL,
+    after_look INTEGER NOT NULL DEFAULT 0,
+    look INTEGER,
+    share REAL,
+    PRIMARY KEY (space, artifact),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id) ON DELETE CASCADE
+) STRICT;
+
+-- What is left to do once everyone has a flag: out of the code, live without it, and gone at its source.
+-- One for each rollout whose design wants that, from its approval on. The task is not done before it is
+-- over. Rollouts of tasks that were done before Orchard knew this have none, so those stay done.
+CREATE TABLE IF NOT EXISTS flag_ends (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    -- Since when everyone has it, also while the last step goes on. NULL before that, and while somebody gets
+    -- something else.
+    since INTEGER,
+    -- What was read of the flag since somebody last asked about its end, as texts of its fields. It is written in
+    -- the step that keeps a reading, so nobody misses that somebody turned it back for a moment.
+    readings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings)),
+    -- When the owner let an agent take it out of the code, and the accepted result from before.
+    begun INTEGER,
+    begun_by TEXT,
+    was TEXT,
+    -- The result of that change once it is merged, and its commit. That is '' if nobody saw which.
+    result TEXT,
+    merged TEXT,
+    -- How often somebody had said by then that this result is not merged. After one more, what the owner said
+    -- about it counts no more, also if it is merged again.
+    noes INTEGER NOT NULL DEFAULT 0,
+    -- The last absence, and the last look begun before a decision, attempt, deployment or return.
+    -- Only a later look is current. Older data has no proof of absence.
+    gone_look INTEGER,
+    after_look INTEGER NOT NULL DEFAULT 0,
+    -- The places where it ran at some time.
+    ran TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ran)),
+    -- The owner said that it runs, because no place can say so.
+    is_live INTEGER NOT NULL DEFAULT 0 CHECK (is_live IN (0, 1)),
+    -- The files that still have its name. NULL if nobody could look.
+    names TEXT CHECK (json_valid(names)),
+    -- What the page showed the last time. A tap has to bring back exactly this.
+    shown TEXT NOT NULL DEFAULT '',
+    over TEXT CHECK (over IN ('gone', 'kept', 'replaced')),
+    over_at INTEGER,
+    over_by TEXT,
+    why TEXT,
+    PRIMARY KEY (space, rollout),
+    CHECK ((over IS NULL) = (over_at IS NULL)),
+    CHECK ((begun IS NULL) = (was IS NULL)),
+    CHECK (merged IS NULL OR begun IS NOT NULL),
+    CHECK (over IS NOT 'kept' OR (why <> '' AND over_by IS NOT NULL)),
+    FOREIGN KEY (space, rollout) REFERENCES rollouts (space, id)
+) STRICT;
+
+-- Each time that somebody tapped to delete a flag. It is saved before anything is sent.
+CREATE TABLE IF NOT EXISTS flag_deletes (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, rollout, number),
+    FOREIGN KEY (space, rollout) REFERENCES flag_ends (space, rollout),
+    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+-- Nobody but the owner deletes a flag, whatever a rule or a right says. The store asks for a tap, and
+-- this holds even if somebody forgets that there.
+CREATE TRIGGER IF NOT EXISTS only_the_owner_deletes BEFORE INSERT ON flag_deletes
+WHEN NOT EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space = new.space AND x.id = new.action
+    AND x.by = 'owner' AND x.decided_by IS NOT NULL AND x.rule IS NULL AND x.proposed_by IS NULL
+    AND x.moment IS NULL) BEGIN
+    SELECT RAISE(ABORT, 'only the owner deletes a flag');
+END;
 
 -- Who gets the words of a log in a project. `provider` is the kind of its account, with the mark of its
 -- settings if that is paid by use. It holds for every flag there, until it is taken back.
@@ -1063,11 +1163,25 @@ WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sen
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
--- Those that are not over. An unsure one is over once it was tried again.
+-- A request that went through counts even if its answer comes later.
+CREATE VIEW IF NOT EXISTS action_attempts AS
+SELECT space, id, artifact, action, input, again_of, state, state IN ('did', 'asked') AS went_through,
+    coalesce(decided_at, at) AS attempted, rowid AS turn
+FROM artifact_actions;
+
+-- Recovery may rule out an intermediate try after its retry succeeded.
+-- Only when every later try did nothing does the earlier question return.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
-WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id))
+WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS NULL AND NOT EXISTS (
+    WITH RECURSIVE retries(id, state, went_through) AS (
+        SELECT id, state, went_through FROM action_attempts
+            WHERE space = x.space AND again_of = x.id
+        UNION
+        SELECT y.id, y.state, y.went_through
+            FROM retries r JOIN action_attempts y ON y.space = x.space AND y.again_of = r.id
+    )
+    SELECT 1 FROM retries WHERE went_through OR state IN ('running', 'unsure')))
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
@@ -1582,8 +1696,10 @@ CREATE TABLE IF NOT EXISTS result_checks (
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
 -- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
--- found, as `Finding` in results.rs. `how_to_try` is how its worker would show it in a browser, as the
--- table of that name has it. Only the owner makes that the project's.
+-- found, as `Finding` in results.rs. `outside` is what the review of a change says is outside the approved
+-- design: a list of its parts, empty if there is none, and NULL if it did not say. `how_to_try` is how
+-- its worker would show it in a browser, as the table of that name has it. Only the owner makes that the
+-- project's.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1604,6 +1720,7 @@ CREATE TABLE IF NOT EXISTS results (
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     how_to_try TEXT CHECK (json_valid(how_to_try)),
+    outside TEXT CHECK (json_type(outside) = 'array'),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -1669,6 +1786,8 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     turn INTEGER,
+    -- The owner's choice while the second half of Accept and open is still to be recorded.
+    pending_send TEXT,
     -- The owner reserved publication of this result for a separate tap.
     only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
     PRIMARY KEY (space, result),
@@ -2094,6 +2213,13 @@ WHEN (new.ended, new.share, new.is_off, new.next, new.paused, new.is_live)
     INSERT INTO changes (space, project) SELECT space, project FROM tasks WHERE space=new.space AND id=new.task;
 END;
 
+CREATE TRIGGER IF NOT EXISTS flag_ends_update AFTER UPDATE ON flag_ends
+WHEN (new.since IS NULL, new.begun, new.merged, new.is_live, new.shown, new.over)
+    IS NOT (old.since IS NULL, old.begun, old.merged, old.is_live, old.shown, old.over) BEGIN
+    INSERT INTO changes (space, project) SELECT t.space, t.project FROM tasks t
+        JOIN rollouts r ON r.space=t.space AND r.task=t.id WHERE r.space=new.space AND r.id=new.rollout;
+END;
+
 CREATE TRIGGER IF NOT EXISTS log_readings_insert AFTER INSERT ON log_readings BEGIN
     INSERT INTO changes (space, task) SELECT space, task FROM rollouts WHERE space=new.space AND id=new.rollout;
 END;
@@ -2456,6 +2582,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -2604,6 +2731,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
     given TEXT,
+    receipt TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),

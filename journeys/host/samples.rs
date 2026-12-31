@@ -217,6 +217,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         gaps: vec![s("Windows")],
         at: s(AT),
         decision: decision.map(|kind| Decided {
+            receipt: (kind == ResultVerdict::SentBack).then(|| s("left-note")),
             kind,
             by: s("Drew"),
             at: s(AT),
@@ -260,6 +261,15 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
                 ResultVerdict::SentBack => ReviewWord::Findings,
             },
             generation: 1,
+            scope: (kind == ResultVerdict::SentBack).then_some(ReviewScope::Outside),
+        }),
+        outside: (decision == Some(ResultVerdict::SentBack)).then(|| {
+            vec![OutsideClaim {
+                result_id: s("r-1"),
+                phase_id: s("p-1"),
+                generation: 1,
+                parts: vec![s("A dark mode, which nobody asked for.")],
+            }]
         }),
         steered: match decision {
             None => Some(SteeredWord::Unknown),
@@ -307,6 +317,7 @@ pub fn full_phase() -> Phase {
             chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
+            receipt: (kind == MessageKind::Note).then(|| s("left-note")),
             id: s("m-1"),
             kind,
             text: s("Keep it."),
@@ -331,6 +342,7 @@ pub fn full_phase() -> Phase {
             model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
+            receipt: None,
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
@@ -691,6 +703,7 @@ fn fate_at(state: TalkState) -> FateState {
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from: if state.is_some() {
             With::Owner
@@ -808,6 +821,9 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         starts_before: None,
         pull_request: None,
         wish: None,
+        after_acceptance: None,
+        after_ending: None,
+        merging: None,
         said_no: None,
         rules_rest: None,
         drafts: None,
@@ -821,6 +837,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+        takes_out: vec![],
         change_reviews: None,
     }
 }
@@ -925,6 +942,8 @@ pub fn change_review() -> ChangeReview {
         generation: 1,
         at: s(AT),
         word: ReviewWord::Findings,
+        scope: ReviewScope::Outside,
+        outside: vec![s("A dark mode, which nobody asked for.")],
         summary: s("It does what the design says, but for one moment."),
         gaps: vec![s("No phone was at hand.")],
         findings: vec![
@@ -1487,6 +1506,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         had: 9,
         is_ending: false,
         waiting: vec![Message {
+            receipt: None,
             id: s("m-3"),
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
@@ -1646,6 +1666,8 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
+        reports_limits: (kind == AccountKind::StandIn).then_some(true),
+        waiting_at_limit: None,
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),
             guessed: false,
@@ -1699,10 +1721,27 @@ pub fn favorite() -> Favorite {
     }
 }
 
+pub fn limit_wait() -> LimitWait {
+    LimitWait {
+        task_id: s("task"),
+        phase_id: s("build"),
+        title: s("Add receipts"),
+        step: s("Build"),
+        model: Some(s("large")),
+        why: None,
+        until: Some(s("2026-12-27T09:30:00Z")),
+    }
+}
+
 pub fn what_is_left() -> WhatIsLeft {
     let limit = |name: &str, left, resets: Option<&str>| LeftOf {
-        name: s(name),
-        left,
+        key: Some(s(name)),
+        name: Some(s(name)),
+        left: Some(left),
+        used_up: Some(left == 0),
+        used: Some((100u8 - left).to_string()),
+        total: Some(s("100")),
+        unit: Some(s("%")),
         of: Some(s("Gemini Models")),
         resets: resets.map(s),
         pace: resets.map(|_| Pace {
@@ -1835,6 +1874,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         None => (Speaker::Agent, "codex"),
     };
     ThreadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from,
         by: s(by),
@@ -1985,15 +2025,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
             "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
             "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
-            json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
+            json!({"requestId": "1", "number": 1, "lead": [acts_then()], "worker": [acts_then()], "role": "The switch of the new menu",
             "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -2022,7 +2062,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
-        ("Unlink", json!({"requestId": "1", "number": 1})),
+        (
+            "Unlink",
+            json!({"requestId": "1", "number": 1, "endsYes": true}),
+        ),
         ("LookAgain", json!({"requestId": "1"})),
         ("SeeNews", json!({"requestId": "1", "newest": 7})),
         (
@@ -2179,7 +2222,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "effects":[acceptance_effect().fact], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
@@ -2211,6 +2254,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "MoveRollout",
             json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
+        ),
+        (
+            "EndFlag",
+            json!({"requestId": "1", "does": "keep", "shown": "keep-4", "why": "Support needs it"}),
         ),
         ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
@@ -2318,7 +2365,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LeaveOut",
-            json!({"requestId": "1", "rest": {"publication": 1, "resultId": "r", "phaseIds": ["p"]}}),
+            json!({"requestId": "1", "effects":[acceptance_effect().fact], "rest": {"publication": 1, "resultId": "r", "phaseIds": ["p"]}}),
         ),
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
@@ -2405,7 +2452,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n",
+            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "effects": [acceptance_effect().fact], "despiteChecks": true, "decision": "send_back", "note": "n",
             "findings": {"reviewId": "r3", "chosen": [{"finding": 2, "choice": "set_aside", "words": ""}]},
             "continues": {"accountId": "a", "asks": {"model": "m"}, "signedIn": "m1", "plan": 1,
                 "newest": 2, "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"},
@@ -2891,6 +2938,25 @@ pub fn full_task() -> Task {
             allowed: Some(true),
         }),
         rules_rest: Some(rules_rest()),
+        after_ending: Some(Box::new(AfterAcceptance {
+            ends_with: Some(s("r")),
+            accept: vec![acceptance_effect()],
+            only_accept: vec![],
+            send: vec![],
+            send_draft: vec![],
+            nothing: s("Accepting sends nothing."),
+            has_work: false,
+        })),
+        after_acceptance: Some(Box::new(AfterAcceptance {
+            ends_with: None,
+            accept: vec![acceptance_effect()],
+            only_accept: vec![],
+            send: vec![],
+            send_draft: vec![],
+            nothing: s("Accepting sends nothing."),
+            has_work: false,
+        })),
+        merging: Some(s("The merge is in progress.")),
         said_no: Some(SaidNo {
             id: s("w0"),
             by: s("Drew"),
@@ -2928,6 +2994,9 @@ pub fn full_task() -> Task {
         review: Some(review()),
         rollouts: vec![rollout(RolloutState::Asks)],
         rollout_plans: Some(rollout_plans()),
+        takes_out: vec![s(
+            "This takes the flag “menu” out of the code. From then on the flag turns nothing off any more, and going back takes a new change.",
+        )],
         change_reviews: Some(vec![change_review()]),
         ..task
     }
@@ -3055,6 +3124,39 @@ pub fn rollout(state: RolloutState) -> Rollout {
         not_enough: Some(s("orders that were made have to be sent again")),
         kept: Some(kept_for_person(KeptAt::Project)),
         logs: Some(rollout_logs()),
+        end: Some(flag_end(StepIs::Next, PlaceIs::TakenBack)),
+    }
+}
+
+pub fn flag_end(out_of_code: StepIs, is: PlaceIs) -> FlagEnd {
+    FlagEnd {
+        out_of_code,
+        deleted: StepIs::Next,
+        now: s("No code that runs asks for the flag any more. Delete it?"),
+        asks: true,
+        wrong: false,
+        kept: false,
+        over: false,
+        can: EndDoes::ALL.to_vec(),
+        shown: s("[4,2]"),
+        keep_shown: s("keep-4"),
+        places: vec![EndPlace {
+            artifact_id: s("a-4"),
+            title: s("production"),
+            is,
+            says: s("It runs release 7."),
+        }],
+        until: Some(s(AT)),
+        at: Some(s(AT)),
+        tells: Some(s("Take the flag “menu” out of the code.")),
+        reads: Some(s("No, says its source.")),
+        names: Some(vec![s("src/menu.rs")]),
+        delete: Some(DeleteFlag {
+            title: s("Delete the flag"),
+            changes: s("The flag is no longer in the file."),
+            protects: s("Other flags stay."),
+            risk: Some(s("An edit of another program may be lost.")),
+        }),
     }
 }
 
@@ -3326,6 +3428,10 @@ pub fn artifact_step() -> ArtifactStep {
 
 pub fn artifact_link() -> ArtifactLink {
     ArtifactLink {
+        lead: Some(vec![acts_then()]),
+        worker: Some(vec![acts_then()]),
+        confirm_ends_yes: None,
+        unlink_ends_yes: None,
         id: s("link-1"),
         task_id: s("t-1"),
         role: s("The switch of the new menu"),
@@ -3352,6 +3458,7 @@ pub fn made_by() -> MadeBy {
 
 pub fn would_act() -> WouldAct {
     WouldAct {
+        ends_yes: None,
         by_itself: vec![acts_then()],
         lead: vec![merges()],
         worker: vec![acts_then()],
@@ -3360,6 +3467,8 @@ pub fn would_act() -> WouldAct {
 
 fn merges() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
+        asks: None,
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
@@ -3369,6 +3478,8 @@ fn merges() -> ActsThen {
 
 pub fn acts_then() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
+        asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
@@ -3470,6 +3581,7 @@ pub fn artifact() -> Artifact {
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
             still: true,
+            before_update: None,
             again: 1,
             by_itself: vec![
                 acts_then(),
@@ -3514,6 +3626,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        tried_again: matches!(state, ActionState::Unsure).then_some(true),
         request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
     }
@@ -3538,6 +3651,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
         since: Some(s(AT)),
         until: Some(s(AT)),
         next_at: Some(s(AT)),
+        retry_waits: None,
         stopped: Some(AskedStop::LastTry),
         happened_to: Some(s("9c1e")),
     }
@@ -3545,6 +3659,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
 
 pub fn action_rule() -> ActionRule {
     ActionRule {
+        save_again: None,
         kind_id: s("example/switch-file"),
         action: s("set_percent"),
         title: s("Change how many people get it"),
@@ -3657,5 +3772,24 @@ pub fn phase_wait() -> PhaseWait {
         ends_at: Some(s(AT)),
         ended: Some(s("New menu is gone.")),
         needs_tap: Some(s("Codex starts nothing by itself.")),
+    }
+}
+
+pub fn acceptance_effect() -> AcceptanceEffect {
+    AcceptanceEffect {
+        rules: Some(vec![s("Merge after the release.")]),
+        fact: AcceptanceFact {
+            then: vec![AcceptanceAction {
+                action: s("merge"),
+                shown: s("m1"),
+                conditions: vec![],
+            }],
+            kind: AcceptanceKind::Open,
+            target: s("github.com/tide/timer/main@abcdef"),
+            later: true,
+        },
+        says: s(
+            "Orchard can open a pull request when the project goes on and merge it after the release.",
+        ),
     }
 }

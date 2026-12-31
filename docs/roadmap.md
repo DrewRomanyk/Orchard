@@ -6,7 +6,7 @@ This is the plan agreed on December 29, 2026. See [where Orchard stands](handoff
 
 ## [Version 6](https://github.com/Zulbi-Labs/Orchard/labels/v6) · Take one task from design to merge
 
-Give Orchard one task with one change. From the approved design through review and merge, Orchard carries out each step without manual handoffs. It stops for decisions that need your approval. Test a full review loop, check the change against the design and [prove the built-in runner on a real task](https://github.com/Zulbi-Labs/Orchard/issues/228) with your approval for that exact work. Only Orchard starts agents. A plugin cannot start one.
+Give Orchard one task with one change. From the approved design through review and merge, Orchard carries out each step without manual handoffs. It stops for decisions that need your approval. Test a full review loop, check the change against the design and [prove the built-in runner on a real task](https://github.com/Zulbi-Labs/Orchard/issues/228) with your approval for that exact work. Only Orchard starts agents.
 
 ## [Version 6.1](https://github.com/Zulbi-Labs/Orchard/labels/v6.1) · Take several changes through one task
 

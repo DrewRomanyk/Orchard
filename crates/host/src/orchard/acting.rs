@@ -22,7 +22,7 @@ use super::{
     owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
-    who_may::{read_all, tasks_of, titles},
+    who_may::{read_draft, tasks_of, titles},
 };
 use crate::{secret, types::*};
 
@@ -31,6 +31,9 @@ pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     Tap(Box<store::OfKind>),
     Rollout,
+    /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
+    /// tap began.
+    End(String, store::DeleteNow),
     Already,
 }
 
@@ -176,12 +179,14 @@ impl Orchard {
         // Everything that decides what acts from then on is read while nothing else can be saved.
         let owner_turn = self.owner_turn.lock().await;
         let mut tasks = vec![];
+        let mut places = vec![];
         if known.is_yes_after_draft(&action) {
             let now = self.store.artifact(SPACE, artifact).await?;
             let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             let then = self.acts_after_draft(known, &now).await?;
-            read_all(new.by_itself.as_deref(), &then)?;
+            read_draft(new.by_itself.as_deref(), &then)?;
             tasks = tasks_of(&now);
+            places = known.draft_places(&now);
         }
         let names = titles(new.by_itself.as_deref());
         let begun = self.store.begin_action(
@@ -201,6 +206,7 @@ impl Orchard {
                 proposal: new.proposal.as_deref(),
                 again_of: new.again_of.as_deref(),
                 names: &names,
+                places: &places,
                 tasks: &tasks,
                 retry_of: new.retry_of.as_deref(),
             },
@@ -330,6 +336,12 @@ impl Orchard {
                             return Err("Something changed before it could be sent.".into());
                         }
                     }
+                    Last::End(rollout, started) => {
+                        let may = host.block_on(orchard.may_still_end(rollout, started, now()));
+                        if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                            return Err("Something changed before it could be sent.".into());
+                        }
+                    }
                     Last::Already => return Err("No pending approval.".into()),
                 }
                 Ok(())
@@ -341,8 +353,13 @@ impl Orchard {
             {
                 return (id, Acted::Refused(why), decision);
             }
-            let (acted, _) =
-                kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide);
+            let (acted, _) = match asked.last {
+                Last::End(..) => match decide() {
+                    Ok(()) => kind.end(ask, &asked.of()),
+                    Err(why) => (Acted::Refused(why), String::new()),
+                },
+                _ => kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide),
+            };
             let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
@@ -440,7 +457,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         for one in open {
             let known = all.named(&one.kind).filter(|known| known.may_run());
-            let action = known.and_then(|known| known.kind.action(&one.runs));
+            let action = known.and_then(|known| known.kind.described(&one.runs));
             let (Some((known, action)), Some(operation)) = (known.zip(action), one.operation)
             else {
                 continue;
@@ -650,6 +667,9 @@ fn request(view: AskedView, happened_to: Option<String>) -> AskedOutside {
         since: view.asked_at.map(moment),
         until: view.until.map(moment),
         next_at: view.next_at.map(moment),
+        retry_waits: view
+            .retry_waits
+            .then(|| "The retry waits for the task to come back.".into()),
         stopped: view.stopped.map(|stopped| match stopped {
             Stopped::NewVersion => AskedStop::NewVersion,
             Stopped::Real => AskedStop::Real,
@@ -708,6 +728,7 @@ pub(super) fn shown(view: ActionView) -> ArtifactAction {
         says: view.says,
         made: view.made,
         again_of: view.again_of,
+        tried_again: view.tried_again.then_some(true),
         request: view.request.map(|one| request(one, happened_to)),
         same_as: None,
     }

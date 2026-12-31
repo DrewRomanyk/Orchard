@@ -268,6 +268,7 @@ impl Orchard {
                     .await;
                 orchard.ask_upstream(&project, Wants::InTurn).await;
                 orchard.look_for_merges(&project).await;
+                fault::point("project look finished");
             })
         });
         for one in looks.collect::<Vec<_>>() {
@@ -395,7 +396,7 @@ impl Orchard {
         if needed.is_empty() {
             return Ok(None);
         }
-        let mut accepted = self.store.accepted_commits(SPACE, &project.id).await?;
+        let mut accepted = self.store.waited_commits(SPACE, &project.id).await?;
         accepted.retain(|one| needed.contains_key(&*one.task));
         if accepted.is_empty() {
             return Ok(None);

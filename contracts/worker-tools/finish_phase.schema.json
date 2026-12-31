@@ -22,6 +22,14 @@
       "description": "Only if your brief has `review`, and required then. `clear` if nothing has to be repaired before going on: `gaps` is empty then, and what you found is all `small`. Otherwise `findings`, with each one in the list `findings`, and in `gaps` what you should have looked at and could not. A command that cannot run inside a run is no gap and stands in `summary`.",
       "enum": ["clear", "findings"]
     },
+    "scope": {
+      "description": "Only if `review` in your brief asks for it: whether the change stayed inside the design that the owner approved. If you cannot tell, leave it out. Then the owner looks.",
+      "enum": ["inside", "outside"]
+    },
+    "outside": {
+      "description": "Only with `scope` `outside`, and needed then: each part of the change that the approved design does not ask for, in one or two plain sentences for the owner.",
+      "type": "array", "items": { "type": "string", "pattern": "\\S", "maxLength": 400 }, "maxItems": 20, "uniqueItems": true
+    },
     "findings": {
       "description": "Only for a review: what it found, at most 50, the heaviest first. If there are more, say in `gaps` what is left out. Something `small` can stand beside `clear`, anything heavier needs `findings`.",
       "type": "array", "maxItems": 50, "uniqueItems": true,

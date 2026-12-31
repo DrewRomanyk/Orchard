@@ -9,7 +9,7 @@ use crate::{
     Store,
     action_rules::{rest_on, rule_by_itself, what_it_is},
     artifact_links::{About, LinkedBy, NewLink, link},
-    artifacts::{OfKind, values, values_json},
+    artifacts::{ArtifactView, OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{DraftYes, is_overtaken, keep_yes, names_all},
     leads::may_act,
@@ -21,6 +21,14 @@ use crate::{
 
 const MOST_ACTIONS: i64 = 50;
 pub(crate) const MOST_WANTED: usize = 10;
+
+/// Between an action and the next reading, even after a restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionProgress {
+    Running,
+    Unknown,
+    Done,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionState {
@@ -135,6 +143,8 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
     /// What the owner read that their rules do here from then on, if it ends a draft.
     pub names: &'a [String],
+    /// As in [`DraftYes::places`].
+    pub places: &'a [OfKind],
     /// The tasks whose rules those are.
     pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
@@ -277,6 +287,8 @@ pub struct ActionView {
     /// The version of the artifact after it, if anybody said that.
     pub after: Option<String>,
     pub again_of: Option<String>,
+    /// A later attempt has taken over this question or settled it.
+    pub tried_again: bool,
     /// If it only asks for something.
     pub request: Option<AskedView>,
 }
@@ -378,7 +390,9 @@ impl Store {
         }
         let is_yes = new.kind.ends_draft(new.runs);
         if is_yes
-            && (is_overtaken(&mut tx, tap.space, new.artifact).await?
+            && (!crate::drafted::can_name_actions(&mut tx, tap.space, new.artifact, new.kind)
+                .await?
+                || is_overtaken(&mut tx, tap.space, new.artifact).await?
                 || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
         {
             return Ok(Refusal::Outdated.into());
@@ -490,6 +504,7 @@ impl Store {
                 version: new.version,
                 again,
                 names: new.names,
+                places: new.places,
                 tasks: new.tasks,
                 kind: new.kind,
             };
@@ -639,6 +654,7 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(false);
         }
+        crate::flag_ends::attempted(&mut tx, space, Some(id)).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
@@ -668,6 +684,7 @@ impl Store {
         .bind(space)
         .execute(&mut *tx)
         .await?;
+        crate::flag_ends::attempted(&mut tx, space, None).await?;
         let unsure = sqlx::query(
             "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
             WHERE space=? AND state='running'",
@@ -696,6 +713,17 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
+        let artifact: Option<String> = sqlx::query_scalar(
+            "SELECT artifact FROM artifact_actions WHERE space=?1 AND id=?2
+            AND (state<>'unsure' OR EXISTS (SELECT 1 FROM open_actions WHERE space=?1 AND id=?2))",
+        )
+        .bind(tap.space)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(artifact) = artifact else {
+            return Ok(Refusal::Outdated.into());
+        };
         let request = settle(&mut tx, tap.space, id, happened, now).await?;
         let to = match (happened, request) {
             (true, false) => ActionState::Did,
@@ -714,12 +742,6 @@ impl Store {
         if !request && unsure.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
-        let artifact: String =
-            sqlx::query_scalar("SELECT artifact FROM artifact_actions WHERE space=? AND id=?")
-                .bind(tap.space)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
         count_anew(&mut tx, tap.space, &artifact).await?;
         tap.record(&mut tx, &what, id, None).await?;
         tx.commit().await?;
@@ -754,8 +776,44 @@ impl Store {
     }
 
     pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
-        let found = actions(&mut *self.0.acquire().await?, space, "x.id=?2", id).await?;
+        let found = actions(&mut *self.0.begin().await?, space, "x.id=?2", id).await?;
         Ok(found.into_iter().next())
+    }
+
+    /// A receipt advances the reading before the source has caught up. Also check
+    /// the caller's reading, which can be older than both the receipt and the refresh.
+    pub async fn action_progress(
+        &self,
+        space: &str,
+        there: &ArtifactView,
+        action: &str,
+    ) -> Result<Option<ActionProgress>> {
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT CASE WHEN a.state='did' OR r.state='happened' THEN 'done'
+                    WHEN a.state='unsure' OR r.state='no_answer' THEN 'unknown'
+                    ELSE 'running' END
+             FROM artifact_actions a
+             LEFT JOIN action_requests r ON r.space=a.space AND r.action=a.id AND r.replaced=0
+             WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3 AND a.version=?4
+             AND ((a.state='did' AND (a.read=0 OR a.done>?5 OR a.ended_at>coalesce(?6,0)))
+                OR (r.state='happened' AND (a.done>?5 OR r.ended_at>=coalesce(?6,0)))
+                OR (a.state IN ('running','unsure','asked') AND EXISTS (
+                    SELECT 1 FROM open_actions o WHERE o.space=a.space AND o.id=a.id)))
+             ORDER BY a.rowid DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(&there.id)
+        .bind(action)
+        .bind(&there.version)
+        .bind(there.reading)
+        .bind(there.read_at)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(state.map(|one| match one.as_str() {
+            "done" => ActionProgress::Done,
+            "unknown" => ActionProgress::Unknown,
+            _ => ActionProgress::Running,
+        }))
     }
 
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
@@ -765,7 +823,7 @@ impl Store {
             "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2='' AND NOT ",
             asked_twice!()
         );
-        actions(&mut *self.0.acquire().await?, space, open, "").await
+        actions(&mut *self.0.begin().await?, space, open, "").await
     }
 }
 
@@ -821,14 +879,21 @@ async fn is_answered(tx: &mut SqliteConnection, space: &str, id: &str, now: i64)
     Ok(())
 }
 
-/// The newest one first.
+/// Recent history and every decision still waiting for the owner, newest first.
 pub(crate) async fn actions_of(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
 ) -> Result<Vec<ActionView>> {
-    let which = concat!("x.artifact=?2 AND NOT ", asked_twice!());
-    actions(tx, space, which, artifact).await
+    let which = format!(
+        "x.artifact=?2 AND (x.id IN (
+            SELECT x.id FROM artifact_actions x WHERE x.space=?1 AND x.artifact=?2 AND NOT {duplicate}
+            ORDER BY x.at DESC, x.rowid DESC LIMIT {MOST_ACTIONS})
+        OR (x.id IN (SELECT id FROM actions_for_owner WHERE space=?1 AND artifact=?2)
+            AND NOT {duplicate}))",
+        duplicate = asked_twice!()
+    );
+    actions(tx, space, &which, artifact).await
 }
 
 async fn actions(
@@ -838,21 +903,28 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
+        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs,
+            CASE WHEN x.state='unsure' THEN NOT EXISTS
+                (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
+                ELSE 0 END AS tried_again,
+            coalesce(x.task, (SELECT l.task
             FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
             AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
             ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
         FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
         LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-        WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
+        WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC"
     ))
     .bind(space)
     .bind(of)
-    .bind(MOST_ACTIONS)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    rows.iter().map(view).collect()
+    let mut all = Vec::new();
+    for row in &rows {
+        all.push(view(tx, row).await?);
+    }
+    Ok(all)
 }
 
 /// Whether this action was done here since a reading that somebody decided on.
@@ -949,7 +1021,7 @@ async fn keep_made(
     .await
 }
 
-fn view(row: &SqliteRow) -> Result<ActionView> {
+async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<ActionView> {
     let state: &str = row.try_get("state")?;
     let other = |what: &str| sqlx::Error::Decode(format!("no action has {what}").into());
     let action: String = row.try_get("action")?;
@@ -985,6 +1057,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         made: row.try_get("made")?,
         after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
-        request: requests_outside::view(row)?,
+        tried_again: row.try_get("tried_again")?,
+        request: requests_outside::view(tx, row).await?,
     })
 }

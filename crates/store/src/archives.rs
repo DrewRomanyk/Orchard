@@ -249,6 +249,7 @@ impl Store {
             .bind(pause)
             .execute(&mut *tx)
             .await?;
+        crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(stopped))
@@ -286,6 +287,7 @@ impl Store {
         if back.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        crate::flag_ends::changed(&mut tx, space, None, Some(project)).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -583,6 +585,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             SELECT id FROM sendings WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
             UNION SELECT id FROM create_wishes
                 WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
+            UNION SELECT id FROM rollouts WHERE space=?1 AND task IN (SELECT value FROM json_each(?2))
             UNION SELECT id FROM artifact_actions WHERE space=?1
                 AND (task IN (SELECT value FROM json_each(?2))
                     OR artifact IN (SELECT value FROM json_each(?3)))

@@ -864,6 +864,11 @@ pub enum No {
 }
 
 impl Choice {
+    /// A number or a fixed value leaves no words for an agent to supply.
+    pub fn leaves_open(&self) -> bool {
+        self.input.values().any(|limit| *limit == Limit::Open)
+    }
+
     /// What the owner said for it already, whoever does it and whatever is known by then.
     pub fn says_already(&self) -> Values {
         let is = |(name, limit): (&String, &Limit)| match limit {
@@ -1121,6 +1126,20 @@ pub struct Input {
 }
 
 impl Input {
+    /// A value in an approved schedule, with the type of this input.
+    pub fn schedule_value(&self, text: &str) -> Option<Value> {
+        let value = match self.of {
+            Type::Number => Value::Number(text.parse().ok().filter(|n: &f64| n.is_finite())?),
+            Type::YesNo => Value::YesNo(match text {
+                "yes" => true,
+                "no" => false,
+                _ => return None,
+            }),
+            _ => Value::Text(text.into()),
+        };
+        self.takes(&value).then_some(value)
+    }
+
     pub fn takes(&self, value: &Value) -> bool {
         match (self.of, value) {
             (Type::Number, Value::Number(n)) => {

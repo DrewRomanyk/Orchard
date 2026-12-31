@@ -16,17 +16,10 @@ use crate::{
 };
 
 pub(crate) fn routes<D: WorkerDesk>() -> Vec<Route<D>> {
-    let mut routes = tools();
-    let token = Route::new(Access::Worker, Method::GET, "/worker/token", token);
-    routes.push(token);
-    routes
-}
-
-/// All that a run in a closed room gets.
-pub(crate) fn tools<D: WorkerDesk>() -> Vec<Route<D>> {
     vec![
         Route::new(Access::Worker, Method::GET, "/worker/tools", list),
         Route::new(Access::Worker, Method::POST, "/worker/tools/{tool}", call),
+        Route::new(Access::Worker, Method::GET, "/worker/token", token),
     ]
 }
 
@@ -444,6 +437,7 @@ mod tests {
                 "chart": {"kind": "bar", "x": "run", "y": ["ms"], "before": "ms"}}),
         );
         let mut review = json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"],
+            "scope": "outside", "outside": ["A dark mode"],
             "howToTry": {"command": ["node", "serve.mjs"], "opens": "/", "note": "Made-up data."}, "answered": [],
             "findings": [{"weight": "small", "text": "Late.", "evidence": "Read.", "place": {"file": "a.rs", "line": 1}}]});
         fits::<FinishPhase>(Tool::FinishPhase, review.clone());

@@ -792,6 +792,11 @@ async fn still_goes(
     Ok(Err(why))
 }
 
+// A tap to finish can send the work of a phase before the accepted one.
+const OWNER_SENT: &str = "UPDATE result_decisions SET pending_send=NULL
+    WHERE space=?1 AND pending_send IS NOT NULL
+    AND result IN (SELECT result FROM task_results WHERE space=?1 AND task=?2)";
+
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen,
     /// see [`may_follow`], and `wish` what an agent asked for, if that was on screen. Gives what has to
@@ -870,6 +875,11 @@ impl Store {
         } = follow(&mut tx, space, (task, id), new, earlier).await?;
         let of = (task, artifact.as_deref());
         insert(&mut tx, space, id, of, &new, (tap.owner, None)).await?;
+        sqlx::query(OWNER_SENT)
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
         wishes::is_sent(&mut tx, space, task, tap.owner).await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
@@ -1102,6 +1112,11 @@ impl Store {
             return Ok(Refusal::AskedFor.into());
         }
         try_again(&mut tx, space, &old.id).await?;
+        sqlx::query(OWNER_SENT)
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
         // From now on it is the owner's own, and what they said no to before counts no more.
         wishes::take_back(&mut tx, space, task, tap.owner).await?;
         sqlx::query("UPDATE sendings SET rule_ended=1 WHERE space=? AND id=?")
@@ -1236,7 +1251,8 @@ impl Store {
     }
 
     /// The opened ones of a project that can still change, or whose merge nobody can find yet, each
-    /// with its task. What became of a dropped task or of one that counts as merged changes nothing.
+    /// with its task. What became of a dropped task or of one that counts as merged changes nothing, unless a
+    /// flag waits for the commit.
     pub async fn open_sendings(
         &self,
         space: &str,
@@ -1259,12 +1275,25 @@ impl Store {
         }
         let board = Board::read(&mut tx, space).await?;
         let words = board.words();
-        let look = board.look(&words);
+        // Git showed the merge of what takes a flag out, and no place can be asked before its commit is
+        // known.
+        let without_commit: Vec<String> = sqlx::query_scalar(
+            "SELECT r.task FROM flag_ends e JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
+            WHERE e.space=? AND e.merged='' AND e.over IS NULL",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
         for task in tasks {
             let over = |known: point::Task<'_>| {
-                known.dropped || known.reads(Point::Merged) == Reading::Reached
+                known.dropped
+                    || known.reads(Point::Merged) == Reading::Reached
+                        && !without_commit.contains(&task)
             };
-            if !look.find(&task).is_some_and(over) {
+            // About the work of now. That can be the change that takes a flag out, long after the first one
+            // was merged.
+            let known = board.find(&task).zip(words.get(&*task));
+            if !known.is_some_and(|(known, words)| over(known.task(words))) {
                 let one = sending(&mut tx, space, &task).await?;
                 all.extend(one.map(|one| (task, one)));
             }

@@ -54,7 +54,7 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
 
 /** Where a request stands, for whoever only looks at its rule. */
 function Going({ of: { tries, nextAt, ...request } }: { of: AskedOutside }) {
-  return <>It {requestSaid(request)}, <When at={request.since ?? tries.at(-1)!.at} />{tries.length > 1 && <>, as try {tries.length}</>}.{nextAt !== undefined && <> The next try comes <When at={nextAt} />.</>}</>;
+  return <>It {requestSaid(request)}, <When at={request.since ?? tries.at(-1)!.at} />{tries.length > 1 && <>, as try {tries.length}</>}.{request.retryWaits !== undefined && <> <Inert text={request.retryWaits} /></>}{nextAt !== undefined && <> The next try comes <When at={nextAt} />.</>}</>;
 }
 
 const Sign = ({ holds: does }: { holds: boolean | undefined }) => <span aria-hidden="true">{does ? "✓" : does === undefined ? "?" : "○"}</span>;
@@ -119,7 +119,8 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   const beyond = chosen.scope === "place" || chosen.scope === "everywhere";
   const where = { kindId: kind.id, action: action.name, ...(chosen.scope === "one" && { artifactId: artifact.id }), ...(chosen.scope === "task" && taskId !== undefined && { taskId }) };
   const off = whyNot(action, chosen, ready);
-  const differs = !same(chosen, usual);
+  const saveAgain = own?.saveAgain && !beyond;
+  const differs = !same(chosen, usual) || saveAgain;
   const isException = own && chosen.scope !== "project";
   const [lets, says] = chosen.who === "owner" ? ["Only I decide", `“${action.title}” waits for you each time`] : ["Let this happen", "The rule counts from now on"];
   const send = (body: Omit<SetRule, "requestId" | "kindId" | "action" | "shown" | "number" | "artifactId" | "taskId">, was: { number: number; files: string }, say: string) =>
@@ -156,7 +157,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
         {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
         {differs && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }), ...(chosen.when !== undefined && { when: chosen.when }), ...(chosen.again && { again: chosen.again }),
-        }, was, says)}>{lets}</Act>}
+        }, was, says)}>{saveAgain ? "Save it again" : lets}</Act>}
       </DialogFooter>}
     </>
   );
