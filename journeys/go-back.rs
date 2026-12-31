@@ -855,6 +855,73 @@ fn the_command_names_work_that_an_earlier_way_back_took_away() {
     assert!(said.contains("in no folder of newer data either"), "{said}");
 }
 
+#[test]
+fn an_upgrade_keeps_each_picture_and_never_reuses_its_number() {
+    let place = Place::new();
+    let image = include_bytes!("../crates/host/demo/agents/free-places-before.webp");
+    fs::write(place.scripts().join("places.webp"), image).unwrap();
+    place.script(
+        "implement",
+        r#"call get_brief {}
+append quiet.txt Nothing rings.
+call save_progress {"note": "Quiet"}
+bring places.webp .orchard-proof/places.webp
+call attach_evidence {"claim": "Places", "file": ".orchard-proof/places.webp"}
+call finish_phase {"summary": "Quiet", "gaps": []}
+finish
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let add = |orchard: &Orchard, title: &str| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, PART);
+        orchard.until_status(&task, PART, "result");
+        phase(&orchard.task(&task), PART)["evidence"][0]["file"]["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let id = add(&orchard, "Places");
+    let deleted = add(&orchard, "Yesterday");
+    assert!(deleted > id);
+    let url = format!("/api/evidence/{id}");
+    assert_eq!(orchard.bytes(&url).1, image.as_slice());
+    orchard.stop();
+
+    // The previous table had the same columns and let SQLite reuse the last number.
+    let schema = || {
+        place
+            .rows("SELECT sql FROM sqlite_master WHERE name='evidence_files'")
+            .remove(0)
+    };
+    let old = schema().replace(" AUTOINCREMENT", "");
+    place.rows("ALTER TABLE evidence_files RENAME TO saved_files");
+    place.rows(&old);
+    place.rows("INSERT INTO evidence_files SELECT * FROM saved_files");
+    place.rows("DROP TABLE saved_files");
+    place.rows(&format!("DELETE FROM evidence_files WHERE id={deleted}"));
+    let older = make_older(&place);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{older}")].into());
+    assert_eq!(orchard.bytes(&url).1, image.as_slice());
+
+    // Delete the highest number before any new file has been added on this version.
+    place.rows("DELETE FROM evidence_files");
+    let next = add(&orchard, "More places");
+    assert!(next > id, "{id} was used again");
+    assert!(next > deleted, "{deleted} was used again");
+    assert!((1 << 40..1 << 53).contains(&next));
+    orchard.stop();
+
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+    assert_eq!(schema(), old);
+    assert_eq!(
+        place.rows("SELECT CAST(id AS TEXT) FROM evidence_files"),
+        [id.to_string()]
+    );
+}
+
 /// An Orchard before number 58 knows no snooze. What it had put away is settled after the update, and
 /// is as it was after going back.
 #[test]
