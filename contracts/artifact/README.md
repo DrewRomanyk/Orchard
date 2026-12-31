@@ -397,11 +397,11 @@ This is the same for each kind and each action. Orchard knows no path of its own
 
   | | By itself | The Lead, the worker |
   |---|---|---|
-  | The result of the whole task is accepted | a declared merge keeps its checks. Comment and Change end. When a rule would act, the owner can do it once by hand if it is still possible. | ends, what they want is a draft |
+  | The result of the whole task is accepted | Rules continue on an artifact this task created. On existing artifacts Comment and Change end. The owner can do a blocked action once by hand if it is still possible. Declared merges keep their own checks. | ends, what they want is a draft |
   | The task was dropped, its initiative is complete or the project was archived | ends | ends |
   | The artifact is not linked to the task any more | ends | ends |
 
-  A finished task cannot get a new grant. Opening the work again requires a fresh grant before a rule can use Comment or Change. The right of the Lead and the worker also ends with their run, even in the middle of a look.
+  An artifact that Orchard matched later counts as existing. A finished task cannot get a new grant. Opening the work again requires a fresh grant on existing artifacts. A creation receipt for a pull request counts while it stays open and linked. The right of the Lead and the worker also ends with their run, even in the middle of a look.
 - **Each action keeps who or which rule allowed it,** with the words of the rule at that time.
 
 **This holds for what goes through Orchard.** An agent that has a sign-in of its own outside can act past it. The page says so where the owner chooses.

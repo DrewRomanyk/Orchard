@@ -94,7 +94,7 @@ pub enum RuleAccess {
     Allowed,
     Needs(&'static str),
     Owner,
-    ApproveFirst,
+    ApproveFirst(Option<&'static str>),
     Ended(&'static str),
     PossibleMerge,
     EndsDraft,
@@ -112,7 +112,7 @@ impl RuleAccess {
 
     pub fn missing(self) -> Option<&'static str> {
         match self {
-            Self::Needs(which) => Some(which),
+            Self::Needs(which) | Self::ApproveFirst(Some(which)) => Some(which),
             _ => None,
         }
     }
@@ -135,10 +135,10 @@ pub(crate) fn decide(
     if kind.ends_draft(&act.runs) {
         return EndsDraft;
     }
-    if access.is_some_and(|one| one.before_approval) {
-        return ApproveFirst;
-    }
     let fixed = choice.says_already();
+    if access.is_some_and(|one| one.before_approval) {
+        return ApproveFirst(class(name, kind, action, &fixed).map(|index| ACTIONS[index]));
+    }
     let input = actual.unwrap_or(&fixed);
     if act.effect == Effect::Merge {
         return Allowed;
@@ -203,7 +203,9 @@ async fn permissions(
              OR EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space AND s.task=l.task
                  AND s.artifact=l.artifact AND s.created=1 AND s.onto IS NULL AND s.state='opened'
                  AND NOT EXISTS (SELECT 1 FROM artifact_links prev WHERE prev.space=l.space
-                     AND prev.task=l.task AND prev.artifact=l.artifact AND prev.ended IS NOT NULL)) AS made
+                     AND prev.task=l.task AND prev.artifact=l.artifact AND prev.ended IS NOT NULL)) AS made,
+         (SELECT s.stood FROM sendings s WHERE s.space=l.space AND s.task=l.task
+             AND s.artifact=l.artifact AND s.state='opened' ORDER BY s.rowid DESC LIMIT 1) AS stood
          FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
          JOIN tasks t ON t.space=l.space AND t.id=l.task
          WHERE l.space=?1 AND l.artifact=?2 AND l.task=?3 AND l.ended IS NULL",
@@ -230,14 +232,22 @@ async fn permissions(
             ..closed()
         }));
     }
+    // Acceptance ends grants on other people's artifacts. Creation needs no grant.
+    if row.try_get::<bool, _>("made")? {
+        // A later push can carry the latest reading of the same pull request.
+        if matches!(
+            row.try_get::<Option<&str>, _>("stood")?,
+            Some("closed" | "merged")
+        ) {
+            return Ok(Some(closed()));
+        }
+        return Ok(None);
+    }
     if !proposal && row.try_get::<bool, _>("finished")? {
         return Ok(Some(LinkAccess {
             finished: true,
             ..closed()
         }));
-    }
-    if row.try_get::<bool, _>("made")? {
-        return Ok(None);
     }
     if row.try_get::<bool, _>("gone")? || Touches::Task(task).refused(tx, space).await?.is_some() {
         return Ok(Some(closed()));

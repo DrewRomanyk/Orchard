@@ -119,7 +119,7 @@ pub(super) fn of_core(who: WhoMay) -> Who {
 
 fn for_access(access: store::RuleAccess, words: String) -> String {
     match access {
-        store::RuleAccess::Ended(_) | store::RuleAccess::ApproveFirst => {
+        store::RuleAccess::Ended(_) | store::RuleAccess::ApproveFirst(_) => {
             format!("The rule says “{words}”")
         }
         _ => words,
@@ -148,16 +148,20 @@ impl WhereRule {
                 format!("Orchard can do “{title}” by itself, even right away.")
             }
             Allowed => format!("{actor} can do “{title}” without asking."),
-            Needs(which) => {
+            Needs(which) | ApproveFirst(Some(which)) => {
                 let tick = if which == "comment" {
                     "Comment"
                 } else {
                     "Change"
                 };
-                format!("{actor} needs {tick} to do “{title}”.")
+                if matches!(access, ApproveFirst(_)) {
+                    format!("Before {actor} can do “{title}”, approve the task and allow {tick}.")
+                } else {
+                    format!("{actor} needs {tick} to do “{title}”.")
+                }
             }
             Owner => format!("Only you can do “{title}”."),
-            ApproveFirst => {
+            ApproveFirst(None) => {
                 format!("“{title}” starts once you approve the task and its conditions hold.")
             }
             Ended(_) => format!("“{title}” stopped. {}", access.asks_once().unwrap()),
@@ -165,7 +169,7 @@ impl WhereRule {
             EndsDraft => format!("“{title}” ends the draft. {ONLY_YOU}"),
         };
         let mut sentence = format!("{} — {line}", self.name);
-        if asks && matches!(access, Needs(_) | ApproveFirst) {
+        if asks && matches!(access, Needs(_) | ApproveFirst(_)) {
             sentence.push_str(" Orchard still asks you first.");
         }
         sentence
@@ -741,7 +745,7 @@ impl Orchard {
                     store::RuleAccess::PossibleMerge | store::RuleAccess::Ended(_) => {
                         access.asks_once().map(str::to_owned)
                     }
-                    store::RuleAccess::ApproveFirst => {
+                    store::RuleAccess::ApproveFirst(_) => {
                         Some("Waiting for the first approval.".into())
                     }
                     _ if !known.may_run() => Some(FILES.into()),

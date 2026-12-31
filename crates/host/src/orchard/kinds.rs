@@ -578,7 +578,7 @@ fn bundled_effect(
     match (kind, digest, action) {
         (
             "orchard/flag-file",
-            "685fc40f460756f47ad9004420fa854d0da898f88bec75a0c5961bb446175d89",
+            "0477eb856e4f013e2c8ae86efef986c712cd7760678384b517e101f67e58bc1b",
             "switch" | "set_share" | "advance" | "roll_out" | "set_default" | "finish_rollout",
         ) => Some(Change),
         (

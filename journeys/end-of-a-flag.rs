@@ -731,6 +731,7 @@ impl Shop {
             stood: Stood::Merged,
             merged_as: Some(commit.to_owned()),
             by_us: true,
+            created: false,
         };
         self.desk.store.stands("home", sent, &is_merged).await
     }

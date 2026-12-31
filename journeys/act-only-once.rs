@@ -3838,7 +3838,7 @@ async fn a_declared_merge_waits_for_first_approval_even_before_linking() -> Resu
             &[Who::ByItself],
         )
         .await?;
-    assert_eq!(before[0].2, orchard_store::RuleAccess::ApproveFirst);
+    assert_eq!(before[0].2, orchard_store::RuleAccess::ApproveFirst(None));
     post.task = task;
     post.ids = link(store, "home", outside::letter("two", &post.task)).await?;
     post.see(&signed(1)).await?;

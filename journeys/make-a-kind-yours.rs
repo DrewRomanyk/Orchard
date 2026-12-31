@@ -1946,6 +1946,24 @@ fn a_ticket_found_afterwards_or_linked_before_needs_a_grant() {
         assert_eq!(rule["decision"], link["byItself"][0]["decision"]);
         assert_eq!(rule["missing"], "change");
         assert!(desk.comments("next").is_empty());
+        let confirmed = now["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["id"] == link["id"])
+            .unwrap();
+        desk.host.tap(
+            &format!("{path}/access"),
+            &json!({
+                "number":confirmed["number"], "shown":confirmed["access"]["shown"],
+                "action":"change","allow":true
+            }),
+        );
+        until("the task can now tell the kitchen", || {
+            (desk.comments("next") == ["Tell the kitchen"]).then_some(())
+        });
+        let sent = desk.host.get(&at(&next, ""));
+        assert_eq!(sent["actions"][0]["taskId"], desk.task);
         desk.host.stop();
     }
 }
@@ -2090,5 +2108,132 @@ fn the_rule_before_linking_names_the_first_approval() {
     until("the approved rule acted", || {
         (desk.says("second")["column"] == "Done").then_some(())
     });
+    desk.host.stop();
+}
+
+#[test]
+fn the_two_choices_at_first_approval_match_the_rules_that_act() {
+    let desk = Desk::open(|place| {
+        let done = "call finish_phase {\"summary\":\"Done\",\"gaps\":[],\"handled\":\"$ids\"}";
+        place.script(
+            "default",
+            &format!("call take_messages {{}}\n{done}\nfinish\n"),
+        );
+        place.script(
+            "implement",
+            &format!("call take_messages {{}}\nappend notes.txt x\n{done}\nfinish\n"),
+        );
+        Orchard::start(place)
+    });
+    let host = &desk.host;
+    desk.write("sample", json!({"ready":false,"agreed":false}));
+    let sample = desk.link("sample");
+    for (action, input) in [
+        ("comment", json!([{"name":"text","is":"Thanks"}])),
+        ("finish", json!([])),
+    ] {
+        let rule = desk.rule(
+            can(&sample, action).unwrap(),
+            "by_itself",
+            json!({"input":input,"conditions":[{"field":"agreed","is":true}]}),
+        );
+        host.tap(&desk.rules(""), &rule);
+    }
+    let task = host.draft_task(&desk.project, "Next menu", SMALL_CHANGE, DESIGN);
+    let cases = [
+        ("neither", false, false),
+        ("words", true, false),
+        ("change", false, true),
+        ("both", true, true),
+    ];
+    let mut tickets = Vec::new();
+    for (name, comment, change) in cases {
+        desk.write(name, json!({"agreed":true,"ready":true}));
+        let new = desk.to_link_to(&task, name, true);
+        let ticket = host.tap("/api/artifacts", &new);
+        let read = desk.look(&ticket);
+        let preview = new["byItself"].as_array().unwrap();
+        assert_eq!(preview.len(), 2);
+        for one in preview {
+            let tick = if one["action"] == "comment" {
+                "Comment"
+            } else {
+                "Change"
+            };
+            let line = text(&one["decision"]);
+            assert!(
+                line.contains("approve") && line.contains(tick) && !line.contains("right away"),
+                "{line}"
+            );
+            assert_eq!(one["permission"], tick.to_lowercase());
+            let saved = read["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["action"] == one["action"])
+                .unwrap();
+            assert_eq!(one["decision"], saved["decision"]);
+        }
+        tickets.push((name, comment, change, read));
+    }
+    let mut yes = approval(&host.task(&task));
+    for (name, comment, change, read) in &tickets {
+        assert!(desk.comments(name).is_empty());
+        assert_eq!(desk.says(name)["column"], "Open");
+        let choice = yes["access"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c["linkId"] == read["links"][0]["id"])
+            .unwrap();
+        choice["comment"] = json!(comment);
+        choice["change"] = json!(change);
+    }
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    until("each approved rule ran", || {
+        tickets
+            .iter()
+            .all(|(name, comment, change, _)| {
+                (!comment || !desk.comments(name).is_empty())
+                    && (!change || desk.says(name)["column"] == "Done")
+            })
+            .then_some(())
+    });
+    for (name, comment, change, read) in &tickets {
+        let now = host.get(&at(read, ""));
+        for rule in now["rules"].as_array().unwrap() {
+            let allowed = if rule["action"] == "comment" {
+                comment
+            } else {
+                change
+            };
+            assert_eq!(
+                text(&rule["decision"]).contains("by itself"),
+                *allowed,
+                "{rule}"
+            );
+        }
+        assert_eq!(desk.comments(name).len(), usize::from(*comment));
+        assert_eq!(desk.says(name)["column"] == "Done", *change);
+    }
+    host.accept_all(&task);
+    for (name, comment, _, ticket) in &tickets {
+        desk.change(name, json!({"version":2,"column":"Open"}));
+        let accepted = desk.look(ticket);
+        assert!(accepted["links"][0].get("access").is_none());
+        for rule in accepted["rules"].as_array().unwrap() {
+            assert!(text(&rule["decision"]).contains("ended"), "{rule}");
+        }
+        assert_eq!(desk.comments(name).len(), usize::from(*comment));
+    }
+    let archive = format!("/api/projects/{}/archive", desk.project);
+    let card = host.get(&archive);
+    host.tap(&archive,&json!({"newest":card["newest"],"openTasks":card["openTasks"],"stops":[],"pullRequests":[],"waitedForBy":[]}));
+    for (name, comment, _, ticket) in &tickets {
+        let now = host.get(&at(ticket, ""));
+        assert_eq!(now["rules"], json!([]));
+        assert_eq!(desk.comments(name).len(), usize::from(*comment));
+        assert_eq!(desk.says(name)["column"], "Open");
+    }
     desk.host.stop();
 }
