@@ -158,9 +158,6 @@ fn other_task(end: &EndView, at: usize) -> String {
 
 /// Why it is where it is, in one sentence that also stands in the folded card.
 fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
-    if end.missing_place {
-        return "Nothing shows that the cleanup is live. Link the deployment again or start the waiting task by hand.".into();
-    }
     if matches!(
         next,
         Next::Stands(Why::Shows | Why::Deleting | Why::FlagUnknown)
@@ -171,13 +168,17 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
     {
         return says_next(one, end, Next::Stands(Why::TakenBack(at)));
     }
-    let says = says_next(one, end, next);
+    let says = if end.missing_place {
+        "Nothing shows that the cleanup is live. Link the deployment again. You can also start the waiting task by hand if there is one.".into()
+    } else {
+        says_next(one, end, next)
+    };
     let old_code_runs = matches!(
         next,
         Next::Stands(Why::NotLive(_) | Why::TakenBack(_) | Why::CannotTellLive(_))
             | Next::Asks(Ask::IsLive)
     );
-    match end.is_gone && old_code_runs {
+    match end.is_gone && (old_code_runs || end.missing_place) {
         true => format!("The flag is gone at its source already. {says}"),
         false => says,
     }
@@ -188,7 +189,7 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
     let what_said = |tried: &TriedToDelete| {
         let says = tried.says.as_deref();
         says.map_or_else(String::new, |says| {
-            format!(" Its program said: {}", quoted(says))
+            format!(" Last answer: {}", quoted(says))
         })
     };
     match next {
@@ -1231,6 +1232,48 @@ mod tests {
             let page = shown(&flag("menu"), &says(), view);
             assert!(
                 page.now.contains("Sam") && !page.now.contains("program"),
+                "{}",
+                page.now
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_deployment_does_not_hide_the_absence_of_the_flag() {
+        let mut view = end(Next::Asks(Ask::IsLive));
+        view.runs_everywhere = false;
+        view.missing_place = true;
+        view.is_gone = true;
+        let page = shown(&flag("menu"), &says(), view);
+        assert!(
+            page.now.contains("gone at its source already"),
+            "{}",
+            page.now
+        );
+        assert!(
+            page.now.contains("Link the deployment again"),
+            "{}",
+            page.now
+        );
+        assert!(page.now.contains("if there is one"), "{}", page.now);
+    }
+
+    #[test]
+    fn an_interruption_is_not_a_reply_from_the_program() {
+        for next in [Next::Stands(Why::Shows), Next::Asks(Ask::Delete)] {
+            let mut view = end(next);
+            view.tried = Some(TriedToDelete {
+                action: "first".into(),
+                ended: orchard_core::rollout::Ended::Unsure,
+                says: Some("Orchard ended before its program had answered.".into()),
+                at: 0,
+                confirmed_by: None,
+            });
+            let page = shown(&flag("menu"), &says(), view);
+            assert!(
+                page.now.contains("Last answer")
+                    && page.now.contains("Orchard ended")
+                    && !page.now.contains("Its program said"),
                 "{}",
                 page.now
             );
