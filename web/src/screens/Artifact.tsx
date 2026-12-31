@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { together } from "../api/host.ts";
 import { NEW_TASK } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, KeptForPerson, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, HoldMerge, How, KeptForPerson, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -31,6 +31,7 @@ import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
+import { OnHold } from "./OnHold.tsx";
 import { Address, LinkOutside, OpenLink, OpenOutside } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
@@ -132,6 +133,10 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   const lead = useRead(paths.read.projects).value?.find((one) => one.id === task.projectId)?.lead;
   const newest = useSeen(artifact);
   const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
+  const holding = useChange("artifact");
+  const { hold } = artifact;
+  // This only takes away, so nothing on screen has to be right for it.
+  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: ({ hold: now }) => !now?.own ? "The hold was taken away since." : now.underWay ? "On hold in Orchard. What goes on already can still merge it." : "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
   const busy = question !== undefined || opening || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
@@ -234,6 +239,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
               <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(title)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" finalFocus={() => !document.getElementById("leave-artifact")}>
                 {later && <DropdownMenuItem onClick={() => ask({ action: later, input: starts(later, artifact.fields), from: "you" })}><span><Inert text={later.title} />…</span></DropdownMenuItem>}
+                {hold && (!hold.own || hold.own.on !== undefined) && <DropdownMenuItem disabled={holding.busy} onClick={holdIt}>Hold the merge</DropdownMenuItem>}
                 <DropdownMenuItem onClick={beginTask}>Begin another task about this</DropdownMenuItem>
                 {kind && <DropdownMenuItem onClick={() => go(href(["kinds", kind.id]))}>Artifact type settings</DropdownMenuItem>}
                 {here && (
@@ -324,6 +330,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
+      {hold && <OnHold artifact={artifact} hold={hold} />}
       {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
@@ -499,7 +506,7 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 /** Somebody else ended the draft, or there is another version since. The yes is to that one alone, so a later one asks again. */
 function WasDraft({ artifact, after: { again, byItself: acts, beforeUpdate }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
   const change = useChange();
-  const shown = useShown({ version: artifact.version ?? "", again, byItself: acts }, { version: "what stands there", again: "it was a draft again", byItself: actsChanged });
+  const shown = useShown({ version: artifact.version ?? "", reading: artifact.reading, again, byItself: acts }, { reading: "what stands there", version: "what stands there", again: "it was a draft again", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It was a draft">
       <p><b className="font-semibold">{beforeUpdate ? "An update ended your earlier approval. Please look again." : "It was a draft, or can have been one, so your rules rest here."}</b> {beforeUpdate ? "Your yes counts for what is here now" : "Look at what is there now"}{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}.{!beforeUpdate && " Your yes counts for exactly that."}</p>
@@ -672,7 +679,7 @@ function Did({ action, of, artifact, kind, again }: { action: ArtifactAction; of
       {action.rule && <p className="text-sm text-muted-foreground">Your rule: <Inert text={action.rule} /></p>}
       {input && state !== "did" && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={input} /></p>}
       {/* Often only the version was another one. What the owner wrote for it is not lost. */}
-      {of && again && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
+      {of && again && !action.mergeStopped && !action.rule && impossible(of, artifact) === undefined && mayTry && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => again({ action: of, input: action.input, from: "you", after: action.id })}>Try it again…</button>}
     </>
   );
 }

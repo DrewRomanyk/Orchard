@@ -565,7 +565,9 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
--- there. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
+-- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
+-- something since Orchard asks for it. `look_after_hold` excludes looks already in progress when a hold ended.
+-- `drafted_again` is the highest number that its kind ever said for how often it was made a draft
 -- again. `newest_sent` is the last one of `sendings` whose commit a look found here since it went out. `addresses`
 -- has each one that this had before as a pull request, in small letters, because a repository can get another
 -- name. All times are Unix milliseconds.
@@ -602,6 +604,12 @@ CREATE TABLE IF NOT EXISTS artifacts (
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
+    hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
+    look_after_hold INTEGER,
+    -- A queue entry seen before the rest of a look is in: look number and stop link.
+    queue_seen TEXT CHECK (json_valid(queue_seen)),
+    -- The first reading on which a merge tap can still count.
+    merge_after INTEGER NOT NULL DEFAULT 0,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     newest_sent TEXT,
     addresses TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(addresses)),
@@ -615,6 +623,22 @@ CREATE TABLE IF NOT EXISTS artifacts (
     CHECK ((why IS NULL) = (why_since IS NULL)),
     CHECK (gone = 0 OR why IS NOT NULL)
 ) STRICT;
+
+-- Only the current address. A deleted card with a live owner hold keeps its
+-- address and its identity as hashes until the owner ends that hold.
+CREATE TABLE IF NOT EXISTS artifact_addresses (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    address TEXT NOT NULL,
+    PRIMARY KEY (space, artifact)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS artifacts_at_address ON artifact_addresses (space, address, artifact);
+
+CREATE VIEW IF NOT EXISTS same_changes AS
+SELECT a.space, a.artifact, b.artifact AS other FROM artifact_addresses a
+JOIN artifact_addresses b ON b.space = a.space AND b.address = a.address
+WHERE a.artifact <> b.artifact;
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
 CREATE TABLE IF NOT EXISTS artifact_entries (
@@ -760,8 +784,15 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     -- It went to the owner because a person has to do it, so nothing but their tap does it.
     kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1)),
-    -- Which of the actions that the owner can keep for a person an agent proposed. Empty if nobody knows.
+    -- Which of the actions that the owner can keep for a person this one that waits for them is. Empty if
+    -- nobody knows.
     does TEXT CHECK (json_valid(does)),
+    -- Only an unconfirmed link made this rule ask. A refusal still counts when the link ends.
+    only_link INTEGER NOT NULL DEFAULT 0 CHECK (only_link IN (0,1)),
+    -- NULL for older actions and non-merges. Only final permission changes waiting to sent.
+    merge_send TEXT CHECK (merge_send IN ('waiting','sent','stopped')),
+    -- A reservation must not replace the grounds of the preceding try.
+    merge_grounds TEXT CHECK (json_valid(merge_grounds)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -1135,6 +1166,8 @@ CREATE TABLE IF NOT EXISTS action_requests (
     next_at INTEGER,
     -- A tap of the owner began to count anew with it.
     new_count INTEGER NOT NULL CHECK (new_count IN (0, 1)),
+    -- Restore the earlier request and its due time if a hold stops this one before sending.
+    previous_try TEXT CHECK (json_valid(previous_try)),
     -- The agent knows that the next try waits for something else.
     told INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1)),
     replaced INTEGER NOT NULL DEFAULT 0 CHECK (replaced IN (0, 1)),
@@ -1185,15 +1218,60 @@ WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND x.settled_by IS 
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
--- Those that only the owner can bring on.
+-- A broken program can end before the last permission. It has spent no merge
+-- try, but starting it over must still have a limit. Only the last failure asks.
+CREATE TABLE IF NOT EXISTS merge_failures (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    action TEXT NOT NULL,
+    version TEXT NOT NULL,
+    last TEXT NOT NULL,
+    failures INTEGER NOT NULL CHECK (failures BETWEEN 1 AND 3),
+    next_at INTEGER,
+    PRIMARY KEY (space, artifact, action, version),
+    FOREIGN KEY (space, last) REFERENCES artifact_actions (space, id) ON DELETE CASCADE
+) STRICT;
+
+-- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
-SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
-UNION ALL
-SELECT r.space, r.action, r.artifact FROM action_requests r
-JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
-WHERE r.replaced = 0 AND (r.state = 'no_answer'
-    OR (r.state = 'failed' AND r.stopped = 'last_try'
-        AND ((a.gone = 0 AND a.version = r.version) OR a.older_held = 1)));
+WITH questions(space,id,artifact,interrupted) AS (
+    SELECT space,id,artifact,0 FROM open_actions WHERE state IN ('asks','unsure')
+    UNION ALL
+    SELECT space,last,artifact,1 FROM merge_failures WHERE next_at IS NULL
+    UNION ALL
+    SELECT r.space,r.action,r.artifact,0 FROM action_requests r
+    JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
+    WHERE r.replaced=0 AND (r.state='no_answer'
+        OR (r.state='failed' AND r.stopped='last_try'
+            AND ((a.gone=0 AND a.version=r.version) OR a.older_held=1)))
+)
+SELECT q.space,q.id,q.artifact FROM questions q
+JOIN artifact_actions x ON x.space=q.space AND x.id=q.id
+JOIN artifacts a ON a.space=q.space AND a.id=q.artifact
+-- A missing answer still needs reconciliation, even when the source disappeared.
+WHERE x.state='unsure' OR EXISTS (SELECT 1 FROM action_requests r
+    WHERE r.space=x.space AND r.action=x.id AND (r.state='no_answer' OR a.older_held=1))
+OR NOT (q.interrupted OR EXISTS (SELECT 1 FROM json_each(x.does) WHERE value='merge'))
+OR (a.gone=0 AND a.version=x.version AND coalesce(a.fields->>'state','') NOT IN ('closed','merged')
+    AND NOT x.task_gone AND EXISTS (
+        SELECT 1 FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+        WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND (x.task IS NULL OR x.task=t.id)
+        AND NOT EXISTS (SELECT 1 FROM archived_projects p WHERE p.space=t.space AND p.project=t.project)
+        AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.id AND d.taken_up IS NULL))
+    AND NOT (a.hold IS 'yes'
+        OR EXISTS (SELECT 1 FROM needs_person n
+            WHERE n.space = a.space AND n.ended_at IS NULL AND (n.artifact = a.id
+                OR n.artifact IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)))
+        -- The same as `STILL_READ` in `holds.rs`.
+        OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
+            JOIN tasks t ON t.space = l.space AND t.id = l.task
+            WHERE o.space = a.space AND o.hold = 'yes' AND o.gone = 0
+            AND o.id IN (SELECT s.other FROM same_changes s WHERE s.space = a.space AND s.artifact = a.id)
+            AND l.ended IS NULL
+            AND NOT EXISTS (SELECT 1 FROM archived_projects p
+                WHERE p.space = t.space AND p.project = t.project)
+            AND NOT EXISTS (SELECT 1 FROM drops d
+                WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL))));
 
 -- Who may trigger an action without a tap of the owner. `choice` is what has to hold and what each
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
@@ -2956,6 +3034,26 @@ CREATE TABLE IF NOT EXISTS sendings (
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task)
     WHERE state <> 'set_aside' AND later IS NULL;
 
+-- A draft can become the sending of a later result with the same files.
+-- Keep each association. No first row means that the sending predates this record.
+CREATE TABLE IF NOT EXISTS sending_results (
+    space TEXT NOT NULL,
+    sending TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    result TEXT NOT NULL,
+    first INTEGER NOT NULL CHECK (first IN (0, 1)),
+    PRIMARY KEY (space, sending, commit_id, result),
+    FOREIGN KEY (space, sending) REFERENCES sendings (space, id) ON DELETE CASCADE,
+    FOREIGN KEY (space, result) REFERENCES results (space, id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS sending_result_changed AFTER UPDATE OF result, commit_id ON sendings
+WHEN new.result <> old.result OR new.commit_id <> old.commit_id BEGIN
+    INSERT OR IGNORE INTO sending_results (space, sending, commit_id, result, first)
+        VALUES (old.space, old.id, old.commit_id, old.result, 0),
+               (new.space, new.id, new.commit_id, new.result, 0);
+END;
+
 -- With the approval of a design the owner let Orchard open a draft for the task, and put later commits
 -- onto it. It is for that `publication` and that `revision` of the design alone, and `pause` is the
 -- newest pause of the project then, so a later one of any of them ends it. `kind` opens it, and `digest`
@@ -3595,6 +3693,8 @@ CREATE TABLE IF NOT EXISTS needs_person (
     by TEXT NOT NULL,
     ended_at INTEGER,
     ended_by TEXT,
+    -- The one change that must not be merged. It is no setting of a place then.
+    artifact TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge')),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
     FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project),
     CHECK (initiative IS NULL OR project IS NOT NULL),
@@ -3612,14 +3712,15 @@ CREATE TABLE IF NOT EXISTS opening_needed_person (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS needs_person_once ON needs_person
-    (space, coalesce(project, ''), coalesce(initiative, ''), action) WHERE ended_at IS NULL;
+    (space, coalesce(project, ''), coalesce(initiative, ''), coalesce(artifact, ''), action)
+    WHERE ended_at IS NULL;
 
 CREATE TRIGGER IF NOT EXISTS needs_person_insert AFTER INSERT ON needs_person BEGIN
-    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.artifact, new.project, ''));
 END;
 
 CREATE TRIGGER IF NOT EXISTS needs_person_update AFTER UPDATE ON needs_person BEGIN
-    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.artifact, new.project, ''));
 END;
 
 -- A project shows its initiatives.
@@ -3751,10 +3852,12 @@ CREATE TRIGGER IF NOT EXISTS drafts_left_out AFTER INSERT ON left_out BEGIN
             WHERE t.space = new.space AND t.task = new.task AND t.result = new.result);
 END;
 
-CREATE TRIGGER IF NOT EXISTS drafts_insert AFTER INSERT ON sendings WHEN new.by_design IS NOT NULL BEGIN
+CREATE TRIGGER IF NOT EXISTS drafts_insert AFTER INSERT ON sendings BEGIN
+    INSERT INTO sending_results (space, sending, commit_id, result, first)
+        VALUES (new.space, new.id, new.commit_id, new.result, 1);
     UPDATE sendings SET result = coalesce((SELECT t.result FROM task_results t
         WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
-    WHERE space = new.space AND id = new.id;
+    WHERE new.by_design IS NOT NULL AND space = new.space AND id = new.id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_rights_insert AFTER INSERT ON draft_rights BEGIN

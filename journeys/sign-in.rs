@@ -893,6 +893,8 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/artifacts/:id/after-draft",
         "Drew yes_after_draft x 1",
     ),
+    ("POST /api/artifacts/:id/hold", "{owner} hold_merge x 1"),
+    ("POST /api/artifacts/:id/hold/end", "{owner} end_hold x 1"),
     ("POST /api/artifacts/:id/act", "Drew act x 1"),
     ("POST /api/links/:id", "Drew change_link x 1"),
     ("POST /api/links/:id/unlink", "Drew unlink x 1"),
@@ -1400,6 +1402,7 @@ fn every_tap_says_what_it_is_compared_with() {
             "POST /api/inbox/sorted",
             "POST /api/inbox/looked-at",
             // It only takes away, so it counts from an old page too.
+            "POST /api/artifacts/:id/hold",
             "POST /api/needs-person",
             "POST /api/projects/:id/needs-person",
             "POST /api/initiatives/:id/needs-person",

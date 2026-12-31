@@ -113,8 +113,8 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
 export const endingFacts = (after: AfterAcceptance | undefined) => after?.accept.map(({ fact }) => fact) ?? [];
 
 export function Effects({ after, tap, title = "After you accept" }: { title?: string; after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" | "sendDraft" }) {
-  const anyway = after.onlyAccept;
-  const chosen = after[tap].slice(anyway.length);
+  const anyway = after.onlyAccept.filter(({ fact }) => !fact.then.length);
+  const chosen = after[tap].filter(({ fact }, index) => index >= after.onlyAccept.length || fact.then.length > 0);
   const list = (title: string, items: AfterAcceptance["accept"]) => (
     <div>
       <div className="font-medium text-foreground">{title}</div>

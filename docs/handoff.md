@@ -40,6 +40,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. An agent can read the logs before each step. Then the flag goes out of the code, and the owner deletes it. So far only with files as the flag, its numbers and its log.
 - [Optional phases and steps](decisions/003-dispatch.md#optional-phases-and-steps): a workflow can mark a part that only some tasks need. The design recommends yes or no, and the owner switches each one on or off at the approval. No workflow that comes with Orchard marks one yet.
 - "Always needs a person" for the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)).
+- A hold on the merge of one change, in Orchard or as a label at the pull request. And nothing merges by itself that was not checked and reviewed as it is ([023](decisions/023-hold-a-merge.md)).
 
 ## Not proven
 

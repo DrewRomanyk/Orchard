@@ -1164,6 +1164,49 @@ fn going_back_before_log_readers_restores_the_previous_views_and_data() {
     orchard.stop();
 }
 
+mod before_holds;
+
+fn before_holds(place: &Place) {
+    for change in before_holds::BEFORE_HOLDS {
+        place.rows(change);
+    }
+}
+
+#[test]
+fn going_back_before_merge_holds_restores_the_original_actions_and_settings() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    let here = format!("/api/projects/{project}/needs-person");
+    let kept = orchard.tap(&here, &json!({ "action": "merge" }));
+    orchard.stop();
+    let previous = make_older(&place);
+    before_holds(&place);
+    let schema = || {
+        place.rows(
+            "SELECT sql FROM sqlite_schema WHERE name IN
+        ('needs_person','needs_person_once','needs_person_insert','needs_person_update',
+        'actions_for_owner','artifact_actions','artifacts','same_changes','artifact_addresses',
+        'artifacts_at_address','merge_failures','sending_results','sending_result_changed','drafts_insert') ORDER BY name",
+        )
+    };
+    let old = schema();
+    assert_eq!(old.len(), 8);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert_eq!(schema().len(), 14);
+    assert_eq!(orchard.get(&here), kept);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(schema(), old);
+    assert_eq!(number(&place), previous);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+}
+
 /// The older Orchard knows about the approved start but cannot see the later setting.
 #[test]
 fn going_back_starts_nothing_that_was_kept_for_a_person() {
@@ -1183,6 +1226,7 @@ fn going_back_starts_nothing_that_was_kept_for_a_person() {
     orchard.stop();
     let number = make_older(&place) - 1;
     place.rows(&format!("PRAGMA user_version = {number}"));
+    before_holds(&place);
     before_log_readers(&place);
     for change in [
         "DROP TABLE needs_person",

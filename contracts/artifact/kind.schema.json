@@ -515,6 +515,55 @@
         }
       }
     },
+    "merge": {
+      "description": "One of these can be merged. This says how Orchard can tell what stands in the way. Without `hold` as a clear false nothing is merged from Orchard, and without all of the others nothing merges by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hold", "heldBy", "unopposed", "checked", "reviewed"],
+      "properties": {
+        "hold": {
+          "description": "The yes_no field that is true while somebody holds it at its source. Null means that nobody can tell, and that is no `false`.",
+          "$ref": "#/$defs/name"
+        },
+        "heldBy": {
+          "description": "The text field with what that is and who set it, such as: the label “hold”, set by kim.",
+          "$ref": "#/$defs/name"
+        },
+        "underWay": {
+          "description": "If one of them holds, its source merges it by itself. A hold of Orchard cannot stop that, and the page says so.",
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/condition" }
+        },
+        "unopposed": {
+          "description": "If one of them does not hold, or nobody knows, somebody still wants changes.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/condition" }
+        },
+        "checked": {
+          "description": "All of them hold if exactly this version was checked and that ended well. Each field is perVersion.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/condition" }
+        },
+        "noChecks": {
+          "description": "All of them hold if its source has no check at all for this version, so each field is perVersion. Then those that Orchard ran on exactly this version count.",
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/condition" }
+        },
+        "reviewed": {
+          "description": "All of them hold if somebody who may do that approved exactly this version. Each field is perVersion.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/condition" }
+        }
+      }
+    },
     "measures": {
       "description": "Each is one number that its source kept over time. Orchard can ask with `measure` how it was between two moments.",
       "type": "boolean"

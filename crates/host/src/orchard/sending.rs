@@ -1847,7 +1847,20 @@ impl Orchard {
                 .filter(|one| current_request(&task.id, one) && needs_merge(&one.fields))
             {
                 if let Some(known) = linked.known(&one.kind)
-                    && self.merging(known, one).await?.is_none()
+                    && known.may_run()
+                    && let Some(action) = known.action_at(one, "merge")
+                    && action.rests.is_none()
+                    && known.impossible(one, &action).is_none()
+                    && self
+                        .store
+                        .needs_owner_merge(
+                            SPACE,
+                            one,
+                            &known.of_kind(one),
+                            &action.fixed_at(Some(&one.version)),
+                            now(),
+                        )
+                        .await?
                 {
                     if own == Some(&one.id) {
                         owner_merges = true;
@@ -2070,7 +2083,12 @@ impl Orchard {
             }
             Ok(Ok(Acted::Unsure(why))) => Said::Unsure(why),
             // Without an answer its program did not start.
-            Ok(Ok(Acted::Refused(why) | Acted::AccountChanged(why) | Acted::DidNot(why)))
+            Ok(Ok(
+                Acted::Refused(why)
+                | Acted::AccountChanged(why)
+                | Acted::Held(why, _)
+                | Acted::DidNot(why),
+            ))
             | Err(why) => Said::Refused(format!("{why} {OR_GH}")),
             Ok(Err(changed)) => Said::Refused(changed),
         }

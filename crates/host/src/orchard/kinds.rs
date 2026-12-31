@@ -234,6 +234,11 @@ impl Known {
         Some(format!("That works only if {only_if}."))
     }
 
+    /// Whether this merges, with what the owner said already.
+    pub fn merges(&self, kind: (&str, &OfKind), action: &Effective) -> bool {
+        orchard_store::merges(kind, &action.name, &action.fixed_at(None))
+    }
+
     /// Whether it is or was a draft, so that the owner's rules rest there.
     pub fn drafted(&self, there: &ArtifactView) -> Drafted {
         let nothing = Values::new();
@@ -277,12 +282,17 @@ impl Known {
             .collect()
     }
 
-    /// As it is for this artifact.
+    /// As it is for this artifact and its version now. What the owner fixed can name the version, and only
+    /// the words that are sent tell what they do.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
-        self.of_kind_in(self.place(there))
+        self.of_kind_at(self.place(there), Some(&there.version))
     }
 
     pub fn of_kind_in(&self, place: Place<'_>) -> OfKind {
+        self.of_kind_at(place, None)
+    }
+
+    fn of_kind_at(&self, place: Place<'_>, version: Option<&str>) -> OfKind {
         let here = self.at(place);
         let titled = here.fields;
         let reach = |action: &Effective| match (action.from.get("who"), place) {
@@ -307,7 +317,7 @@ impl Known {
             });
             let act = CanAct {
                 digest: self.shown(&one),
-                fixed: said_by_owner(&one),
+                fixed: one.fixed_at(version),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
                     holds: one.stands_in_for.is_some() || one.tells_asked,
@@ -333,6 +343,7 @@ impl Known {
                 .collect(),
             events: events.collect(),
             draft: self.kind.draft.clone(),
+            merge: self.kind.merge.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
@@ -480,14 +491,6 @@ impl AllKinds {
 
 const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
                       another one than you would want here.";
-
-/// The inputs that nobody else says, because the owner fixed them.
-pub(super) fn said_by_owner(action: &Effective) -> Values {
-    let fixed = action.fixed.iter();
-    fixed
-        .map(|(input, value)| (input.name.clone(), value.clone()))
-        .collect()
-}
 
 /// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {

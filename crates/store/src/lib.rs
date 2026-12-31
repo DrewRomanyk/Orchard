@@ -22,6 +22,7 @@ mod events;
 mod favorites;
 mod findings;
 mod flag_ends;
+mod holds;
 mod home;
 mod host;
 mod identities;
@@ -66,8 +67,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
-    RuleQuestions, RuleView, RulesFor, ToActFor,
+    Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
+    RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
@@ -113,6 +114,7 @@ pub use findings::{
 pub use flag_ends::{
     DeleteNow, EndLooked, EndPlace, EndTap, EndView, FlagOver, NewDelete, ReadsIn, TriedToDelete,
 };
+pub use holds::{HeldElsewhere, HoldView, MergeSource, MergeView, Observation, TakenBack, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -243,7 +245,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 96; // end-of-a-flag
+pub const VERSION: i64 = 97; // hold one merge
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -672,6 +674,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "was_draft",
             "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
         ),
+        (
+            "artifacts",
+            "hold",
+            "TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown'))",
+        ),
+        ("artifacts", "look_after_hold", "INTEGER"),
+        ("artifacts", "queue_seen", "TEXT CHECK (json_valid(queue_seen))"),
+        ("artifacts", "merge_after", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "needs_person",
+            "artifact",
+            "TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge'))",
+        ),
         ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
         ("artifacts", "newest_sent", "TEXT"),
         (
@@ -823,6 +838,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
         ),
         ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
+        ("artifact_actions","only_link","INTEGER NOT NULL DEFAULT 0 CHECK (only_link IN (0,1))"),
+        ("artifact_actions","merge_send","TEXT CHECK (merge_send IN ('waiting','sent','stopped'))"),
+        ("artifact_actions","merge_grounds","TEXT CHECK (json_valid(merge_grounds))"),
+        ("action_requests","previous_try","TEXT CHECK (json_valid(previous_try))"),
         (
             "beforehand_phases",
             "rested",
@@ -858,7 +877,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
     let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
-    tables.extend(["finding_answers", "requests"]);
+    tables.extend(["finding_answers", "requests", "artifact_addresses"]);
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -898,6 +917,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // Earlier Hosts already marked incoming news. Count later arrivals even
                 // when a request finishes without changing the reading.
                 tx.execute("UPDATE news_waits SET through=(SELECT coalesce(max(seq),0) FROM events) WHERE ended IS NULL").await?;
+            }
+            if (table, column) == ("needs_person", "artifact") {
+                // They take a hold for a setting of the whole space.
+                for old in [
+                    "DROP INDEX IF EXISTS needs_person_once",
+                    "DROP TRIGGER IF EXISTS needs_person_insert",
+                    "DROP TRIGGER IF EXISTS needs_person_update",
+                ] {
+                    tx.execute(old).await?;
+                }
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
@@ -997,7 +1026,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner','open_actions','action_attempts')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner','open_actions','action_attempts','same_changes')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -1006,6 +1035,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
     }
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drafts_insert'
+        AND sql NOT LIKE '%sending_results%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP TRIGGER drafts_insert").await?;
+    }
+    let no_addresses = !known.contains_key("artifact_addresses");
     // Asked by the table and not by the version, so the number of this change can be any.
     let knows_ends =
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='flag_ends')";
@@ -1033,6 +1068,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             WHERE s.later IS NOT NULL AND a.space=s.space AND a.id=s.id",
         )
         .await?;
+    }
+    if no_addresses {
+        holds::addresses_so_far(&mut tx).await?;
     }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
@@ -1185,6 +1223,9 @@ mod tests {
             "{}: {asked:#?}",
             asked.len()
         );
+        // Data that this very build made has nothing old in it.
+        let again = asked.iter().find(|one| one.contains("DROP VIEW"));
+        assert_eq!(again, None);
         Ok(())
     }
 

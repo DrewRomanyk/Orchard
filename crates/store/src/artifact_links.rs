@@ -19,6 +19,7 @@ use crate::{
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::end_changed_terms,
+    holds,
     leads::may_act,
     left_out::WENT_ON,
     needs_person::{self as kept, NeedsPerson, held},
@@ -379,7 +380,28 @@ impl Store {
         .await?;
         if confirmed {
             end_changed_terms(&mut tx, tap.space, &ids.artifact).await?;
+        } else if held(
+            &mut tx,
+            tap.space,
+            Action::Merge,
+            kept::About::Artifact {
+                artifact: &ids.artifact,
+                task: "",
+            },
+        )
+        .await?
+        .is_none()
+        {
+            // A rule must read the change again. Any remaining link that needs a
+            // person will still ask, and a decline is never withdrawn here.
+            sqlx::query(
+                "UPDATE artifact_actions SET state='outdated',kept=0,only_link=0,
+                    ended_at=coalesce(ended_at,?1),why='The link that asked for a person changed.'
+                WHERE space=?2 AND artifact=?3 AND by='rule' AND only_link AND state IN ('asks','outdated')",
+            )
+            .bind(now).bind(tap.space).bind(&ids.artifact).execute(&mut *tx).await?;
         }
+        holds::mark_if_held(&mut tx, tap.space, &ids.artifact).await?;
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         if let Some(project) = &project {
@@ -1486,7 +1508,12 @@ pub(crate) async fn link(
             .fetch_optional(&mut *tx)
             .await?;
     let artifact = match known {
-        Some(id) => id,
+        Some(id) => {
+            if let Some(link) = new.link {
+                holds::linked_at(tx, space, &id, link).await?;
+            }
+            id
+        }
         None => {
             let id = new_id(&mut *tx, "a").await?;
             sqlx::query(
@@ -1503,6 +1530,7 @@ pub(crate) async fn link(
             .bind(now)
             .execute(&mut *tx)
             .await?;
+            holds::meet(tx, space, &id).await?;
             id
         }
     };

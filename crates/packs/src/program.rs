@@ -181,10 +181,10 @@ impl Call<'_> {
             // checked like anything else.
             thread::spawn(move || {
                 input.write_all(text.as_bytes())?;
-                if let Some(reply) = reply
-                    && let Ok(line) = reply.recv()
-                {
-                    input.write_all(line.as_bytes())?;
+                if let Some(reply) = reply {
+                    for line in reply {
+                        input.write_all(line.as_bytes())?;
+                    }
                 }
                 Ok::<_, std::io::Error>(())
             });

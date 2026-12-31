@@ -188,6 +188,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
  * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
+ * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap
+ * POST   /api/artifacts/:id/hold/end EndHold → Artifact   Takes the owner's own hold away. This merges nothing
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact

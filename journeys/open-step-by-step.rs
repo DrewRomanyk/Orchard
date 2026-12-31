@@ -3295,6 +3295,55 @@ async fn deleting_the_project_that_kept_a_flag_opens_it_for_nobody() -> Result<(
     Ok(())
 }
 
+/// No kind can have such a step, but what the owner changed about its action can make it one. Nobody would
+/// ask for a hold, or whether anybody checked it.
+#[tokio::test]
+async fn a_schedule_merges_nothing() -> Result<()> {
+    for runs in ["roll_out", "merge_it"] {
+        let menu = Menu::open().await?;
+        let mut kind = flags();
+        kind.acts.get_mut("roll_out").unwrap().runs = runs.into();
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let fields = vec![
+            ("on", Value::YesNo(false)),
+            ("share", Value::Number(0.0)),
+            ("variant", Value::Text("old".into())),
+        ];
+        let read = look("menu", menu.outside.version.to_string(), fields, None);
+        let flag = menu.keep(&menu.flag, &kind, Seen::Reading(&read)).await?;
+        let one = menu.view().await?;
+        let share = by_share();
+        let with = Values::from([("variant".into(), Value::Text("new".into()))]);
+        let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
+        let looked = Looked {
+            rollout: &one.id,
+            turn: one.turn,
+            flag: Some(flag),
+            place,
+            logs: LogsHere::NotYet,
+            measured: None,
+            way: Some(Way {
+                share: &share,
+                with: &with,
+                shows: &shows,
+            }),
+            kind: &kind,
+            digest: menu.digest,
+            operation: &outside::request(),
+            words: &|_, given, _| Ok((given.clone(), words())),
+        };
+        let moved = menu.desk.store.move_on("home", looked, menu.now).await?;
+        let merges = runs == "merge_it";
+        assert_eq!(matches!(moved, FlagMove::Now { .. }), !merges, "{moved:?}");
+        let says = "SELECT says FROM artifact_actions";
+        let says: Vec<Option<String>> = sqlx::query_scalar(says).fetch_all(&menu.desk.raw).await?;
+        assert_eq!(says.len(), 1);
+        let why = says[0].as_deref().unwrap_or_default();
+        assert_eq!(why.contains("counts as a merge"), merges, "{why}");
+    }
+    Ok(())
+}
+
 /// Before a right ends, the Host looks once more and keeps who has the flag. That moves nothing.
 #[tokio::test]
 async fn a_look_before_the_end_of_a_right_counts_and_moves_nothing() -> Result<()> {

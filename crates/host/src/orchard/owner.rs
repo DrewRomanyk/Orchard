@@ -283,6 +283,14 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Invalid,
             "The thread begins with this message, so it stays. You can change it.",
         ),
+        No::Held => (
+            Problem::Blocked,
+            "Somebody holds this merge, so nothing was merged. Take the hold away first.",
+        ),
+        No::HoldUnknown => (
+            Problem::Blocked,
+            "Nobody can tell now whether somebody holds this merge, so nothing was merged. Look at it again.",
+        ),
         No::StillUnsure => (
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
@@ -745,13 +753,14 @@ impl Orchard {
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
-        let (mut shown, merges) = self.with_artifacts(shown).await?;
+        let mut shown = self.with_artifacts(shown).await?;
         if (view.rest.is_some() || !view.optional.is_empty())
             && let Some(result) = earlier_result(&view)
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, &project, due.as_ref()).await?;
-            let mut after = after_acceptance(&view, result, &project, openings, merges.clone());
+            let merges = self.linked_merges(task, &result.id).await?;
+            let mut after = after_acceptance(&view, result, &project, openings, merges);
             after.ends_with = Some(result.id.clone());
             shown.after_ending = Some(Box::new(after));
         }
@@ -767,6 +776,7 @@ impl Orchard {
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
+            let merges = self.linked_merges(task, &result.id).await?;
             shown.after_acceptance = Some(Box::new(after_acceptance(
                 &view, result, &project, openings, merges,
             )));
@@ -855,7 +865,7 @@ impl Orchard {
         };
         let project = self.project_view(&view.summary.project).await?;
         let openings = self.openings(task, &project, due.as_ref()).await?;
-        let merges = self.linked_merges(task).await?;
+        let merges = self.linked_merges(task, id).await?;
         Ok(after_acceptance(&view, result, &project, openings, merges).facts(choice))
     }
 
@@ -1230,6 +1240,14 @@ impl OwnerDesk for Orchard {
         yes: YesAfterDraft,
     ) -> Reply<Artifact> {
         self.say_yes_after_draft(owner, artifact, yes).await
+    }
+
+    async fn hold_merge(&self, owner: &str, artifact: &str, new: HoldMerge) -> Reply<Artifact> {
+        self.hold_by_owner(owner, artifact, new).await
+    }
+
+    async fn end_hold(&self, owner: &str, artifact: &str, end: EndHold) -> Reply<Artifact> {
+        self.end_hold_by_owner(owner, artifact, end).await
     }
 
     async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {
@@ -2065,7 +2083,12 @@ impl OwnerDesk for Orchard {
         self.changed();
         self.create_soon();
         for artifact in self.store.stopped_actions(SPACE, project).await? {
-            self.rules_soon(&artifact);
+            // A reservation made before the pause can still be awaiting its last
+            // check. Only after that turn ends can a fresh reading replace it.
+            self.spawn(|orchard| async move {
+                drop(orchard.artifacts.turn(&artifact).await);
+                orchard.act_by_rules(&[artifact]).await;
+            });
         }
         // Nothing was asked in the pause.
         self.asks_anew_soon().await?;

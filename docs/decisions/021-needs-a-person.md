@@ -53,5 +53,5 @@ It does not end, it rests, and the page says in one sentence which setting keeps
 ## Where the next things go
 
 - **What a workflow allows** is asked before this and never instead: an action happens only if the workflow lets it and `held` says nothing.
-- **A hold on one merge** ([many changes](../proposals/many-changes.md#the-way-of-one-change)), as a button or a label, is one level below the initiative: a row for one change in the same table and one more arm in `held`. A label is read before each merge, so it needs no row.
+- **A hold on one merge** ([many changes](../proposals/many-changes.md#the-way-of-one-change)), as a button or a label, is a row for one change in the same table. It is no level of this, because it stops the owner's own tap too, see [023](023-hold-a-merge.md).
 - **Orchard's own answers to reviewers, later commits and drafts by itself** are `Answer`, `Push` and `Open`. They need no new switch.

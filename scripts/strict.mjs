@@ -41,11 +41,11 @@ const ALL_THREE = [
 ];
 const DECIDES = [
   ["data", KIND_CASES, COMMANDS, /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild|without_plugins"), host("data|orchard/(before_upgrade|go_back|storage|unsaved)")],
-  ["rights", KIND_CASES, COMMANDS, ANSWERS, PACK, core("accept|artifact|comment|delivery|document|effective|flag_end|initiative|limit|loose_words|may_create|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
-    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|findings|flag_ends|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|log_readers|needs_person|optional|overrides|own_words",
+  ["rights", KIND_CASES, COMMANDS, ANSWERS, PACK, core("accept|artifact|comment|delivery|document|effective|flag_end|initiative|limit|loose_words|may_create|merging|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|came_back|checks|commands|contained|draft_rights|drafted|drafts|events|findings|flag_ends|holds|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|log_readers|needs_person|optional|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
-    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|flag_ends|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|log_readers|may_create|merges|mod|moments|named_entries|needs_person|newer|optional",
+    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|came_back|downloads|drafts|evidence|fits|flag_ends|follow|found|holds|incoming|interrupts|kinds|kinds_copied|kinds_different|left_by_plugins|limits|lists|log_readers|may_create|merges|mod|moments|named_entries|needs_person|newer|optional",
       "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|steering|storage|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
     /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^extensions\/.+\.(mjs|json)$/,
     // What Orchard reads, sends and merges elsewhere. The panel of a kind stands in a closed frame and only suggests.

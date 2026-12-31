@@ -349,13 +349,17 @@ pub(crate) async fn begin(
     bound: &Bound,
     by_owner: bool,
 ) -> Result<()> {
-    let (artifact, name, version): (String, String, String) = sqlx::query_as(
-        "SELECT artifact, action, version FROM artifact_actions WHERE space=? AND id=?",
-    )
-    .bind(space)
-    .bind(action)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (artifact, name, version, previous): (String, String, String, Option<String>) =
+        sqlx::query_as(
+            "SELECT a.artifact, a.action, a.version,
+                (SELECT json_array(r.action,r.next_at) FROM action_requests r
+                WHERE r.space=a.space AND r.artifact=a.artifact AND r.name=a.action AND r.replaced=0)
+            FROM artifact_actions a WHERE a.space=? AND a.id=?",
+        )
+        .bind(space)
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
     let seen = parts(tx, space, &artifact).await?.runs.into_iter();
     let seen: BTreeSet<_> = seen.map(|run| (run.name, run.run)).collect();
     // Orchard would not have gone on by itself, so this tap begins to count.
@@ -372,8 +376,8 @@ pub(crate) async fn begin(
     .await?;
     sqlx::query(
         "INSERT INTO action_requests(space,action,artifact,name,version,later,holds,seen,state,bound,
-            new_count)
-        VALUES (?,?,?,?,?,?,?,?,'sending',?,?)",
+            new_count,previous_try)
+        VALUES (?,?,?,?,?,?,?,?,'sending',?,?,?)",
     )
     .bind(space)
     .bind(action)
@@ -385,6 +389,7 @@ pub(crate) async fn begin(
     .bind(json(&seen))
     .bind(json(bound))
     .bind(by_owner && anew == Some(true))
+    .bind(previous)
     .execute(tx)
     .await?;
     Ok(())
@@ -667,6 +672,30 @@ async fn keep(
         one.ended_at = Some(now);
     }
     Ok(ends)
+}
+
+pub(crate) async fn cancel(tx: &mut SqliteConnection, space: &str, action: &str) -> Result<()> {
+    let removed: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "DELETE FROM action_requests WHERE space=? AND action=?
+        AND state='sending' AND replaced=0 RETURNING artifact,name,previous_try",
+    )
+    .bind(space)
+    .bind(action)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((artifact, name, Some(previous))) = removed {
+        sqlx::query(
+            "UPDATE action_requests SET replaced=0,next_at=?2->>1
+            WHERE space=?1 AND action=(?2->>0) AND artifact=?3 AND name=?4 AND replaced=1",
+        )
+        .bind(space)
+        .bind(previous)
+        .bind(artifact)
+        .bind(name)
+        .execute(tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// The program of the kind answered, or its trace did after a crash. Without a request the action is

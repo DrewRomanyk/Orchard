@@ -2014,7 +2014,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "YesAfterDraft",
-            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
+            json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
+        ),
+        ("HoldMerge", json!({"requestId": "1"})),
+        (
+            "EndHold",
+            json!({"requestId": "1", "number": 7, "afterHold":"Without the hold it merges by itself once checks and reviews are good."}),
         ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
@@ -3468,6 +3473,7 @@ pub fn would_act() -> WouldAct {
 fn merges() -> ActsThen {
     ActsThen {
         asks_to_merge: None,
+        waits_for_link: None,
         asks: None,
         action: s("merge"),
         title: s("Merge"),
@@ -3479,6 +3485,7 @@ fn merges() -> ActsThen {
 pub fn acts_then() -> ActsThen {
     ActsThen {
         asks_to_merge: None,
+        waits_for_link: None,
         asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),
@@ -3591,6 +3598,23 @@ pub fn artifact() -> Artifact {
                 },
             ],
         }),
+        hold: Some(MergeHold {
+            taken_back: None,
+            by_itself: Some(true),
+            after_hold: Some(s(
+                "Without the hold it merges by itself once checks and reviews are good.",
+            )),
+            stop_at: Some(s("https://example.org/changes/7")),
+            unknown: false,
+            under_way: true,
+            own: Some(OwnHold {
+                number: 7,
+                by: s("Kim"),
+                at: s(AT),
+                on: Some(s("The card")),
+            }),
+            there: Some(s("the label “hold”, set by lee")),
+        }),
     }
 }
 
@@ -3627,6 +3651,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
         tried_again: matches!(state, ActionState::Unsure).then_some(true),
+        merge_stopped: matches!(state, ActionState::Outdated).then_some(true),
         request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
     }

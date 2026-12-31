@@ -12,7 +12,8 @@ mod outside;
 use desk::*;
 use orchard_core::artifact::{Value, Values};
 use orchard_store::{
-    ActionBy, ActionState, ActionWords, Ending, KindProposes, LinkIds, MomentView, Seen, Tapped,
+    ActionBy, ActionState, ActionWords, Ending, KindProposes, LinkIds, MomentView, OfKind, Seen,
+    Tapped,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -64,7 +65,11 @@ impl Desk {
     }
 
     async fn keep(&self, moment: &MomentView, all: &[KindProposes]) -> Result<()> {
-        let kept = self.store.keep_proposals("home", moment, all, "files", 5);
+        let files = OfKind {
+            digest: "files".into(),
+            ..OfKind::default()
+        };
+        let kept = (self.store).keep_proposals("home", moment, all, &files, 5);
         kept.await
     }
 

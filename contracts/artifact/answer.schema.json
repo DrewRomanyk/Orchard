@@ -538,7 +538,13 @@
         }
       }
     },
+    { "type": "object", "additionalProperties": false, "required": ["held"], "properties": { "held": { "description": "Only for `act` of a kind with `merge`: nothing happened, because somebody holds it at its source. Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.", "type": "string" } } },
+    { "type": "object", "additionalProperties": false, "required": ["held"], "properties": { "held": {
+      "type": "object", "additionalProperties": false, "required": ["says", "version"],
+      "properties": { "says": { "type": "string" }, "version": { "type": "string", "maxLength": 200 } }
+    } } },
     { "type": "object", "additionalProperties": false, "required": ["accountChanged"], "properties": { "accountChanged": { "type": "string" } } },
+    { "type": "object", "additionalProperties": false, "required": ["prepareMerge"], "properties": { "prepareMerge": { "const": true } } },
     { "type": "object", "additionalProperties": false, "required": ["mayI"], "properties": { "mayI": { "const": true } } }
   ],
   "$defs": {

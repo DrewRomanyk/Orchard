@@ -839,6 +839,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         place_before: None,
         by_itself: None,
         after_draft: None,
+        hold: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -1052,8 +1053,10 @@ const PARTS: &[&str] = &[
     "KindUse",
     "AllowsDrafts",
     "MayCreateNow",
+    "MergeHold",
     "NeededHere",
     "OverrideProblem",
+    "OwnHold",
     "PanelAt",
     "RuleEverywhere",
     "RuleHere",
@@ -1311,6 +1314,8 @@ fn the_host_reads_what_the_client_sends() {
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
+            "HoldMerge" => reads::<HoldMerge>(name, &body, required),
+            "EndHold" => reads::<EndHold>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),

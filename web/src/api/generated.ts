@@ -308,6 +308,8 @@ export type ActsThen = {
   asks?: boolean,
   /** The rule may act, but a merge still needs the owner. */
   asksToMerge?: boolean,
+  /** An unconfirmed link asks now. The approval still allows the rule to act once that link ends. */
+  waitsForLink?: boolean,
   /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
   who?: WhoMay,
 };
@@ -673,6 +675,8 @@ export type Artifact = {
    * until then.
    */
   afterDraft?: AfterDraft,
+  /** Absent if nothing here merges it, or if it is merged already. */
+  hold?: MergeHold,
   id: string,
   kindId: string,
   /** The kind's own ID of it. */
@@ -747,6 +751,8 @@ export type ArtifactAction = {
   againOf?: string,
   /** A later attempt has taken over this question or settled it. */
   triedAgain?: boolean,
+  /** Three starts ended before permission. Only a tap can retry this merge. */
+  mergeStopped?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,
   /** A draft with words that do the same as this other action, which the owner gave the same ones. */
@@ -1874,6 +1880,15 @@ export type EndFlag = {
   why?: string,
 };
 
+/** After a fresh look the owner's rules count again. */
+export type EndHold = {
+  requestId: string,
+  /** `OwnHold.number` on screen. */
+  number: number,
+  /** The automatic merge and its conditions as shown by `MergeHold`. */
+  afterHold?: string,
+};
+
 export type EndPlace = {
   artifactId: string,
   title: string,
@@ -2307,6 +2322,11 @@ export type HelpRequest = {
 };
 
 export type HelpState = "open" | "answered" | "closed";
+
+/** Nothing merges it from then on, also no tap. It counts from an old page too. */
+export type HoldMerge = {
+  requestId: string,
+};
 
 /**
  * - `observe`: it is on the page and goes to nobody.
@@ -3359,6 +3379,32 @@ export type Mentions = {
   unclear: boolean,
 };
 
+/** What stops every merge of this one, also one that the owner taps. `KindAction.rests` says it too. */
+export type MergeHold = {
+  /** Nobody can tell now whether somebody holds it where it is. Nothing merges then. */
+  unknown: boolean,
+  /**
+   * It can still be merged: its source does that by itself now, or Orchard asked for it, also at an
+   * earlier version. No hold in Orchard stops that any more.
+   */
+  underWay: boolean,
+  /** The owner took back the result sent as this commit. Only their own tap can merge it. */
+  takenBack?: string,
+  /** A rule can merge this once every hold is gone. */
+  byItself?: boolean,
+  /** What can merge by itself if the owner releases the hold, across the whole address. */
+  afterHold?: string,
+  /** The address that reported a queue entry, which can be different from this card. */
+  stopAt?: string,
+  /** The owner set it in Orchard. */
+  own?: OwnHold,
+  /**
+   * What holds it where it is and who set that, in words of others, or which other artifact in
+   * Orchard knows of a hold on the same change. Empty if its kind does not say.
+   */
+  there?: string,
+};
+
 export type Message = {
   id: string,
   /**
@@ -3723,6 +3769,17 @@ export type OverrideProblem = {
   /** Such as “Line 6, defaults, actions, merge”. */
   at: string,
   why: string,
+};
+
+export type OwnHold = {
+  number: number,
+  by: string,
+  at: string,
+  /**
+   * The title of the other artifact on which the owner set it, if that is not this one. It is the same
+   * change, and the hold ends there. Empty if the project of that one is deleted.
+   */
+  on?: string,
 };
 
 /** How a limit is used, compared with its time, when it was read. It holds up nothing. */
@@ -6732,6 +6789,8 @@ export type YesAfterDraft = {
   requestId: string,
   /** `ArtifactSummary.version` on screen. The yes is for that one alone. */
   version: string,
+  /** A hold that came after this reading ends the tap, even if it has since been lifted. */
+  reading?: number,
   /** `AfterDraft.again` on screen. The yes ends once it was a draft more often. */
   again: number,
   /**
@@ -6786,7 +6845,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy" },
@@ -6928,6 +6987,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayCreateNow: { who: "WhoMay", kept: "KeptForPerson" },
   MayDraft: { kept: "KeptForPerson" },
   Measured: { uses: "StorageUse", clearable: "Clearable" },
+  MergeHold: { own: "OwnHold" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },

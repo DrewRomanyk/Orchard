@@ -34,6 +34,7 @@ switch-file/
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
 | `draft` | Optional: `{"field":"draft","ever":"was_draft","again":"drafts_again","ends":"make_ready"}`. One of these can be [a draft](#drafts). `field` is a `yes_no` that is true for a draft, `ever` one that is true for everything that was a draft at any time, `again` a `number` that says how often it was made one again, and `ends` the action that makes it none any more. |
+| `merge` | Optional: one of these can be merged, and the kind says what stands in the way. See [A merge](#a-merge). |
 | `measures` | Optional, `true`. Each one is a number that its source kept, and the kind can say [how it was over a time](#a-number-over-a-time). |
 | `logs` | Optional, `true`. Each one is a log that its source kept, and the kind can hand over [its text of a time](#a-log-of-a-time). |
 | `share` | Optional. How the kind gives something [to a share of the people](#a-share-of-the-people), and to nobody. |
@@ -48,9 +49,11 @@ switch-file/
 
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
-An action with `"asksBefore": true` keeps standard input open for **one more line**, only for `act`. Read the first line without waiting for the end of input. Finish all slow reads first. If the reading names a stable account ID in `data.account`, Orchard passes it back in `account`. Compare it with the account making this request and keep the same token throughout. The pull request kind uses GitHub’s viewer ID. If the account changed, report `{"accountChanged":"reason"}` before asking. A rule can then start over with a new look. An ordinary refusal counts for that version.
+An action with `"asksBefore": true` keeps standard input open for the last permission, only for `act`. Read the first line without waiting for the end of input. Finish all slow reads first. If the reading names a stable account ID in `data.account`, Orchard passes it back in `account`. Compare it with the account making this request and keep the same token throughout. The pull request kind uses GitHub’s viewer ID. If the account changed, report `{"accountChanged":"reason"}` before asking. A rule can then start over with a new look. An ordinary refusal counts for that version.
 
-Immediately before the first write, print `{"mayI":true}` on a line of its own and wait for [the answer](permission.schema.json). Only `{"yes":true}` lets it go ahead. On `{"no":"reason"}`, closed input, timeout or an invalid answer, send nothing and report `refused`. The answer can take over a minute while the database of Orchard is busy, so do not give up before 90 seconds. A program can refuse earlier. Success requires the question even if the work was already done. Other actions still get end of input after the first line.
+For a merge, including a comment that merges, the program can first print `{"prepareMerge":true}` and wait for `{"ready":true}`. This records the action while it checks the hold and commit at the source one last time. Nothing may be sent yet. If it is on hold, report `held`. For a different commit report `refused`.
+
+Immediately before the first write, print `{"mayI":true}` on a line of its own and wait for [the answer](permission.schema.json). Only `{"yes":true}` lets it go ahead. On `{"no":"reason"}`, closed input, timeout or an invalid answer, send nothing and report `refused`. The answer can take over a minute while the database of Orchard is busy, so do not give up before 90 seconds. A program can refuse earlier. Finish all reads before this question, including the check for [a merge hold](#a-merge). Success requires the question even if the work was already done. Other actions still get end of input after the first line.
 
 For a rule, Orchard checks again and saves the operation and decision time together before answering yes. A pause, a stop of Orchard or a fault of its own before that point consumes no try. After that point a lost answer can mean the action happened, so Orchard checks its outcome. A tap is already recorded and still counts during a project pause. Updating a kind requires the usual agreement to the files and the rules that depend on them.
 
@@ -65,7 +68,7 @@ For a rule, Orchard checks again and saves the operation and decision time toget
 |---|---|---|
 | `find` | `text` | `found` with `id`, `title` and perhaps `link`, `not_mine`, `failed` |
 | `look` | `artifacts`, each with its `id` | for each its `id` with `reading`, `unknown` or `gone` |
-| `act` | `artifact` with `id` and `version`, `action`, `input`, `operation` | `did`, `refused`, `unsure` |
+| `act` | `artifact` with `id` and `version`, `action`, `input`, `operation` | `did`, `refused`, `unsure`, and `held` for a kind with [`merge`](#a-merge) |
 | `did_it` | the same as `act` | `did`, `did_not`, `unsure` |
 | `moment` | `moment`, and `artifact` with `id` and `version` | `proposals`, which can be empty |
 | `create` | `place`, `commit` with `id`, `branch` and `base`, `input`, `operation` | `did` with `made`, `refused`, `unsure`. Only a kind with `creates` gets it. |
@@ -206,6 +209,29 @@ An entry that is about an older version than the present one does not end a wait
 - So no rule can do what `ends` names, and nobody but the owner does it. It has the field in its [`sets`](#actions). An artifact type with `draft` cannot have [`share`](#a-share-of-the-people), because a schedule moves that by itself.
 - **At the address of a pull request, an artifact type without `draft` lets no rule act at all.** Nobody could say there whether it is a draft. The owner can still do everything by a tap.
 
+## A merge
+
+Some things take the work of somebody in, and nobody can take that back. With `merge` the kind says how Orchard can tell what stands in the way ([decision 023](../../docs/decisions/023-hold-a-merge.md)).
+
+```json
+"merge": {
+  "hold": "on_hold", "heldBy": "held_by",
+  "underWay": [{"field":"in_queue","is":true}],
+  "unopposed": [{"field":"changes_requested","atMost":0}],
+  "checked": [{"field":"checks_ended_well","is":true}],
+  "noChecks": [{"field":"checks","is":"none"}],
+  "reviewed": [{"field":"approvals","atLeast":1}]
+}
+```
+
+- **`hold` names a `yes_no` field.** While it is `true`, nothing merges, also no tap of the owner. **`null` or no value is no "no":** say it in each reading, or nothing merges either. `heldBy` names a text field with what holds it and who set that. Orchard shows it as words of others.
+- **Every action of such a kind has [`asksBefore`](#the-program),** because the owner can set a hold in the last moment and can turn any action into one that merges.
+- **The program asks its source for a hold and for the version once more as the last thing before it merges,** and does nothing if there is a hold, if it cannot tell, or if it is another version. If somebody holds it, it answers `{"held":{"says":"what holds it, and who set that","version":"the commit it saw"}}` and not `refused`, even if the version changed too. Orchard waits for a fresh reading without the hold before the usual rules can act again. `"merges": true` in `act` says that this one merges. Another action can too, such as a comment that a bot waits for.
+- The conditions of `checked`, `noChecks` and `reviewed` have to be about exactly the version of the reading, so Orchard takes only fields with `perVersion` there. An older approval counts for nothing. `unopposed` needs a condition too, because otherwise nobody can tell whether somebody is against it. All of `unopposed`, `checked` and `reviewed` have to hold before anything merges by itself. If those of `noChecks` hold, the checks that Orchard ran on this version count, and its own reviews always do.
+- A hold counts on every card with the same current `link`. An owner’s hold stays on the card where they set it even if that card moves.
+- If one of `underWay` holds, the source goes on without Orchard, and the page says that a hold there stops nothing.
+- Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind. Without `asksBefore` it counts only until the program starts.
+
 ## Whether it contains a change
 
 Merged is not live. Some artifacts carry the changes of others: a deployment, a release, a package, an image. Whoever waits for a change to be there needs an answer about **this** change, and no field can give it, because a field says one thing for everybody. So Orchard names the changes, and the kind answers for each.
@@ -274,6 +300,7 @@ A flag, a traffic split or an audience can give something to a part of the peopl
 - **`off` needs nothing that anybody would have to look up first,** because it is for the moment in which something is wrong.
 - If `set` has more inputs, whoever uses it has to say them once. Give such an input `startsWith` with the field that shows it, then Orchard notices when somebody changed it.
 - Both actions do it at once. One that only [asks for it](#an-action-whose-outcome-comes-later) says nothing about when.
+- **Neither may count as a merge.** A schedule asks nobody whether somebody [holds it](#a-merge).
 - Orchard uses it for [a flag that opens by a schedule](../rollout/README.md). The kind never hears of a schedule.
 
 ## Deleting one for good
@@ -357,6 +384,7 @@ The program gets the ID of the entry. The owner chooses it from a list with who 
 
 - **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks, and [the owner confirms that](#who-may-trigger-it) before any rule counts for it. `entry` is the ID of what it wrote, such as a comment.
 - **`refused`** says why nothing happened. Rules of the source always hold.
+- **`held`** says that nothing happened because somebody holds [the merge](#a-merge) at its source. Only a kind with `merge` says it. A sentence alone has the same effect as a sentence with the current version.
 - **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
 
 **Words under the owner's name.** A reading can name the account in `actsAs`. Then each question and each record says "appears as Kim". Use a `long_text` input for each comment, answer or review body. Orchard begins agent and kind drafts with “From Orchard, for Kim” and a blank line before it saves the preview. It uses the posting account from `actsAs` (the login without @ on GitHub). If that includes explanatory words, give just the account name in `data.postingName`, or null for “From Orchard” alone. Never use local settings or an email. A direct owner submission and words fixed by the owner stay as written.

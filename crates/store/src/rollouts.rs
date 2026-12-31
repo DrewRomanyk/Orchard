@@ -26,6 +26,7 @@ use crate::{
     contained,
     drafted::drafted,
     flag_ends,
+    holds::merges,
     log_readers::{self, LogReader, LogsHere, LogsView, Reader},
     needs_person::{self, About, NeedsPerson},
     tasks::project_of,
@@ -1467,7 +1468,7 @@ async fn last_move(
 }
 
 const COLUMNS: &str = concat!(
-    "SELECT r.*, t.project, t.title AS task_title, a.title, a.theirs, a.digest AS kind_digest, a.fields, ", flag_ends::evidence!(), ", ",
+    "SELECT r.*, t.project, t.title AS task_title, a.title, a.kind, a.theirs, a.digest AS kind_digest, a.fields, ", flag_ends::evidence!(), ", ",
     can_be_open!(),
     " AS may_be_open, ",
     looked_since!(),
@@ -2487,7 +2488,12 @@ async fn begin_move(
     };
     let id = new_id(tx, "x").await?;
     let runs = looked.kind.acts.get(action).map(|act| &act.runs);
-    let sent = (looked.words)(action, &given, &there.version);
+    // Nobody asks here for a hold, or for checks and reviews. A kind cannot have such a step, but what the
+    // owner changed about its action can make it one.
+    let sent = match merges((row.try_get("kind")?, looked.kind), action, &given) {
+        true => Err("This step counts as a merge, and no schedule merges anything.".into()),
+        false => (looked.words)(action, &given, &there.version),
+    };
     // It counts as a try that went wrong, so it comes again with a pause and does not go on for ever.
     let (input, words, refused) = match sent {
         Ok((input, words)) => (input, Some(words), None),

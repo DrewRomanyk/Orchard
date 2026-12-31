@@ -12,6 +12,7 @@ use crate::{
     artifacts::{ArtifactView, OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{DraftYes, is_overtaken, keep_yes, names_all},
+    holds::{MergeBy, Start},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -289,6 +290,7 @@ pub struct ActionView {
     pub again_of: Option<String>,
     /// A later attempt has taken over this question or settled it.
     pub tried_again: bool,
+    pub merge_stopped: bool,
     /// If it only asks for something.
     pub request: Option<AskedView>,
 }
@@ -364,20 +366,19 @@ impl Store {
         new: NewAction<'_>,
         now: i64,
     ) -> Result<Tapped<String>> {
-        let input = values_json(new.input);
         let what = new.sent().what();
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, i64, bool, String, i64)> = sqlx::query_as(
-            "SELECT version, reading, gone, kind, drafted_again FROM artifacts WHERE space=? AND id=?",
+        let found: Option<(String, i64, bool, String, i64, i64)> = sqlx::query_as(
+            "SELECT version, reading, gone, kind, drafted_again, merge_after FROM artifacts WHERE space=? AND id=?",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, reading, gone, kind, again)) = found else {
+        let Some((version, reading, gone, kind, again, after)) = found else {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
@@ -439,69 +440,39 @@ impl Store {
         {
             return Ok(Refusal::from(held).into());
         }
-        let id = match new.proposal {
-            Some(draft) => {
-                is_answered(&mut tx, tap.space, draft, now).await?;
-                // What the owner wrote anew is the owner's.
-                let done = sqlx::query(
-                    "UPDATE artifact_actions SET state='running', by=iif(input=?1,by,'owner'),
-                    input=?1, digest=?2, words=?3, operation=?4, decided_by=?5, decided_at=?6,
-                    again_of=?7, runs=?13, settings=?14
-                    WHERE space=?8 AND id=?9 AND state='asks' AND artifact=?10 AND action=?11
-                    AND version=?12",
-                )
-                .bind(&input)
-                .bind(&new.kind.digest)
-                .bind(json(new.words))
-                .bind(new.operation)
-                .bind(tap.owner)
-                .bind(now)
-                .bind(new.again_of)
-                .bind(tap.space)
-                .bind(draft)
-                .bind(new.artifact)
-                .bind(new.action)
-                .bind(new.version)
-                .bind(new.runs)
-                .bind(values_json(&new.kind.settings))
-                .execute(&mut *tx)
-                .await?;
-                if done.rows_affected() != 1 {
-                    return Ok(Refusal::Outdated.into());
-                }
-                draft.to_owned()
-            }
-            None => {
-                let id = new_id(&mut tx, "x").await?;
-                sqlx::query(
-                    "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,at,decided_by,decided_at,again_of,runs,settings)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12,?13,?14)",
-                )
-                .bind(tap.space)
-                .bind(&id)
-                .bind(new.artifact)
-                .bind(new.action)
-                .bind(&input)
-                .bind(new.version)
-                .bind(&new.kind.digest)
-                .bind(json(new.words))
-                .bind(new.operation)
-                .bind(now)
-                .bind(tap.owner)
-                .bind(new.again_of.or(new.retry_of))
-                .bind(new.runs)
-                .bind(values_json(&new.kind.settings))
-                .execute(&mut *tx)
-                .await?;
-                id
-            }
+        let by = MergeBy::Tap {
+            reading: new.reading,
+            after,
+            ends_draft: is_yes,
+        };
+        let start = Start {
+            space: tap.space,
+            artifact: new.artifact,
+            kind: (&kind, new.kind),
+            version: new.version,
+            action: new.action,
+            input: new.input,
+            runs: Some(new.runs),
+            words: new.words,
+            operation: new.operation,
+            owner: tap.owner,
+            proposal: new.proposal,
+            again_of: new.again_of.or(new.retry_of),
+            rule: None,
+        };
+        if let Some(draft) = new.proposal {
+            is_answered(&mut tx, tap.space, draft, now).await?;
+        }
+        let id = match start.begin(&mut tx, by, now).await? {
+            Ok(id) => id,
+            Err(no) => return Ok(no.into()),
         };
         rest_on(&mut tx, tap.space, &id, new.kind).await?;
         if is_yes {
             let yes = DraftYes {
                 artifact: new.artifact,
                 version: new.version,
+                reading: new.reading,
                 again,
                 names: new.names,
                 places: new.places,
@@ -516,7 +487,6 @@ impl Store {
             let bound = Bound::to(&mut tx, here, new.kind, rule.as_ref()).await?;
             begin(&mut tx, tap.space, &id, outcome, &bound, true).await?;
         }
-        count_anew(&mut tx, tap.space, new.artifact).await?;
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -654,6 +624,8 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(false);
         }
+        // A program failure still uses a try, even when the program failed before asking.
+        crate::action_rules::finish_attempt(&mut tx, space, id, false).await?;
         crate::flag_ends::attempted(&mut tx, space, Some(id)).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
@@ -684,6 +656,8 @@ impl Store {
         .bind(space)
         .execute(&mut *tx)
         .await?;
+        let stopped =
+            crate::holds::stop_waiting(&mut tx, space, crate::holds::Stop::Restart(now)).await?;
         crate::flag_ends::attempted(&mut tx, space, None).await?;
         let unsure = sqlx::query(
             "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
@@ -696,7 +670,9 @@ impl Store {
         .await?;
         tx.commit().await?;
         let count = never_sent.rows_affected() + unsure.rows_affected();
-        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+        Ok(usize::try_from(count)
+            .unwrap_or(usize::MAX)
+            .saturating_add(stopped))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an
@@ -907,6 +883,9 @@ async fn actions(
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,
+            EXISTS(SELECT 1 FROM merge_failures f WHERE f.space=x.space AND f.artifact=x.artifact
+                AND f.action=x.action AND f.last=x.id AND f.next_at IS NULL
+                AND EXISTS(SELECT 1 FROM actions_for_owner o WHERE o.space=x.space AND o.id=x.id)) AS merge_stopped,
             coalesce(x.task, (SELECT l.task
             FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
             AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
@@ -1058,6 +1037,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<ActionView> 
         after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
         tried_again: row.try_get("tried_again")?,
+        merge_stopped: row.try_get("merge_stopped")?,
         request: requests_outside::view(tx, row).await?,
     })
 }
