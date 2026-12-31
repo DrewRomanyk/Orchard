@@ -214,13 +214,23 @@ impl Store {
         .bind(tap.owner)
         .execute(&mut *tx)
         .await?;
+        // Whatever ends this one, the results come to the owner then and to no check.
+        sqlx::query(
+            "UPDATE beforehand SET checks_accept=0 WHERE space=? AND checks_accept=1 AND EXISTS
+                (SELECT 1 FROM tasks_with_setting c WHERE c.space=beforehand.space
+                    AND c.task=beforehand.task)",
+        )
+        .bind(tap.space)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(SetNow::Set(number)))
     }
 
     /// The owner takes back these settings, by the numbers on the screen. The owner accepts
-    /// everything from then on. What was accepted before stays.
+    /// everything of these workflows from then on, until another yes says otherwise. What was accepted
+    /// before stays.
     pub async fn take_back_who_accepts(
         &self,
         tap: Tap<'_>,

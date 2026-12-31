@@ -1649,18 +1649,28 @@ FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
         WHERE n.space = t.space AND n.project = t.project AND n.snapshot = t.snapshot)
 WHERE w.ended_at IS NULL;
 
+-- The tasks for whose workflow the owner set who accepts, also if the task has another text of it and the
+-- setting does not count there. No yes lets the checks accept in one of them.
+CREATE VIEW IF NOT EXISTS tasks_with_setting AS
+SELECT DISTINCT t.space, t.id AS task
+FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
+    AND (w.snapshot = t.snapshot OR w.workflow = json_extract(t.snapshot, '$.workflow.id'))
+WHERE w.ended_at IS NULL;
+
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,
 -- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own
 -- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
--- result and word, for each review of the same commit and approval. `checks` as a
--- role is for a later step of decision 012. `turn` is when it was, on the one `clock`.
+-- result and word, for each review of the same commit and approval. With `checks` as the role nobody
+-- decided: every check had passed, and `beforehand` is the number of the owner's yes that allows it.
+-- `turn` is when it was, on the one `clock`.
 CREATE TABLE IF NOT EXISTS result_decisions (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('owner', 'lead', 'checks')),
-    permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting')),
+    permission TEXT NOT NULL CHECK (permission IN ('own_tap', 'setting', 'beforehand')),
     setting INTEGER,
+    beforehand INTEGER,
     generation INTEGER,
     reason TEXT NOT NULL DEFAULT '',
     checks TEXT NOT NULL CHECK (json_valid(checks)),
@@ -1671,8 +1681,27 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
-    CHECK (role = 'owner' OR setting IS NOT NULL),
+    CHECK ((role = 'checks') = (permission = 'beforehand')),
+    CHECK ((role = 'checks') = (beforehand IS NOT NULL)),
+    -- Where the project says who accepts, the checks do not.
+    CHECK (iif(role = 'checks', setting IS NULL, role = 'owner' OR setting IS NOT NULL)),
     CHECK ((role = 'lead') = (generation IS NOT NULL))
+) STRICT;
+
+-- A result that Orchard looked at because the owner's yes with the number `beforehand` lets the checks
+-- accept such a step. It happens once for each result, after every check has ended. `touched` and
+-- `checks` are as in `result_offers`. `owner_because` says in plain words why the owner has it, and
+-- without it Orchard accepted the result in the same step.
+CREATE TABLE IF NOT EXISTS check_looks (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    beforehand INTEGER NOT NULL,
+    touched TEXT NOT NULL CHECK (json_valid(touched)),
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    owner_because TEXT CHECK (owner_because <> ''),
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (beforehand) REFERENCES beforehand (number)
 ) STRICT;
 
 -- A result that Orchard gave to the project's Lead, or did not, although the owner lets it accept such
@@ -2282,6 +2311,12 @@ END;
 CREATE TRIGGER IF NOT EXISTS results_insert AFTER INSERT ON results BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS check_looks_insert AFTER INSERT ON check_looks BEGIN
+    INSERT INTO changes (space, task) SELECT p.space, p.task FROM results r
+        JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result;
 END;
 
 CREATE TRIGGER IF NOT EXISTS result_offers_insert AFTER INSERT ON result_offers BEGIN
@@ -3127,6 +3162,8 @@ CREATE TABLE IF NOT EXISTS beforehand (
     tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
     -- 1 if it came with the yes to a brief. Then `publication` is the number of that yes.
     designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
+    -- 1 if the checks may accept its steps. A yes from before this column does not say so.
+    checks_accept INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1)),
     -- Whoever deletes a project finds what belongs to its tasks by these keys.
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id)

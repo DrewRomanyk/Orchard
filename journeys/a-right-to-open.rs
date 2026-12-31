@@ -460,18 +460,25 @@ async fn a_no_counts_in_the_second_try_too() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_dropped_task_and_work_that_the_lead_accepted_stay_with_the_owner() -> Result<()> {
+async fn a_dropped_task_and_work_that_the_owner_did_not_accept_stay_with_them() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let task = office.accepted("A").await?;
-    let of = office.due(&task).await?.expect("covered");
-    let by_lead = "UPDATE result_decisions SET role='lead', permission='setting', setting=1,
-        generation=1 WHERE result=?";
-    let by_lead = sqlx::query(by_lead).bind(&of.result);
-    by_lead.execute(&desk.raw).await?;
-    let new = sending(&of.result);
-    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
-    assert_eq!(sent.await?, None);
+    for (title, by) in [
+        (
+            "A",
+            "role='lead', permission='setting', setting=1, generation=1",
+        ),
+        ("C", "role='checks', permission='beforehand', beforehand=1"),
+    ] {
+        let task = office.accepted(title).await?;
+        let of = office.due(&task).await?.expect("covered");
+        let decided = format!("UPDATE result_decisions SET {by} WHERE result=?");
+        let decided = sqlx::query(&decided).bind(&of.result);
+        decided.execute(&desk.raw).await?;
+        let new = sending(&of.result);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert_eq!(sent.await?, None, "{by}");
+    }
 
     let task = office.accepted("B").await?;
     assert!(office.due(&task).await?.is_some());

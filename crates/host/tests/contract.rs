@@ -419,7 +419,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Chart", charts);
     add("ProposedToTry", vec![json(&proposed_to_try())]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
-    add("PhaseResult", [vec![json(&result(None))], decided].concat());
+    let mut checking = result(None);
+    checking.offer = None;
+    checking.checks_first = Some(true);
+    checking.gaps.clear();
+    let mut accepted = result(Some(ResultVerdict::Accepted));
+    accepted.gaps.clear();
+    let decision = accepted.decision.as_mut().unwrap();
+    decision.by = "orchard".into();
+    decision.lead_said = None;
+    decision.note = None;
+    decision.setting = None;
+    decision.by_checks = Some(ByChecks { tests: vec!["tests/ring.rs".into()] });
+    add("PhaseResult", [vec![json(&result(None)), json(&checking), json(&accepted)], decided].concat());
     let deliveries = |state| {
         let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
         let failed = why.is_some();
@@ -986,6 +998,7 @@ const PARTS: &[&str] = &[
     "Wanted",
     "Became",
     "CameFrom",
+    "ByChecks",
     "CheckThen",
     "ClearThis",
     "CheckNews",

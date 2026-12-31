@@ -110,7 +110,7 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 
 | What leaves | Why nobody has to read it again |
 |---|---|
-| The files | Exactly the accepted commit, and **only if the owner accepted that result themselves.** Accepting and publishing stay two rights. If the Lead accepted, it waits for the owner. |
+| The files | Exactly the accepted commit, and **only if the owner accepted that result themselves.** Accepting and publishing stay two rights. If the Lead accepted, or [the checks](012-who-decides.md#the-checks-accept-a-step) did for any step, it waits for the owner. |
 | The commit | The task's title, which the owner approved with the design, and the credit. Never a word of an agent beside that. |
 | Title and text | Orchard's own sentences: the task, the phases, the checks. Or those that the owner chose at the kind, and the sentence says which. The agent's summary and gaps are never in it. Its wishes for both are left out, unless the owner opened these inputs in the choice. Its sentence then says "words of the agent that you did not read". |
 

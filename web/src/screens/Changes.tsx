@@ -10,7 +10,7 @@ import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
-import { count, isRunning, short } from "../ui/words.ts";
+import { count, isRunning, list, short } from "../ui/words.ts";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
@@ -128,7 +128,7 @@ function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): Reac
   const found = result.findings?.length ?? 0;
   if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <code>{short(result.commit)}</code></>;
   const { decision } = result;
-  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <code>{short(result.commit)}</code></>;
+  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.byChecks ? "Orchard" : decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : result.checksFirst ? "Orchard looks at its checks" : "Not decided yet"}, <code>{short(result.commit)}</code></>;
 }
 
 /** Of so many fields only those that a kind has an opinion about. The rest stands with the artifact itself. */
@@ -139,6 +139,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
   const { task } = view;
   const artifact = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
   const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
+  const byChecks = task.phaseDetails.flatMap(({ name, result }) => (result?.decision?.byChecks ? [name] : []));
   const address = addressOf(sent);
   const state = standsOf(task, sent);
   // What a step of its bar says already is not said twice.
@@ -153,7 +154,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         {artifact && <MoreAbout about={artifactPanel(task.id, artifact.id)} name={sent.title} className="size-touch" />}
         {artifact && <Button {...menuOf(artifactPanel(task.id, artifact.id))} variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
-      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{sent.beforeYes ? "Opened by itself. You have not accepted this work yet." : "Opened by rule"}</p>}
+      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{!sent.beforeYes ? "Opened by rule" : byChecks.length === 0 ? "Opened by itself. You have not accepted this work yet." : <>Opened by itself. Orchard accepted <Inert text={list(byChecks)} />, because every check passed. You accept the work at the end.</>}</p>}
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}

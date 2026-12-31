@@ -1207,6 +1207,7 @@ pub(super) fn covers(due: &ToCreate, task: &str) -> bool {
 fn nothing_against(now: &Bound) -> Work<'_> {
     Work {
         lead_accepted: false,
+        checks_accepted: false,
         any_check: true,
         all_passed: true,
         programs: &[],
@@ -1266,6 +1267,7 @@ fn speaks_against(
     let shown = &ready.shown;
     right.speaks_against(Work {
         lead_accepted: results.iter().any(|(said, _)| said.lead_said.is_some()),
+        checks_accepted: results.iter().any(|(said, _)| said.by_checks),
         any_check: !checks.is_empty(),
         all_passed: shown.sends.not_passed.is_empty()
             && !results.iter().any(|(said, _)| said.despite_checks),

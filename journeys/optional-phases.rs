@@ -84,6 +84,7 @@ async fn approves_with(
             keep: false,
             starts_from: &from,
             tries: 0,
+            checks_accept: false,
         }),
         drafts: None,
         optional: chosen,
@@ -799,6 +800,7 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
             keep: false,
             starts_from: &from,
             tries: 1,
+            checks_accept: false,
         }),
         ..first(&off)
     };

@@ -813,7 +813,10 @@ impl<'a> Look<'a> {
                     let later: Vec<_> = steps.collect();
                     wait::starts(step, &one.name, before, &holding, &later, title)
                 });
-                let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
+                let parts: Vec<_> = (starts.into_iter())
+                    .chain(one.says_checks())
+                    .chain(one.says_tries())
+                    .collect();
                 let mut says = parts.join(" ");
                 if one.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&one.name));

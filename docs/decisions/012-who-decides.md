@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for issue old-107. Drew decided the direction: the owner may let the Lead decide, and that is a setting. The rest are picks of the project lead. **Built:** the Lead can accept results where the owner allowed it, on the page "Who accepts results". Until the owner chooses that, they decide everything.
+Proposed on 2026-12-23 for issue old-107. The owner decided the direction: the owner may let the Lead decide, and that is a setting. The rest are picks of the project lead. **Built:** the Lead can accept results where the owner allowed it, on the page "Who accepts results". Orchard can also accept a step after all checks pass, where the owner allows that with “Approve and start”: see [The checks accept a step](#the-checks-accept-a-step). Until the owner chooses one of these, they decide everything.
 
 A checkpoint is a place where work waits for a yes or a no. Each has one of these choices:
 
@@ -16,7 +16,7 @@ A checkpoint is a place where work waits for a yes or a no. Each has one of thes
 
 **Accepting comes before the review,** because the review looks at the accepted commit. So "the Lead accepts Implement" means "good enough to be reviewed". A task counts as `accepted` for others only when every phase is accepted or left out by the owner.
 
-**Accepting a result starts and sends nothing by itself.** Where the owner taps “Accept and open the pull request”, [that tap says both](014-publishing.md#one-tap-for-both). The next phase needs a tap, or a start that was [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand). Since 2026-12-25 “Approve and start” does that for the whole task.
+**Accepting a result starts and sends nothing by itself,** whoever accepted it. Where the owner taps “Accept and open the pull request”, [that tap says both](014-publishing.md#one-tap-for-both). The next phase needs a tap, or a start that was [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand). Since 2026-12-25 “Approve and start” does that for the whole task.
 
 **A question needs an answer in words.** “Something else” without any is refused, on the page and in the Host. An answer of the owner also [lets the phase go on](003-dispatch.md#an-answer-lets-its-phase-go-on).
 
@@ -36,6 +36,27 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 3. **It is for exactly what was on screen:** the project, the account of its Lead, and the whole text of the workflow with its skills. If any of it changes, the owner decides again until they give the right anew. So nobody gets a softer review by editing a file. An update of Orchard that changes a ready workflow asks again too, and has no way around it: who does a step is a part of what was confirmed. The tap for the new text ends the setting for the older one, also for tasks that still run with that.
 4. **It is looked up at each decision,** and not kept by the task. So taking it back reaches older tasks too, at once, and also a yes that is on its way. Each setting has a new number, so an old yes never counts under a new one.
 5. **Only the owner changes it.**
+
+## The checks accept a step
+
+The project lead chose the default on 2026-12-30.
+
+“Approve and start” has one more line: “Accept a step by itself if every check passes”. It is ticked, and only [one place](../../web/src/screens/ChecksAccept.tsx) says so. With it, a step whose checks all passed on exactly the commit of its result is accepted, and the next one starts by the same yes. So the owner is asked once, at the end.
+
+- **It belongs to the yes to one task,** and ends with whatever [ends that yes](003-dispatch.md#what-the-owner-approved-beforehand). A yes from before says nothing about it, and neither does an older page. Then the owner accepts each step.
+- **Never a review, a design, or the last step.** The last one is also each after which nothing starts by the same yes.
+- **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first, also in a task with another text of that workflow. If that setting ends later, however it does, the results of those tasks are the owner's. Only a yes from after that can have the line again.
+- **Where the owner stepped in, the step is theirs:** once they opened it again, asked for changes or wrote about its result, no check knows what they wanted. The same goes for a step that had begun when they opened one before it. One that had not begun starts from what they accepted then.
+- **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.
+- **Never without a check,** or if one failed, was skipped, or nobody saw how it ended. What failed goes back first as long as [a try is left](003-dispatch.md#a-failed-check-goes-back).
+- **Every sign of [“unsure”](#what-unsure-is) asks the owner,** except that a Lead could not read a file, because the checks do not go by reading. Nobody looks at the change before it is accepted, so a named gap asks in every step, also in Verify.
+- **A changed `Makefile`, script or setting of a tool asks too,** by its [name](../../crates/core/src/touched.rs), because it can say what a check runs and nobody reads it first. A Lead reads it, so there it is only named. A changed test does not ask, because most good changes touch one, but it stays named.
+- **Orchard looks once at each result,** as soon as every check has ended, or nothing will run it any more. What it left to the owner stays theirs, also if a check passes later. A pause holds the look until the project goes on.
+- **A repair is another commit,** so it needs its own checks. An acceptance never moves to it.
+
+It is no word about the work. The page says “by Orchard, because every check passed” and names what the same change touched of the tests, the news say it too, and the owner can reopen the step. A right of the project to [open a pull request by itself](014-publishing.md) still needs that the owner accepted every step.
+
+The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/src/checks_accept.rs) have a [test](../../journeys/checks-accept.rs) for each of these, and [another one](../../journeys/nobody-taps-between.rs) plays a whole task.
 
 ## Conditions
 
@@ -82,7 +103,7 @@ The three may use the same model. This keeps out a reviewer that the Lead talked
 
 ## What always goes to the owner
 
-Also with `lead`:
+Also with `lead`. For the checks, 4 to 7 do not apply, because no Lead is asked and the yes itself is for steps that start by themselves:
 
 1. No setting is confirmed, or it was taken back.
 2. A named condition does not hold.
@@ -140,7 +161,7 @@ The owner chooses the command of a check, but what it runs lies in the repositor
 - **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow.
 - **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
 
-**This stays open:** a script that the named one calls, a file in a folder that the command names, one that a tool finds by itself, a `Makefile` behind `make check`, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
+**This stays open:** for the Lead a script that the named one calls and a `Makefile` behind `make check`, and also for the checks a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
 
 ### The "no" of the Lead
 
@@ -163,8 +184,6 @@ Each gets its own choice and conditions, and the format refuses them until Orcha
 - Each change of a pack asks again in every project that handed something over. So does an update of Orchard that changes its own skill for workers.
 
 ## Open, for Drew
-
-**May "the checks" be a choice?** Orchard would accept a result by itself if every check passed and it names no gap. It costs no run of a model, but it is a right that nobody had before. It would be off until the owner sets it for one phase, and never offered for the review or the last phase. It would never hold without a check, or if one was skipped or never seen to run. Nothing of it is built.
 
 **May the Lead be started for such a decision?** Today the [rule for questions](003-dispatch.md#a-question-may-start-the-project-lead) holds, so a Lead on a Claude plan gets no result at all, and the owner decides. Proposed: the tap that approves a task to start by itself also covers one start of the Lead for each result that it decides, if that tap named it with the account.
 

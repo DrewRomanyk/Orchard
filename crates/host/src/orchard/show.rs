@@ -1077,6 +1077,7 @@ fn phase(
                 .filter(|_| full.base.as_ref() != Some(&one.commit))
                 .map(|copied| copied.test_it(&one.commit)),
             steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
+            checks_first: line.checks_first.then_some(true),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)
@@ -1294,6 +1295,9 @@ fn result(result: &store::ResultView) -> PhaseResult {
             at: decision.at.clone(),
             note: some(&decision.note),
             lead_said: decision.lead_said.clone(),
+            by_checks: decision.by_checks.then(|| ByChecks {
+                tests: (result.looked.as_ref()).map_or(vec![], |looked| looked.tests.clone()),
+            }),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
                 let checks = checks.map(|(name, state, attempt)| CheckThen {
@@ -1322,6 +1326,11 @@ fn result(result: &store::ResultView) -> PhaseResult {
             note: some(&offer.note),
             repair: some(&offer.repair),
         }),
+        checks_first: None,
+        checks_left: result
+            .looked
+            .as_ref()
+            .and_then(|looked| looked.because.clone()),
         test_it: None,
         steered: None,
         findings: (!result.findings.is_empty())
@@ -3339,6 +3348,22 @@ fn phase_item(
                 "You interrupted it. It goes on with your words as soon as its end is confirmed."
                     .into(),
             at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
+    if phase.checks_first {
+        let result = phase.result.as_ref()?;
+        return Some(InboxItem {
+            section: match task.plan.held {
+                true => Section::Waiting,
+                false => Section::Working,
+            },
+            kind: InboxKind::Waiting,
+            detail: match task.plan.held {
+                true => "Orchard looks at its checks once the project goes on.".into(),
+                false => "Orchard looks at its checks first.".into(),
+            },
+            at: result.at.clone(),
             ..base
         });
     }

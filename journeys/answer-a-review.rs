@@ -145,6 +145,7 @@ impl Work {
             keep: false,
             starts_from: &from,
             tries: 0,
+            checks_accept: false,
         };
         let yes = Approve {
             revision: 1,

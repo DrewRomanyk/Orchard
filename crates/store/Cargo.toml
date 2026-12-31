@@ -76,6 +76,10 @@ name = "lead-accepts"
 path = "../../journeys/lead-accepts.rs"
 
 [[test]]
+name = "checks-accept"
+path = "../../journeys/checks-accept.rs"
+
+[[test]]
 name = "who-accepts"
 path = "../../journeys/who-accepts.rs"
 

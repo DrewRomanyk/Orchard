@@ -33,19 +33,41 @@ const FOLDERS: [&str; 14] = [
     ".cargo",
     ".config",
 ];
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 20] = [
     "makefile",
+    "gnumakefile",
+    "bsdmakefile",
+    "cmakelists.txt",
     "justfile",
     "dockerfile",
     "rakefile",
     "gemfile",
     "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "deno.json",
+    "deno.jsonc",
+    "turbo.json",
+    "nx.json",
+    "pom.xml",
+    "go.mod",
     "build.rs",
     "setup.py",
+    "noxfile.py",
 ];
 const ENDINGS: [&str; 13] = [
     "sh", "bash", "zsh", "ps1", "bat", "mk", "toml", "ini", "cfg", "yml", "yaml", "lock", "snap",
 ];
+
+/// The settings of a tool that carry one of many names, such as `.babelrc.json` or `build.gradle.kts`.
+fn is_setting(name: &str) -> bool {
+    let first = name.trim_start_matches('.').split('.').next().unwrap_or("");
+    name.starts_with('.') && first.ends_with("rc")
+        || first == "dockerfile"
+        || first.starts_with("tsconfig")
+        || first.starts_with("requirements") && name.ends_with(".txt")
+        || name.split('.').skip(1).any(|one| one == "gradle")
+}
 
 fn says_so(path: &str) -> bool {
     let path = path.to_lowercase();
@@ -54,8 +76,26 @@ fn says_so(path: &str) -> bool {
     let mut words = name.split(|c: char| !c.is_alphanumeric());
     folders.split('/').any(|one| FOLDERS.contains(&one))
         || NAMES.contains(&name)
+        || is_setting(name)
         || ending.is_some_and(|one| ENDINGS.contains(&one))
         || words.any(|one| ["test", "tests", "spec", "conftest", "config"].contains(&one))
+}
+
+/// Whether a file with this name can say what a check runs, such as a `Makefile`, a script or the settings
+/// of a tool, and is no test itself. What a test only reads can have the ending of a setting.
+fn can_say_what_runs(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let ending = Path::new(name).extension().and_then(|one| one.to_str());
+    let has = |some: &[&str]| folders.split('/').any(|one| some.contains(&one));
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    has(&["scripts", "ci", ".github", ".cargo", ".config"])
+        || NAMES.contains(&name)
+        || is_setting(name)
+        || words.any(|one| ["conftest", "config"].contains(&one))
+        || ending.is_some_and(|one| ["sh", "bash", "zsh", "ps1", "bat", "mk"].contains(&one))
+        || ending.is_some_and(|one| one != "snap" && ENDINGS.contains(&one))
+            && !has(&["fixtures", "snapshots", "__snapshots__"])
 }
 
 /// In any case and anywhere in the command, so nobody has to know what a shell makes of it, such as
@@ -75,6 +115,12 @@ fn is_named(path: &str, command: &[String]) -> bool {
 }
 
 impl Touched {
+    /// Of [`Self::others`], what can change which program a check runs and how.
+    pub fn say_what_runs(&self) -> Vec<String> {
+        let all = self.others.iter().filter(|path| can_say_what_runs(path));
+        all.cloned().collect()
+    }
+
     /// `changed` holds each path with whether it steers a tool, which the adapters know. `commands`
     /// are those of the project's checks.
     pub fn of(changed: &[(String, bool)], commands: &[Vec<String>]) -> Self {
@@ -158,4 +204,53 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
     let changed = [("AGENTS.md".into(), true), ("tests/AGENTS.md".into(), true)];
     let steering = Touched::of(&changed, &commands).steering;
     assert_eq!(steering, ["AGENTS.md", "tests/AGENTS.md"]);
+}
+
+#[test]
+fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
+    let of = |path: &str| {
+        let touched = Touched::of(&[(path.into(), false)], &[]);
+        assert_eq!(touched.others, [path], "{path}");
+        !touched.say_what_runs().is_empty()
+    };
+    for path in [
+        "Makefile",
+        "web/package.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.rs",
+        "scripts/other.mjs",
+        ".github/workflows/a.yml",
+        ".cargo/config.toml",
+        "web/vite.config.ts",
+        "pytest.ini",
+        "tests/conftest.py",
+        "tests/run.sh",
+        "tests/Makefile",
+        "tests/jest.config.js",
+        "tests/pytest.ini",
+        "tests/Cargo.toml",
+        "GNUmakefile",
+        "package-lock.json",
+        "CMakeLists.txt",
+        "app/build.gradle.kts",
+        "tsconfig.build.json",
+        ".babelrc.json",
+        "web/.eslintrc",
+        "Dockerfile.test",
+        "requirements-dev.txt",
+        "go.mod",
+    ] {
+        assert!(of(path), "{path}");
+    }
+    for path in [
+        "crates/a/tests/a.rs",
+        "web/src/list.spec.ts",
+        "src/test_list.py",
+        "tests/fixtures/a.yml",
+        "a/__snapshots__/b.txt",
+        "src/list.snap",
+    ] {
+        assert!(!of(path), "{path}");
+    }
 }

@@ -771,6 +771,7 @@ impl Orchard {
                 at: String::new(),
                 note: String::new(),
                 lead_said: None,
+                by_checks: false,
                 despite_checks: false,
                 rested_on: None,
             });

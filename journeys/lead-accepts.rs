@@ -643,6 +643,7 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
             keep: false,
             starts_from: &from,
             tries,
+            checks_accept: false,
         };
         let shown = StartsByItself {
             starts,

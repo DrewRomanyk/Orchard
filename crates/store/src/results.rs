@@ -456,6 +456,7 @@ impl Store {
             role: "owner",
             permission: "own_tap",
             setting: setting.map(|one| one.number),
+            beforehand: None,
             generation: None,
             reason: "",
         };
@@ -958,6 +959,8 @@ pub(crate) struct Decided<'a> {
     pub role: &'a str,
     pub permission: &'a str,
     pub setting: Option<i64>,
+    /// The owner's yes that lets the checks accept it.
+    pub beforehand: Option<i64>,
     pub generation: Option<i64>,
     pub reason: &'a str,
 }
@@ -990,9 +993,9 @@ impl Proposal {
             .map(|(name, state, run)| (name, state.name(), run));
         let turn = tick(tx).await?;
         sqlx::query(
-            "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
+            "INSERT INTO result_decisions(space,result,role,permission,setting,beforehand,generation,reason,
                 checks,turn,only_accept,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
                     WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
@@ -1003,6 +1006,7 @@ impl Proposal {
         .bind(decided.role)
         .bind(decided.permission)
         .bind(decided.setting)
+        .bind(decided.beforehand)
         .bind(decided.generation)
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))

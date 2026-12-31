@@ -23,12 +23,14 @@ use crate::{
     board::{Board, Look, PlanView},
     briefs,
     checks::{CheckState, ProjectCheck},
+    checks_accept::looks_first,
     conversations::{self, SameAgent, could_go_on},
     findings::{self, ChangeReview, FindingAnswer},
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
     interrupts::{EditsTo, InterruptView, interrupt},
+    lead_accepts,
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -290,7 +292,18 @@ pub struct ResultView {
     pub steered: Option<Steered>,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
+    /// Present if the owner lets the checks accept such results and Orchard looked at this one.
+    pub looked: Option<CheckLook>,
     pub decision: Option<Decision>,
+}
+
+/// What Orchard saw when it looked whether the checks may accept a result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckLook {
+    /// Why the owner has it, or `None` if it was accepted.
+    pub because: Option<String>,
+    /// The tests and scripts that the change touches, so a check can say something else by it.
+    pub tests: Vec<String>,
 }
 
 /// Who has a result that the owner lets the Lead accept.
@@ -315,6 +328,9 @@ pub struct Decision {
     /// The Lead's own reason, if it accepted this by the owner's setting. `by` is then the account
     /// that it worked on.
     pub lead_said: Option<String>,
+    /// Nobody decided it: every check had passed, and a yes of the owner allows that. `by` is then
+    /// `orchard`.
+    pub by_checks: bool,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
     /// What it rested on. `None` for one from before Orchard kept that.
@@ -453,6 +469,8 @@ pub struct PhaseSummary {
     /// The newest one that a reopened phase did not undo.
     pub result: Option<ResultView>,
     pub tries: TriesView,
+    /// Orchard looks at its result before the owner has to, because the checks may accept it.
+    pub checks_first: bool,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
 }
@@ -1921,6 +1939,7 @@ impl ResultView {
                 at: row.try_get("decided_at")?,
                 note: row.try_get("note")?,
                 lead_said: row.try_get("lead_said")?,
+                by_checks: row.try_get("by_checks")?,
                 despite_checks: row.try_get("despite_checks")?,
                 rested_on: RestedOn::from(row)?,
             }),
@@ -1950,6 +1969,14 @@ impl ResultView {
                 }),
                 false => None,
             },
+            looked: (row.try_get::<Option<&str>, _>("checks_touched")?)
+                .map(|touched| {
+                    Ok::<_, sqlx::Error>(CheckLook {
+                        because: row.try_get("checks_because")?,
+                        tests: lead_accepts::read(touched)?.others,
+                    })
+                })
+                .transpose()?,
             decision,
         })
     }
@@ -2059,6 +2086,7 @@ async fn phase_summaries(
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
+        d.role IS 'checks' AS by_checks, k.owner_because AS checks_because, k.touched AS checks_touched,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
@@ -2068,6 +2096,7 @@ async fn phase_summaries(
         JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
+        LEFT JOIN check_looks k ON k.space=r.space AND k.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)
@@ -2106,6 +2135,7 @@ async fn phase_summaries(
         let had = tried.remove(&id).unwrap_or_default();
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
+            checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
             number: row.try_get("position")?,
             name: row.try_get("name")?,
             designs: row.try_get("designs")?,
