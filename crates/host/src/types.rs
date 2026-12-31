@@ -2013,6 +2013,9 @@ sent! {
         tests_touched: Vec<String>,
         /// Other changed files the checks may use.
         checks_touched: Vec<String>,
+        /// What the checks of the pull request come to, if the owner's yes counts them. Once the checks
+        /// accepted it, only which of those did not run.
+        request_checks: RequestChecks,
         /// Orchard could only name part of what the checks might use.
         files_incomplete: bool,
         /// Orchard could read the change, but not tell which files a check uses.
@@ -2069,6 +2072,13 @@ sent! {
         note: String,
         /// What the Lead would ask the worker to change. The worker gets only what the owner sends.
         repair: String,
+    }
+
+    struct RequestChecks {
+        says: String,
+        ;
+        /// Present if nothing about them has to be read before a yes.
+        passed: bool,
     }
 
     struct ByChecks {
@@ -3944,6 +3954,8 @@ received! {
         /// Orchard may accept a step by itself if every check passes on it, but never a review or the
         /// last step. Absent is false, and then the owner accepts each one.
         checks_accept: Option<bool>,
+        /// The page said that the checks of the pull request count too. Absent is false.
+        request_checks: Option<bool>,
         /// The exact commands beside the tap. Required when checks may accept.
         checks_shown: Option<Vec<CheckCommand>>,
     }
@@ -3972,6 +3984,7 @@ received! {
         starts_from: String,
         tries: Option<i64>,
         checks_accept: Option<bool>,
+        request_checks: Option<bool>,
         /// The exact commands beside the tap. Required when checks may accept.
         checks_shown: Option<Vec<CheckCommand>>,
     }
@@ -4614,6 +4627,7 @@ received! {
         tries: Option<i64>,
         /// Only the tasks and steps named at the tick, in list and workflow order.
         checks_accept: Option<Vec<CheckedStep>>,
+        request_checks: Option<bool>,
         /// With the same tap: Orchard may open the work of each task as a draft whose design this
         /// approves.
         drafts: Option<YesToDrafts>,

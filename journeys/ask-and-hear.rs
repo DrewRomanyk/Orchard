@@ -118,6 +118,7 @@ fn pulls(files: &str) -> OfKind {
             field_of("reviewed", Type::YesNo, true),
         ],
         events: vec![],
+        checks: None,
         sets: BTreeMap::new(),
         acts: [
             (MERGE.into(), comes(MERGE, merge, true)),
@@ -299,6 +300,7 @@ impl World {
             contains: None,
             measured: None,
             logs: None,
+            why_failed: None,
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),
                 runs,

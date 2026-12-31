@@ -195,6 +195,7 @@ impl Screen {
         let accept = Accept {
             tries: 2,
             checks_accept: &self.checks_accept,
+            request_checks: false,
             number,
             leaves: &self.leaves,
             starts: &self.starts,
@@ -893,6 +894,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let accept = Accept {
         tries: 0,
         checks_accept: &[],
+        request_checks: false,
         leaves: &BTreeSet::new(),
         number: newer,
         starts: &BTreeMap::new(),

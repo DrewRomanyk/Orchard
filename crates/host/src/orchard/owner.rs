@@ -2779,6 +2779,7 @@ impl OwnerDesk for Orchard {
                 .flatten()
                 .map(|one| (&*one.key, &*one.step))
                 .collect::<Vec<_>>(),
+            request_checks: accept.request_checks == Some(true),
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
         };
@@ -3053,6 +3054,7 @@ impl OwnerDesk for Orchard {
                 starts_from: &new.starts_from,
                 tries: new.tries.unwrap_or(0),
                 checks_accept: checks.as_deref(),
+                request_checks: new.request_checks == Some(true),
                 ..starts.await?
             },
             publication: new.publication,

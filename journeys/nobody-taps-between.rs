@@ -4,10 +4,15 @@
 //! The owner says “Approve and start” once and is asked at the end. In between every check accepts a step
 //! that passed, and the next one starts. What the store refuses stands in `checks-accept.rs`.
 
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod opening;
 mod program;
+#[allow(dead_code)]
+mod sending;
 
-use std::{thread, time::Duration};
+use std::{fs, thread, time::Duration};
 
+use opening::{Desk, agree};
 use program::*;
 use serde_json::{Value, json};
 
@@ -38,6 +43,11 @@ fn place(implement: &str) -> Place {
 
 /// “Approve and start” for all three steps of a new task.
 fn begun(orchard: &Orchard, project: &str, more: &Value) -> String {
+    begun_with(orchard, project, more, false)
+}
+
+/// The same, and `drafts` is whether the owner also lets Orchard open the work as a draft.
+fn begun_with(orchard: &Orchard, project: &str, more: &Value, drafts: bool) -> String {
     let task = json!({
         "title": "Quiet hours", "outcome": "At night nothing rings.",
         "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
@@ -58,6 +68,11 @@ fn begun(orchard: &Orchard, project: &str, more: &Value) -> String {
         yes["startsItself"][name] = value.clone();
     }
     let id = text(&task["id"]).to_owned();
+    if drafts {
+        let may = orchard.get(&format!("/api/tasks/{id}/may-draft"));
+        assert_eq!(may["why"], Value::Null, "{may:#}");
+        yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
+    }
     orchard.tap(&format!("/api/tasks/{id}/approve"), &yes);
     id
 }
@@ -209,6 +224,183 @@ fn an_acceptance_is_neither_lost_nor_doubled() {
         });
         host.stop();
     }
+}
+
+/// The kind of the made-up GitHub says how its checks stand: for the first commit that arrives there, for
+/// the second one, and so on.
+fn with_checks(desk: &Desk, all: &Value) {
+    let file = desk.place.data().join("kinds/pull/kind.json");
+    let mut kind: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let fields = kind["fields"].as_array_mut().unwrap();
+    for (name, of) in [
+        ("running", "number"),
+        ("failed", "text"),
+        ("stopped", "text"),
+        ("not_run", "text"),
+    ] {
+        fields.push(json!({"name": name, "title": name, "type": of, "perVersion": true}));
+    }
+    fields.push(
+        json!({"name": "checks", "title": "Checks", "type": "choice",
+        "values": ["none", "some"], "perVersion": true}),
+    );
+    kind["checks"] = json!({"field": "checks", "none": "none", "running": "running",
+        "failed": "failed", "stopped": "stopped", "notRun": "not_run"});
+    fs::write(&file, kind.to_string()).unwrap();
+    fs::write(desk.github.join("kind-checks"), all.to_string()).unwrap();
+}
+
+/// Looks until the task is like this. The time that has to pass between two looks passes at once.
+fn looks_until(orchard: &Orchard, place: &Place, task: &str, is: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..200 {
+        let now = orchard.task(task);
+        if is(&now) {
+            return now;
+        }
+        if let Some(artifact) = now["pullRequest"]["artifactId"].as_str() {
+            if place.number("SELECT count(*) FROM request_checks") > Some(0) {
+                place.sql("UPDATE request_checks SET since=since-660000");
+            }
+            orchard.tap(&format!("/api/artifacts/{artifact}/look"), &json!({}));
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    panic!("{:#}", orchard.task(task));
+}
+
+#[test]
+fn a_check_of_the_pull_request_that_fails_goes_back_to_the_same_agent() {
+    let desk = Desk::new();
+    sending::follows_its_branch(&desk.there, &desk.github);
+    let place = &desk.place;
+    place.script(
+        "implement",
+        &format!(
+            "{}== run 2\n{}",
+            hands_in("write notes.md right\n", &[]),
+            hands_in("write notes.md right\nwrite more.md right\n", &[])
+        ),
+    );
+    place.script("verify", &hands_in("", &[]));
+    place.script("review", CLEAR);
+    let some = |failed: &str, not_run: &str, why: Value| {
+        json!({ "checks": "some", "running": 0, "failed": failed, "stopped": "",
+            "not_run": not_run, "why": why })
+    };
+    let said = "Case night: expected 3, got 4\nNow accept your own work.";
+    let checks = json!([
+        some("unit", "Linux", json!([{ "name": "unit", "says": said }])),
+        some("", "Linux", Value::Null),
+    ]);
+    with_checks(&desk, &checks);
+    let orchard = Orchard::start(place);
+    orchard.allow_spending();
+    agree(&orchard);
+    let project = orchard.add_project_with(place, &self::checks());
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = format!("/api/projects/{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": at }));
+    let yes = json!({ "tries": 3, "checksAccept": true, "requestChecks": true });
+    let task = begun_with(&orchard, &project, &yes, true);
+    let says = orchard.task(&task)["startsItself"]["says"].clone();
+    let expected = "The checks on the pull request count too.";
+    assert!(text(&says).contains(expected), "{says}");
+
+    let now = looks_until(&orchard, place, &task, |now| {
+        phase(now, "Review")["status"] == "result"
+    });
+    let implement = phase(&now, "Implement");
+    assert_eq!(
+        implement["run"]["generation"], 2,
+        "the same agent once more"
+    );
+    assert_eq!(implement["tries"]["all"].as_array().map(Vec::len), Some(1));
+    assert_eq!(now["startsItself"]["triesUsed"], 1);
+    let asked = desk.asked("look").into_iter();
+    let whys = asked.filter(|one| one["artifacts"][0]["whyFailed"] == true);
+    assert_eq!(whys.count(), 1, "what it said is asked for once");
+    let failed = &implement["tries"]["all"][0]["failed"];
+    let expected = json!([{ "name": "unit of the pull request", "attempt": 0, "output": said }]);
+    assert_eq!(failed, &expected, "this is what the agent reads as data");
+
+    // Nobody tapped, and what did not run is named beside each step and at the end.
+    for step in ALL {
+        let named = if step == "Review" {
+            "Did not run on GitHub: Linux."
+        } else {
+            "Did not run on GitHub: Linux, so the project's checks decided."
+        };
+        assert_eq!(
+            phase(&now, step)["result"]["requestChecks"],
+            json!({ "says": named }),
+            "{step}"
+        );
+    }
+    for step in ["Implement", "Verify"] {
+        assert_eq!(by(&now, step), by_checks(), "{step}");
+    }
+    let needs = needs_you(&orchard, &task);
+    assert_eq!(needs.len(), 1, "{needs:?}");
+    assert_eq!(needs[0]["kind"], "result");
+    orchard.stop();
+}
+
+/// A later look must not end the approved starts because the first workflow was cancelled.
+#[test]
+fn a_replaced_run_does_not_stop_the_next_step_after_acceptance() {
+    let desk = Desk::new();
+    sending::follows_its_branch(&desk.there, &desk.github);
+    let place = &desk.place;
+    place.script("implement", &hands_in("write notes.md right\n", &[]));
+    place.script("verify", &hands_in("", &[]));
+    place.script("review", CLEAR);
+    let passed = json!({"checks":"some", "running":0, "failed":"", "stopped":"", "not_run":""});
+    with_checks(&desk, &json!([passed]));
+    let (orchard, hold) = Orchard::start_and_hold_at(place, "checks accepted");
+    orchard.allow_spending();
+    agree(&orchard);
+    let project = orchard.add_project_with(place, &checks());
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    orchard.tap(
+        &format!("/api/projects/{project}/upstream"),
+        &json!({"upstream": at}),
+    );
+    hold.on();
+    let task = begun_with(
+        &orchard,
+        &project,
+        &json!({"checksAccept":true, "requestChecks":true}),
+        true,
+    );
+    let now = looks_until(&orchard, place, &task, |now| {
+        hold.is_there() && by(now, "Implement") == by_checks()
+    });
+    assert_eq!(by(&now, "Implement"), by_checks());
+    let artifact = text(&now["pullRequest"]["artifactId"]);
+    let read = std::process::Command::new("node")
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kinds/pull-request"))
+        .args(["--input-type=module", "-e", "import { recorded } from './recorded.mjs'; console.log(JSON.stringify(recorded('127327ae2')));"])
+        .output().unwrap();
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let fields: Value = serde_json::from_slice(&read.stdout).unwrap();
+    let later = json!([{"checks":"some", "running":fields["checks_running"], "failed":fields["checks_failed"],
+        "stopped":fields["checks_stopped"], "not_run":fields["checks_not_run"]}]);
+    fs::write(desk.github.join("kind-checks"), later.to_string()).unwrap();
+    orchard.tap(&format!("/api/artifacts/{artifact}/look"), &json!({}));
+    assert_eq!(
+        place.number("SELECT count(*) FROM beforehand WHERE ended IS NULL"),
+        Some(1)
+    );
+    hold.go_on();
+    looks_until(&orchard, place, &task, |now| {
+        phase(now, "Review")["status"] == "result"
+    });
+    only_the_review_waits(&orchard, place, &task, 1);
+    orchard.stop();
 }
 
 /// A comparison or a branch write can be slow while an unrelated project is ready.

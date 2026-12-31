@@ -8,7 +8,7 @@ import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
-import { cannotWait, CHECKS_ACCEPT, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { cannotWait, CHECKS_ACCEPT, holding, impossible, invalid, MERGING, nameOf, placed, reads, REQUEST_CHECKS, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { Parts } from "./optional.ts";
@@ -2754,10 +2754,10 @@ export class Mock {
     if (paused?.number !== pause || (paused && task.pace !== pace) || phases.some(({ phaseId, generation }) => ran(phaseId) !== generation)) throw outdated("This has changed since the page showed it. Look at it again.");
   }
 
-  /** Whose steps the checks may accept. This stand-in only says so. The tests against the real Host have the rest. */
-  #checksAccept = new Set<string>();
+  /** What a yes says about the checks. This stand-in only repeats it. The tests against the real Host have the rest. */
+  #ofChecks = new Map<string, string>();
 
-  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0, checksAccept = false }: T.ByItself): void {
+  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0, checksAccept, requestChecks }: T.ByItself): void {
     this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), startsFrom });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
@@ -2770,7 +2770,7 @@ export class Mock {
     this.#keepAgent(task.projectId, keep, accountId, asks);
     const number = known.number + 1;
     task.startsItself = { number, accountId, phaseIds, ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
-    this.#checksAccept[checksAccept ? "add" : "delete"](task.id);
+    this.#ofChecks.set(task.id, `${checksAccept ? ` ${CHECKS_ACCEPT}` : ""}${requestChecks ? ` ${REQUEST_CHECKS}` : ""}`);
     task.startsBefore = { number, holds: true };
     task.pace++;
     this.#later(2, () => this.startApproved(task));
@@ -2868,7 +2868,7 @@ export class Mock {
     const { name, budget, runsAs } = this.#account(starts.accountId);
     const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
     const held = this.#held(task) ? " But the project is paused. Nothing starts before it goes on." : "";
-    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, later.map((p) => p.name), (id) => this.task(id).title)}${this.#checksAccept.has(task.id) ? ` ${CHECKS_ACCEPT}` : ""}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
+    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, later.map((p) => p.name), (id) => this.task(id).title)}${this.#ofChecks.get(task.id) ?? ""}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
   }
 
   #unblock(task: T.Task): void {
@@ -3068,7 +3068,8 @@ export class Mock {
     const older = project.olderChecks?.find((o) => o.taskId === task.id);
     if (!older || JSON.stringify([older.checks, project.checks]) !== JSON.stringify([was, checks])) throw outdated("The checks were changed after this was shown.");
     if (acceptUnder !== undefined && (!task.startsItself?.holds || task.startsItself.number !== acceptUnder)) throw outdated("Read the approval again.");
-    this.#checksAccept[acceptUnder === undefined ? "delete" : "add"](task.id);
+    const counts = this.#ofChecks.get(task.id)?.includes(REQUEST_CHECKS);
+    this.#ofChecks.set(task.id, `${acceptUnder !== undefined ? ` ${CHECKS_ACCEPT}` : ""}${counts ? ` ${REQUEST_CHECKS}` : ""}`);
     if (task.checksChoice !== undefined) task.checksChoice = acceptUnder !== undefined;
     project.olderChecks = project.olderChecks!.filter((o) => o !== older);
     if (!project.olderChecks.length) delete project.olderChecks;

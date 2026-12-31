@@ -9,6 +9,7 @@ use orchard_core::{
     handoff::{Asker, Blocked},
     needs_person::Action,
     phase::Status,
+    request_checks::REQUEST_CHECKS,
     tries::{MOST, says},
 };
 use sqlx::{Result, Row, SqliteConnection};
@@ -54,6 +55,8 @@ pub struct ByItself<'a> {
     /// Every check that passes may accept a step for which another one follows, see
     /// [`orchard_core::accept::Step`].
     pub checks_accept: Option<&'a [crate::ProjectCheck]>,
+    /// The checks of its pull request count too, see [`orchard_core::request_checks`].
+    pub request_checks: bool,
 }
 
 /// How a task stood on the page when the owner said yes to more than one start of now. Whatever
@@ -185,6 +188,8 @@ pub(crate) struct Beforehand {
     pub used: i64,
     /// See [`ByItself::checks_accept`].
     pub checks_accept: bool,
+    pub request_checks: bool,
+    pub request_stop: Option<String>,
     /// The last phase of the task that changes files, by its ID and name.
     pub change: Option<(String, String)>,
 }
@@ -227,6 +232,12 @@ impl Beforehand {
     /// What it lets the checks do, as long as a step follows that it starts.
     pub fn says_checks(&self) -> Option<String> {
         (self.checks_accept && !self.phases.is_empty()).then(|| CHECKS_ACCEPT.into())
+    }
+
+    /// Whether the checks of the pull request matter to either of them.
+    pub fn says_request_checks(&self) -> Option<String> {
+        let matters = self.says_checks().is_some() || self.says_tries().is_some();
+        (self.request_checks && matters).then(|| REQUEST_CHECKS.into())
     }
 
     /// Something can still start because of it.
@@ -522,7 +533,14 @@ async fn given(
     let mut all = answered(tx, space, task).await?;
     all.extend(read(tx, space, task).await?);
     all.retain(|(_, one)| one.ended.is_none() && one.has_left());
-    Ok(all)
+    // Both the queue and the handoff read this. A look can come between them.
+    let mut ready = Vec::new();
+    for (task, one) in all {
+        if !crate::request_checks::holds_next(tx, space, &one).await? {
+            ready.push((task, one));
+        }
+    }
+    Ok(ready)
 }
 
 /// The phases that may start now without another tap, or the ones that only the pause of this project
@@ -815,7 +833,8 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let before = (number, holds);
         let what = (starts.account, phases, before, starts.pause, starts.keep);
         let said = starts.asks.with(json(&(what, starts.starts_from)));
-        with_checks(with_tries(said, starts.tries), starts.checks_accept)
+        let said = with_checks(with_tries(said, starts.tries), starts.checks_accept);
+        with_request_checks(said, starts.request_checks)
     })
 }
 
@@ -824,6 +843,14 @@ pub(crate) fn with_checks(said: String, accept: Option<&[crate::ProjectCheck]>) 
     match accept {
         None => said,
         Some(checks) => json(&(said, "checks accept", checks)),
+    }
+}
+
+/// The same for one whose page did not say that the checks of the pull request count.
+pub(crate) fn with_request_checks(said: String, count: bool) -> String {
+    match count {
+        false => said,
+        true => json(&(said, "request checks")),
     }
 }
 
@@ -919,6 +946,7 @@ pub(crate) async fn add(
         without: None,
         tries: starts.tries,
         checks_accept: starts.checks_accept.is_some(),
+        request_checks: starts.request_checks,
     };
     Ok(Ok(write(tx, tap, task, on, &phases).await?))
 }
@@ -931,6 +959,7 @@ struct On<'a> {
     without: Option<&'a str>,
     tries: i64,
     checks_accept: bool,
+    request_checks: bool,
 }
 
 /// The phase that asked goes on, on the account of the run with this generation and for whoever was
@@ -963,6 +992,7 @@ pub(crate) async fn add_answer(
         // The yes to the design keeps its own.
         tries: 0,
         checks_accept: false,
+        request_checks: false,
     };
     write(tx, tap, run.try_get("task")?, on, &[(phase, generation)]).await?;
     Ok(())
@@ -980,11 +1010,11 @@ async fn write(
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            answers,without,tries,checks_accept,designs,publication,revision,plan)
+            answers,without,tries,checks_accept,request_checks,designs,publication,revision,plan)
         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
             -- Where the owner set who accepts, no yes has this, also not once they take that back.
             ?13 AND NOT EXISTS (SELECT 1 FROM tasks_with_setting c WHERE c.space=?1 AND c.task=?2),
-            p.designs,
+            ?14, p.designs,
             (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2)
@@ -1003,6 +1033,7 @@ async fn write(
     .bind(on.tries)
     .bind(phases.first().map(|(phase, _)| *phase))
     .bind(on.checks_accept)
+    .bind(on.request_checks)
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
@@ -1053,6 +1084,7 @@ async fn select(
     let sql = format!(
         "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries, b.checks_accept,
+        b.request_checks, b.request_stop,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
@@ -1152,6 +1184,8 @@ async fn select(
             tries,
             used: row.try_get("used")?,
             checks_accept: row.try_get("checks_accept")?,
+            request_checks: row.try_get("request_checks")?,
+            request_stop: row.try_get("request_stop")?,
             change: Option::zip(row.try_get("change")?, row.try_get("change_name")?),
         };
         all.push((row.try_get("task")?, one));

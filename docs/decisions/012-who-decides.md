@@ -62,6 +62,35 @@ When the owner decides, the task and Home name every step that Orchard accepted.
 
 The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/src/checks_accept.rs) have a [test](../../journeys/checks-accept.rs) for each of these, and [another one](../../journeys/nobody-taps-between.rs) plays a whole task.
 
+### The checks of the pull request count too
+
+Once [a draft of the work](014-publishing.md) is there, the checks at its place look at the same commit. They count like the project's own ones, for the last step that changes files and for each one after it, whether the checks or the Lead accept it. The page says “The checks on the pull request count too.” An earlier yes without that sentence does not have it.
+
+| What they say about exactly the commit that Orchard sent | Then |
+|---|---|
+| All passed | The step goes on as above |
+| One failed, and all have ended | [A try](003-dispatch.md#a-failed-check-goes-back), with the end of what it printed as data. Without a try the owner is asked. |
+| One runs or waits, nobody could read them, or the commit is still on its way | Orchard waits, and asks the owner after three hours on its way, and after three more once it is there. The time of a result counts only while Orchard runs, so a computer that slept asks nothing by itself. |
+| One was cancelled, ran out of time or wants something from a person, such as a workflow that waits for a yes | The owner is asked |
+| Nothing runs any more, and one was skipped, neutral or never there, or there is none at all | After ten quiet minutes the project's own checks decide, and Orchard names those that did not run |
+| The commit cannot get there without the owner, or nothing can tell how they stand | The owner is asked |
+
+Orchard counts each named job for the same commit, workflow and event separately. A skipped job leaves the last answer in place. One still running must finish, even while the workflow waits for its next job. For two answers from the same job, the attempt that started later counts. A failure still counts. If a workflow waits for approval, never starts or runs out of time without showing a job, it needs an answer for the same event. A job that only ever skipped cannot give that answer, even if another job passed.
+
+Only a cancellation can be replaced across different job names. For the same commit, workflow and event, Orchard leaves out a cancelled run or job while a higher run number is at work, even before its first job appears. The cancellation stays out if that run succeeds with at least one answer beyond skipped or neutral. A failed or cancelled replacement gives no such answer. Orchard still names jobs that only skipped among those that did not run.
+
+**Why one that does not run stops nothing.** Many projects run their large checks only once a pull request is no draft any more, and this repository is one of them. Orchard opens only drafts, so asking then would ask at every task, and nobody would read it after the third time. The project's own checks passed on the same files, and whatever the place demands still has to pass before the merge, where nothing changes.
+
+- **Never without the project's own checks.** They have to pass on exactly that commit, or the owner is asked.
+- **What did not run is named** beside the step, and again beside the question at the end. A new commit, another set of checks or a break in what Orchard can read starts the ten minutes again.
+- **If a check begins after Orchard or the Lead accepted a step,** the next automatic start waits for it. A pass or a new quiet period with no failure lets it go on. A failure, cancellation or timeout ends the automatic starts and asks once, by name. The accepted step stays accepted and uses no try. The owner can start the next step by hand. A step that started already goes on, and a step the owner accepted holds nothing back. The last question still names the check.
+- **Orchard asks for the end of a log once for each time that a commit fails,** and only for a yes that can send the work back.
+- **What was left to the owner for a reason stays theirs.** A check that ends or fails later does not take it from them. That holds also if a try is left, if the Lead left it to them, and if they then sent the commit themselves. A result without such a reason only waits for their yes, and a check that fails late can use a try.
+- **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past one that failed.
+- **Work without a pull request waits for none.**
+
+The [rule](../../crates/core/src/request_checks.rs) and the [step](../../crates/store/src/request_checks.rs) have [a test](../../journeys/request-checks.rs) for each line. The kind says [how its checks stand](../../contracts/artifact/README.md#its-checks).
+
 ## Conditions
 
 They are always about exactly the commit of the result and the approval in force.

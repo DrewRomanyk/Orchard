@@ -15,7 +15,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, Had, StartsShown, add, with_tries},
+    beforehand::{ByItself, Had, StartsShown, add, with_request_checks, with_tries},
     board::{Board, Look, New, settle},
     briefs,
     checks::ProjectCheck,
@@ -273,6 +273,8 @@ pub struct Accept<'a> {
     pub tries: i64,
     /// The line and step names at the tick, in the order shown. Empty without a tick.
     pub checks_accept: &'a [(&'a str, &'a str)],
+    /// As [`ByItself::request_checks`], for each of them.
+    pub request_checks: bool,
     /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
@@ -524,6 +526,7 @@ impl Store {
             pause,
             tries,
             checks_accept,
+            request_checks,
             drafts,
             optional,
         } = accept;
@@ -550,7 +553,7 @@ impl Store {
         } else {
             what
         };
-        let what = what + &draft_rights::told(drafts);
+        let what = with_request_checks(what, request_checks) + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
             .collect();
@@ -739,6 +742,7 @@ impl Store {
                     .iter()
                     .any(|(key, _)| *key == line.key)
                     .then_some(&shown.checks),
+                request_checks,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));

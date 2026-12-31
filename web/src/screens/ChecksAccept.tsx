@@ -20,6 +20,14 @@ export function decisions({ leadByHand, checksTogether }: Pick<Task, "leadByHand
   });
 }
 
+/**
+ * What a yes that lets the checks of the pull request count says. Only a tap beside these words sends it. A pull request
+ * begins as a draft, and many projects run their large checks only once it is none any more.
+ */
+export const RequestChecks = () => (
+  <p className="text-sm text-muted-foreground">The checks on the pull request count too.</p>
+);
+
 type Choice = RefObject<HTMLDivElement | null>;
 
 export function ChecksReminder({ choice }: { choice: Choice }) {
@@ -58,12 +66,14 @@ export function ChecksAccept({ choice, on, set, steps, commands, busy = false }:
 export function acceptedByChecks(task: Task) {
   const steps: string[] = [];
   const files = new Set<string>();
+  const notices = new Set<string>();
   const tests = new Set<string>();
   let incomplete = false, unreadable = false, uncertain = false;
   for (const { name, status, result } of task.phaseDetails) {
     if (status !== "done" || result?.decision?.kind !== "accepted") continue;
     const { byChecks } = result.decision;
     if (byChecks) steps.push(name);
+    if (result.requestChecks && !result.requestChecks.passed) notices.add(result.requestChecks.says);
     const recognized = byChecks?.tests ?? result.testsTouched ?? [];
     const other = result.checksTouched ?? [];
     const known = recognized.length + other.length;
@@ -73,14 +83,15 @@ export function acceptedByChecks(task: Task) {
     for (const test of recognized) tests.add(test);
     for (const file of other) files.add(file);
   }
-  return { steps, tests: [...tests], files: [...files], incomplete, uncertain, unreadable };
+  return { steps, notices: [...notices], tests: [...tests], files: [...files], incomplete, uncertain, unreadable };
 }
 
 export const ChangedTests = ({ tests }: { tests: string[] }) => <>Changed tests that Orchard recognizes: <Inert text={list(tests)} />.</>;
 
-export function AcceptedSteps({ steps, tests, files, incomplete, uncertain, unreadable }: ReturnType<typeof acceptedByChecks>) {
+export function AcceptedSteps({ steps, tests, files, notices, incomplete, uncertain, unreadable }: ReturnType<typeof acceptedByChecks>) {
   return <>
-    {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>}
+    {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} />{notices.length === 0 && " because every check passed"}.</p>}
+    {notices.map((says) => <p key={says}><Inert text={says} /></p>)}
     {tests.length > 0 && <p><ChangedTests tests={tests} /></p>}
     {files.length > 0 && <p>Changed files that the checks may use: <Inert text={list(files)} />.</p>}
     {incomplete && <p>There may be more.</p>}

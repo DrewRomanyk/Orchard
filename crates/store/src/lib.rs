@@ -47,6 +47,7 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
+mod request_checks;
 mod requests;
 mod requests_outside;
 mod results;
@@ -148,6 +149,7 @@ pub use proposals::{
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
+pub use request_checks::WaitOver;
 pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
@@ -247,7 +249,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 98; // the checks accept a step
+pub const VERSION: i64 = 99; // count the checks on the pull request
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -592,6 +594,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "checks_accept",
             "INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1))",
         ),
+        (
+            "beforehand",
+            "request_checks",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (request_checks IN (0, 1))",
+        ),
+        ("result_decisions", "not_run", "TEXT"),
+        ("beforehand", "request_stop", "TEXT"),
         ("news_waits", "through", "INTEGER"),
         ("runs", "signed_in", "TEXT"),
         ("plan_limits", "signed_in", "TEXT"),

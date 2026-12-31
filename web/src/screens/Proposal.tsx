@@ -41,7 +41,7 @@ import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 import { WholeWay, type Doer } from "./WholeWay.tsx";
-import { CHECKS_ACCEPT, ChecksAccept, decisions } from "./ChecksAccept.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, decisions, RequestChecks } from "./ChecksAccept.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -513,6 +513,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const builds = (some: ProposalLine[]) => some.some((line) => line.approves && !line.isBrief && line.workflow.phases.some((phase) => !phase.readOnly));
   // Of the whole list, so that leaving out a task is no news about this.
   const drafts = useDrafts(project.upstream && builds(list.tasks) ? paths.read.mayDraftList(project.id) : undefined);
+  const requestChecks = !!(drafts.on && drafts.can && !drafts.kept) && changers.length > 0 && (can && accepts || tries > 0);
   const shown = useShown(known && accounts && !drafts.loads ? {
     list: { number, tasks: list.tasks, checks }, leaves: left.map(({ key }) => key), from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
     usual, takes: Object.fromEntries(all.map(({ line, takes }) => [line.key, takes])), agent: project.agent, pause: pauseFor(project), drafts: drafts.facts,
@@ -547,7 +548,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept }) }), ...(builds(tasks) && yesTo(was.drafts)),
+        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept }), ...(requestChecks && { requestChecks: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
@@ -584,6 +585,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           {untouched.map(({ key, title, untouched }) => <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched!)} /></p>)}
         </div>
       )}
+      {requestChecks && <RequestChecks />}
       {builds(tasks) && <OpensDraft of={drafts} busy={change.busy} />}
       <More title="Details">{() => (
         <>

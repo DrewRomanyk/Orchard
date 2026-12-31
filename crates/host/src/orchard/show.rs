@@ -21,6 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
+    request_checks::Stands as OfRequest,
     review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
@@ -1115,6 +1116,14 @@ fn phase(
                 .map(|copied| copied.test_it(&one.commit)),
             steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
             checks_first: line.checks_first.then_some(true),
+            request_checks: request_checks(line).or_else(|| {
+                let decision = one.decision.as_ref()?;
+                let names = decision.not_run.as_deref()?;
+                Some(RequestChecks {
+                    says: orchard_core::request_checks::did_not_run(names, decision.by_checks),
+                    passed: None,
+                })
+            }),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)
@@ -1181,13 +1190,20 @@ fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
     let tries = &phase.tries;
     let (n, of) = (tries.used + 1, tries.allowed);
     match &tries.next {
-        Next::Later => Some((
-            TryStep::Later,
-            format!(
-                "Its checks have not all ended. If one fails, Orchard sends the work back by itself. \
-                 That would be try {n} of {of}."
-            ),
-        )),
+        Next::Later => {
+            let (why, subject) = if phase.confirming_request_checks {
+                (CONFIRMING, "a check")
+            } else {
+                ("Its checks have not all ended.", "one")
+            };
+            Some((
+                TryStep::Later,
+                format!(
+                    "{why} If {subject} fails, Orchard sends the work back by itself. \
+                     That would be try {n} of {of}."
+                ),
+            ))
+        }
         Next::Again(no) => Some((
             TryStep::Again,
             format!(
@@ -1371,6 +1387,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             repair: some(&offer.repair),
         }),
         checks_first: None,
+        request_checks: None,
         checks_left: result
             .looked
             .as_ref()
@@ -1406,6 +1423,19 @@ fn result(result: &store::ResultView) -> PhaseResult {
             claims.collect()
         }),
     }
+}
+
+const CONFIRMING: &str = "Orchard looks once more before it goes on.";
+
+fn request_checks(phase: &store::PhaseSummary) -> Option<RequestChecks> {
+    Some(RequestChecks {
+        says: if phase.confirming_request_checks {
+            format!("The checks of the pull request passed. {CONFIRMING}")
+        } else {
+            phase.request_checks.words()?
+        },
+        passed: (phase.request_checks == OfRequest::Passed).then_some(true),
+    })
 }
 
 fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered {
@@ -3428,6 +3458,7 @@ fn phase_item(
                 (Next::Again(no), false) => {
                     format!("{}. The work goes back by itself.", capital(&no.words()))
                 }
+                (Next::Later, _) if phase.confirming_request_checks => CONFIRMING.into(),
                 _ => "Its checks run.".into(),
             },
             at: ended.max(result).unwrap_or(base.at),
@@ -3456,6 +3487,7 @@ fn phase_item(
             kind: InboxKind::Waiting,
             detail: match task.plan.held {
                 true => "Orchard looks at its checks once the project goes on.".into(),
+                false if phase.confirming_request_checks => CONFIRMING.into(),
                 false => "Orchard looks at its checks first.".into(),
             },
             at: result.at.clone(),

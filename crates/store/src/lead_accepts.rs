@@ -12,6 +12,7 @@ use orchard_core::{
     lead::MINUTES,
     needs_person::Action,
     phase::Status,
+    request_checks::Stands,
     review::{Scope, Word},
     touched::Touched,
 };
@@ -25,6 +26,7 @@ use crate::{
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
     needs_person::{About, held},
+    request_checks,
     results::{Decided, Proposal},
     reviews::is_of_pull_request,
     tries::goes_back,
@@ -248,7 +250,7 @@ impl Store {
     pub async fn results_to_offer(&self, space: &str, project: &str) -> Result<Vec<ToOffer>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT r.id, r.phase, r.files, f.project, f.started_from
+            "SELECT r.id, r.phase, r.files, f.task, f.project, f.started_from
             FROM results r JOIN phase_facts f USING(space,phase)
             JOIN tasks t ON t.space=f.space AND t.id=f.task
             JOIN counting_settings c ON c.space=t.space AND c.task=t.id
@@ -273,7 +275,10 @@ impl Store {
                 continue;
             };
             // It goes to its agent first, and the next result is another one.
-            if goes_back(&mut tx, space, phase).await? {
+            let task: &str = row.try_get("task")?;
+            if goes_back(&mut tx, space, phase).await?
+                || request_checks::holds(&mut tx, space, task, phase).await?
+            {
                 continue;
             }
             all.push(ToOffer {
@@ -308,7 +313,9 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(false);
         };
-        if goes_back(&mut tx, space, &found.phase).await? {
+        if goes_back(&mut tx, space, &found.phase).await?
+            || request_checks::holds(&mut tx, space, found.task(), &found.phase).await?
+        {
             return Ok(false);
         }
         let setting = for_lead(&mut tx, space, &found.phase).await?;
@@ -736,8 +743,21 @@ async fn why_owner(
         same_checks,
         ..facts.seen(offered.touched.as_ref())
     };
-    let all = doubts(&offered.setting.accepts.needs, &seen);
-    let words: Vec<_> = all.iter().map(|doubt| doubt.words()).collect();
+    let mut all = doubts(&offered.setting.accepts.needs, &seen);
+    let of_request = request_checks::of_result(tx, space, found.task(), &found.phase).await?;
+    if matches!(of_request, Stands::NotRun(_))
+        && seen.checks == Checks::None
+        && !all.contains(&Doubt::NoChecks)
+    {
+        all.push(Doubt::NoChecks);
+    }
+    let words = all.iter().map(|doubt| doubt.words());
+    // Orchard gives the Lead no result that still waits, so one began again since. It comes only once.
+    let of_request = match of_request {
+        Stands::Waits => of_request.words(),
+        _ => of_request.doubt(),
+    };
+    let words: Vec<_> = words.chain(of_request).collect();
     Ok((!words.is_empty()).then(|| words.join(" ")))
 }
 

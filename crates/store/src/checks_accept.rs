@@ -18,6 +18,7 @@ use crate::{
     commands::Touches,
     lead_accepts::{Facts, Ran, UNREADABLE, kept, ran},
     needs_person::{About, held},
+    request_checks,
     results::{Decided, Proposal},
     tries::goes_back,
     values::json,
@@ -103,7 +104,9 @@ async fn is_due(
     .bind(resuming)
     .fetch_one(&mut *tx)
     .await?;
-    let rests = rests || goes_back(tx, space, phase).await?;
+    let rests = rests
+        || goes_back(tx, space, phase).await?
+        || request_checks::holds(tx, space, task, phase).await?;
     Ok((!rests).then_some(one))
 }
 
@@ -167,6 +170,13 @@ pub(crate) async fn after_acceptance(
     let Some(found) = Proposal::read(tx, space, &result).await? else {
         return Ok(None);
     };
+    if request_checks::of_result(tx, space, task, phase)
+        .await?
+        .doubt()
+        .is_some()
+    {
+        return Ok(None);
+    }
     let nothing = Touched::default();
     Ok(
         why_owner(tx, space, &found, &result, one.number, Some(&nothing))
@@ -260,6 +270,8 @@ impl Store {
         if one.is_none_or(|one| one.number != new.beforehand) || now != new.checks {
             return Ok(false);
         }
+        let of_request =
+            request_checks::of_result(&mut tx, space, found.task(), &found.phase).await?;
         let because = match touched {
             None => Some(UNREADABLE.into()),
             Some(touched) => {
@@ -267,6 +279,8 @@ impl Store {
                 why_owner(&mut tx, space, &found, result, new.beforehand, touched).await?
             }
         };
+        let all: Vec<_> = because.into_iter().chain(of_request.doubt()).collect();
+        let because = (!all.is_empty()).then(|| all.join(" "));
         sqlx::query(
             "INSERT INTO check_looks(space,result,beforehand,touched,checks,owner_because)
             VALUES (?,?,?,?,?,?)",
@@ -304,7 +318,13 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
             // Nobody asks the owner about it, so they hear that it happened.
-            let says = format!("Every check passed, so Orchard accepted {phase} of “{title}”.");
+            let says = match of_request {
+                orchard_core::request_checks::Stands::NotRun(names) => {
+                    let why = orchard_core::request_checks::did_not_run(&names, true);
+                    format!("Orchard accepted {phase} of “{title}”. {why}")
+                }
+                _ => format!("Every check passed, so Orchard accepted {phase} of “{title}”."),
+            };
             let at = tick(&mut tx).await?;
             tell(&mut tx, space, &says, at, &[found.task().into()]).await?;
         }

@@ -624,6 +624,45 @@ CREATE TABLE IF NOT EXISTS artifacts (
     CHECK (gone = 0 OR why IS NOT NULL)
 ) STRICT;
 
+-- What the checks of a pull request said about a commit that Orchard sent there, by the last reading that
+-- had this commit. `names` are those that `said` is about, and both are the same since the reading at
+-- `since`. 'nothing' is a kind that does not tell. `why` is what each of those that failed said last, as
+-- [name, words] from outside, and NULL until Orchard asked for it. See decision 012.
+CREATE TABLE IF NOT EXISTS request_checks (
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    version TEXT NOT NULL,
+    said TEXT NOT NULL CHECK (said IN
+        ('nothing', 'unknown', 'running', 'failed', 'stopped', 'not_run', 'passed')),
+    names TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    read_at INTEGER NOT NULL,
+    why TEXT CHECK (json_valid(why)),
+    PRIMARY KEY (space, artifact, version),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    CHECK (why IS NULL OR said = 'failed')
+) STRICT;
+
+-- For how many milliseconds a result waited for the checks of its pull request while Orchard ran, up to
+-- `at`. `open` is 0 once nothing about them can come any more, and the time begins anew if something can
+-- again. `sent` is the commit that Orchard found there at `arrived`, and the time counts from then. A
+-- reading from before that says nothing about it. `left_by` is the yes under which the owner was asked
+-- because of them, so the work does not go back by itself any more. See `request_checks`.
+CREATE TABLE IF NOT EXISTS request_waits (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    waited INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    open INTEGER NOT NULL CHECK (open IN (0, 1)),
+    sent TEXT,
+    arrived INTEGER,
+    left_by INTEGER,
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (left_by) REFERENCES beforehand (number),
+    CHECK ((sent IS NULL) = (arrived IS NULL))
+) STRICT;
+
 -- Only the current address. A deleted card with a live owner hold keeps its
 -- address and its identity as hashes until the owner ends that hold.
 CREATE TABLE IF NOT EXISTS artifact_addresses (
@@ -1861,7 +1900,8 @@ WHERE w.ended_at IS NULL;
 -- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
 -- result and word, for each review of the same commit and approval. With `checks` as the role nobody
 -- decided: every check had passed, and `beforehand` is the number of the owner's yes that allows it.
--- `turn` is when it was, on the one `clock`.
+-- `turn` is when it was, on the one `clock`. `not_run` has the names of those checks of the pull request
+-- that did not run then, and is empty if there were none at all.
 CREATE TABLE IF NOT EXISTS result_decisions (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -1878,6 +1918,7 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     pending_send TEXT,
     -- The owner reserved publication of this result for a separate tap.
     only_accept INTEGER NOT NULL DEFAULT 0 CHECK (only_accept IN (0, 1)),
+    not_run TEXT,
     owner_files TEXT CHECK (json_valid(owner_files)),
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -3394,6 +3435,11 @@ CREATE TABLE IF NOT EXISTS beforehand (
     designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
     -- 1 if the checks may accept its steps. A yes from before this column does not say so.
     checks_accept INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1)),
+    -- 1 if the checks of its pull request count too, see `request_checks`. A yes from before this column
+    -- does not say so.
+    request_checks INTEGER NOT NULL DEFAULT 0 CHECK (request_checks IN (0, 1)),
+    -- What stopped automatic starts after a step was accepted. Kept even if the check runs again.
+    request_stop TEXT,
     -- Whoever deletes a project finds what belongs to its tasks by these keys.
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id)
