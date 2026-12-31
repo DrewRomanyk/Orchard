@@ -1555,6 +1555,8 @@ export type Decided = {
   by: string,
   at: string,
   note?: string,
+  /** The request that sent the owner's note back with this result. */
+  receipt?: string,
   /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
   leadSaid?: string,
   /**
@@ -2806,6 +2808,8 @@ export type LeadMessage = {
   text: string,
   /** The lines across the conversation right below this message, oldest first. */
   marks: Array<LeadMark>,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /**
    * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
    * `waits` needs a tap.
@@ -3211,6 +3215,8 @@ export type Message = {
   kind: MessageKind,
   text: string,
   at: string,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /**
    * How a check ended that a phase still has to hear of. Only the owner's page gets it, which
    * names no commit. `text` is for agents and does.
@@ -5962,6 +5968,8 @@ export type ThreadMessage = {
   by: string,
   at: string,
   text: string,
+  /** The request that sent these words, on the owner's page. Absent for older messages. */
+  receipt?: string,
   /** Only for the owner's. `with_lead` means that the agent at work got it. */
   state?: TalkState,
   /** Only for the owner's. */
