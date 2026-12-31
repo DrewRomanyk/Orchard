@@ -237,8 +237,8 @@ macro_rules! needed {
 
 pub(crate) use needed;
 
-// Answers take precedence over requests. Only a request with no answer can have
-// two names (the tool's own choice, NULL, and its recorded default).
+// A substitute never proves a requested name. A success on the tool's own
+// choice proves that choice (NULL) as well as each model that answered.
 macro_rules! recoveries {
     () => {
         concat!(
@@ -246,14 +246,20 @@ macro_rules! recoveries {
             ", tried AS MATERIALIZED (SELECT h.*,
                 coalesce(nullif(h.models,'[]'),json_array(h.asked_model)) AS hit_models,
                 (SELECT json_group_array(DISTINCT m.value)
-                    FROM worked w, json_each(coalesce(nullif(w.models,'[]'),json_array(w.asked_model))) m
+                    FROM worked w, json_each(CASE WHEN w.asked_model IS NULL
+                        THEN json_insert(coalesce(w.models,'[]'),'$[#]',NULL)
+                        ELSE coalesce(nullif(w.models,'[]'),json_array(w.asked_model)) END) m
                     WHERE w.account=h.account AND w.person IS h.person AND w.started_at>h.ended_at
                     AND (h.person IS NOT NULL OR h.account NOT IN plans)) AS proven
                 FROM needed h),
-            recovery AS (SELECT t.*, CASE WHEN EXISTS (SELECT 1 FROM json_each(t.hit_models) WHERE value IS NULL)
-                THEN EXISTS (SELECT 1 FROM json_each(t.hit_models) m JOIN json_each(t.proven) p ON p.value IS m.value)
-                ELSE NOT EXISTS (SELECT value FROM json_each(t.hit_models) EXCEPT SELECT value FROM json_each(t.proven))
-                END AS recovered FROM tried t) "
+            scoped AS (SELECT t.*, EXISTS (SELECT 1 FROM json_each(t.hit_models) WHERE value IS NULL) AS own
+                FROM tried t),
+            recovery AS (SELECT s.*,
+                -- A working default proves the tool's choice. The converse need not hold.
+                CASE WHEN s.own AND EXISTS (SELECT 1 FROM json_each(s.hit_models) m
+                    JOIN json_each(s.proven) p ON p.value=m.value)
+                    THEN json_insert(s.proven,'$[#]',NULL) ELSE s.proven END AS free
+                FROM scoped s) "
         )
     };
 }
@@ -940,8 +946,8 @@ async fn busy_model(
     let until: Option<(i64, bool)> = sqlx::query_as(concat!(
         recoveries!(),
         "SELECT until_at, guessed FROM recovery r WHERE account=?3 AND (?5 IS NULL OR r.person IS NULL OR r.person=?5)
-        AND NOT recovered AND EXISTS (SELECT 1 FROM json_each(r.hit_models) WHERE value IS ?4)
-        AND NOT EXISTS (SELECT 1 FROM json_each(r.proven) WHERE value IS ?4)
+        AND EXISTS (SELECT 1 FROM json_each(r.hit_models) WHERE value IS ?4)
+        AND NOT EXISTS (SELECT 1 FROM json_each(r.free) WHERE value IS ?4)
         ORDER BY until_at DESC, guessed LIMIT 1"
     ))
     .bind(space)

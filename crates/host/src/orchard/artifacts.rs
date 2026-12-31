@@ -832,6 +832,7 @@ impl Orchard {
             contains: self.contained(known, there).await?,
             by_itself,
             data: whole.artifact.data.clone(),
+            data_links: data_links(&whole.artifact.data),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
             rules_rest: self.rules_rest(store::RestsAt::Artifact(id)).await?,
@@ -1093,6 +1094,25 @@ fn steps(kind: &orchard_packs::Kind, view: &ArtifactView) -> Vec<ArtifactStep> {
     .collect()
 }
 
+// A kind chooses the shape of its panel data. Keep that text intact and only
+// offer whole values, never object keys or an address taken from prose.
+fn data_links(data: &str) -> Option<Vec<String>> {
+    use serde_json::Value as Json;
+    fn collect(value: Json, links: &mut BTreeSet<String>) {
+        match value {
+            Json::String(text) if packs::is_kind_link(&text) => {
+                links.insert(text);
+            }
+            Json::Array(values) => values.into_iter().for_each(|v| collect(v, links)),
+            Json::Object(values) => values.into_values().for_each(|v| collect(v, links)),
+            _ => {}
+        }
+    }
+    let mut links = BTreeSet::new();
+    collect(serde_json::from_str(data).ok()?, &mut links);
+    (!links.is_empty()).then(|| links.into_iter().collect())
+}
+
 /// In the order of the kind. Without it, by the names that were read last.
 fn fields(known: Option<&Arc<Known>>, view: &ArtifactView) -> Vec<ArtifactField> {
     if let Some(known) = known {
@@ -1257,6 +1277,31 @@ fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_whole_addresses_of_the_kind_are_offered() {
+        for part in [
+            "checks",
+            "reviews",
+            "comments",
+            "deployments",
+            "files",
+            "new",
+        ] {
+            let text = serde_json::json!({
+                (part): [{"link": "https://shop.test/1"}, {"url":"http://shop.test/2"},
+                    {"link":"https://shop.test/with space"}, {"link":"https://shop.test/café"}],
+                "more": [{"nested": ["https://shop.test/1", "see https://shop.test/3", "https://"]}],
+                "https://shop.test/key": 1
+            });
+            assert_eq!(
+                data_links(&text.to_string()).unwrap(),
+                ["http://shop.test/2", "https://shop.test/1"],
+                "{part}"
+            );
+        }
+        assert_eq!(data_links(r#"{"link":"not an address"}"#), None);
+    }
 
     #[test]
     fn of_two_answers_in_one_turn_an_older_one_never_counts() {

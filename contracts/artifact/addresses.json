@@ -1,0 +1,12 @@
+[
+  ["https://example.com", true],
+  ["https://example.com/a%20b", true],
+  ["https://example.com?q=a%20b", true],
+  ["https://example.com:8443?next=%2Fa", true],
+  ["http://localhost:3000?path=%2Fcheckout", true],
+  ["https://example.com#a%20b", true],
+  ["https://ex%61mple.com/page", false],
+  ["http://ex%61mple.com", false],
+  ["https://ex%61mple.com?q=a%20b", false],
+  ["https://ex%61mple.com#top", false]
+]
