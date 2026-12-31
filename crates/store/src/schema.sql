@@ -813,6 +813,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What it said the last time, and the numbers that this rests on.
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
+    -- Start of silence for each number, including the time of a report of no traffic.
+    missing_since TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(missing_since)),
     measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
     -- When the owner said yes to the next step, on the one clock.
     next_turn INTEGER,

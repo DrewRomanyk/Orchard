@@ -179,7 +179,7 @@ pub struct Look {
     /// Exactly what was asked, in that order. `None` if its kind cannot tell.
     pub contains: Option<Vec<Contained>>,
     /// `None` if nobody asked, or its source knows nothing about that time.
-    pub measured: Option<Measured>,
+    pub measured: Option<Measurement>,
     /// The same for the text of a log.
     pub logs: Option<Logs>,
 }
@@ -190,6 +190,13 @@ pub struct Logs {
     pub text: String,
     /// Nothing of that time is missing, as its source says it.
     pub whole: bool,
+}
+
+/// A quiet source can confirm it is still reporting without supplying a value for a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Measurement {
+    Values(Measured),
+    EmptyUntil(i64),
 }
 
 /// How a number was between two moments, as its source says it.

@@ -9,7 +9,7 @@ use std::{
 
 use futures_util::future;
 use orchard_core::{
-    artifact::{Input, Measured, Type, Value, Values},
+    artifact::{Input, Measured, Measurement, Type, Value, Values},
     effective::Effective,
     rollout::{
         self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Says,
@@ -528,8 +528,44 @@ fn clean_up(schedule: &Schedule) -> String {
     }
 }
 
-/// Why it is where it is.
+fn missing(one: &RolloutView, id: &str) -> bool {
+    one.may_be_open
+        && one
+            .last_report
+            .get(id)
+            .is_some_and(|&at| rule::overdue(at, one.at.asked_at))
+}
+
+fn overdue(one: &RolloutView) -> bool {
+    one.numbers.iter().any(|id| missing(one, id))
+}
+
 fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
+    if !overdue(one)
+        || matches!(
+            said,
+            Next::Stands(Why::Hold(Hold::KindChanged | Hold::LinkEnded))
+        )
+    {
+        return progress(one, titles, said);
+    }
+    let mut words = match said {
+        Next::Stands(Why::Hold(Hold::Owner)) => "It is paused.".into(),
+        Next::Stands(Why::Hold(Hold::Project)) => "Its project is paused.".into(),
+        Next::Stands(Why::Watching { .. } | Why::NumberUnknown(_)) => "It stands still.".into(),
+        _ => progress(one, titles, said),
+    };
+    for (id, title) in one.numbers.iter().zip(titles) {
+        if missing(one, id) {
+            words.push_str(&format!(" {} is unavailable.", quoted(title)));
+        }
+    }
+    words.push_str(" Check the source or turn the flag off.");
+    words
+}
+
+/// Why it is where it is.
+fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
     let title = |watch: usize| match titles.get(watch) {
         Some(title) => quoted(title),
         None => "A number".into(),
@@ -906,7 +942,10 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         steps,
         now,
         numbers: watched
-            .map(|(((watch, id), title), last)| number(watch, id, title, last, is_open))
+            .map(|(((watch, id), title), last)| {
+                let last = last.filter(|value| watch.crosses(value) || !missing(one, id));
+                number(watch, id, title, last, is_open)
+            })
             .collect(),
         moves: one
             .moves
@@ -1003,14 +1042,16 @@ pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -
     // As long as somebody has it, nobody may believe that it is watched.
     let is_stuck = match said {
         Next::Stands(Why::Hold(Hold::KindChanged | Hold::LinkEnded)) => true,
-        Next::Stands(Why::FlagUnknown | Why::NumberUnknown(_)) => {
-            one.at.asked_at - since > rule::FRESH
+        Next::Stands(Why::FlagUnknown) => rule::overdue(*since, one.at.asked_at),
+        // A rollout saved before the first per-number clock only knows when it stopped.
+        Next::Stands(Why::NumberUnknown(_)) if one.last_report.is_empty() => {
+            rule::overdue(*since, one.at.asked_at)
         }
         Next::Stands(Why::TriesAt(_)) => one.at.off,
         Next::Off(_) => turned_off(one).count() > 1,
         _ => false,
     };
-    (matches!(said, Next::Asks(_)) || is_stuck && one.may_be_open)
+    (matches!(said, Next::Asks(_)) || overdue(one) || is_stuck && one.may_be_open)
         .then(|| now_says(one, &numbers, said))
 }
 
@@ -1360,7 +1401,13 @@ impl Orchard {
     }
 
     /// How a number was in this time. `None` if nobody can say it, whatever the reason.
-    async fn measure(&self, all: &AllKinds, id: &str, from: i64, until: i64) -> Option<Measured> {
+    async fn measure(
+        &self,
+        all: &AllKinds,
+        id: &str,
+        from: i64,
+        until: i64,
+    ) -> Option<Measurement> {
         let turn = self.artifacts.turn(id).await;
         let over = Over {
             number: Some((from, until)),
@@ -1672,6 +1719,7 @@ mod tests {
             shown: String::new(),
             stands: Some((said, 0)),
             measured: vec![None],
+            last_report: BTreeMap::new(),
             moves: vec![],
             logs: None,
             found: None,
@@ -1693,6 +1741,27 @@ mod tests {
 
     fn asks(one: &RolloutView) -> Option<String> {
         asks_owner(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn the_pause_stays_but_a_missing_number_needs_the_owner_after_one_allowance() {
+        let mut one = at(10.0, Next::Stands(Why::Hold(Hold::Owner)));
+        one.paused = true;
+        one.last_report.insert("a2".into(), 0);
+        one.at.asked_at = rule::FRESH - 1;
+        assert_eq!(asks(&one), None);
+        one.at.asked_at = rule::FRESH + 1;
+        let warning = asks(&one).unwrap();
+        assert!(
+            warning.contains("paused") && warning.contains("unavailable"),
+            "{warning}"
+        );
+        assert!(!warning.contains("still turns it off"));
+        assert_eq!(shown(&one, &BTreeMap::new()).now, warning);
+        one.stands = Some((Next::Stands(Why::NumberUnknown(0)), rule::FRESH));
+        assert!(asks(&one).is_some());
+        one.may_be_open = false;
+        assert_eq!(asks(&one), None);
     }
 
     #[test]
