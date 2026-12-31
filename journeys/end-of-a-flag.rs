@@ -2630,6 +2630,7 @@ async fn only_absence_seen_after_the_yes_counts_even_on_upgrade() -> Result<()> 
 async fn seventeen_changes_can_leave_one_flag_at_one_place() -> Result<()> {
     let mut shop = Shop::everyone_has(MENU).await?;
     let mut commits = vec![shop.is_ready("menu").await?];
+    let opened_here = (shop.task.clone(), shop.flags["menu"].rollout.clone());
     for _ in 1..17 {
         shop.another_task().await?;
         shop.merges().await?;
@@ -2652,6 +2653,7 @@ async fn seventeen_changes_can_leave_one_flag_at_one_place() -> Result<()> {
     asked.sort();
     commits.sort();
     assert_eq!(asked, commits);
+    shop.turns_to(opened_here);
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     shop.runs("production", &commits[16], Contains::No).await?;
     refused(
