@@ -1816,6 +1816,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
+        "endsYes" => json!(true),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
