@@ -133,7 +133,7 @@ pub struct Named {
     /// What each of `out` leaves outside. Orchard closes nothing there.
     pub stay: Vec<(String, Stays)>,
     /// The lines for which it ends what the owner went on without, because they are still to do.
-    pub(crate) ends: Vec<String>,
+    ends: Vec<String>,
 }
 
 impl Named {
@@ -276,15 +276,15 @@ impl Store {
     }
 }
 
-/// The same for the tap itself, if the owner saw exactly this. `left_out` is what they saw of the only
-/// change of a task. Ask it before the approval is saved: a result whose last steps were left out counts
-/// only under the one before.
+/// The approved changes and the lines where skipped steps come back, if the owner saw exactly this.
+/// `left_out` is what they saw of the only change of a task. Ask before saving the approval.
+/// A result with skipped steps counts only under the previous approval.
 pub(crate) async fn as_shown(
     tx: &mut SqliteConnection,
     space: &str,
     of: (&str, i64),
     (shown, left_out): (ChangesShown<'_>, Option<&str>),
-) -> Result<std::result::Result<Named, Refusal>> {
+) -> Result<std::result::Result<(Named, Vec<String>), Refusal>> {
     let now = match named(tx, space, of).await? {
         Ok(now) => now,
         Err(why) => return Ok(Err(Refusal::Changes(why))),
@@ -300,17 +300,19 @@ pub(crate) async fn as_shown(
     let only = left_out.is_some() && now.ends.is_empty();
     let only = only.then(|| format!("{}-1", of.0));
     let mut ended = BTreeSet::new();
+    let mut skipped = Vec::new();
     for line in ends.chain(&only) {
-        ended.extend(
-            crate::left_out::left_out(tx, space, line)
-                .await?
-                .map(|one| one.id),
-        );
+        if let Some(one) = crate::left_out::left_out(tx, space, line).await? {
+            ended.insert(one.id);
+            if only.is_none() {
+                skipped.push(line.clone());
+            }
+        }
     }
     let seen = shown.left_out.iter().cloned();
     let seen = seen.chain(left_out.map(Into::into)).collect();
     Ok(match same && ended == seen {
-        true => Ok(now),
+        true => Ok((now, skipped)),
         false => Err(Refusal::Outdated),
     })
 }
