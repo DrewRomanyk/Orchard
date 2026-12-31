@@ -299,6 +299,9 @@ test("a review links the commit and the finding to the step that made the change
   await expect(file).toHaveAttribute("href", "#/tasks/t-index?" + new URLSearchParams({ panel }));
   await file.click();
   await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
+  const tab = page.getByRole("tab", { name: /scripts\/list-journeys\.mjs/ });
+  await expect(tab).toBeVisible();
+  expect(await tab.evaluate((el) => el.scrollHeight - el.clientHeight), "the file name fits in its tab").toBeLessThanOrEqual(1);
   await page.goBack();
   await expect(commit).toBeVisible();
   const [build] = orchard.mock.phase("t-index-build");
