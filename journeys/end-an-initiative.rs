@@ -1229,6 +1229,7 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "about a thing outside, which has no task",
     ),
+    ("held_there", "only records a hold found outside"),
     ("hold_merge", "about a thing outside, which has no task"),
     ("end_hold", "about a thing outside, which has no task"),
     ("choose_person", "about people"),
