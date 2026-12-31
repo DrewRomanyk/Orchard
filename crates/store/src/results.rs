@@ -17,6 +17,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     draft_rights,
     events::HostEvent,
+    findings::{self, FindingAnswer, Sends, With},
     initiatives::open_for,
     interrupts::{Interrupting, give},
     left_out::{OPENED, back_to_earlier, ends},
@@ -41,13 +42,16 @@ pub enum Finished {
     NotSaved(Progress),
     /// The same, because a review has to end with a word that fits, and nothing else may have one.
     Misfit(Misfit),
-    /// The same, because only the review of a pull request or of a design can have a list of findings.
+    /// The same, because only a review can have a list of findings.
     NoList,
+    /// The same, because this answer, counted from 0, names no finding that the owner sent to this phase,
+    /// or one that another answer names too.
+    NoSuchFinding(usize),
     /// The same, because an agent that designs has not written a design yet.
     NoDesign,
 }
 
-/// One thing that the review of a pull request or of a design found.
+/// One thing that a review found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     pub weight: Weight,
@@ -218,11 +222,11 @@ impl Store {
         gaps: &[String],
         review: Option<Word>,
     ) -> Result<Finished> {
-        (self.finish_review(worker, saving, summary, gaps, review, &[], None)).await
+        (self.finish_review(worker, saving, summary, gaps, review, &[], None, &[])).await
     }
 
-    /// The same, with what the review of a pull request or of a design found, and with how the owner
-    /// could try the result if their project does not say it yet.
+    /// The same, with what a review found, with how the owner could try the result if their project does
+    /// not say it yet, and with what became of the findings that the owner sent to this phase.
     #[allow(clippy::too_many_arguments)]
     pub async fn finish_review(
         &self,
@@ -233,6 +237,7 @@ impl Store {
         review: Option<Word>,
         findings: &[Finding],
         how_to_try: Option<&HowToTry>,
+        answered: &[FindingAnswer],
     ) -> Result<Finished> {
         let Worker {
             space,
@@ -269,8 +274,8 @@ impl Store {
             return Ok(Finished::NotSaved(Progress::WrongRole));
         };
         // One that was written for a brief that counts no more is none.
-        let (is_review, designs, has_design): (bool, bool, bool) = sqlx::query_as(
-            "SELECT p.review, p.designs, EXISTS (SELECT 1 FROM design_versions d
+        let (is_review, changes, designs, has_design): (bool, bool, bool, bool) = sqlx::query_as(
+            "SELECT p.review, p.read_only=0, p.designs, EXISTS (SELECT 1 FROM design_versions d
                 WHERE d.space=p.space AND d.phase=p.id AND d.generation>p.redo_after)
             FROM phases p WHERE p.space=? AND p.id=?",
         )
@@ -278,7 +283,7 @@ impl Store {
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
-        let has_list = designs && is_review || is_of_pull_request(&mut tx, space, task).await?;
+        let has_list = is_review || is_of_pull_request(&mut tx, space, task).await?;
         if !findings.is_empty() && !has_list {
             return Ok(Finished::NoList);
         }
@@ -287,6 +292,13 @@ impl Store {
         }
         if designs && !is_review && !has_design {
             return Ok(Finished::NoDesign);
+        }
+        let unknown = match changes {
+            true => findings::unknown(&mut tx, (space, task), Some(phase), answered).await?,
+            false => (!answered.is_empty()).then_some(0),
+        };
+        if let Some(at) = unknown {
+            return Ok(Finished::NoSuchFinding(at));
         }
         let progress = save_in(&mut tx, worker, saving).await?;
         let Progress::Saved(save) = progress else {
@@ -314,6 +326,7 @@ impl Store {
         .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
+        findings::answer(&mut tx, (space, task), With::Change(&id), answered).await?;
         if designs {
             // Nobody accepts it, because only the owner's yes to a design ends this phase.
             sqlx::query(
@@ -336,7 +349,7 @@ impl Store {
     /// The owner accepts exactly this commit for the current approval, or sends it back. Only
     /// an accepted result makes a phase done. This starts nothing.
     pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
-        self.decided(tap, decide, None, None).await
+        self.decided(tap, decide, Sends::default(), None).await
     }
 
     /// Keep the owner's publication choice with this acceptance. Only a revalidated owner
@@ -350,7 +363,8 @@ impl Store {
         if !matches!(decide.verdict, Verdict::Accept { .. }) {
             return Ok(Refusal::Outdated.into());
         }
-        self.decided(tap, decide, None, Some(choice)).await
+        self.decided(tap, decide, Sends::default(), Some(choice))
+            .await
     }
 
     /// The owner sends it back, and the phase goes on once, as after
@@ -361,14 +375,28 @@ impl Store {
         decide: Decide<'_>,
         goes_on: GoesOn<'_>,
     ) -> Result<Tapped<()>> {
-        self.decided(tap, decide, Some(goes_on), None).await
+        let sends = Sends {
+            goes_on: Some(goes_on),
+            ..Sends::default()
+        };
+        self.decided(tap, decide, sends, None).await
+    }
+
+    /// The same, with what they chose for the findings of the review of this change.
+    pub async fn send_back_with(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        sends: Sends<'_>,
+    ) -> Result<Tapped<()>> {
+        self.decided(tap, decide, sends, None).await
     }
 
     async fn decided(
         &self,
         tap: Tap<'_>,
         decide: Decide<'_>,
-        goes_on: Option<GoesOn<'_>>,
+        sends: Sends<'_>,
         pending: Option<&str>,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
@@ -389,10 +417,8 @@ impl Store {
             (command, decide.result, decide.commit, decide.publication),
             (decision, despite_checks, note, named),
         ));
-        let what = match goes_on {
-            None => what,
-            Some(on) => on.told(&what),
-        };
+        let what = sends.told(what);
+        let goes_on = sends.goes_on;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Result(decide.result))
@@ -435,6 +461,12 @@ impl Store {
             let of = (found.task(), &*found.phase);
             let seen = on.is_as_shown(&mut tx, space, of, found.publication, last);
             if accepted || !seen.await? {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
+        if let Some(chosen) = sends.findings {
+            let to = (found.task(), &*found.phase, decide.result);
+            if accepted || !findings::choose(&mut tx, space, to, chosen).await? {
                 return Ok(Refusal::Outdated.into());
             }
         }
@@ -560,6 +592,20 @@ impl Store {
         undoes: Undoes<'_>,
         note: &str,
     ) -> Result<Tapped<()>> {
+        let sends = Sends::default();
+        self.reopen_with(tap, result, undoes, note, sends).await
+    }
+
+    /// The same, with what the owner chose for the findings of the review of this change, and the phase
+    /// goes on once if they say so, as after [`Store::send_back_and_go_on`].
+    pub async fn reopen_with(
+        &self,
+        tap: Tap<'_>,
+        result: &str,
+        undoes: Undoes<'_>,
+        note: &str,
+        sends: Sends<'_>,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = note.trim();
         let closes: BTreeSet<_> = undoes.closes.iter().map(|(id, v)| (&**id, *v)).collect();
@@ -571,6 +617,7 @@ impl Store {
             note,
         )) + &ends(undoes.left_out)
             + &(undoes.design).map_or_else(String::new, |seen| json(&("design", seen)));
+        let what = sends.told(what);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Accepted(result))
@@ -667,6 +714,19 @@ impl Store {
         .bind(&found.phase)
         .fetch_all(&mut *tx)
         .await?;
+        let of = (found.task(), &*found.phase);
+        if let Some(on) = sends.goes_on
+            && !on
+                .is_as_shown(&mut tx, space, of, undoes.publication, found.generation)
+                .await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        if let Some(chosen) = sends.findings
+            && !findings::choose(&mut tx, space, (of.0, of.1, result), chosen).await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         let phases = later.iter().map(|(phase, ..)| phase).chain(&off);
         supersede(&mut tx, space, &found.phase).await?;
         for phase in phases {
@@ -685,6 +745,10 @@ impl Store {
             tell_design(&mut tx, space, found.task(), &found.phase).await?;
         }
         settle(&mut tx, space, &[found.task()], New::default()).await?;
+        if let Some(on) = sends.goes_on {
+            let last = found.generation;
+            add_answer(&mut tx, tap, result, &found.phase, last, on.without).await?;
+        }
         tap.record(&mut tx, &what, result, facts.is_for.project())
             .await?;
         tx.commit().await?;

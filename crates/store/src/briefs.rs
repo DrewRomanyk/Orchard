@@ -12,9 +12,10 @@ use crate::{
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    findings::{FindingAnswer, FindingBecame, With, answer, in_order, unknown},
     optional::{self, Advice},
     read::{AcceptedBrief, DesignReview, DesignVersion, Designing},
-    results::{Finding, has_unread, starts_anew},
+    results::{has_unread, starts_anew},
     tasks::{Published, add_revision, fence_all, open_questions, project_of, working},
     values::{from_json, json},
     workers::is_active,
@@ -59,19 +60,6 @@ pub enum Designed {
     /// This answer, counted from 0, names no finding that a review of this task's designs has, or one
     /// that another answer names too.
     NoSuchFinding(usize),
-}
-
-/// What the agent that designs says about one finding of a review, with the version that it writes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FindingAnswer {
-    /// The result of the review.
-    pub review: String,
-    /// From 1, the heaviest first.
-    pub finding: i64,
-    /// If not, the agent did not follow it.
-    pub repaired: bool,
-    /// Where it is repaired, or why it is not.
-    pub why: String,
 }
 
 impl Store {
@@ -207,7 +195,7 @@ impl Store {
         let Some(task) = task else {
             return Ok(Designed::NotForThis);
         };
-        if let Some(at) = unknown(&mut tx, (space, &task), answered).await? {
+        if let Some(at) = unknown(&mut tx, (space, &task), None, answered).await? {
             return Ok(Designed::NoSuchFinding(at));
         }
         let (newest, is_same): (i64, bool) = sqlx::query_as(
@@ -250,7 +238,7 @@ impl Store {
         add_revision(&mut tx, space, &account, &task, number, text).await?;
         is_design(&mut tx, space, &task, number, Some(worker)).await?;
         optional::advise(&mut tx, space, &task, advice).await?;
-        answer(&mut tx, (space, &task), number, answered).await?;
+        answer(&mut tx, (space, &task), With::Design(number), answered).await?;
         tx.commit().await?;
         Ok(Designed::Saved(number))
     }
@@ -439,9 +427,9 @@ pub(crate) async fn reviews(
         newest.insert(revision, row);
     }
     // The last one about a finding counts.
-    let said: Vec<(String, i64, bool, String, i64)> = sqlx::query_as(
+    let said: Vec<(String, i64, Option<bool>, String, i64)> = sqlx::query_as(
         "SELECT review, finding, repaired, why, revision FROM finding_answers
-        WHERE space=? AND task=? ORDER BY revision",
+        WHERE space=? AND task=? AND revision IS NOT NULL ORDER BY revision",
     )
     .bind(space)
     .bind(task)
@@ -452,7 +440,7 @@ pub(crate) async fn reviews(
         let one = FindingAnswer {
             review: review.clone(),
             finding,
-            repaired,
+            became: FindingBecame::from(repaired),
             why,
         };
         became.insert((review, finding), (one, revision));
@@ -572,39 +560,6 @@ pub(crate) async fn open_reviews(tx: &mut SqliteConnection, space: &str, task: &
     Ok(())
 }
 
-/// Everybody counts them like this, so a number always means the same finding.
-pub(crate) fn in_order(findings: &str) -> Result<Vec<Finding>> {
-    let mut findings: Vec<Finding> = from_json(findings)?;
-    findings.sort_by_key(|one| one.weight);
-    Ok(findings)
-}
-
-/// Which of these names no finding of a review of this task's designs, or one twice, counted from 0.
-async fn unknown(
-    tx: &mut SqliteConnection,
-    (space, task): (&str, &str),
-    answered: &[FindingAnswer],
-) -> Result<Option<usize>> {
-    if answered.is_empty() {
-        return Ok(None);
-    }
-    let known: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT r.id, json_array_length(r.findings) FROM design_reviews v JOIN results r
-            ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
-        WHERE v.space=? AND v.task=?",
-    )
-    .bind(space)
-    .bind(task)
-    .fetch_all(tx)
-    .await?;
-    let known: BTreeMap<_, _> = known.into_iter().collect();
-    let mut named = BTreeSet::new();
-    Ok(answered.iter().position(|one| {
-        let many = known.get(&one.review).copied().unwrap_or(0);
-        !(1..=many).contains(&one.finding) || !named.insert((&one.review, one.finding))
-    }))
-}
-
 /// Whether exactly these stand with this version already, word for word.
 async fn has_said(
     tx: &mut SqliteConnection,
@@ -633,7 +588,7 @@ async fn has_said(
         .bind(revision)
         .bind(&one.review)
         .bind(one.finding)
-        .bind(one.repaired)
+        .bind(one.became.repaired())
         .bind(&one.why)
         .fetch_one(&mut *tx)
         .await?;
@@ -642,30 +597,6 @@ async fn has_said(
         }
     }
     Ok(true)
-}
-
-async fn answer(
-    tx: &mut SqliteConnection,
-    (space, task): (&str, &str),
-    revision: i64,
-    answered: &[FindingAnswer],
-) -> Result<()> {
-    for one in answered {
-        sqlx::query(
-            "INSERT INTO finding_answers(space,review,finding,task,revision,repaired,why)
-            VALUES (?,?,?,?,?,?,?)",
-        )
-        .bind(space)
-        .bind(&one.review)
-        .bind(one.finding)
-        .bind(task)
-        .bind(revision)
-        .bind(one.repaired)
-        .bind(&one.why)
-        .execute(&mut *tx)
-        .await?;
-    }
-    Ok(())
 }
 
 /// Whether an agent designs in this task before anything is built.
