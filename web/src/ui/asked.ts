@@ -36,12 +36,12 @@ export const outcomeSaid = (outcome: string | undefined, kind: Pick<Kind, "parts
 };
 
 /** The rest of what is known, one sentence each. */
-export function requestFacts({ state, why, stopped, part, outcome, also }: AskedOutside, kind: Pick<Kind, "parts"> | undefined): string[] {
+export function requestFacts({ state, why, stopped, part, outcome, also, retryWaits }: AskedOutside, kind: Pick<Kind, "parts"> | undefined): string[] {
   if (state !== "failed" || stopped === "settled") return [];
   return [
     part !== undefined && outcome !== undefined && `“${part}” ${outcomeSaid(outcome, kind)}.`,
     also.length > 0 && `${list(also.map((one) => `“${one}”`))} did not pass either.`,
-    why && WHY[why], stopped && STOPPED[stopped],
+    why && WHY[why], stopped && STOPPED[stopped], retryWaits,
   ].filter((one): one is string => Boolean(one));
 }
 

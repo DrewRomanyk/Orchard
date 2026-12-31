@@ -1,7 +1,7 @@
 //! Actions that only ask for something outside, and what became of each. See
 //! [`orchard_core::request`]. What a look says about one, its news and its next try are one step.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{FAILED, Followed, HAPPENED, How, Look, NO_ANSWER, OF_REQUESTS},
@@ -16,10 +16,11 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    action_rules::{RuleView, StoredTest, conditions, rules_by_itself, tests},
+    action_rules::{RuleView, StoredTest, conditions, linked_rules, tests},
     artifact_actions::{ActionState, ActionWords},
     artifact_links::{hand_on, open_links},
     artifacts::OfKind,
+    commands::Touches,
     values::{from_json, json},
 };
 
@@ -99,6 +100,7 @@ pub struct AskedView {
     pub until: Option<i64>,
     pub ended_at: Option<i64>,
     pub next_at: Option<i64>,
+    pub retry_waits: bool,
     /// The owner began to count anew with it.
     pub new_count: bool,
     /// There is a newer one for the same action here.
@@ -554,11 +556,7 @@ pub(crate) async fn read_on(
                 State::Happened => {}
                 _ if one.next_at.is_none() => continue,
                 _ => {
-                    let next = next(tx, here, &one, Some(kind), version).await?;
-                    if let Err(stopped) = next {
-                        stop(tx, space, &one.action, stopped).await?;
-                        tell_failed(tx, here, &one, stopped, now).await?;
-                    }
+                    failed(tx, here, &one, Some(kind), version, now).await?;
                     continue;
                 }
             }
@@ -778,7 +776,80 @@ async fn stop(
     Ok(())
 }
 
-/// It failed just now. Orchard asks again after a while, or says why not.
+/// Keeping a retry does not let it act. Only a link with the same rule can carry it.
+#[derive(Clone, Copy)]
+enum Retry {
+    Coming { back: Option<i64> },
+    Resting { others: bool },
+    Ended,
+}
+
+async fn retry(
+    tx: &mut SqliteConnection,
+    here: Here<'_>,
+    bound: &BoundRule,
+    kind: Option<&OfKind>,
+) -> Result<Retry> {
+    let mut rests = false;
+    let mut others = false;
+    let mut back = None;
+    for link in linked_rules(tx, here, kind).await? {
+        others |= !link.stopped;
+        if !link.confirmed || link.project != bound.project {
+            continue;
+        }
+        let same = match &link.rule {
+            Some(rule) => {
+                rule.choice.who == orchard_core::artifact::Who::ByItself
+                    && BoundRule::from(rule) == *bound
+            }
+            // Only the kind knows the words of an override. The look before acting checks them.
+            None => kind.is_none() && bound.number == 0,
+        };
+        if same {
+            if link.stopped {
+                rests = true;
+            } else if let Some(at) = link.back {
+                back = Some(back.map_or(at, |old: i64| old.min(at)));
+            } else {
+                return Ok(Retry::Coming { back: None });
+            }
+        }
+    }
+    Ok(if back.is_some() {
+        Retry::Coming { back }
+    } else if rests {
+        Retry::Resting { others }
+    } else {
+        Retry::Ended
+    })
+}
+
+/// A change of tasks or rules can leave another task waiting even if no more looks are due.
+pub(crate) async fn reconsider(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    now: i64,
+) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT r.* FROM action_requests r WHERE r.space=?1 AND r.replaced=0 AND r.next_at IS NOT NULL
+        AND (json_extract(r.bound,'$.rule.project')=?2 OR EXISTS (
+            SELECT 1 FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+            WHERE l.space=r.space AND l.artifact=r.artifact AND l.ended IS NULL AND t.project=?2))",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    for row in rows {
+        let one = read(&row)?;
+        let here = (space, row.try_get("artifact")?);
+        failed(tx, here, &one, None, &one.version, now).await?;
+    }
+    Ok(())
+}
+
 async fn failed(
     tx: &mut SqliteConnection,
     here: (&str, &str),
@@ -787,21 +858,30 @@ async fn failed(
     version: &str,
     now: i64,
 ) -> Result<()> {
-    match next(tx, here, one, kind, version).await? {
-        Ok(at) => {
-            sqlx::query("UPDATE action_requests SET next_at=? WHERE space=? AND action=?")
-                .bind(at)
-                .bind(here.0)
-                .bind(&one.action)
-                .execute(tx)
-                .await?;
-            Ok(())
-        }
+    let (at, retry) = match next(tx, here, one, kind, version).await? {
+        Ok(plan) => plan,
         Err(stopped) => {
             stop(tx, here.0, &one.action, stopped).await?;
-            tell_failed(tx, here, one, stopped, now).await
+            return tell_failed(tx, here, one, stopped, now).await;
         }
+    };
+    if one.next_at.is_none() {
+        sqlx::query("UPDATE action_requests SET next_at=? WHERE space=? AND action=?")
+            .bind(at)
+            .bind(here.0)
+            .bind(&one.action)
+            .execute(&mut *tx)
+            .await?;
     }
+    let waits = match retry {
+        Retry::Resting { others } => others,
+        Retry::Coming { back } => back == Some(now) && one.next_at.unwrap_or(at) <= now,
+        Retry::Ended => false,
+    };
+    if waits {
+        failure_once(tx, here, one, Some("waits"), now).await?;
+    }
+    Ok(())
 }
 
 async fn next(
@@ -810,7 +890,7 @@ async fn next(
     one: &Stored,
     kind: Option<&OfKind>,
     version: &str,
-) -> Result<std::result::Result<i64, Stopped>> {
+) -> Result<std::result::Result<(i64, Retry), Stopped>> {
     if version != one.version {
         return Ok(Err(Stopped::NewVersion));
     }
@@ -831,14 +911,10 @@ async fn next(
         if now.action != one.bound.action {
             return Ok(Err(Stopped::Kind));
         }
-        let rules = rules_by_itself(tx, here, kind).await?;
-        // Dropping a task holds its retry. Once it comes back the rule must ask the owner.
-        let still_there = rules.iter().any(|(rule, stopped)| {
-            matches!(stopped, None | Some(crate::Stops::Dropped)) && BoundRule::from(rule) == *bound
-        });
-        if !still_there {
-            return Ok(Err(Stopped::Rule));
-        }
+    }
+    let retry = retry(tx, (space, artifact, &one.name), bound, kind).await?;
+    if matches!(retry, Retry::Ended) {
+        return Ok(Err(Stopped::Rule));
     }
     let again = Again {
         tries: bound.tries,
@@ -846,7 +922,9 @@ async fn next(
     };
     let tries = tries(tx, (space, artifact, &one.name), version).await?;
     let ended = one.ended_at.unwrap_or_default();
-    Ok(next_try(again, tries, ended).ok_or(Stopped::LastTry))
+    Ok(next_try(again, tries, ended)
+        .map(|at| (at, retry))
+        .ok_or(Stopped::LastTry))
 }
 
 /// The failed request whose next try is due.
@@ -881,6 +959,15 @@ pub(crate) async fn cannot_ask(
     let Some(one) = all.iter().find(|one| one.next_at.is_some()) else {
         return Ok(false);
     };
+    let Some(bound) = &one.bound.rule else {
+        return Ok(false);
+    };
+    if !matches!(
+        retry(tx, (space, artifact, &one.name), bound, None).await?,
+        Retry::Coming { .. }
+    ) {
+        return Ok(false);
+    }
     if unmet == Unmet::Real {
         stop(tx, space, &one.action, Stopped::Condition).await?;
         tell_failed(tx, here, one, Stopped::Condition, now).await?;
@@ -890,15 +977,26 @@ pub(crate) async fn cannot_ask(
     if one.next_at.is_none_or(|at| now < at + patience) {
         return Ok(false);
     }
-    let first =
-        sqlx::query("UPDATE action_requests SET told=1 WHERE space=? AND action=? AND told=0")
-            .bind(space)
-            .bind(&one.action)
-            .execute(&mut *tx)
-            .await?;
+    failure_once(tx, here, one, Some("waits"), now).await
+}
+
+async fn failure_once(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    one: &Stored,
+    why: Option<&str>,
+    now: i64,
+) -> Result<bool> {
+    let first = sqlx::query(
+        "UPDATE action_requests SET told=1 WHERE space=? AND action=? AND told=0 AND replaced=0",
+    )
+    .bind(here.0)
+    .bind(&one.action)
+    .execute(&mut *tx)
+    .await?;
     let is_first = first.rows_affected() == 1;
     if is_first {
-        tell(tx, here, one, FAILED, Some("waits"), now).await?;
+        tell(tx, here, one, FAILED, why, now).await?;
     }
     Ok(is_first)
 }
@@ -921,7 +1019,8 @@ async fn tell_failed(
         Stopped::LastTry => Some("last_try"),
         _ => one.known.why.map(Why::name),
     };
-    tell(tx, here, one, FAILED, why, now).await
+    failure_once(tx, here, one, why, now).await?;
+    Ok(())
 }
 
 async fn tell_no_answer(
@@ -999,6 +1098,15 @@ async fn tell(
     .await?;
     let suggests = How::of_own(event).unwrap_or(How::Batch);
     for link in open_links(tx, space, artifact).await? {
+        // A held retry is news for the other tasks, not a reason to summon the owner of a dropped one.
+        if why == Some("waits")
+            && Touches::Task(&link.task)
+                .stops_request(tx, space)
+                .await?
+                .is_some()
+        {
+            continue;
+        }
         let how = link.how(event, suggests);
         if how != How::Observe {
             hand_on(tx, space, &link, seq, true, how == How::Wake).await?;
@@ -1008,12 +1116,36 @@ async fn tell(
 }
 
 /// Of the row of an action, if it has one. Its columns begin with `r_`.
-pub(crate) fn view(row: &SqliteRow) -> Result<Option<AskedView>> {
+pub(crate) async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<Option<AskedView>> {
     let Some(is) = row.try_get::<Option<&str>, _>("r_state")? else {
         return Ok(None);
     };
     let stopped: Option<&str> = row.try_get("r_stopped")?;
     let mut all = Stopped::ALL.into_iter();
+    let mut next_at: Option<i64> = row.try_get("r_next_at")?;
+    let mut retry_waits = false;
+    let mut stopped = all.find(|one| Some(one.name()) == stopped);
+    if next_at.is_some() {
+        let bound: Bound = from_json(row.try_get("r_bound")?)?;
+        if let Some(rule) = bound.rule {
+            let here = (
+                row.try_get("space")?,
+                row.try_get("artifact")?,
+                row.try_get("action")?,
+            );
+            match retry(tx, here, &rule, None).await? {
+                Retry::Coming { .. } => {}
+                Retry::Resting { .. } => {
+                    next_at = None;
+                    retry_waits = true;
+                }
+                Retry::Ended => {
+                    next_at = None;
+                    stopped = Some(Stopped::Rule);
+                }
+            }
+        }
+    }
     Ok(Some(AskedView {
         state: state(is),
         part: later(row.try_get("r_later")?)?.part,
@@ -1021,11 +1153,12 @@ pub(crate) fn view(row: &SqliteRow) -> Result<Option<AskedView>> {
         outcome: row.try_get("r_outcome")?,
         link: row.try_get("r_link")?,
         why: row.try_get::<Option<&str>, _>("r_why")?.and_then(why),
-        stopped: all.find(|one| Some(one.name()) == stopped),
+        stopped,
         asked_at: row.try_get("r_asked_at")?,
         until: row.try_get("r_until")?,
         ended_at: row.try_get("r_ended_at")?,
-        next_at: row.try_get("r_next_at")?,
+        next_at,
+        retry_waits,
         new_count: row.try_get("r_new_count")?,
         replaced: row.try_get("r_replaced")?,
     }))
@@ -1034,7 +1167,7 @@ pub(crate) fn view(row: &SqliteRow) -> Result<Option<AskedView>> {
 /// What [`view`] reads.
 pub(crate) const COLUMNS: &str = "r.state AS r_state, r.later AS r_later, r.also AS r_also,
     r.outcome AS r_outcome, r.link AS r_link, r.why AS r_why, r.stopped AS r_stopped,
-    r.asked_at AS r_asked_at, r.until AS r_until, r.ended_at AS r_ended_at, r.next_at AS r_next_at,
+    r.asked_at AS r_asked_at, r.until AS r_until, r.ended_at AS r_ended_at, r.next_at AS r_next_at, r.bound AS r_bound,
     r.new_count AS r_new_count, r.replaced AS r_replaced";
 
 /// The parts that a look has to ask about because of what was asked for.
@@ -1065,15 +1198,35 @@ impl Store {
     /// The artifacts whose last look is not enough, because a next try is due or a deadline is over,
     /// and the moment of the next one.
     pub async fn next_of_requests(&self, space: &str) -> Result<Vec<(String, i64)>> {
-        sqlx::query_as(
-            "SELECT r.artifact, min(iif(r.state='failed', r.next_at, r.until)) FROM action_requests r
-            JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
-            WHERE r.space=? AND r.replaced=0
-            AND (r.state IN ('asked','running') OR r.next_at IS NOT NULL)
-            GROUP BY r.artifact",
+        let mut tx = self.0.begin().await?;
+        let rows = sqlx::query(
+            "SELECT artifact, name, bound, next_at, until FROM action_requests
+            WHERE space=? AND replaced=0 AND (state IN ('asked','running') OR next_at IS NOT NULL)",
         )
         .bind(space)
-        .fetch_all(&self.0)
-        .await
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut times = BTreeMap::new();
+        for row in rows {
+            let artifact: &str = row.try_get("artifact")?;
+            let at = if let Some(at) = row.try_get::<Option<i64>, _>("next_at")? {
+                let bound: Bound = from_json(row.try_get("bound")?)?;
+                let here = (space, artifact, row.try_get("name")?);
+                if let Some(rule) = &bound.rule
+                    && matches!(
+                        retry(&mut tx, here, rule, None).await?,
+                        Retry::Resting { .. }
+                    )
+                {
+                    continue;
+                }
+                at
+            } else {
+                row.try_get("until")?
+            };
+            let first = times.entry(artifact.to_owned()).or_insert(at);
+            *first = at.min(*first);
+        }
+        Ok(times.into_iter().collect())
     }
 }

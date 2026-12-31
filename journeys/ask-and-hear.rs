@@ -361,14 +361,14 @@ impl World {
             .await
     }
 
-    async fn links_a_second_task(&self) -> Result<()> {
+    async fn links_a_second_task(&self) -> Result<String> {
         let task = self.desk.ready("Another menu").await?;
         let mut new = outside::letter("one", &task);
         new.kind = "pulls";
         new.link = Some("https://github.com/acme/site/pull/12");
         let ids = outside::link(&self.desk.store, "home", new).await?;
         assert_eq!(ids.artifact, self.ids.artifact);
-        Ok(())
+        Ok(task)
     }
 
     /// The rule for a merge as each linked task has it now.
@@ -1486,6 +1486,168 @@ async fn a_next_try_never_waits_without_a_word() -> Result<()> {
         assert!(matches!(why, Allowed::No(_)), "{why:?}");
     }
     assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    Drop,
+    TakeUp,
+    NeverBack,
+    Archive,
+    Complete,
+    EndRule,
+}
+
+#[tokio::test]
+async fn a_retry_that_rests_keeps_its_time_and_tells_the_other_task_once() -> Result<()> {
+    use Change::*;
+    for change in [Drop, TakeUp, NeverBack, Archive, Complete, EndRule] {
+        for shared in [false, true] {
+            for heard in [false, true] {
+                retry_after(change, shared, heard).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn retry_after(change: Change, shared: bool, heard: bool) -> Result<()> {
+    use Change::*;
+    let case = format!("{change:?}, shared={shared}, heard={heard}");
+    let mut world = World::open().await?;
+    let other = if shared {
+        let own = world.desk.project.clone();
+        if change == Archive {
+            world.desk.project = new_project(&world.desk.store).await?;
+        }
+        let other = world.links_a_second_task().await?;
+        world.desk.project = own;
+        Some(other)
+    } else {
+        None
+    };
+    let (desk, task) = (&world.desk, &world.task);
+    let store = &desk.store;
+    let choice = Choice {
+        who: Who::ByItself,
+        conditions: vec![is(field("checks"), text("passed"))],
+        input: BTreeMap::new(),
+        every_hours: None,
+        ready: None,
+        again: None,
+    };
+    let rule = NewRule {
+        kind: "pulls",
+        action: MERGE,
+        place: RulePlace::Task(task),
+        choice: Some(&choice),
+        says: "As soon as it can",
+        digest: &world.kind.acts[MERGE].digest,
+        was: 0,
+    };
+    done(
+        store
+            .set_rule(tap(), &desk.project, rule, world.now.get())
+            .await?,
+    );
+    let id = world.asks(MERGE).await?.expect("it asked");
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    let at = world.request(&id).await?.next_at.unwrap();
+    world.wait(66);
+    let before = world.found_for_each_task().await?.remove(0);
+    let waits = async || {
+        store
+            .next_try_waits(
+                "home",
+                &before,
+                &world.ids.artifact,
+                Unmet::Passes,
+                world.now.get(),
+            )
+            .await
+    };
+    if heard {
+        assert!(waits().await?, "{case}");
+    }
+    let mut complete = None;
+    match change {
+        Complete => {
+            desk.accept_all(task).await?;
+            desk.merged(task, true).await?;
+            complete = Some(desk.completes(task).await?);
+            assert_eq!(world.holds(MERGE).await?, NotNow::TaskIsOver, "{case}");
+        }
+        Archive => desk.goes_to_the_archive().await?,
+        EndRule => done(
+            store
+                .end_rules(
+                    tap(),
+                    &desk.project,
+                    &|_, _| unreachable!(),
+                    world.now.get(),
+                )
+                .await?,
+        ),
+        _ => {
+            desk.drop(task).await?;
+        }
+    }
+    let notices = usize::from(heard || shared || change == EndRule);
+    assert_eq!(world.told().await?.len(), notices, "{case}");
+    assert!(!waits().await?, "old reading, {case}");
+    if let Some(other) = &other {
+        let news = store.news_of_task("home", other).await?;
+        let heard = news[0]
+            .waiting
+            .iter()
+            .filter(|one| one.event == FAILED)
+            .count();
+        assert_eq!(heard, 1, "{case}");
+    }
+    if !heard && change != EndRule {
+        assert!(store.news_for_owner("home").await?.is_empty(), "{case}");
+    }
+    if change == NeverBack {
+        if let Some(other) = &other {
+            desk.accept_all(other).await?;
+            desk.merged(other, true).await?;
+        }
+        world.wait(60 * 24 * 10);
+        assert!(store.to_look("home", i64::MAX).await?.is_empty(), "{case}");
+    }
+    for _ in 0..2 {
+        world.look().await?;
+        let shown = world.request(&id).await?;
+        assert_eq!(shown.next_at, None, "{case}");
+        assert_eq!(shown.retry_waits, change != EndRule, "{case}");
+        assert_eq!(
+            shown.stopped,
+            (change == EndRule).then_some(Stopped::Rule),
+            "{case}"
+        );
+        assert_eq!(store.next_of_requests("home").await?, [], "{case}");
+        assert_eq!(world.told().await?.len(), notices, "{case}");
+        let saved: Option<i64> =
+            sqlx::query_scalar("SELECT next_at FROM action_requests WHERE action=?")
+                .bind(&id)
+                .fetch_one(&desk.raw)
+                .await?;
+        assert_eq!(saved, (change != EndRule).then_some(at), "{case}");
+    }
+    match change {
+        TakeUp => desk.take_up(task).await?,
+        Complete => {
+            let (it, version) = complete.unwrap();
+            done(store.open_initiative(tap(), &it, version).await?);
+        }
+        Archive => desk.comes_back().await?,
+        _ => return Ok(()),
+    }
+    assert_eq!(world.request(&id).await?.next_at, Some(at), "{case}");
+    assert_eq!(world.asks(MERGE).await?, None, "{case}");
+    assert_eq!(world.asks(MERGE).await?, None, "{case}");
+    assert_eq!(world.told().await?, [told(FAILED, Some("waits"))], "{case}");
     Ok(())
 }
 

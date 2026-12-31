@@ -288,6 +288,8 @@ impl Store {
     /// until what failed there is asked for again. What waits for its answer needs no task at all. An
     /// archived project needs nothing.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
+        let requests = self.next_of_requests(space).await?;
+        let pending: Vec<_> = requests.iter().map(|(id, _)| id).collect();
         let rows = sqlx::query(&format!(
             "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
             WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
@@ -297,9 +299,7 @@ impl Store {
                 JOIN plans p ON p.space=l.space AND p.task=l.task
                 JOIN tasks t ON t.space=l.space AND t.id=l.task
                 WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
-                AND (p.done IS NULL OR EXISTS (SELECT 1 FROM action_requests q
-                    WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
-                    AND q.next_at IS NOT NULL)
+                AND (p.done IS NULL OR a.id IN (SELECT value FROM json_each(?3))
                 OR a.changed_at>?2 AND EXISTS (SELECT 1 FROM action_rules r
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
@@ -314,6 +314,7 @@ impl Store {
         ))
         .bind(space)
         .bind(now - STAYS)
+        .bind(json(&pending))
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {

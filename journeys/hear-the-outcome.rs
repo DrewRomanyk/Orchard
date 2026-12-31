@@ -411,6 +411,20 @@ fn no_next_try_waits_for_what_is_not_possible_any_more() {
     desk.stop();
 }
 
+fn held_retry(desk: &Desk, shown: &Value) {
+    let request = &shown["actions"][0]["request"];
+    assert!(request["nextAt"].is_null(), "{request}");
+    assert_eq!(
+        request["retryWaits"], "The retry waits for the task to come back.",
+        "{request}"
+    );
+    let times = desk
+        .outside
+        .place
+        .rows("SELECT CAST(next_at AS TEXT) FROM action_requests WHERE next_at IS NOT NULL");
+    assert_eq!(times.len(), 1, "{request}");
+}
+
 #[test]
 fn a_failure_seen_while_dropped_keeps_its_next_try_only_until_the_rule_ends() {
     let desk = Desk::open(with_a_bot(), Orchard::start);
@@ -424,10 +438,7 @@ fn a_failure_seen_while_dropped_keeps_its_next_try_only_until_the_rule_ends() {
     );
     desk.bot("failed");
     let dropped = desk.look();
-    assert!(
-        dropped["actions"][0]["request"]["nextAt"].is_string(),
-        "{dropped}"
-    );
+    held_retry(&desk, &dropped);
     assert_eq!(dropped["rules"], json!([]), "{dropped}");
 
     host.tap(&format!("{}/end", desk.rules()), &json!({}));
@@ -462,10 +473,7 @@ fn a_drop_at_the_last_look_holds_the_retry_and_gives_no_rule_to_a_new_tap() {
     host.tap(&format!("{path}/drop"), &dropping(&there));
     hold.go_on();
     let dropped = desk.look();
-    assert!(
-        dropped["actions"][0]["request"]["nextAt"].is_string(),
-        "{dropped}"
-    );
+    held_retry(&desk, &dropped);
     assert_eq!(desk.wishes(), 1);
 
     // Only the owner asks again. Taking the task up gives neither request a next try.
@@ -506,10 +514,14 @@ fn waits_and_says_so(says_no: bool) {
     let path = format!("/api/tasks/{task}");
     host.tap(&format!("{path}/drop"), &dropping(&there));
     let dropped = desk.look();
-    let still = &dropped["actions"][0]["request"];
-    assert_eq!(still["nextAt"], request["nextAt"], "{still}");
+    held_retry(&desk, &dropped);
     let up = json!({"publication": approval(&there)["publication"]});
     host.tap(&format!("{path}/take-up"), &up);
+    let restored = desk.here();
+    assert_eq!(
+        restored["actions"][0]["request"]["nextAt"], request["nextAt"],
+        "{restored}"
+    );
     let due = |minutes: u32| {
         desk.outside.place.sql(&format!(
             "UPDATE action_requests SET next_at=unixepoch()*1000-{minutes}*60000 WHERE next_at IS NOT NULL"

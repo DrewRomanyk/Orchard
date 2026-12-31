@@ -74,6 +74,14 @@ test("each try stands there with its own link, and after the last one a tap asks
   await expect(happened(page)).toContainText("“acme/merge” ran out of time. It looks like a fault of the machines.");
   await expect(happened(page)).toContainText("Next retry");
   await expect(merge(page).getByRole("status")).toContainText("The next try comes");
+  const held = "The retry waits for the task to come back.";
+  const prior = artifacts.get("art-pull").actions.find((one) => one.request?.tries.length)!;
+  delete prior.request!.nextAt;
+  artifacts.answers("art-pull", { retryWaits: held });
+  await expect(happened(page)).toContainText(held);
+  await expect(happened(page)).not.toContainText("Next retry");
+  await expect(merge(page).getByRole("status")).toContainText(held);
+  await expect(merge(page).getByRole("status")).not.toContainText("The next try comes");
   artifacts.asksAgain("art-pull");
   await expect(merge(page).getByRole("status")).toContainText("as try 2");
   artifacts.answers("art-pull", { state: "failed", why: "unknown", outcome: "failure", link: "https://ci.example.com/2", stopped: "last_try" });
