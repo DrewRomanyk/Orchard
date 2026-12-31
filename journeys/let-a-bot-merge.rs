@@ -131,6 +131,98 @@ impl Doors {
 }
 
 #[test]
+fn a_delayed_503_with_a_visible_comment_never_orders_a_second_merge() {
+    one_order_after_a_lost_answer(41);
+}
+
+#[test]
+fn a_delayed_503_without_a_visible_comment_never_orders_a_second_merge() {
+    one_order_after_a_lost_answer(42);
+}
+
+fn one_order_after_a_lost_answer(number: u32) {
+    let doors = Doors::demo();
+    let kind = doors.file("kinds").join("pull-request");
+    // Keep the demo's reads. Exercise the real writer with a gateway that loses the
+    // answer after recording the comment, before the bot has posted a job.
+    let github = kind.join("github.mjs");
+    fs::rename(&github, kind.join("demo-github.mjs")).unwrap();
+    fs::write(
+        kind.join("writer.mjs"),
+        include_str!("../kinds/pull-request/github.mjs"),
+    )
+    .unwrap();
+    let bot = kind.join("bot.mjs");
+    let source = fs::read_to_string(&bot).unwrap();
+    fs::write(
+        &bot,
+        source.replace("if (order.test(body.body))", "if (false)"),
+    )
+    .unwrap();
+    fs::write(
+        github,
+        r#"
+export { signedIn, signIn } from "./demo-github.mjs";
+import * as demo from "./demo-github.mjs";
+export async function graphql(...args) {
+  const data = await demo.graphql(...args);
+  if (data.node?.number === 42) data.node.comments.nodes = [];
+  return data;
+}
+process.env.ORCHARD_TOKEN = "stand-in";
+globalThis.fetch = async (url, { method, body }) => {
+  await demo.send("github.com", method, new URL(url).pathname, JSON.parse(body));
+  return Response.json({}, { status: 503, headers: { "retry-after": "1" } });
+};
+const writer = await import("./writer.mjs");
+export const Refused = writer.Refused;
+export const send = (host, method, ...rest) =>
+  (method === "GET" ? demo : writer).send(host, method, ...rest);
+"#,
+    )
+    .unwrap();
+    let all = doors.host.get("/api/kinds");
+    let kind = all["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["id"] == "orchard/pull-request")
+        .unwrap();
+    doors.host.tap(
+        "/api/kinds/orchard%2Fpull-request/agree",
+        &json!({"shown": kind["shown"], "override": kind["override"]["number"]}),
+    );
+    let at = doors.add(number);
+    let settled = |now: &Value| {
+        matches!(
+            now["actions"][0]["state"].as_str(),
+            Some("asked" | "did" | "unsure" | "refused")
+        )
+    };
+    let first = until("the first answer", || {
+        let now = doors.host.get(&at);
+        if settled(&now) {
+            return Ok(now);
+        }
+        doors.host.tap(&format!("{at}/look"), &json!({}));
+        Err(now["actions"].clone())
+    });
+    assert_eq!(doors.orders(number), ["/merge"]);
+    if first["actions"][0]["request"]["nextAt"].is_string() {
+        doors.pause_over();
+    }
+    sleep(Duration::from_secs(2));
+    for _ in 0..3 {
+        doors.host.tap(&format!("{at}/look"), &json!({}));
+    }
+    assert_eq!(doors.orders(number), ["/merge"], "{}", first["actions"][0]);
+    assert_eq!(
+        first["actions"][0]["state"],
+        if number == 41 { "asked" } else { "unsure" }
+    );
+}
+
+#[test]
 fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_failure() {
     let doors = Doors::demo();
     // The link says where it is, so the page names what the owner let happen there, and nothing of others.
