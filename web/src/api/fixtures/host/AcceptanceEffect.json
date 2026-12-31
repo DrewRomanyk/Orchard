@@ -1,11 +1,35 @@
 [
   {
     "fact": {
-      "kind": "draft",
+      "kind": "open",
       "later": true,
       "target": "github.com/tide/timer/main@abcdef",
-      "then": []
+      "then": [
+        {
+          "action": "merge",
+          "conditions": [],
+          "shown": "m1"
+        }
+      ]
     },
-    "says": "Orchard can open a draft when the project goes on."
+    "rules": [
+      "Merge after the release."
+    ],
+    "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+  },
+  {
+    "fact": {
+      "kind": "open",
+      "later": true,
+      "target": "github.com/tide/timer/main@abcdef",
+      "then": [
+        {
+          "action": "merge",
+          "conditions": [],
+          "shown": "m1"
+        }
+      ]
+    },
+    "says": "Orchard can open a pull request when the project goes on and merge it after the release."
   }
 ]

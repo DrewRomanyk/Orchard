@@ -487,7 +487,7 @@ impl Orchard {
         task: &str,
         project: &ProjectView,
         due: Option<&ToCreate>,
-    ) -> Reply<(Option<AcceptanceKind>, Vec<ActsThen>)> {
+    ) -> Reply<(Option<AcceptanceKind>, Vec<super::who_may::Following>)> {
         let current = self.how_now(project).await.ok();
         let by_rule = match due {
             Some(one) => self.opening_with(one, current.as_ref()).await?,
@@ -508,6 +508,7 @@ impl Orchard {
                 &[Who::ByItself],
             )
             .await?;
+        let fields = new.known.fields_in(Place::At(&place));
         let mut then = Vec::new();
         for action in rules {
             let title = new
@@ -515,9 +516,9 @@ impl Orchard {
                 .action_in(Place::At(&place), &action.action)
                 .map(|a| a.title)
                 .unwrap_or_default();
-            then.push(super::who_may::follows_rule(&action, &title));
+            then.push(super::who_may::follows_rule(&action, &title, &fields));
         }
-        then.sort_by(|a, b| a.action.cmp(&b.action));
+        then.sort_by(|a, b| a.fact.action.cmp(&b.fact.action));
         Ok((by_rule, then))
     }
 

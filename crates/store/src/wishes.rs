@@ -715,6 +715,35 @@ async fn needs(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Opt
     })
 }
 
+pub(crate) async fn whole(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar("SELECT result FROM task_results WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .fetch_optional(tx)
+        .await
+}
+
+/// The same prediction for an earlier acceptance that has just become the task's result.
+pub(crate) async fn ending(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    before: Option<String>,
+) -> Result<Option<(String, Option<ToCreate>)>> {
+    let Some(id) = whole(tx, space, task)
+        .await?
+        .filter(|id| Some(id) != before.as_ref())
+    else {
+        return Ok(None);
+    };
+    let opening = due(tx, space, Some(task), Some(&id)).await?.pop();
+    Ok(Some((id, opening)))
+}
+
 /// Those for which a right can open something now, or the one of this task. What waits for the owner
 /// already stays so.
 pub(crate) async fn due(
@@ -723,6 +752,19 @@ pub(crate) async fn due(
     task: Option<&str>,
     accepting: Option<&str>,
 ) -> Result<Vec<ToCreate>> {
+    // Going on without the remaining steps keeps the original acceptance time.
+    // A right given after that acceptance cannot open old work.
+    let new_decision = match accepting {
+        Some(id) => sqlx::query_scalar::<_, bool>(
+            "SELECT decision IS NULL FROM results WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false),
+        None => false,
+    };
     let mut all = Vec::new();
     // A draft comes first. Once one is there, a right for the whole project opens nothing beside it.
     for (mut one, files) in draft_rights::due(tx, space, task, accepting.is_some()).await? {
@@ -742,7 +784,7 @@ pub(crate) async fn due(
             SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
             FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
             WHERE r.space=?1 AND p.task=?2 AND r.id=?3 AND p.designs=0
-            AND r.superseded=0 AND r.decision IS NULL),
+            AND r.superseded=0 AND (r.decision IS NULL OR r.decision='accepted')),
          pauses AS (SELECT * FROM main.pauses WHERE ended_at IS NOT NULL)"
     } else {
         ""
@@ -768,7 +810,7 @@ pub(crate) async fn due(
         if kept_for_owner(tx, space, (task, files), own)
             .await?
             .is_none()
-            && let Some(mut one) = may(row, there.as_ref(), accepting.is_some())?
+            && let Some(mut one) = may(row, there.as_ref(), new_decision)?
         {
             one.needs = needs(tx, space, task).await?;
             one.came_back = match who_of(row.try_get("who")?)? {

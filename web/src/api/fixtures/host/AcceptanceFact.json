@@ -1,8 +1,14 @@
 [
   {
-    "kind": "draft",
+    "kind": "open",
     "later": true,
     "target": "github.com/tide/timer/main@abcdef",
-    "then": []
+    "then": [
+      {
+        "action": "merge",
+        "conditions": [],
+        "shown": "m1"
+      }
+    ]
   }
 ]

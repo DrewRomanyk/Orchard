@@ -809,6 +809,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         wish: None,
         after_acceptance: None,
+        after_ending: None,
         merging: None,
         said_no: None,
         rules_rest: None,
@@ -2181,7 +2182,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "effects":[acceptance_effect().fact], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
@@ -2320,7 +2321,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LeaveOut",
-            json!({"requestId": "1", "rest": {"publication": 1, "resultId": "r", "phaseIds": ["p"]}}),
+            json!({"requestId": "1", "effects":[acceptance_effect().fact], "rest": {"publication": 1, "resultId": "r", "phaseIds": ["p"]}}),
         ),
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
@@ -2893,14 +2894,24 @@ pub fn full_task() -> Task {
             allowed: Some(true),
         }),
         rules_rest: Some(rules_rest()),
-        after_acceptance: Some(AfterAcceptance {
+        after_ending: Some(Box::new(AfterAcceptance {
+            ends_with: Some(s("r")),
             accept: vec![acceptance_effect()],
             only_accept: vec![],
             send: vec![],
             send_draft: vec![],
             nothing: s("Accepting sends nothing."),
             has_work: false,
-        }),
+        })),
+        after_acceptance: Some(Box::new(AfterAcceptance {
+            ends_with: None,
+            accept: vec![acceptance_effect()],
+            only_accept: vec![],
+            send: vec![],
+            send_draft: vec![],
+            nothing: s("Accepting sends nothing."),
+            has_work: false,
+        })),
         merging: Some(s("The merge is in progress.")),
         said_no: Some(SaidNo {
             id: s("w0"),
@@ -3672,12 +3683,19 @@ pub fn phase_wait() -> PhaseWait {
 
 pub fn acceptance_effect() -> AcceptanceEffect {
     AcceptanceEffect {
+        rules: Some(vec![s("Merge after the release.")]),
         fact: AcceptanceFact {
-            then: vec![],
-            kind: AcceptanceKind::Draft,
+            then: vec![AcceptanceAction {
+                action: s("merge"),
+                shown: s("m1"),
+                conditions: vec![],
+            }],
+            kind: AcceptanceKind::Open,
             target: s("github.com/tide/timer/main@abcdef"),
             later: true,
         },
-        says: s("Orchard can open a draft when the project goes on."),
+        says: s(
+            "Orchard can open a pull request when the project goes on and merge it after the release.",
+        ),
     }
 }

@@ -70,7 +70,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
 | `POST /api/tasks/:id/accept-brief` | `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` | `revision` `withoutReview` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `effects` | `revision` `withoutReview` |
 | `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/tasks/:id/log-readers` | `artifactId` | `accountId` `yes` |
@@ -152,7 +152,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 | `POST /api/tasks/:id/let-rules-act` | `tasks`, each with when it came back and every question that stands there | |
 | `POST /api/initiatives/:id/let-rules-act` | `tasks`, the same | |
-| `POST /api/tasks/:id/leave-out` | `rest` | |
+| `POST /api/tasks/:id/leave-out` | `rest` `effects` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
 | `POST /api/tasks/:id/pull-request` | `sends` `instead` `wish` | `title` `text` `draft` |
 | `POST /api/tasks/:id/wish/decline` | `wish` | |

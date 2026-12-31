@@ -1846,7 +1846,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     }
     let Some(right) = right else {
         // The page names what would start or go on as a list, and leaves it out if that is nothing.
-        let is_list = ["starts", "goesOn"].contains(&field);
+        let is_list = ["starts", "goesOn", "effects"].contains(&field);
         return vec![if is_list { json!([one]) } else { one }];
     };
     match right {

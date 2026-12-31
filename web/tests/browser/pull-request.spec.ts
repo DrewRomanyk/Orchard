@@ -1139,7 +1139,7 @@ for (const change of ["time", "draft", "destination", "automatic merge", "second
     const opening = { fact: { kind: "open" as const, target: "tide/timer/main", later: false, then: [] }, says: "Can open a pull request in tide/timer." };
     const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "The merge of #42 is in progress." };
     const before = change === "time" ? { ...opening, fact: { ...opening.fact, later: true }, says: "It waits for the project to go on." }
-      : change === "automatic merge" ? { ...opening, fact: { ...opening.fact, then: [{ action: "merge", shown: "merge-v1", title: "merge it" }] }, says: "Opens and merges a pull request." }
+      : change === "automatic merge" ? { ...opening, fact: { ...opening.fact, then: [{ action: "merge", shown: "merge-v1", conditions: [] }] }, says: "Opens and merges a pull request." }
       : change === "draft" ? { ...opening, fact: { ...opening.fact, kind: "draft" as const }, says: "It can open a draft." }
       : { ...opening, fact: { ...opening.fact, target: "tide/clock/main" }, says: "It can open a pull request in tide/clock." };
     task.afterAcceptance = { accept: change === "second request" ? [merge] : [merge, before], sendDraft: [], send: [], onlyAccept: [merge], nothing: "Accepting sends nothing.", hasWork: false };

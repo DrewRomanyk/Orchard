@@ -2166,7 +2166,12 @@ export class Mock {
   /** The newest decision for each task, also if it was taken back. */
   #lastLeftOut = new Map<string, string>();
 
-  #leaveOut(task: T.Task, { requestId, rest }: T.LeaveOut): void {
+  #checkEnding(task: T.Task, effects: T.AcceptanceFact[] = []): void {
+    if (JSON.stringify(effects) !== JSON.stringify(task.afterEnding?.accept.map(({ fact }) => fact) ?? [])) throw outdated("This changed. Look again.");
+  }
+
+  #leaveOut(task: T.Task, { requestId, rest, effects }: T.LeaveOut): void {
+    this.#checkEnding(task, effects);
     const now = this.#rest(task).rest;
     const same = now && now.publication === rest.publication && now.resultId === rest.resultId && now.last === rest.last && now.phaseIds.join() === rest.phaseIds.join();
     if (!same) throw outdated("What you would go on without has changed.");
@@ -2655,6 +2660,7 @@ export class Mock {
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
+    if (body.effects) this.#checkEnding(task, body.effects);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);
     this.parts.choose(task, body.optional ?? []);

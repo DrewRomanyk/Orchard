@@ -920,11 +920,14 @@ impl Orchard {
                 .replace("/pull/", "#");
             let effect = AcceptanceEffect {
                 fact: AcceptanceFact {
-                    kind: merge.kind,
+                    // The linked merge is itself the effect. Its current progress and the
+                    // rule that started it are not actions that follow from this tap.
+                    kind: AcceptanceKind::Merge,
                     target: format!("{}@{}", artifact.id, artifact.version),
                     later: merge.later,
-                    then: merge.rule.into_iter().collect(),
+                    then: vec![],
                 },
+                rules: merge.rule.and_then(|one| one.rule).map(|rule| vec![rule]),
                 says: format!("{name} — {}", merge.says),
             };
             return Ok(Some((merge.says, effect)));

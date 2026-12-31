@@ -687,6 +687,7 @@ impl Visitor {
             tries,
         };
         let approval = Approval {
+            effects: None,
             request_id: Self::tap(),
             revision: 1,
             newest: 1,
@@ -810,12 +811,16 @@ impl Visitor {
 
     async fn leave_out_the_rest(&self, task: &Task) -> Reply<()> {
         let id = &task.summary.id;
-        let rest = self.orchard.task(id).await?.rest;
+        let shown = self.orchard.task(id).await?;
+        let rest = shown.rest;
         let leave = LeaveOut {
+            effects: shown
+                .after_ending
+                .map(|after| after.facts(super::super::owner::Acceptance::Ending)),
             request_id: Self::tap(),
             rest: rest.expect("its first phase is accepted"),
         };
-        self.orchard.leave_out(&self.owner, id, leave).await?;
+        Box::pin(self.orchard.leave_out(&self.owner, id, leave)).await?;
         Ok(())
     }
 

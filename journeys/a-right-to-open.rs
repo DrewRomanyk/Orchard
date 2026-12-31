@@ -5050,3 +5050,54 @@ async fn the_effects_are_checked_under_the_writer_lock_and_never_after_a_receipt
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn going_on_without_review_keeps_the_original_acceptance_time() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let store = &desk.store;
+    for later in [false, true] {
+        let task = desk.ready(if later { "Later" } else { "Before" }).await?;
+        sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1")
+            .bind(&task)
+            .execute(&desk.raw)
+            .await?;
+        desk.accept(&task, 0).await?;
+        if later {
+            office.allow(Who::ByItself).await?;
+        }
+        let rest = store.task("home", &task).await?.unwrap().rest.unwrap();
+        let preview = store.on_acceptance("home", &task, &rest.result).await?;
+        assert_eq!(preview.is_none(), later);
+        let seen = Some((rest.result.clone(), preview.clone()));
+        let tap = tap();
+        let stale = store
+            .leave_out_after(tap, &task, &rest, "[]", |now| {
+                assert_eq!(now, seen);
+                std::future::ready(false)
+            })
+            .await?;
+        assert_eq!(stale, Tapped::Refused(Refusal::EffectsChanged));
+        assert!(!store.was_made(tap).await?);
+        assert_eq!(
+            store.task("home", &task).await?.unwrap().rest.as_ref(),
+            Some(&rest)
+        );
+        let list = if later { "[]" } else { r#"["open"]"# };
+        done(
+            store
+                .leave_out_after(tap, &task, &rest, list, |now| {
+                    std::future::ready(now == seen)
+                })
+                .await?,
+        );
+        assert_eq!(office.due(&task).await?, preview);
+        let replay = store
+            .leave_out_after(tap, &task, &rest, list, |_| -> std::future::Ready<bool> {
+                panic!("received already")
+            })
+            .await?;
+        assert!(matches!(replay, Tapped::Repeat(_)));
+    }
+    Ok(())
+}

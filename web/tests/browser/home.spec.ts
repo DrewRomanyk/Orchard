@@ -471,7 +471,7 @@ const LATE = "Refuse late saves";
 test("the Home row accepts exactly the effects it shows", async ({ page, orchard }) => {
   plain(orchard.mock);
   const task = orchard.mock.task("t-late");
-  const merge = { fact: { kind: "queued" as const, target: "tide/timer#42", later: false, then: [] }, says: "tide/timer#42 — It is in the merge queue." };
+  const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "tide/timer#42 — It is in the merge queue." };
   task.afterAcceptance = { accept: [merge], onlyAccept: [merge], sendDraft: [], send: [], hasWork: false, nothing: "Accepting sends nothing." };
   await orchard.open();
   const result = row(page, LATE);

@@ -51,6 +51,7 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(super) enum Acceptance {
     Plain,
+    Ending,
     Only,
     Send { draft: bool },
 }
@@ -58,13 +59,32 @@ pub(super) enum Acceptance {
 impl AfterAcceptance {
     pub(super) fn facts(&self, choice: Acceptance) -> Vec<AcceptanceFact> {
         let list = match choice {
-            Acceptance::Plain => &self.accept,
+            Acceptance::Plain | Acceptance::Ending => &self.accept,
             Acceptance::Only => &self.only_accept,
             Acceptance::Send { draft: true } => &self.send_draft,
             Acceptance::Send { draft: false } => &self.send,
         };
         list.iter().map(|one| one.fact.clone()).collect()
     }
+}
+
+fn earlier_result(view: &TaskView) -> Option<&store::ResultView> {
+    if view.summary.line().only_reads {
+        return None;
+    }
+    let last = view
+        .summary
+        .phases
+        .iter()
+        .rev()
+        .filter(|phase| !phase.designs)
+        .find_map(|phase| {
+            phase
+                .result
+                .as_ref()
+                .filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted))
+        })?;
+    (!show::is_whole(view, &last.id)).then_some(last)
 }
 
 fn final_result(view: &TaskView) -> Option<&store::ResultView> {
@@ -85,7 +105,7 @@ fn after_acceptance(
     view: &TaskView,
     result: &store::ResultView,
     project: &ProjectView,
-    (opening, then): (Option<AcceptanceKind>, Vec<ActsThen>),
+    (opening, then): (Option<AcceptanceKind>, Vec<super::who_may::Following>),
     merges: Vec<AcceptanceEffect>,
 ) -> AfterAcceptance {
     let sent = view.sending.as_ref().map(|one| show::sent(one, None));
@@ -153,12 +173,17 @@ fn after_acceptance(
                 says.push_str(&action.title);
             }
             says.push('.');
+            let rules: Vec<_> = then
+                .iter()
+                .filter_map(|action| action.rule.clone())
+                .collect();
             AcceptanceEffect {
+                rules: (!rules.is_empty()).then_some(rules),
                 fact: AcceptanceFact {
                     kind,
                     target: target.clone(),
                     later,
-                    then,
+                    then: then.into_iter().map(|one| one.fact).collect(),
                 },
                 says,
             }
@@ -170,6 +195,7 @@ fn after_acceptance(
         send_draft.push(effect(AcceptanceKind::SendDraft));
     }
     AfterAcceptance {
+        ends_with: None,
         accept,
         only_accept: merges,
         send,
@@ -723,6 +749,15 @@ impl Orchard {
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
         let (mut shown, merges) = self.with_artifacts(shown).await?;
+        if (view.rest.is_some() || !view.optional.is_empty())
+            && let Some(result) = earlier_result(&view)
+        {
+            let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
+            let openings = self.openings(task, &project, due.as_ref()).await?;
+            let mut after = after_acceptance(&view, result, &project, openings, merges.clone());
+            after.ends_with = Some(result.id.clone());
+            shown.after_ending = Some(Box::new(after));
+        }
         if let Some(result) = final_result(&view) {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, &project, due.as_ref()).await?;
@@ -735,8 +770,9 @@ impl Orchard {
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
-            shown.after_acceptance =
-                Some(after_acceptance(&view, result, &project, openings, merges));
+            shown.after_acceptance = Some(Box::new(after_acceptance(
+                &view, result, &project, openings, merges,
+            )));
         }
         Ok(shown)
     }
@@ -791,6 +827,20 @@ impl Orchard {
     }
 
     /// Everything that a tap on a result does here. Whatever it sends comes after this.
+    async fn ending_agrees(
+        &self,
+        task: &str,
+        ending: Option<(String, Option<store::ToCreate>)>,
+        seen: &[AcceptanceFact],
+    ) -> bool {
+        let Some((id, due)) = ending else {
+            return seen.is_empty();
+        };
+        self.effects_now(task, &id, due, Acceptance::Ending)
+            .await
+            .is_ok_and(|list| list == seen)
+    }
+
     async fn effects_now(
         &self,
         task: &str,
@@ -799,7 +849,11 @@ impl Orchard {
         choice: Acceptance,
     ) -> Reply<Vec<AcceptanceFact>> {
         let view = self.task_view(task).await?;
-        let Some(result) = final_result(&view).filter(|result| result.id == id) else {
+        let candidate = match choice {
+            Acceptance::Ending => earlier_result(&view),
+            _ => final_result(&view),
+        };
+        let Some(result) = candidate.filter(|result| result.id == id) else {
             return Ok(vec![]);
         };
         let project = self.project_view(&view.summary.project).await?;
@@ -2854,7 +2908,18 @@ impl OwnerDesk for Orchard {
             optional: &chosen,
             rollouts: &rights.given(),
         };
-        let done = did(self.store.approve(tap, task, shown).await?)?;
+        let seen = approval.effects.unwrap_or_default();
+        let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
+        let done = did(self
+            .store
+            .approve_after(tap, task, shown, &list, |ending| {
+                Box::pin(self.ending_agrees(task, ending, &seen))
+            })
+            .await?)?;
+        // Switching off the last steps can make earlier work ready for a project rule.
+        if matches!(done, Did::Now(_)) && !seen.is_empty() {
+            self.create_soon();
+        }
         let done = done.map(|published| published.fenced);
         self.end_cut_off(done, "approve recorded", Why::NewDesign)
             .await?;
@@ -3759,10 +3824,18 @@ impl OwnerDesk for Orchard {
             last: leave.rest.last,
         };
         let tap = tap(owner, &leave.request_id);
-        did(self.store.leave_out(tap, task, &shown).await?)?;
+        let seen = leave.effects.unwrap_or_default();
+        let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
+        let done = did(self
+            .store
+            .leave_out_after(tap, task, &shown, &list, |ending| {
+                Box::pin(self.ending_agrees(task, ending, &seen))
+            })
+            .await?)?;
         self.changed();
-        // With that all of the task can be accepted.
-        self.create_soon();
+        if matches!(done, Did::Now(_)) {
+            self.create_soon();
+        }
         self.full_task(task).await
     }
 
