@@ -1212,6 +1212,7 @@ test("the word of a review stands with who said it, and not as a check", async (
   await orchard.open("tasks/t-index?phase=t-index-review");
   const result = page.getByRole("region", { name: "Result of Review" });
   await expect(result).toContainText("Review complete. No repairs needed.");
+  await expect(result).toContainText("It says that the change stayed inside what you approved.");
   await expect(result).toContainText("Claude Code said this. Nobody said which model. This review does not count as a test.");
   await expect(result.getByRole("listitem").filter({ hasText: "clear" })).toHaveCount(0);
 
@@ -1221,6 +1222,7 @@ test("the word of a review stands with who said it, and not as a check", async (
   review.result = { ...review.result!, gaps: ["The third command fails."], review: { word: "findings", generation: 1 } };
   await page.reload();
   await expect(result).toContainText("Review complete. See findings.");
+  await expect(result).toContainText("It did not say whether the change stayed inside what you approved.");
   await expect(result).toContainText("Claude Code said this. Model: opus-made-up. This review does not count as a test.");
   await expect(result).toContainText("What the review found or could not check");
   await audit(page);
