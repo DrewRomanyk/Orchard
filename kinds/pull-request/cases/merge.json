@@ -45,7 +45,7 @@
           "url": "https://api.github.com/graphql",
           "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
           "status": 200,
-          "body": { "data": { "node": { "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "labels": { "totalCount": 0, "nodes": [] }, "labeled": { "nodes": [] } } } }
+          "body": { "data": { "node": { "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "labels": { "totalCount": 0, "nodes": [] }, "labeled": { "nodes": [] } } } }
         },
         {
           "method": "PUT",
