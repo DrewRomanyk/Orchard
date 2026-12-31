@@ -101,9 +101,16 @@ pub enum AskAfterLimit {
 pub struct LimitWaits {
     pub by_account: BTreeMap<String, Vec<LimitWait>>,
     asks: BTreeMap<String, (i64, AskAfterLimit)>,
+    starts: BTreeMap<String, (i64, String)>,
 }
 
 impl LimitWaits {
+    /// The account whose limit holds this approved start, while it still follows this worker.
+    pub fn held_start(&self, phase: &PhaseSummary) -> Option<&str> {
+        let (follows, account) = self.starts.get(&phase.id)?;
+        (*follows == phase.run.as_ref().map_or(0, |run| run.generation)).then_some(account)
+    }
+
     /// An answer read for an earlier worker never describes its replacement.
     pub fn ask(&self, phase: &PhaseSummary) -> Option<AskAfterLimit> {
         let (generation, ask) = self.asks.get(&phase.id)?;
@@ -1210,8 +1217,11 @@ impl Store {
             .iter()
             .filter_map(|a| Some((a.id.as_str(), kept(a)?)))
             .collect();
+        // An approval, answer or retry replaces the last run's wait, even after its reset
+        // and even if the new start needs a person instead.
+        let mut starts = BTreeMap::new();
         let mut pending = BTreeMap::new();
-        if !active.0.is_empty() || !reserves.is_empty() {
+        {
             let mut add = |phase: String,
                            account: String,
                            person: Option<String>,
@@ -1228,6 +1238,7 @@ impl Store {
                 }
             };
             for one in crate::beforehand::ready(&mut tx, space, None, Some(&active)).await? {
+                starts.insert(one.phase.clone(), one.follows);
                 if one.needs.is_none() {
                     add(
                         one.phase,
@@ -1238,8 +1249,12 @@ impl Store {
                     );
                 }
             }
-            for one in crate::artifact_links::news_for_limits(&mut tx, space, &active).await? {
-                add(one.phase, one.account, None, one.asks, true);
+            if !active.0.is_empty() || !reserves.is_empty() {
+                for one in crate::artifact_links::news_for_limits(&mut tx, space, &active).await? {
+                    if !starts.contains_key(&one.phase) {
+                        add(one.phase, one.account, None, one.asks, true);
+                    }
+                }
             }
         }
         // Only a pending start or a latest run that hit a limit can wait. In particular, the
@@ -1265,7 +1280,9 @@ impl Store {
         ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
         let mut hits = vec![];
         for row in &rows {
-            if row.try_get::<Option<&str>, _>("account")?.is_some() {
+            if row.try_get::<Option<&str>, _>("account")?.is_some()
+                && !starts.contains_key(row.try_get::<&str, _>("phase")?)
+            {
                 hits.push(row.try_get::<&str, _>("id")?);
             }
         }
@@ -1282,8 +1299,17 @@ impl Store {
         let mut waits = LimitWaits::default();
         for row in &rows {
             let phase: String = row.try_get("phase")?;
-            let waiting = if let Some(start) = pending.remove(&phase) {
-                Some(start)
+            let waiting = if let Some((account, model, why)) = pending.remove(&phase) {
+                if let Some(&follows) = starts.get(&phase)
+                    && matches!(why, WaitingFor::Until(_))
+                {
+                    waits
+                        .starts
+                        .insert(phase.clone(), (follows, account.clone()));
+                }
+                Some((account, model, why))
+            } else if starts.contains_key(&phase) {
+                continue;
             } else if let Some(account) = row.try_get::<Option<String>, _>("account")? {
                 if !matches!(status.get(&phase), Some(Status::Continue | Status::Stopped)) {
                     continue;

@@ -1686,3 +1686,73 @@ fn a_question_goes_to_the_owner_if_the_lead_has_less_left_than_they_keep() {
 const ASKS_THE_LEAD: &str = "call request_help {\"kind\": \"clarification\", \"goal\": \"g\", \
     \"situation\": \"s\", \"ask\": \"Which one?\", \"blocking\": true, \
     \"safeDefault\": \"Wait.\"}\nfinish\n";
+
+#[test]
+fn a_start_on_another_account_never_waits_for_the_old_reset() {
+    for limited_too in [false, true] {
+        let place = Place::lasting();
+        let codex = MadeUpCodex::at(&place);
+        codex.uses(100);
+        let orchard = Orchard::start(&place);
+        let project = settle_in(&place, &orchard);
+        may_use_codex(&orchard);
+        let id = limited(&orchard, &project, "Alarms");
+        assert!(implement(&orchard, &id)["asksAt"].is_string());
+
+        if limited_too {
+            let other = new_task(&orchard, &project, "Bells");
+            let (path, mut body) = start(&orchard.task(&other), "Implement");
+            orchard.choose(&mut body, "codex");
+            orchard.tap(&path, &body);
+            until_settled(&orchard, &other, 1);
+        }
+        let pause = format!("/api/projects/{project}/pause");
+        orchard.tap(&pause, &json!({ "newest": 0 }));
+        let new = json!({ "text": format!("{DESIGN}\nAnother design."), "after": 1 });
+        let task = orchard.tap(&format!("/api/tasks/{id}/design"), &new);
+        let mut body = approval(&task);
+        body["requestId"] = new_id().into();
+        body["startsItself"] = json!({
+            "accountId": "codex", "signedIn": orchard.signed_in("codex"), "pause": 1,
+            "phases": seen_phases(&task, &["Implement"]), "startsFrom": orchard.starts_from(&task),
+            "before": before(&task),
+        });
+        orchard.tap(&format!("/api/tasks/{id}/approve"), &body);
+        let first = orchard.get(&pause)["starts"][0].clone();
+        if !limited_too {
+            codex.is("echo Not logged in; exit 1");
+        }
+        let starts = json!([{ "phaseId": first["phaseId"], "approval": first["approval"] }]);
+        orchard.tap(
+            &format!("/api/projects/{project}/go-on"),
+            &json!({ "pause": 1, "starts": starts }),
+        );
+        let why = stuck(&orchard, &id);
+        let (section, detail) = if limited_too {
+            ("waiting", "Codex has reached its limit for now.")
+        } else {
+            ("needs_you", "Codex is signed out. Run codex login.")
+        };
+        assert_eq!(why, detail);
+        for over in [false, true] {
+            if over {
+                place.sql("UPDATE runs SET limited_until=limited_until-7200,
+                ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE account='stand-in'");
+            }
+            let line = row(&orchard, &id);
+            assert_eq!(line["section"], section, "{line}");
+            assert_eq!(line["detail"], why);
+            let phase = implement(&orchard, &id);
+            assert!(phase.get("asksAt").is_none());
+            assert!(phase.get("limitIsOver").is_none());
+            assert!(account(&orchard, STAND_IN)["waitingAtLimit"].is_null());
+            let codex = account(&orchard, "codex");
+            let listed = codex["waitingAtLimit"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|one| one["taskId"] == id));
+            assert_eq!(listed, limited_too);
+            assert_eq!(ran(&orchard, &id), 1);
+        }
+        orchard.stop();
+    }
+}

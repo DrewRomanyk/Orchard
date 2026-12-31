@@ -2000,9 +2000,48 @@ async fn a_manual_start_before_news_or_an_answer_can_start_work_is_a_new_beginni
     Ok(())
 }
 
+async fn approve_after(
+    desk: &Desk,
+    task: &str,
+    worker: &Worker,
+    start: Order<'_>,
+    who: &str,
+) -> Result<()> {
+    use orchard_store::{Approve, ByItself};
+    let starts = ByItself {
+        account: start.account,
+        phases: &[(worker.phase.clone(), worker.generation)],
+        policy: start.policy,
+        signed_in: Some(who),
+        before: StartsShown::default(),
+        asks: &Asks::NOTHING,
+        pause: desk.sees(task).await?,
+        keep: false,
+        starts_from: &desk.starts_from().await?,
+        tries: 0,
+    };
+    let shown = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 1,
+        accepted: 0,
+        plan: desk.plan(task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        review: None,
+        starts: Some(starts),
+        drafts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    done(desk.store.approve(tap(), task, shown).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
-    use orchard_store::{Approve, ByItself};
     for account in ["codex", "google"] {
         let mut desk = desk().await?;
         done(desk.choose(Some(backup("google"))).await?);
@@ -2022,7 +2061,6 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
         let second = desk.go_on().await?.remove(0).worker;
         news_arrives(&desk, &second).await?;
         desk.time_goes_by().await?;
-        let from = desk.starts_from().await?;
         let mut start = Order {
             account,
             publication: 2,
@@ -2031,35 +2069,7 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
         if account == "google" {
             start.policy.route = AccountKind::Antigravity.route();
         }
-        let starts = ByItself {
-            account,
-            phases: &[(second.phase.clone(), second.generation)],
-            policy: start.policy,
-            signed_in: Some("drew"),
-            before: StartsShown::default(),
-            asks: &Asks::NOTHING,
-            pause: desk.sees(&task).await?,
-            keep: false,
-            starts_from: &from,
-            tries: 0,
-        };
-        let shown = Approve {
-            revision: 1,
-            newest: 1,
-            publication: 1,
-            accepted: 0,
-            plan: desk.plan(&task).await?.version,
-            closes: &[],
-            stops: &[],
-            outdates: &[],
-            left_out: None,
-            review: None,
-            starts: Some(starts),
-            drafts: None,
-            optional: &[],
-            rollouts: &[],
-        };
-        done(desk.store.approve(tap(), &task, shown).await?);
+        approve_after(&desk, &task, &second, start, "drew").await?;
         let next = desk
             .store
             .start_approved("home", &second.phase, "base", start, Some("drew"))
@@ -2290,6 +2300,11 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
         ("longer limit", Some(900)),
         ("last minute", Some(60)),
         ("goes on now", None),
+        ("B stuck", None),
+        ("B needs a person", None),
+        ("B runs", None),
+        ("B at its limit", Some(900)),
+        ("both at their limits", Some(900)),
     ] {
         let desk = desk().await?;
         let goes_on = matches!(case, "last minute" | "goes on now");
@@ -2329,8 +2344,46 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
             }
             _ => until,
         };
+        let moved = case.starts_with("B ") || case == "both at their limits";
+        if moved {
+            let start = Order {
+                account: "codex-2",
+                publication: 2,
+                ..order()
+            };
+            approve_after(&desk, &task, &worker, start, who).await?;
+            match case {
+                "B stuck" => {
+                    desk.by_hand("UPDATE accounts SET budget='spent' WHERE id='codex-2'")
+                        .await?;
+                }
+                "B runs" => {
+                    let on = desk
+                        .store
+                        .start_approved("home", &phase, "base", start, Some(who))
+                        .await?
+                        .unwrap();
+                    desk.store.runs_for(&on.worker, who).await?;
+                }
+                "B at its limit" | "both at their limits" => {
+                    if case == "B at its limit" {
+                        desk.time_goes_by().await?;
+                    }
+                    let other = manual_run(
+                        &desk,
+                        Order {
+                            account: "codex-2",
+                            ..order()
+                        },
+                    )
+                    .await?;
+                    desk.hits(&other.worker, until + 900).await?;
+                }
+                _ => {}
+            }
+        }
         match case {
-            "approval needs a person" | "news needs a person" => {
+            "approval needs a person" | "news needs a person" | "B needs a person" => {
                 done(
                     desk.store
                         .always_needs_person(tap(), NeedsAt::Space, Action::Start)
@@ -2363,14 +2416,25 @@ async fn waiting_names_only_what_the_limit_holds_and_until_when() -> Result<()> 
             .store
             .accounts_with_waits("home", |_| Some(current.into()), |_| None)
             .await?;
-        let rows = waits.by_account.get("codex").into_iter().flatten();
-        let found: Vec<_> = rows
-            .filter(|row| row.phase == phase)
-            .map(|row| row.why.clone())
+        if moved {
+            let view = desk.store.task("home", &task).await?.unwrap();
+            let now = &view.summary.phases[0];
+            assert_eq!(waits.ask(now), None, "{case}");
+            assert_eq!(waits.held_start(now), offset.map(|_| "codex-2"), "{case}");
+        }
+        let found: Vec<_> = waits
+            .by_account
+            .iter()
+            .flat_map(|(account, rows)| {
+                rows.iter()
+                    .filter(|row| row.phase == phase)
+                    .map(move |row| (account.clone(), row.why.clone()))
+            })
             .collect();
+        let account = if moved { "codex-2" } else { "codex" };
         let expected: Vec<_> = offset
             .into_iter()
-            .map(|delta| Until(until + delta))
+            .map(|delta| (account.to_owned(), Until(until + delta)))
             .collect();
         if found != expected {
             wrong.push((case, found, expected));

@@ -3224,6 +3224,10 @@ fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
             .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
 }
 
+pub(super) fn reached_limit(name: &str) -> String {
+    format!("{name} has reached its limit for now.")
+}
+
 fn phase_item(
     task: &store::TaskSummary,
     position: usize,
@@ -3256,6 +3260,18 @@ fn phase_item(
         .clone()
         .or(ended)
         .unwrap_or_else(|| "It ended without a result.".into());
+    if let Some(account) = around.limits.held_start(phase)
+        && is_about_to(task, &phase.id)
+    {
+        let name = around.account(account);
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: reached_limit(&name),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
     // Orchard looks at it before the owner has to, unless it cannot go on.
     if let Next::Later | Next::Again(_) = &phase.tries.next
         && (!phase.tries.is_due() || around.stuck(&phase.id).is_none())
