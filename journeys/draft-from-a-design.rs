@@ -413,16 +413,23 @@ fn an_old_yes_after_a_draft_does_not_allow_a_new_merge_rule() {
         assert_eq!(status, 409, "{why}");
         assert!(why.contains("something else"), "{why}");
         assert_eq!(desk.merges(), 0);
-        let now = look();
-        orchard.tap(&path, &yes(&now));
-        if held {
-            until("the held commit waits for the owner", || {
-                look()["actions"][0]["state"] == "asks"
-            });
+        let own = held.then(|| orchard.tap(&format!("{at}/hold"), &json!({})));
+        let now = orchard.tap(&path, &yes(&look()));
+        assert_eq!(now["afterDraft"], Value::Null, "{now}");
+        if let Some(own) = own {
+            let now = look();
+            assert_eq!(now["hold"]["byItself"], true, "{now}");
             assert_eq!(desk.merges(), 0);
-        } else {
-            until("the choice acts", || desk.merges() == 1);
+            let released = orchard.tap(
+                &format!("{at}/hold/end"),
+                &json!({"number":own["hold"]["own"]["number"]}),
+            );
+            assert_eq!(released["afterDraft"], Value::Null, "{released}");
+            look();
         }
+        until("the choice acts once", || desk.merges() == 1);
+        look();
+        assert_eq!(desk.merges(), 1);
         orchard.stop();
     }
 }
