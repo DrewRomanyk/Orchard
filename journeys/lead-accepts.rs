@@ -1,4 +1,6 @@
 // Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
+// Runs with: rights
+// In Orchard: yes
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
 
@@ -20,7 +22,8 @@ use orchard_store::{
     Accepts, Approve, Asked, Asking, ByItself, CheckOn, CheckState, Choice, Decide, Finished,
     LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Order,
     ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts,
-    Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
+    Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Undoes, Verdict, Wording,
+    Worker,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -795,6 +798,40 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     trial.lead_on(Some("codex"), None).await?;
     trial.built().await?;
     assert_eq!(offers().await?, [], "it does not come back");
+    Ok(())
+}
+
+/// The Lead had the clear review already when the owner sent the change back. It says nothing about what came since.
+#[tokio::test]
+async fn a_clear_review_ends_with_the_commit_that_it_looked_at() -> Result<()> {
+    let trial = Trial::open().await?;
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    let (task, first) = trial.built().await?;
+    assert!(trial.offer(&first, &nothing()).await?);
+    done(trial.decide(&first, &task, accept).await?);
+    let reviewer = trial.start(&task, 1).await?;
+    let clear = trial.end(&reviewer, &task, &[], Word::Clear).await?;
+    let lead = trial.lead_with(&clear).await?;
+
+    let undoes = Undoes {
+        publication: 1,
+        saves: &[(reviewer.phase.clone(), 1)],
+        ..Undoes::default()
+    };
+    let reopened = (trial.desk.store).reopen(tap(), &first, undoes, "Louder still");
+    done(reopened.await?);
+    let builder = trial.again(&task, 0).await?;
+    let second = trial.end(&builder, "repaired", &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    assert!(trial.offer(&second, &nothing()).await?);
+    done(trial.decide(&second, "repaired", accept).await?);
+
+    trial.refused(&lead, &clear, owner_has("")).await?;
+    let late = trial.decide(&clear, "repaired", accept).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    assert_ne!(trial.phase(&task, 1).await?.1, Status::Done);
     Ok(())
 }
 

@@ -1,4 +1,6 @@
 // Guards rights: who may trigger an action, and what an override may not say
+// Runs with: kinds
+// In Orchard: yes
 //! What an override may say, against the kind for pull requests.
 #![cfg(unix)]
 
