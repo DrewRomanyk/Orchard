@@ -1824,3 +1824,45 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();
 }
+
+#[test]
+fn going_back_before_flag_ends_restores_the_rollout_schema() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let today = number(&place);
+    let previous = make_older(&place);
+    for change in [
+        "DROP TRIGGER only_the_owner_deletes",
+        "DROP TRIGGER flag_ends_update",
+        "DROP TABLE flag_deletes",
+        "DROP TABLE flag_ends",
+        "ALTER TABLE rollouts DROP COLUMN as_agreed",
+    ] {
+        place.rows(change);
+    }
+    let schema = || {
+        place.rows(
+            "SELECT sql FROM sqlite_schema WHERE name IN
+            ('rollouts','flag_ends','flag_deletes','flag_ends_update','only_the_owner_deletes')
+            ORDER BY name",
+        )
+    };
+    let old = schema();
+    assert_eq!(old.len(), 1);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert_eq!(number(&place), today);
+    assert_eq!(schema().len(), 5);
+    assert!(place.rows("SELECT as_agreed FROM rollouts").is_empty());
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(schema(), old);
+    let orchard = start_older(&place);
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+}
