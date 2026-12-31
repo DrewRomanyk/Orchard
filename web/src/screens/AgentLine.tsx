@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Agent as Is, useAgentSays } from "../talk/Agent.tsx";
-import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
+import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, modelOf, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
@@ -133,8 +133,8 @@ export function useAgent(about: string, { usual, sure }: { usual: Agent | undefi
 }
 
 /** Orchard puts no other model in its place, so whoever goes on has to know. */
-export function NotListed({ account, asks, alone = false, brief = false }: { account: Account; asks: Asks | undefined; /** Nobody taps for it, and then nothing starts. */ alone?: boolean; brief?: boolean }) {
-  const model = asks?.model;
+export function NotListed({ account, asks, goesOn, alone = false, brief = false }: { account: Account; asks: Asks | undefined; goesOn?: LastRun | undefined; /** Nobody taps for it, and then nothing starts. */ alone?: boolean; brief?: boolean }) {
+  const model = modelOf(nextAgent(account, asks, goesOn));
   const offered = useRead(model !== undefined && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
   if (!isGone(model, offered)) return null;
   const says = <><Inert text={account.name} /> does not list <Inert text={modelName(model!)} /> now.</>;
