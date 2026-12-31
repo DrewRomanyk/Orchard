@@ -28,10 +28,10 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, DeleteNow,
     EndLooked, EndTap, EndView, FlagMove, FlagOver, Kept, Looked, MayMove, NewDelete, NewLink,
-    NewPhase, NewTask, NotNow, OfKind, ReadsIn, Refusal, Seen, SeenArchiving, SendingState, Stood,
-    Store, Tap, Tapped, ToActFor, Undoes, Way,
+    NewPhase, NewTask, NotNow, OfKind, ReadsIn, Refusal, Saving, Seen, SeenArchiving, SendingState,
+    Stood, Store, Tap, Tapped, ToActFor, Undoes, Waiting, WaitsFor, Way,
 };
-use outside::link;
+use outside::{Letter, link};
 use sqlx::Result;
 
 const HOUR: i64 = 60 * 60_000;
@@ -2028,6 +2028,72 @@ async fn an_agent_at_work_comes_first() -> Result<()> {
     let result = shop.desk.finish(&handed).await?;
     shop.sent(&result).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
+    Ok(())
+}
+
+/// The owner went on without a phase whose agent waited for news. Taking the flag out goes back to earlier work
+/// and brings that phase back, and its agent does not go on by itself once that work is accepted.
+#[tokio::test]
+async fn taking_a_flag_out_starts_no_agent_that_waited() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let balanced = shop.desk.store.set_balanced(tap(), "codex", true, false);
+    done(balanced.await?);
+    shop.desk.take_back(&shop.task).await?;
+    sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1")
+        .bind(&shop.task)
+        .execute(&shop.desk.raw)
+        .await?;
+    let store = &shop.desk.store;
+    let run = done(shop.desk.start(&shop.task, 2).await?);
+    let phase = &run.worker.phase;
+    let letter = outside::followed(store, "home", phase, &Letter::default()).await?;
+    let letter = letter.artifact;
+    let on = [WaitsFor {
+        artifact: letter.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: run.after,
+        files: "base",
+        note: "",
+        handled: &[],
+    };
+    let began = store.wait_for(&run.worker, saving, &on, 7, 1).await?;
+    assert_eq!(began, Waiting::Began);
+    store.confirm_stopped(&run.worker).await?;
+    let rest = store.task("home", &shop.task).await?.unwrap().rest.unwrap();
+    done(store.leave_out(tap(), &shop.task, &rest).await?);
+    shop.records(&rest.result).await?;
+    store
+        .report(repository(&shop.task, &rest.result, true))
+        .await?;
+    shop.later(14 * DAY).await?;
+    done(shop.tapped("menu", "take out").await?);
+
+    let store = &shop.desk.store;
+    shop.desk.accept(&shop.task, 0).await?;
+    shop.desk.accept(&shop.task, 1).await?;
+    let signed = Letter {
+        signed: true,
+        ..Letter::default()
+    };
+    assert_eq!(outside::see(store, "home", &letter, 2, &signed).await?, 1);
+    let kinds = BTreeSet::from(["letter".to_owned()]);
+    store.end_waits("home", &kinds, &|| 60_000).await?;
+    assert_eq!(store.to_continue("home").await?, []);
+    let went = store.continue_awaited(&run.worker, order()).await?;
+    assert_eq!(went.unwrap_err(), Refusal::Outdated);
+    let wait = store.news_waits("home", Some(&shop.task)).await?.remove(0);
+    assert_eq!(
+        wait.why.as_deref(),
+        Some("You went on without this phase meanwhile.")
+    );
+    // It is there for whoever the owner starts.
+    let next = done(shop.desk.start(&shop.task, 2).await?).worker;
+    let batch = store.lease(&next, order().policy).await?.unwrap();
+    let mut events = batch.news.iter().map(|one| &*one.news.event);
+    assert!(events.any(|event| event == "signed"));
     Ok(())
 }
 
