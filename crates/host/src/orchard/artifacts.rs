@@ -1470,10 +1470,18 @@ mod tests {
             assert!(!one.due(minute, next - 1, None));
             assert!(one.due(minute, next, None));
         }
-        for until in [181 * minute + 500, 200 * minute] {
+        let at = 181 * minute;
+        for (until, next) in [
+            (at - 30_000, at + minute),
+            (at, at + minute),
+            (at + 500, at + minute),
+            (at + minute, at + minute),
+            (200 * minute, 200 * minute),
+        ] {
             one.not_before = Some(until);
-            assert!(!one.due(minute, until - 1, Some(until - 1)));
-            assert!(one.due(minute, until, None));
+            assert!(!one.due(minute, next - 1, None));
+            assert!(!one.due(minute, next - 1, Some(next - 1)));
+            assert!(one.due(minute, next, None));
         }
         one.not_before = None;
         one.failed_since = None;
