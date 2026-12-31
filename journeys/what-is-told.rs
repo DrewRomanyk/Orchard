@@ -1815,7 +1815,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let one = match field {
         "acceptUnder" => json!(99),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
-        "checks" | "checksShown" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
+        "checks" | "checksShown" | "was" if commands => {
+            json!({ "name": "Another", "command": ["true"] })
+        }
         "waiting" | "message" => json!("m99"),
         "retryOf" => json!("x99"),
         "endsYes" => json!(true),
@@ -1997,6 +1999,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             let mut more = all.clone();
             more.push(one);
             let mut wrong = vec![json!(more)];
+            if field == "checksShown" {
+                wrong.push(Value::Null);
+            }
             if let Some((_, fewer)) = all.split_first() {
                 wrong.push(json!(fewer));
             }
