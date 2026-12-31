@@ -43,7 +43,8 @@ const COUNT: &str = "a.ended_at IS NULL
         WHERE t.space=a.space AND t.id=a.task AND p.number>a.pause)";
 
 // The owner's acceptance can be for a later phase than the draft, even when the files are the same.
-const OWNER_SENDS: &str = "EXISTS (SELECT 1 FROM task_results t JOIN result_decisions d USING(space,result)
+const OWNER_SENDS: &str =
+    "EXISTS (SELECT 1 FROM task_results t JOIN result_decisions d USING(space,result)
     WHERE t.space=a.space AND t.task=a.task AND d.pending_send IS NOT NULL)";
 
 /// The project is paused since before the right was given, so it waits until the project goes on.

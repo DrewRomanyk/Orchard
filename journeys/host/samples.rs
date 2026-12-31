@@ -2530,10 +2530,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "UsualAgent",
             json!({"agent": {"accountId": "a", "asks": asks()}}),
         ),
-        (
-            "CheckedStep",
-            json!({"key":"format","step":"Build"}),
-        ),
+        ("CheckedStep", json!({"key":"format","step":"Build"})),
         (
             "LineStart",
             json!({"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}),
