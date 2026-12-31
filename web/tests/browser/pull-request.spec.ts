@@ -1023,3 +1023,29 @@ test("what waits to be sent leaves the filled button to another decision of the 
   await expect(page.getByRole("main").getByRole("button", { name: /^Continue/ }).first()).toBeVisible();
   await expect(read).not.toHaveClass(filled);
 });
+
+for (const where of ["local", "send", "open", "automatic"] as const) {
+  test(`final acceptance describes the next action for ${where} work`, async ({ page, orchard }) => {
+    const task = accepted(orchard);
+    if (where === "local") delete orchard.mock.project(task.projectId).upstream;
+    const last = task.phaseDetails.at(-1)!;
+    if (where === "open" || where === "automatic") {
+      const pr = orchard.mock.artifacts.get(mergeable(orchard));
+      Object.assign(task.pullRequest!, { beforeYes: true, work: last.result!.commit });
+      pr.fields.push({ name: "auto_merge", title: "Automatic merge", type: "yes_no", value: where === "automatic" });
+      orchard.mock.artifacts.changed(pr);
+    }
+    task.stage = "open";
+    last.status = "result";
+    delete last.result!.decision;
+    delete last.result!.offer;
+    last.result!.gaps = [];
+    await orchard.open("tasks/t-index");
+    await expect(dock(page)).toContainText({
+      local: "Merge the change yourself after accepting.",
+      send: "GitHub receives the change.",
+      open: "The pull request stays open.",
+      automatic: "GitHub can merge it automatically.",
+    }[where]);
+  });
+}
