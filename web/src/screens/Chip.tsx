@@ -48,7 +48,7 @@ function Chip({ of, about, panel, to, icon, sign, brief = false, untitled = brie
   );
   const all = { ...menuOf(about), "aria-label": says, title: says, className: looks };
   return (
-    <span data-chip="" className={cn("inline-block max-w-full! whitespace-nowrap align-middle", !brief && "touch:my-2.5", className)}>
+    <span data-chip="" className={cn("inline-block max-w-full! whitespace-nowrap align-middle touch:my-2.5", className)}>
       {panel !== undefined ? <PanelLink {...all} panel={panel}>{body}</PanelLink>
         : to !== undefined ? <a {...all} href={to}>{body}</a>
         : address !== undefined ? <LinkOutside {...all} url={address}>{body}</LinkOutside> : body}
