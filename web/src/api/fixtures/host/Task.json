@@ -396,6 +396,12 @@
       }
     ],
     "checksChoice": false,
+    "checksTogether": [
+      "Verify"
+    ],
+    "checksUnder": [
+      "Build"
+    ],
     "design": {
       "edit": {
         "closes": [
@@ -605,7 +611,7 @@
         "says": "Merging a pull request always needs a person in “Shop”."
       }
     ],
-    "leadMayAccept": [
+    "leadByHand": [
       "Build"
     ],
     "leftOut": {

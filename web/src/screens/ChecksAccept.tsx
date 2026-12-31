@@ -1,30 +1,43 @@
-import type { CheckCommand, Phase, Task, WorkflowPhase } from "../api/types.ts";
+import type { CheckCommand, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { list } from "../ui/words.ts";
+import { CommandLine } from "./ProjectSettings.tsx";
 import { Tick } from "../components/choice.tsx";
 
 /** Whether the line is ticked before the owner touches it. This is the only place that says so. */
 export const CHECKS_ACCEPT = true;
 
-/** An optional step that is still off does not say what it is, so it counts as one that the checks can accept. The Host decides. */
-type Step = Pick<Phase | WorkflowPhase, "name" | "review" | "designs">;
-
-/** Whether the checks can accept any of these steps, which are all that start by themselves, in order. Never a review, a design or the last one. */
-export const canAccept = (steps: Step[], checks: CheckCommand[] | undefined, selected: (step: Step) => boolean = () => true): boolean =>
-  checks !== undefined && checks.length > 0 && steps.some((step, index) =>
-    !step.review && !step.designs && selected(step) && steps[index + 1] !== undefined && selected(steps[index + 1]!));
+/** Each column comes from the Host. Choose the column for the starts on screen, up to the last one. */
+export function decisions({ leadByHand, checksTogether }: Pick<Task, "leadByHand" | "checksTogether">, steps: string[], starts: string[], checks: CheckCommand[] | undefined) {
+  const last = steps.findLastIndex((name) => starts.includes(name));
+  return steps.slice(0, last + 1).map((name, index) => {
+    const next = steps[index + 1];
+    const together = starts.includes(name) && next !== undefined && starts.includes(next);
+    const byChecks = !!checks?.length && together && !!checksTogether?.includes(name);
+    const byLead = !starts.includes(name) && !!leadByHand?.includes(name);
+    return { name, byChecks, byLead };
+  });
+}
 
 /** It stands beside the tap that gives it. Without a step that this is about, nothing is asked. */
-export function ChecksAccept({ on, set, can, lead, busy = false }: { on: boolean; set: (on: boolean) => void; can: boolean; lead?: string[] | undefined; busy?: boolean }) {
-  const who = lead && <p>{lead.length ? <>The Lead may accept <Inert text={list(lead)} />.</> : "You accept each step before the next one starts."}</p>;
-  if (!can) return who ?? null;
+export function ChecksAccept({ on, set, steps, commands, busy = false }: { commands?: CheckCommand[] | undefined; on: boolean; set: (on: boolean) => void; steps: ReturnType<typeof decisions>; busy?: boolean }) {
+  if (!steps.length) return null;
+  const available = steps.filter((step) => step.byChecks);
+  const checked = on ? available : [];
+  const lead = steps.filter((step) => step.byLead);
+  const other = steps.length > lead.length + checked.length;
+  const names = (some: typeof steps) => <Inert text={list(some.map((one) => one.name))} />;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)]">
-      <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
-      {who}
-      {!who && <p>{on
-        ? "You still accept every review and the last step."
-        : "You accept each step before the next one starts."}</p>}
+      {available.length > 0 && <>
+        {commands && <ul className="grid min-w-0 list-none gap-1">{commands.map((check) => <li key={check.name}><CommandLine check={check} /></li>)}</ul>}
+        <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
+      </>}
+      <p>
+        {checked.length > 0 && <>The checks may accept {names(checked)}. </>}
+        {lead.length > 0 && <>The Lead may accept {names(lead)}. </>}
+        {other && (checked.length || lead.length ? "You accept the other steps." : "You accept each step before the next one starts.")}
+      </p>
     </div>
   );
 }
@@ -32,18 +45,21 @@ export function ChecksAccept({ on, set, can, lead, busy = false }: { on: boolean
 export function acceptedByChecks(task: Task) {
   const steps: string[] = [];
   const files = new Set<string>();
+  let incomplete = false;
   for (const { name, status, result } of task.phaseDetails) {
     if (status !== "done" || result?.decision?.kind !== "accepted") continue;
+    incomplete ||= !!result.filesIncomplete;
     const { byChecks } = result.decision;
     if (byChecks) steps.push(name);
     for (const file of byChecks?.tests ?? result.checksTouched ?? []) files.add(file);
   }
-  return { steps, files: [...files] };
+  return { steps, files: [...files], incomplete };
 }
 
-export function AcceptedSteps({ steps, files }: ReturnType<typeof acceptedByChecks>) {
+export function AcceptedSteps({ steps, files, incomplete }: ReturnType<typeof acceptedByChecks>) {
   return <>
     {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>}
-    {files.length > 0 && <p>The checks may use changes to <Inert text={list(files)} />.</p>}
+    {files.length > 0 && <p>This change also touches files that the checks use: <Inert text={list(files)} />.</p>}
+    {incomplete && <p>There may be more.</p>}
   </>;
 }

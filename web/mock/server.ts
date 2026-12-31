@@ -2380,6 +2380,9 @@ export class Mock {
 
   proposals(projectId: string): T.Proposal[] {
     const { base } = this.project(projectId);
+    for (const list of this.world.proposals) for (const { workflow } of list.tasks) {
+      if (!workflow.leadByHand) workflow.checksTogether ??= workflow.phases.filter((p) => !p.designs && !p.review).map((p) => p.name);
+    }
     // The newest for each message: the open ones first, then the last three that the owner decided about.
     const newest = this.world.proposals.filter((one, i, all) => one.projectId === projectId && all.findIndex((other) => other.projectId === projectId && other.message?.n === one.message?.n) === i);
     return [...newest.filter(({ state }) => state === "open").reverse(), ...newest.filter(({ state }) => state !== "open").slice(0, 3)].map((one) => Object.assign(one, { base }));
@@ -3391,7 +3394,8 @@ export class Mock {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
-    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task), ...this.reviews.of(task, isReview) };
+    const checksTogether = task.leadByHand ? {} : { checksTogether: phaseDetails.filter((p) => !p.designs && !p.review).map((p) => p.name) };
+    return { ...checksTogether, ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task), ...this.reviews.of(task, isReview) };
   }
 
   #template(is: (flow: T.Workflow) => boolean): string {

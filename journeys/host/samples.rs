@@ -251,6 +251,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             Some(ResultVerdict::Accepted) => None,
         },
         checks_first: None,
+        files_incomplete: (decision == Some(ResultVerdict::SentBack)).then_some(true),
         checks_touched: (decision == Some(ResultVerdict::SentBack))
             .then(|| vec![s("tests/ring.rs")]),
         checks_left: (decision == Some(ResultVerdict::SentBack))
@@ -811,7 +812,9 @@ pub fn news() -> NewsLine {
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
         checks_choice: None,
-        lead_may_accept: None,
+        checks_under: None,
+        checks_together: None,
+        lead_by_hand: None,
         summary: summary(),
         outcome: s("People sleep."),
         design,
@@ -2540,7 +2543,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
-            lead_may_accept: full.then(|| vec![s("Build")]),
+            checks_together: full.then(|| vec![s("Verify")]),
+            lead_by_hand: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),
             name: s("Build a change"),
             pack: s("engineering"),
@@ -2878,8 +2882,10 @@ pub fn an_account() -> Account {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
-        lead_may_accept: Some(vec![s("Build")]),
+        checks_together: Some(vec![s("Verify")]),
+        lead_by_hand: Some(vec![s("Build")]),
         checks_choice: Some(false),
+        checks_under: Some(vec![s("Build")]),
         artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
             number: 3,

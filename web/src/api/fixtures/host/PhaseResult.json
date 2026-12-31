@@ -154,6 +154,7 @@
       ],
       "setting": 2
     },
+    "filesIncomplete": true,
     "findings": [
       {
         "evidence": "Ran it.",

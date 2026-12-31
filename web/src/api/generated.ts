@@ -3816,6 +3816,8 @@ export type PhaseResult = {
   checksLeft?: string,
   /** Tests or scripts changed in a step that the checks left to the owner. */
   checksTouched?: Array<string>,
+  /** Orchard could only name part of what the checks might use. */
+  filesIncomplete?: boolean,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
@@ -4140,11 +4142,10 @@ export type ProposalWorkflow = {
   pack: string,
   /** As they were when the Lead sent the list. The tap is refused if they are others now. */
   phases: Array<WorkflowPhase>,
-  /**
-   * The steps the Lead may accept. An empty list leaves all to the owner.
-   * Absent when the owner may let the checks accept a step.
-   */
-  leadMayAccept?: Array<string>,
+  /** The Lead may accept these steps if started by hand, including those already underway. */
+  leadByHand?: Array<string>,
+  /** The checks may accept these steps if this approval starts both the step and its successor. */
+  checksTogether?: Array<string>,
   /** Absent if the pack is not there any more. */
   packFrom?: PackFrom,
 };
@@ -5747,13 +5748,14 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
-  /**
-   * The steps the Lead may accept. An empty list leaves all to the owner.
-   * Absent when the owner may let the checks accept a step.
-   */
-  leadMayAccept?: Array<string>,
+  /** The Lead may accept these steps if started by hand, including those already underway. */
+  leadByHand?: Array<string>,
+  /** The checks may accept these steps if this approval starts both the step and its successor. */
+  checksTogether?: Array<string>,
   /** Only the initial choice beside “Use the new checks”. Absent where it cannot apply. */
   checksChoice?: boolean,
+  /** The steps of the existing approval to which this choice applies. */
+  checksUnder?: Array<string>,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
   /**

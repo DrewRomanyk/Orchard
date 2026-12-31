@@ -658,7 +658,7 @@ impl Store {
                 .is_some()
                 || crate::checks_accept::choice(&mut tx, space, task, one)
                     .await?
-                    .is_none()
+                    .is_empty()
             {
                 return Ok(Refusal::Outdated.into());
             }

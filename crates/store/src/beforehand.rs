@@ -128,6 +128,8 @@ pub struct GoesOnView {
 /// A phase that may start or go on now, because the owner said so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToStart {
+    /// Resume may start this only after the comparison of the preceding step.
+    pub after_files: bool,
     pub task: String,
     pub phase: String,
     pub account: String,
@@ -556,6 +558,7 @@ pub(crate) async fn ready(
                 }
             };
             let mut next = one.phases.iter().find(|phase| can(phase));
+            let mut after_files = false;
             if next.is_none()
                 && paused.is_some()
                 && one.checks_accept
@@ -567,6 +570,7 @@ pub(crate) async fn ready(
                     .await?
             {
                 next = one.phases.iter().find(|phase| phase.id == follows.id);
+                after_files = next.is_some();
             }
             let next = match (next, one.may_try()) {
                 (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
@@ -583,6 +587,7 @@ pub(crate) async fn ready(
             }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                after_files,
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
@@ -675,6 +680,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                 }
                 let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
                 all.push(ToStart {
+                    after_files: false,
                     needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                     task: task.clone(),
                     phase: phase.id.clone(),

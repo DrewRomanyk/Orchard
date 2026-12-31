@@ -965,7 +965,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
     let mut lead_may_accept = BTreeMap::new();
     for (id, flow) in &workflows {
         if let Some(names) =
-            crate::who_accepts::at_approval(tx, space, &project, &flow.snapshot, None).await?
+            crate::who_accepts::at_proposal(tx, space, &project, &flow.snapshot).await?
         {
             lead_may_accept.insert(id.clone(), names);
         }

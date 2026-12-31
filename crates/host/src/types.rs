@@ -994,11 +994,14 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
-        /// The steps the Lead may accept. An empty list leaves all to the owner.
-        /// Absent when the owner may let the checks accept a step.
-        lead_may_accept: Vec<String>,
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
         /// Only the initial choice beside “Use the new checks”. Absent where it cannot apply.
         checks_choice: bool,
+        /// The steps of the existing approval to which this choice applies.
+        checks_under: Vec<String>,
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
         /// The newest such approval, also once all of it has started. Send it back as `before` when
@@ -1974,6 +1977,8 @@ sent! {
         checks_left: String,
         /// Tests or scripts changed in a step that the checks left to the owner.
         checks_touched: Vec<String>,
+        /// Orchard could only name part of what the checks might use.
+        files_incomplete: bool,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
@@ -2542,9 +2547,10 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
-        /// The steps the Lead may accept. An empty list leaves all to the owner.
-        /// Absent when the owner may let the checks accept a step.
-        lead_may_accept: Vec<String>,
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
         /// Absent if the pack is not there any more.
         pack_from: PackFrom,
     }

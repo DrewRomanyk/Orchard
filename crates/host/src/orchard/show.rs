@@ -592,6 +592,18 @@ fn models(all: &[store::Named]) -> Vec<Model> {
     models.collect()
 }
 
+pub(super) fn together<'a>(steps: impl Iterator<Item = (&'a String, bool, bool)>) -> Vec<String> {
+    use orchard_core::accept::{Step, checks_may_accept};
+    let can = steps.filter(|&(_, is_review, designs)| {
+        checks_may_accept(Step {
+            is_review,
+            designs,
+            next_follows: true,
+        })
+    });
+    can.map(|(name, _, _)| name.clone()).collect()
+}
+
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let design = &view.summary;
     let revisions = view.revisions.iter().map(|revision| RevisionLine {
@@ -602,7 +614,20 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     let snapshot = brief::snapshot(view);
     Task {
         checks_choice: view.checks_choice,
-        lead_may_accept: view.lead_may_accept.clone(),
+        checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
+        lead_by_hand: view.lead_by_hand(),
+        checks_together: snapshot
+            .as_ref()
+            .ok()
+            .filter(|_| view.lead_may_accept.is_none())
+            .map(|one| {
+                together(
+                    one.workflow
+                        .steps
+                        .iter()
+                        .map(|step| (&step.name, step.is_review(), step.is_design())),
+                )
+            }),
         summary: with_room(summary(&design.line()), &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
@@ -1333,6 +1358,10 @@ fn result(result: &store::ResultView) -> PhaseResult {
             .looked
             .as_ref()
             .and_then(|looked| looked.because.clone()),
+        files_incomplete: result
+            .looked
+            .as_ref()
+            .and_then(|one| one.incomplete.then_some(true)),
         checks_touched: result
             .looked
             .as_ref()
@@ -2166,7 +2195,10 @@ pub fn then(
         account_id: one.account,
         approval: one.approval,
         at: moment(one.at),
-        detail,
+        detail: detail.or_else(|| {
+            one.after_files
+                .then(|| "Starts if the files need no decision from you.".into())
+        }),
     });
     let goes_on = goes_on
         .into_iter()

@@ -205,12 +205,22 @@ pub(crate) fn kept(touched: &Touched) -> String {
         &touched.checks,
         &touched.others,
         &touched.unread,
+        touched.incomplete,
     ))
 }
 
 pub(crate) fn read(touched: &str) -> Result<Touched> {
-    let (steering, checks, others, unread) = from_json(touched)?;
+    #[derive(serde::Deserialize)]
+    struct Files(
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+        #[serde(default)] bool,
+    );
+    let Files(steering, checks, others, unread, incomplete) = from_json(touched)?;
     Ok(Touched {
+        incomplete,
         steering,
         checks,
         others,
@@ -570,7 +580,44 @@ pub(crate) async fn ran(
         .collect()
 }
 
-/// The setting of this phase, if it lets the Lead accept.
+/// The workflow decides independently of which future starts the owner selects.
+/// A running predecessor can release any of them, even when it was started by hand.
+pub(crate) async fn at_approval(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phases: &[crate::PhaseSummary],
+) -> Result<Option<Vec<String>>> {
+    if held(tx, space, Action::Accept, About::Task(task))
+        .await?
+        .is_some()
+    {
+        return Ok(Some(vec![]));
+    }
+    let set: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks_with_setting WHERE space=? AND task=?)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !set {
+        return Ok(None);
+    }
+    let mut names = vec![];
+    for phase in phases {
+        if !matches!(phase.status, Status::Done | Status::LeftOut)
+            && for_lead(tx, space, &phase.id).await?.is_some()
+            && held(tx, space, Action::Accept, About::Phase(&phase.id))
+                .await?
+                .is_none()
+        {
+            names.push(phase.name.clone());
+        }
+    }
+    Ok(Some(names))
+}
+
 async fn for_lead(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<InForce>> {
     let setting = in_force(tx, space, phase).await?;
     Ok(setting.filter(|one| one.accepts.who == Who::LeadWhenSure))

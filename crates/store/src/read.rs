@@ -304,6 +304,7 @@ pub struct ResultView {
 /// What Orchard saw when it looked whether the checks may accept a result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckLook {
+    pub incomplete: bool,
     /// Why the owner has it, or `None` if it was accepted.
     pub because: Option<String>,
     /// The tests and scripts that the change touches, so a check can say something else by it.
@@ -493,6 +494,7 @@ pub struct PhaseSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskView {
     pub checks_choice: Option<bool>,
+    pub checks_under: Vec<String>,
     pub lead_may_accept: Option<Vec<String>>,
     pub summary: TaskSummary,
     pub outcome: String,
@@ -1235,15 +1237,9 @@ impl Store {
         .bind(task)
         .fetch_optional(&mut *tx)
         .await?;
-        let lead_may_accept = crate::who_accepts::at_approval(
-            &mut tx,
-            space,
-            &summary.project,
-            &snapshot,
-            Some(task),
-        )
-        .await?;
-        let checks_choice = match summary
+        let lead_may_accept =
+            lead_accepts::at_approval(&mut tx, space, task, &summary.phases).await?;
+        let (checks_choice, checks_under) = match summary
             .plan
             .starts
             .as_ref()
@@ -1252,14 +1248,24 @@ impl Store {
             Some(starts) if starts.ended.is_none() => {
                 let current = crate::beforehand::read(&mut tx, space, Some(task)).await?;
                 match current.get(task) {
-                    Some(one) => crate::checks_accept::choice(&mut tx, space, task, one).await?,
-                    None => None,
+                    Some(one) => {
+                        let ids = crate::checks_accept::choice(&mut tx, space, task, one).await?;
+                        let names = summary
+                            .phases
+                            .iter()
+                            .filter(|p| ids.contains(&p.id))
+                            .map(|p| p.name.clone())
+                            .collect();
+                        ((!ids.is_empty()).then_some(one.checks_accept), names)
+                    }
+                    None => (None, vec![]),
                 }
             }
-            _ => None,
+            _ => (None, vec![]),
         };
         Ok(Some(TaskView {
             checks_choice,
+            checks_under,
             lead_may_accept,
             drafted_by,
             came_from: came_from(&mut tx, space, task).await?,
@@ -1786,6 +1792,16 @@ impl TaskLine {
 }
 
 impl TaskView {
+    /// A workflow may name the Lead, but an automatic worker cannot pass work on to it.
+    /// See `Lead::may_take_from`. For an unstarted step this column applies to a manual start.
+    pub fn lead_by_hand(&self) -> Option<Vec<String>> {
+        let names = self.lead_may_accept.as_ref()?;
+        let manual = self.summary.phases.iter().filter(|phase| {
+            names.contains(&phase.name) && !phase.run.as_ref().is_some_and(|run| run.automatic)
+        });
+        Some(manual.map(|phase| phase.name.clone()).collect())
+    }
+
     /// The number of the owner's yes that a worker of this step works from now, or 0: a yes to the brief
     /// for a step that designs, and else the approval.
     pub fn yes_for(&self, position: usize) -> i64 {
@@ -2026,13 +2042,12 @@ impl ResultView {
             },
             looked: (row.try_get::<Option<&str>, _>("checks_touched")?)
                 .map(|touched| {
+                    let mut files = lead_accepts::read(touched)?;
+                    files.checks.append(&mut files.others);
                     Ok::<_, sqlx::Error>(CheckLook {
+                        incomplete: files.incomplete,
                         because: row.try_get("checks_because")?,
-                        tests: {
-                            let mut files = lead_accepts::read(touched)?;
-                            files.checks.append(&mut files.others);
-                            files.checks
-                        },
+                        tests: files.checks,
                     })
                 })
                 .transpose()?,

@@ -660,7 +660,6 @@ impl Orchard {
         phase: &str,
         decision: ResultDecision,
     ) -> Reply<()> {
-        let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &decision.request_id);
         let (view, position) = self.phase_in_task(phase).await?;
         let result = view.summary.phases[position].result.as_ref();
@@ -687,11 +686,30 @@ impl Orchard {
                 .store
                 .checks_on_result(SPACE, phase, &result.commit)
                 .await?;
+            fault::point("owner compares files");
             let read = self.touched(&view.summary.project, base, &result.commit, &ran);
             touched = tokio::time::timeout(super::checks_accept::LIMIT, read)
                 .await
                 .ok()
                 .and_then(Result::ok);
+        }
+        let turn = self.owner_turn.lock().await;
+        if !self.store.was_made(tap).await? {
+            let (now, at) = self.phase_in_task(phase).await?;
+            let same = now.summary.phases[at]
+                .result
+                .as_ref()
+                .zip(result)
+                .is_some_and(|(new, old)| {
+                    new.id == old.id
+                        && new.generation == old.generation
+                        && new.commit == old.commit
+                        && new.publication == old.publication
+                        && new.revision == old.revision
+                });
+            if !same || now.phases[at].base != view.phases[position].base {
+                return Err(outdated("This phase has another result now."));
+            }
         }
         let decide = Decide {
             touched: touched.as_ref(),
