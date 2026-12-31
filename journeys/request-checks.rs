@@ -470,7 +470,9 @@ async fn a_step_goes_on_only_once_they_passed_on_exactly_its_commit() -> Result<
     .bind(trial.now)
     .execute(&trial.desk.raw)
     .await?;
-    trial.waits("even a recorded pass is for the other commit").await?;
+    trial
+        .waits("even a recorded pass is for the other commit")
+        .await?;
     trial.sees("sent one", RUNNING, 0).await?;
     trial.sees("sent one", RUNNING, QUIET).await?;
     trial.waits("one still runs").await?;
