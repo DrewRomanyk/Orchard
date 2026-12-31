@@ -803,6 +803,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": {
                     "commit": { "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
                     "contexts": {
