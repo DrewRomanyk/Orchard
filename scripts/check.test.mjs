@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { isPlayed } from "./failed-pages.mjs";
 import { fileURLToPath } from "node:url";
@@ -21,13 +21,20 @@ const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, 
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
 
+function copyEntry(source, destination, file) {
+  // Playwright can remove a screenshot between listing its folder and copying the file.
+  const results = join(source, "web/test-results");
+  const filter = from => from !== results && !/\/(node_modules|target|dist|\.generated)$/.test(from);
+  cpSync(join(source, file), join(destination, file), { recursive: true, filter });
+}
+
 /** A copy of what stands in this folder now, so that a test can change a file. */
 before(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-check-")));
   const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: here, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
   for (const file of new Set(files.map(file => file.split("/")[0]))) {
     if (["node_modules", "target"].includes(file)) continue;
-    cpSync(join(here, file), join(root, file), { recursive: true, filter: from => !/\/(node_modules|target|dist|\.generated)$/.test(from) });
+    copyEntry(here, root, file);
   }
   // So that these tests hold whatever the real one is called.
   writeFileSync(join(root, "scripts/trunk.mjs"), readFileSync(join(root, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "next"'));
@@ -41,6 +48,20 @@ before(() => {
 atEnd(() => {
   rmSync(root, { recursive: true });
   rmSync(root + "-home", { recursive: true, force: true });
+});
+
+test("the check copies page sources and fixtures but leaves Playwright's live results alone", (t) => {
+  const source = mkdtempSync(join(tmpdir(), "check-source-")), copy = join(source, "copy");
+  t.after(() => rmSync(source, { recursive: true }));
+  const files = ["src/app.tsx", "tests/fixtures/test-results/a.png"];
+  for (const file of [...files, "test-results/worker/screenshot.png"]) {
+    mkdirSync(dirname(join(source, "web", file)), { recursive: true });
+    writeFileSync(join(source, "web", file), file);
+  }
+  copyEntry(source, copy, "web");
+  for (const file of files) assert.equal(readFileSync(join(copy, "web", file), "utf8"), file);
+  assert(!existsSync(join(copy, "web/test-results")));
+  assert.throws(() => copyEntry(source, copy, "missing"), { code: "ENOENT" });
 });
 
 function list(system, ...args) {
