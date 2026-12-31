@@ -55,7 +55,7 @@ fn usual_end(only_reads: bool) -> Point {
 /// The number of steps that a wait of this task can be from. Also those that are off, because the owner can
 /// switch them on. Until then such a wait holds back what follows.
 async fn steps_of(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<u32> {
-    sqlx::query_scalar("SELECT max(position) FROM phases WHERE space=? AND task=?")
+    sqlx::query_scalar("SELECT max(coalesce(place,position)) FROM phases WHERE space=? AND task=?")
         .bind(space)
         .bind(task)
         .fetch_one(tx)

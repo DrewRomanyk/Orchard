@@ -1,7 +1,7 @@
 // Guards tap: one tap sends what the owner chose, and a repair counts as reviewed only after a review of it
 import type { Page } from "@playwright/test";
 import { audit, beside, dock, needsYou } from "../browser/orchard.ts";
-import { expect, plays, test, toApprove, type Orchard } from "./orchard.ts";
+import { acceptsEach, expect, plays, test, toApprove, type Orchard } from "./orchard.ts";
 
 // Six runs follow each other here, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 240_000 });
@@ -36,6 +36,7 @@ const taps = (orchard: Orchard, path: string) => orchard.sent().filter((one) => 
 test("what a review of the change found goes to whoever built it with one tap, and the repair has to be reviewed again", async ({ page, orchard }) => {
   plays(orchard, "review", [READS(FOUND, { scope: "outside", outside: [OUTSIDE] }), READS([])]);
   await toApprove(page, orchard, [BUILDS, REPAIRS]);
+  await acceptsEach(page);
   await button(page, "Approve and start with Stand-in").click();
   for (const name of ["Implement", "Verify"]) {
     await hasResult(page, name);

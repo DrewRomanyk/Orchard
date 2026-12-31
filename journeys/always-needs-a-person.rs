@@ -798,7 +798,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "start_lead",
         ],
     ),
-    (ByItself::Asks(&[Action::Accept]), &["accept_as_lead"]),
+    (
+        ByItself::Asks(&[Action::Accept]),
+        &["accept_as_lead", "accept_by_checks"],
+    ),
     (
         ByItself::No("checks for a past reply and fences an overdue run"),
         &["prior_reply"],
@@ -864,6 +867,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "wait_for",
             "end_waits",
             "next_try_waits",
+            "wait_for_request_checks",
             "offer_result",
             "plan",
             "interpret",

@@ -110,6 +110,44 @@ fn read(phases: &str) -> Result<Vec<Accepts>> {
     phases.collect()
 }
 
+/// A setting rules out the tick even when its text no longer fits the workflow. Only a
+/// matching setting can send a step to the Lead. An empty list means the owner decides all.
+pub(crate) async fn at_proposal(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    snapshot: &str,
+) -> Result<Option<Vec<String>>> {
+    use crate::needs_person::{About, held};
+    use orchard_core::needs_person::Action;
+    let about = About::Project(project);
+    if held(tx, space, Action::Accept, about).await?.is_some() {
+        return Ok(Some(vec![]));
+    }
+    let found: Option<(bool, String)> = sqlx::query_as(
+        "SELECT snapshot=?3, phases FROM who_accepts
+        WHERE space=?1 AND project=?2 AND ended_at IS NULL
+            AND (snapshot=?3 OR workflow=json_extract(?3,'$.workflow.id'))
+        ORDER BY snapshot=?3 DESC, number DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(snapshot)
+    .fetch_optional(tx)
+    .await?;
+    match found {
+        None => Ok(None),
+        Some((false, _)) => Ok(Some(vec![])),
+        Some((true, phases)) => Ok(Some(
+            read(&phases)?
+                .into_iter()
+                .filter(|one| one.who == Who::LeadWhenSure)
+                .map(|one| one.phase)
+                .collect(),
+        )),
+    }
+}
+
 impl WhoAcceptsView {
     fn from(row: &SqliteRow) -> Result<Self> {
         Ok(Self {
@@ -214,13 +252,23 @@ impl Store {
         .bind(tap.owner)
         .execute(&mut *tx)
         .await?;
+        // Whatever ends this one, the results come to the owner then and to no check.
+        sqlx::query(
+            "UPDATE beforehand SET checks_accept=0 WHERE space=? AND checks_accept=1 AND EXISTS
+                (SELECT 1 FROM tasks_with_setting c WHERE c.space=beforehand.space
+                    AND c.task=beforehand.task)",
+        )
+        .bind(tap.space)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(SetNow::Set(number)))
     }
 
     /// The owner takes back these settings, by the numbers on the screen. The owner accepts
-    /// everything from then on. What was accepted before stays.
+    /// everything of these workflows from then on, until another yes says otherwise. What was accepted
+    /// before stays.
     pub async fn take_back_who_accepts(
         &self,
         tap: Tap<'_>,
@@ -369,7 +417,7 @@ pub(crate) async fn in_force(
     phase: &str,
 ) -> Result<Option<InForce>> {
     let found: Option<(i64, String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT w.number, w.phases, w.lead_account, p.position FROM phases p
+        "SELECT w.number, w.phases, w.lead_account, coalesce(p.place,p.position) FROM phases p
         JOIN counting_settings c ON c.space=p.space AND c.task=p.task
         JOIN who_accepts w ON w.space=p.space AND w.project=p.project AND w.number=c.number
         WHERE p.space=? AND p.id=?",
@@ -378,10 +426,10 @@ pub(crate) async fn in_force(
     .bind(phase)
     .fetch_optional(tx)
     .await?;
-    let Some((number, phases, lead, position)) = found else {
+    let Some((number, phases, lead, place)) = found else {
         return Ok(None);
     };
-    let at = usize::try_from(position - 1).map_err(|error| Error::Decode(error.into()))?;
+    let at = usize::try_from(place - 1).map_err(|error| Error::Decode(error.into()))?;
     let accepts = read(&phases)?.into_iter().nth(at);
     Ok(accepts.map(|accepts| InForce {
         number,

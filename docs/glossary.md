@@ -9,6 +9,7 @@ Take the Orchard Project, its engineering pack Initiative and a task to decide w
 | Term | Meaning | Example |
 |---|---|---|
 | Workflow | Versioned recipe applied to a task | [Council review](../packs/engineering/workflows/council.md) |
+| Change, or line in the data | One pull request of a task, with the steps that build it ([decision 024](decisions/024-several-changes.md)) | The alarms in the data come first, then the page that shows them |
 | Phase | A unit of work with an owner, inputs and completion criteria | Challenge the candidate |
 | Subphase | A phase with a parent, independently assignable, waitable or retryable | Review authority boundaries |
 | Observation | What was seen, with a subject revision and evidence | The response preserved the old reader |

@@ -27,6 +27,7 @@ use crate::{
     drafted::drafted,
     flag_ends,
     holds::merges,
+    lines,
     log_readers::{self, LogReader, LogsHere, LogsView, Reader},
     needs_person::{self, About, NeedsPerson},
     tasks::project_of,
@@ -1190,13 +1191,16 @@ pub(crate) enum Merged {
 
 /// Only a merge of work that is still accepted counts. If the owner reopened it, such as for a design that
 /// brings the flag, the change is still to be made.
-pub(crate) async fn merged(
-    tx: &mut SqliteConnection,
-    space: &str,
-    task: &str,
-) -> Result<Option<Merged>> {
+async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Vec<Merged>>> {
     let board = Board::read(tx, space).await?;
-    merged_on(tx, space, task, &board).await
+    let mut all = Vec::new();
+    for line in lines::of_task(tx, space, task).await? {
+        let Some(one) = merged_on(tx, space, task, &board, &line).await? else {
+            return Ok(None);
+        };
+        all.push(one);
+    }
+    Ok((!all.is_empty()).then_some(all))
 }
 
 pub(crate) async fn merged_on(
@@ -1204,23 +1208,28 @@ pub(crate) async fn merged_on(
     space: &str,
     task: &str,
     board: &Board,
+    line: &str,
 ) -> Result<Option<Merged>> {
     let sent: Option<(String, String)> = sqlx::query_as(
-        "SELECT merged_as, result FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
+        "SELECT merged_as, result FROM sendings s WHERE space=? AND task=? AND line=? AND merged_as IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.id=s.result
             AND (r.decision IS NOT 'accepted' OR r.superseded=1))
-        ORDER BY merge DESC, rowid DESC LIMIT 1",
+        ORDER BY merge DESC, rowid DESC",
     )
     .bind(space)
-    .bind(task)
+    .bind(task).bind(line)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(known) = board.find(task) else {
         return Ok(None);
     };
     // The work that it has now, also if that takes a flag out and its points are about the one before.
-    let words = known.words();
-    let task = known.task(&words);
+    let words = (known.words(), known.also());
+    let task = Task {
+        result: known.result_of(line),
+        also: &[],
+        ..known.task(&words)
+    };
     if let Some((commit, result)) = sent {
         // A recorded merge names its exact result. The owner's no to that one still holds.
         let sent = Task {
@@ -1236,52 +1245,65 @@ pub(crate) async fn merged_on(
     Ok(result.map(|result| Merged::Elsewhere(result.to_owned())))
 }
 
-/// The change of the task that has to run, and whether it does.
-async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Option<String>)> {
+/// Whether every change of the task runs. The place is asked about each, because the one that Orchard saw
+/// last can be there without another. The owner is asked about all that no place can tell in one question.
+async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<Live> {
     let (space, task): (String, String) = (row.try_get("space")?, row.try_get("task")?);
-    let said: Option<String> = row.try_get("is_live")?;
-    let by_owner = |change: String| match said.as_ref() == Some(&change) {
-        true => (Live::Yes, Some(change)),
-        false => (Live::OwnerSays(change.clone()), Some(change)),
+    let Some(merged) = merged(tx, &space, &task).await? else {
+        return Ok(Live::NotMerged);
     };
-    let merged = match merged(tx, &space, &task).await? {
-        Some(Merged::As(commit, _)) => commit,
-        Some(Merged::Elsewhere(result)) => return Ok(by_owner(result)),
-        None => return Ok((Live::NotMerged, None)),
-    };
-    let Some(place) = row.try_get::<Option<String>, _>("place")? else {
-        return Ok(by_owner(merged));
-    };
-    let there = sqlx::query(
-        "SELECT a.contains,a.gone,a.why,EXISTS(SELECT 1 FROM flag_sources s
+    let mut for_owner = vec![];
+    let mut commits = vec![];
+    let place: Option<String> = row.try_get("place")?;
+    for one in merged {
+        match one {
+            Merged::As(commit, _) if place.is_some() => commits.push(commit),
+            Merged::As(one, _) | Merged::Elsewhere(one) => for_owner.push(one),
+        }
+    }
+    let asks = for_owner.join(" ");
+    if let Some(place) = place.filter(|_| !commits.is_empty()) {
+        let there = sqlx::query(
+            "SELECT a.contains,a.gone,a.why,EXISTS(SELECT 1 FROM flag_sources s
         WHERE s.space=a.space AND s.artifact=a.id AND s.after_look>=a.kept)
         OR EXISTS(SELECT 1 FROM artifact_links l WHERE l.space=a.space AND l.artifact=a.id
             AND l.task=? AND l.ended IS NULL AND l.deploy_after>=a.kept) AS old
         FROM artifacts a WHERE a.space=? AND a.id=?",
-    )
-    .bind(&task)
-    .bind(&space)
-    .bind(place)
-    .fetch_one(tx)
-    .await?;
-    let unread = there.try_get("old")?
-        || there.try_get("gone")?
-        || there.try_get::<Option<&str>, _>("why")?.is_some();
-    let answers = contained::of(&there)?.unwrap_or_default();
-    let answer = answers.into_iter().find(|one| one.version == merged);
-    let answer = answer.map(|one| match unread {
-        true => one.unread(),
-        false => one,
-    });
-    let live = match answer {
-        None => Live::CannotTell("Orchard has not asked about it yet.".into()),
-        Some(one) => match one.is {
-            Contains::Yes => Live::Yes,
-            Contains::No => Live::Not(one.says),
-            Contains::CannotTell => Live::CannotTell(one.says),
-        },
-    };
-    Ok((live, Some(merged)))
+        )
+        .bind(&task)
+        .bind(&space)
+        .bind(place)
+        .fetch_one(tx)
+        .await?;
+        let unread = there.try_get("old")?
+            || there.try_get("gone")?
+            || there.try_get::<Option<&str>, _>("why")?.is_some();
+        let answers = contained::of(&there)?.unwrap_or_default();
+        for commit in commits {
+            let answer = answers.iter().find(|one| one.version == commit).cloned();
+            let answer = answer.map(|one| match unread {
+                true => one.unread(),
+                false => one,
+            });
+            match answer {
+                None => {
+                    return Ok(Live::CannotTell(
+                        "Orchard has not asked about it yet.".into(),
+                    ));
+                }
+                Some(one) => match one.is {
+                    Contains::Yes => {}
+                    Contains::No => return Ok(Live::Not(one.says)),
+                    Contains::CannotTell => return Ok(Live::CannotTell(one.says)),
+                },
+            }
+        }
+    }
+    let said: Option<String> = row.try_get("is_live")?;
+    Ok(match asks.is_empty() || said.as_ref() == Some(&asks) {
+        true => Live::Yes,
+        false => Live::OwnerSays(asks),
+    })
 }
 
 /// Everything besides the numbers that lets a flag stand still. **This is the one place that asks.**
@@ -1940,7 +1962,7 @@ impl Store {
             return Ok(FlagMove::Stale);
         };
         let schedule = schedule_of(row.try_get("schedule")?)?;
-        let (mut live, _) = live(&mut tx, &row).await?;
+        let mut live = live(&mut tx, &row).await?;
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
@@ -2210,7 +2232,7 @@ impl Store {
                 || number > 0
                     && !row.try_get::<bool, _>("is_off")?
                     && flag_ends::observation(&row)?==flag_ends::Observation::Present
-                    && matches!(live(tx,&row).await?.0,Live::Yes)
+                    && matches!(live(tx,&row).await?,Live::Yes)
                     && match held(tx, &row, &digest).await? {
                         None => true,
                         // The owner tapped for exactly this step.
@@ -2342,7 +2364,7 @@ impl Store {
                     return Ok(Refusal::Outdated.into());
                 };
                 match asked {
-                    Ask::IsLive(_) => is_live = live(&mut tx, &row).await?.1,
+                    Ask::IsLive(ref change) => is_live = Some(change.clone()),
                     Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_) => at.next = true,
                     Ask::Again(_) => (at.off, by_owner, at.share) = (false, false, 0.0),
                     Ask::MovedByHand(share) => {

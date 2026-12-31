@@ -61,25 +61,25 @@ pub struct MergeBasis {
 async fn proof(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
+    line: &str,
     files: &str,
     design: i64,
 ) -> Result<(Scope, bool, String)> {
-    // A verdict belongs to one step of this task on these files under this approval.
+    // A verdict belongs to one step of this line on these files under this approval.
     // Absence of a review or a sentence about the scope is never a favourable verdict.
     let rows = sqlx::query(
         "SELECT p.id, r.id AS result, r.review, r.outside FROM phases p
          LEFT JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=?3
              AND r.publication=?4 AND r.superseded=0 AND r.decision IS NOT 'sent_back'
              AND r.rowid=(SELECT max(q.rowid) FROM results q WHERE q.space=p.space AND q.phase=p.id)
-         WHERE p.space=?1 AND p.task=?2 AND p.review AND NOT p.designs
-             AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+         WHERE p.space=?1 AND p.line=?2 AND p.review AND NOT p.designs
+             AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
              AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
-                 AND o.task=p.task AND o.position<p.position)
+                 AND o.line=p.line AND o.position<p.position)
          ORDER BY p.position",
     )
     .bind(space)
-    .bind(task)
+    .bind(line)
     .bind(files)
     .bind(design)
     .fetch_all(&mut *tx)
@@ -111,7 +111,7 @@ async fn proof(
     let evidence: String = sqlx::query_scalar(
         "WITH seen AS MATERIALIZED (
             SELECT r.* FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE p.space=?1 AND p.task=?2 AND NOT p.designs AND r.publication=?4
+            WHERE p.space=?1 AND p.line=?2 AND NOT p.designs AND r.publication=?4
         )
         SELECT json_array(
             (SELECT json_group_array(json_array(id,phase,generation,save,summary,gaps,findings,how_to_try)
@@ -125,7 +125,7 @@ async fn proof(
             (SELECT json_group_array(json_array(a.review,a.finding,a.result,a.repaired,a.why)
                 ORDER BY a.rowid) FROM finding_answers a JOIN seen s ON a.review=s.id AND a.space=s.space)
         )",
-    ).bind(space).bind(task).bind(files).bind(design).fetch_one(tx).await?;
+    ).bind(space).bind(line).bind(files).bind(design).fetch_one(tx).await?;
     Ok((scope, reviewed, drafted::mark(&json(&(reviews, evidence)))))
 }
 
@@ -147,7 +147,7 @@ impl ReviewAt<'_> {
             "SELECT p.id AS phase,r.files,r.publication,r.decision IS 'accepted' AS accepted,
                 coalesce((SELECT max(y.number) FROM merge_yes y
                     WHERE y.space=a.space AND y.artifact=a.id), 0) AS previous,
-                l.id AS link, a.fields->>'draft' AS draft,
+                s.line,l.id AS link, a.fields->>'draft' AS draft,
                 ((a.fields->>'in_queue') OR (a.fields->>'auto_merge')) AS queued,
                 a.fields->>'checks' IS 'none' AS no_checks,
                 a.drafted_again,a.theirs,a.place,s.tries,s.host,s.parent,s.branch,s.by_design,
@@ -155,7 +155,8 @@ impl ReviewAt<'_> {
             FROM sendings s JOIN artifacts a ON a.space=s.space AND a.id=s.artifact
             JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
                 AND l.confirmed AND l.ended IS NULL
-            JOIN phases p ON p.space=s.space AND p.task=s.task AND NOT p.designs
+            JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
+            JOIN lines n ON n.space=s.space AND n.id=s.line AND n.task=s.task AND n.out_by IS NULL
             JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
             WHERE s.space=?1 AND s.task=?2 AND s.id=?3 AND a.id=?4 AND r.id=?5
                 AND s.state='opened' AND s.stood='open' AND s.verified AND s.as_sent AND s.later IS NULL
@@ -164,13 +165,13 @@ impl ReviewAt<'_> {
                 AND a.why IS NULL AND a.read_at IS NOT NULL AND a.data->>'account'=?11
                 AND a.link=('https://'||s.host||'/'||s.repository||'/pull/'||s.number) COLLATE NOCASE
                 AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
-                AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+                AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
                 AND ((r.decision IS NULL AND s.by_design IS NOT NULL
-                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.task=p.task
-                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM steps_off o
+                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.line=p.line
+                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM parts_off o
                         WHERE o.space=q.space AND o.phase=q.id)))
                     OR (r.id=s.result AND EXISTS (SELECT 1 FROM task_results tr
-                        WHERE tr.space=s.space AND tr.task=s.task AND tr.result=r.id)))",
+                        WHERE tr.space=s.space AND tr.line=s.line AND NOT tr.is_out AND tr.result=r.id)))",
         )
         .bind(space).bind(self.task).bind(self.sending).bind(self.artifact).bind(self.result)
         .bind(&t.head).bind(t.number).bind(&t.repository).bind(&t.base).bind(&self.kind.digest)
@@ -178,7 +179,8 @@ impl ReviewAt<'_> {
         let Some(row) = row else { return Ok(None) };
         let files: String = row.try_get("files")?;
         let design: i64 = row.try_get("publication")?;
-        let (scope, reviewed, reports) = proof(tx, space, self.task, &files, design).await?;
+        let (scope, reviewed, reports) =
+            proof(tx, space, row.try_get("line")?, &files, design).await?;
         let phase: &str = row.try_get("phase")?;
         let checks = crate::checks::required_checks(tx, space, phase, &files).await?;
         let list: &str = row.try_get("checks")?;
@@ -225,6 +227,7 @@ impl ReviewAt<'_> {
         let rules = drafted::current_terms(tx, space, self.artifact, self.places).await?;
         let terms = drafted::mark(&json(&(
             rules,
+            row.try_get::<&str, _>("line")?,
             row.try_get::<&str, _>("link")?,
             &t.account,
             &t.method,
@@ -358,12 +361,15 @@ impl Store {
                         role: "owner",
                         permission: "own_tap",
                         setting: setting.map(|one| one.number),
+                        beforehand: None,
                         generation: None,
                         reason: "",
                     },
                 )
                 .await?;
-            crate::draft_rights::end(&mut tx, (space, at.task), tap.owner).await?;
+            if crate::lines::of_task(&mut tx, space, at.task).await?.len() < 2 {
+                crate::draft_rights::end(&mut tx, (space, at.task), tap.owner).await?;
+            }
             let current = at.read(&mut tx, space).await?;
             if !current.is_some_and(|next| {
                 next.accepted && next.evidence == now.evidence && next.terms == now.terms
@@ -456,16 +462,17 @@ impl Store {
             FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
             JOIN artifact_links l ON l.space=s.space AND l.task=s.task AND l.artifact=s.artifact
                 AND l.confirmed AND l.ended IS NULL
-            JOIN phases p ON p.space=s.space AND p.task=s.task AND NOT p.designs
+            JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
+            JOIN lines n ON n.space=s.space AND n.id=s.line AND n.task=s.task AND n.out_by IS NULL
             JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
             WHERE s.space=?1 AND s.artifact=?2 AND s.state='opened' AND s.stood='open'
                 AND s.as_sent AND s.verified AND s.later IS NULL
-                AND NOT EXISTS(SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+                AND NOT EXISTS(SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
                 AND ((r.id=s.result AND r.decision='accepted' AND EXISTS (
-                    SELECT 1 FROM task_results tr WHERE tr.space=s.space AND tr.task=s.task AND tr.result=r.id))
+                    SELECT 1 FROM task_results tr WHERE tr.space=s.space AND tr.line=s.line AND NOT tr.is_out AND tr.result=r.id))
                     OR (r.decision IS NULL AND s.by_design IS NOT NULL
-                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.task=p.task
-                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM steps_off o
+                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.line=p.line
+                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM parts_off o
                         WHERE o.space=q.space AND o.phase=q.id))))
                 AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
             LIMIT 2").bind(space).bind(artifact).fetch_all(&self.0).await?;
@@ -499,15 +506,22 @@ mod tests {
             .connect()
             .await?;
         sqlx::raw_sql(
-            "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,review) VALUES
-                ('s','p1','project','one',1,'review','','',1,'[]',1),
-                ('s','p2','project','two',1,'review','','',1,'[]',1);
+            "INSERT INTO lines(space,id,task,number) VALUES ('s','one','t',1), ('s','two','t',2), ('s','other','u',1);
+             INSERT INTO phases(space,id,project,task,line,position,name,purpose,proof,read_only,skills,review) VALUES
+                ('s','p1','project','t','one',1,'review','','',1,'[]',1),
+                ('s','p2','project','t','two',2,'review','','',1,'[]',1),
+                ('s','p3','project','u','other',1,'review','','',1,'[]',1);
              INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review,outside)
              VALUES ('s','r1','p1',1,1,'same',1,'','[]','clear','[]');"
         ).execute(&mut db).await?;
         let (scope, clear, first) = proof(&mut db, "s", "one", "same", 1).await?;
         assert_eq!((scope, clear), (Scope::Inside, true));
-        for (task, files, design) in [("one", "same", 2), ("two", "same", 1), ("one", "other", 1)] {
+        for (task, files, design) in [
+            ("one", "same", 2),
+            ("two", "same", 1),
+            ("other", "same", 1),
+            ("one", "other", 1),
+        ] {
             let (scope, clear, key) = proof(&mut db, "s", task, files, design).await?;
             assert_eq!((scope, clear), (Scope::Unknown, false));
             assert_ne!(key, first);
@@ -552,8 +566,9 @@ mod tests {
                 VALUES ('s','project','Project','','','main','[["test",["test"]]]');
              INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
                 VALUES ('s','one','project','one','','','{}');
-             INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,review)
-                VALUES ('s','p1','project','one',1,'review','','',1,'[]',1);
+             INSERT INTO lines(space,id,task,number) VALUES ('s','l1','one',1);
+             INSERT INTO phases(space,id,project,task,line,position,name,purpose,proof,read_only,skills,review)
+                VALUES ('s','p1','project','one','l1',1,'review','','',1,'[]',1);
              INSERT INTO publications(space,task,number,revision,by) VALUES ('s','one',1,1,'owner');
              INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
                 VALUES ('s','p1',1,'fenced',0,0);
@@ -573,9 +588,9 @@ mod tests {
              INSERT INTO artifact_links(space,id,artifact,task,role,wants,by,who,confirmed,at)
                 VALUES ('s','l','a','one','change','[]','owner','owner',1,1);
              INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,files,
-                author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,artifact,verified)
+                author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,artifact,verified,line)
                 VALUES ('s','sending','one','r1','github','github.com','a/b',0,'main','branch','base','same',
-                    '','','','',1,'owner','head','opened',4,'open','yes','a',1);"#
+                    '','','','',1,'owner','head','opened',4,'open','yes','a',1,'l1');"#
         ).execute(&mut db).await?;
         Ok((store, db))
     }

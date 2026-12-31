@@ -763,11 +763,13 @@ impl Out {
             return Ok(before);
         }
         let known = board.find(task).ok_or(Error::RowNotFound)?;
-        let words = known.words();
+        let words = (known.words(), known.also());
         let work = known.task(&words);
-        // Beginning it took every accepted result back, so what is merged now is this change. Git can show
-        // that before its source says as which commit.
-        let merged = match (merged_on(tx, space, task, board).await?, work.result) {
+        let line = crate::lines::of_task(tx, space, task)
+            .await?
+            .pop()
+            .ok_or(Error::RowNotFound)?;
+        let merged = match (merged_on(tx, space, task, board, &line).await?, work.result) {
             // Steps that came back brought another result, and somebody said that this one is merged too.
             (Some(Merged::As(_, sent)), Some(now)) if now != sent && work.is_merged(now) => {
                 Some(Merged::Elsewhere(now.to_owned()))
@@ -1146,6 +1148,8 @@ async fn work(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Opti
         "SELECT r.id FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
             AND r.decision='accepted' AND r.superseded=0
         WHERE p.space=? AND p.task=? AND p.read_only=0 AND p.review=0
+            AND p.line=(SELECT id FROM lines WHERE space=p.space AND task=p.task AND out_by IS NULL
+                ORDER BY number DESC LIMIT 1)
             AND NOT EXISTS (SELECT 1 FROM steps_off o WHERE o.space=p.space AND o.phase=p.id)
         ORDER BY p.position LIMIT 1",
     )
@@ -1194,7 +1198,7 @@ async fn state(
     let begun: Option<i64> = row.try_get("begun")?;
     let board = Board::read(tx, space).await?;
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
-    let words = known.words();
+    let words = (known.words(), known.also());
     let work_now = known.task(&words);
     let out = Out::read(tx, row, &board).await?;
     let code = match (begun, &out.commit) {
@@ -1714,8 +1718,12 @@ impl Store {
                 };
                 // What the owner had left out comes back with this, and as with [`Store::reopen`] nobody of it
                 // goes on by itself.
-                let left = left_out(&mut tx, space, task).await?.map(|left| left.id);
-                back_to_earlier(&mut tx, space, task, (left.as_deref(), None)).await?;
+                let Some(line) = crate::lines::of_result(&mut tx, space, &work.result).await?
+                else {
+                    return Ok(Refusal::Outdated.into());
+                };
+                let left = left_out(&mut tx, space, &line).await?.map(|left| left.id);
+                back_to_earlier(&mut tx, space, task, &work.result, left.as_deref()).await?;
                 // First, so that the points of the task go on reading what they read before.
                 sqlx::query(
                     "UPDATE flag_ends SET begun=?, begun_by=?, was=? WHERE space=? AND rollout=?",

@@ -6,15 +6,18 @@ import { Changed, ChevronRight, Outside, PullRequest as Pull } from "../componen
 import { Opens as Opening, ROW, ROWS } from "../components/row.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
+import { mergedSay, wholeOf, type OneChange } from "../ui/changes.ts";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { artifactPanel } from "../ui/tabs.ts";
 import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
-import { count, isRunning } from "../ui/words.ts";
+import { count, isRunning, list } from "../ui/words.ts";
+import { ChangeLines } from "./ChangeLines.tsx";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
+import { acceptedByChecks } from "./ChecksAccept.tsx";
 import { Notes, Others } from "./Asked.tsx";
 import { reviewBy, ReviewOfChange } from "./ChangeReview.tsx";
 import { delivered } from "./Drop.tsx";
@@ -35,26 +38,44 @@ import { Tried } from "./Tries.tsx";
 
 export const CHANGES = "changes";
 
+interface Shows { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; free: boolean; named: Phase | undefined; asked: Phase | undefined }
+
+const madeIn = (task: Task, asked: Phase | undefined) => task.phaseDetails.filter((phase) => !phase.designs)
+  .filter((phase) => phase.result || phase.save || reviewBy(task, phase.id) || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+
+/** All that this task made. With several changes each has a line, and the work of the one that the page is about stands in its own. */
+export function Changes(of: Shows) {
+  const { view, artifacts, asked } = of;
+  const task: OneChange = view.task;
+  const { changesMerged } = wholeOf(task);
+  const made = madeIn(task, asked);
+  const listed = task.phaseDetails.filter((phase) => made.includes(phase) || !phase.designs && onlyAside(phase));
+  const pulls = pullsOf(wholeOf(task)).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />);
+  return (
+    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={task.change ? changesMerged && mergedSay(changesMerged) : listed.length === 0 && "Nothing yet"}>
+      {task.review && <Reviews of={task.review} task={task} />}
+      {task.change ? <><ChangeLines task={task}><Work {...of} made={made} listed={listed} pulls={null} /></ChangeLines>{pulls}</> : <Work {...of} made={made} listed={listed} pulls={pulls} />}
+    </Part>
+  );
+}
+
 /**
- * All that this task made, oldest first: what each step says about it, what Orchard ran on it and what a review found, and above
+ * What one change made, oldest first: what each step says about it, what Orchard ran on it and what a review found, and above
  * that the pull request. `bar` is the result that the bar at the bottom is about, `merges` is once only its merge is left, `named` the
  * step in the address, `free` says that nothing has that bar, and `asked` the one whose questions stand above.
  */
-export function Changes({ view, artifacts, bar, merges, free, named, asked }: { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; free: boolean; named: Phase | undefined; asked: Phase | undefined }) {
+function Work({ view, artifacts, bar, merges, free, named, asked, pulls, made, listed }: Shows & { pulls: ReactNode; made: Phase[]; listed: Phase[] }) {
   const { task } = view;
   const { pullRequest } = task;
   const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
-  const made = task.phaseDetails.filter((phase) => !phase.designs).filter((phase) => phase.result || phase.save || reviewBy(task, phase.id) || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
   const about = (named?.designs ? undefined : named) ?? made.at(-1) ?? task.phaseDetails.find((phase) => !phase.designs && phase.status !== "left_out");
-  const listed = task.phaseDetails.filter((phase) => made.includes(phase) || !phase.designs && onlyAside(phase));
   return (
-    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={listed.length === 0 && "Nothing yet"}>
-      {task.review && <Reviews of={task.review} task={task} />}
+    <>
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet free={free} looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
-      {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
-      {merges && <MergedYet key={task.id} task={task} />}
+      {pulls}
+      {merges && <MergedYet key={delivered(task)} task={task} />}
       {listed.length === 0 && !task.design.publication && <p className="text-muted-foreground">{`${task.designing ? "Building" : "Work"} begins after you approve the ${task.designing ? "design" : "brief"}.`}</p>}
       {listed.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
@@ -68,7 +89,7 @@ export function Changes({ view, artifacts, bar, merges, free, named, asked }: { 
         </ul>
       )}
       {about && task.design.publication && <Details phase={about} view={view} />}
-    </Part>
+    </>
   );
 }
 
@@ -136,7 +157,7 @@ function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): Reac
   const found = result.findings?.length ?? 0;
   if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}{result.review.scope === "outside" && ", outside what you approved"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
   const { decision } = result;
-  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
+  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.byChecks ? "Orchard" : decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : result.checksFirst ? "Orchard looks at its checks" : "Not decided yet"}, <Commit task={task} phase={phase} commit={result.commit} /></>;
 }
 
 /** Of so many fields only those that a kind has an opinion about. The rest stands with the artifact itself. */
@@ -149,6 +170,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
   const artifact = matches.length === 1 ? matches[0]?.artifact : undefined;
   const title = <><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></>;
   const [files, added, removed] = ["files", "added", "removed"].map((key) => artifact?.fields.find(({ name }) => name === key)?.value);
+  const { steps: byChecks, notices } = acceptedByChecks(task);
   const address = addressOf(sent);
   const state = standsOf(task, sent);
   // What a step of its bar says already is not said twice.
@@ -163,7 +185,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         {artifact && <MoreAbout about={artifactPanel(task.id, artifact.id)} name={sent.title} className="size-touch" />}
         {artifact && <Button {...menuOf(artifactPanel(task.id, artifact.id))} variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
-      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{sent.beforeYes ? "Opened by itself. You have not accepted this work yet." : "Opened by rule"}</p>}
+      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{!sent.beforeYes ? "Opened by rule" : byChecks.length === 0 ? "Opened by itself. You have not accepted this work yet." : <>Opened by itself. Orchard accepted <Inert text={list(byChecks)} />{notices.length === 0 && ", because every check passed"}. You accept the work at the end.</>}</p>}
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}

@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
+    accept::CHECKS_ACCEPT,
     beforehand::{Ended, Since, ended},
     handoff::{Asker, Blocked},
     needs_person::Action,
     phase::Status,
+    request_checks::REQUEST_CHECKS,
     tries::{MOST, says},
 };
 use sqlx::{Result, Row, SqliteConnection};
@@ -47,9 +49,14 @@ pub struct ByItself<'a> {
     pub keep: bool,
     /// [`crate::ProjectView::starts_from`] on screen.
     pub starts_from: &'a str,
-    /// How often Orchard may send work back by itself, for all the phases together. See
+    /// How often Orchard may send work back by itself, for all phases of each change together. See
     /// [`orchard_core::tries`].
     pub tries: i64,
+    /// Every check that passes may accept a step for which another one follows, see
+    /// [`orchard_core::accept::Step`].
+    pub checks_accept: Option<&'a [crate::ProjectCheck]>,
+    /// The checks of its pull request count too, see [`orchard_core::request_checks`].
+    pub request_checks: bool,
 }
 
 /// How a task stood on the page when the owner said yes to more than one start of now. Whatever
@@ -124,6 +131,8 @@ pub struct GoesOnView {
 /// A phase that may start or go on now, because the owner said so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToStart {
+    /// Resume may start this only after the comparison of the preceding step.
+    pub after_files: bool,
     pub task: String,
     pub phase: String,
     pub account: String,
@@ -174,21 +183,63 @@ pub(crate) struct Beforehand {
     pub phases: Vec<Named>,
     /// Those that got one, in order. A try is for one of them.
     pub begun: Vec<Named>,
-    /// See [`ByItself::tries`].
+    /// See [`ByItself::tries`]. Each change has that many.
     pub tries: i64,
+    /// By all changes together.
     pub used: i64,
-    /// The last phase of the task that changes files, by its ID and name.
-    pub change: Option<(String, String)>,
+    /// See [`ByItself::checks_accept`].
+    pub checks_accept: bool,
+    pub request_checks: bool,
+    pub request_stop: Option<String>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Named {
     pub id: String,
-    pub position: u32,
+    /// Its place in the workflow.
+    pub place: u32,
+    /// The change that it builds. `None` if an agent designs in it.
+    pub line: Option<String>,
+    pub name: String,
+    /// The last step of its change that changes files.
+    pub is_change: bool,
+    /// How many tries that change used.
+    pub used: i64,
     /// See [`ToStart::follows`].
     pub follows: i64,
     /// Accepted or left out.
     pub over: bool,
+}
+
+fn first_open(begun: &[Named], tries: i64) -> impl Iterator<Item = &Named> {
+    let open = begun.iter().filter(|phase| !phase.over);
+    let mut seen = BTreeSet::new();
+    open.filter(move |phase| seen.insert(&phase.line))
+        .filter(move |phase| phase.used < tries)
+}
+
+#[test]
+fn only_the_first_unfinished_step_of_each_change_can_retry() {
+    let step = |place, line: &str, over, used| Named {
+        place,
+        line: Some(line.to_owned()),
+        over,
+        used,
+        follows: 0,
+        id: place.to_string(),
+        name: String::new(),
+        is_change: true,
+    };
+    let begun = [
+        step(1, "data", true, 0),
+        step(2, "data", false, 0),
+        step(3, "data", false, 0),
+        step(4, "page", false, 0),
+        step(5, "watch", false, 1),
+        step(6, "watch", false, 0),
+    ];
+    let due: Vec<_> = first_open(&begun, 1).map(|step| step.place).collect();
+    assert_eq!(due, [2, 4]);
 }
 
 impl Beforehand {
@@ -202,18 +253,41 @@ impl Beforehand {
     /// The first phase that a try can still be for. Not one that has not begun, because its own start
     /// says that.
     pub fn may_try(&self) -> Option<&Named> {
-        let open = self.begun.iter().find(|phase| !phase.over);
-        open.filter(|_| self.used < self.tries)
+        self.may_be_tried().next()
+    }
+
+    /// The first open phase of each change, if a try can still be for it.
+    pub fn may_be_tried(&self) -> impl Iterator<Item = &Named> {
+        first_open(&self.begun, self.tries)
+    }
+
+    /// The first change with a try left, in the same order as the scheduler.
+    pub fn tries_for(&self) -> Option<&Named> {
+        self.may_try()
+            .or_else(|| self.phases.iter().find(|p| !p.over && p.used < self.tries))
     }
 
     /// What its tries lead to, or nothing without one.
     pub fn says_tries(&self) -> Option<String> {
-        let left = self.tries - self.used;
-        let mut open = (self.begun.iter().chain(&self.phases)).filter(|phase| !phase.over);
-        let change = (self.change.as_ref())
-            .filter(|(id, _)| open.any(|phase| phase.id == *id))
-            .map(|(_, name)| &**name);
-        (left > 0).then(|| says(change, left, self.used))
+        let next = self.tries_for()?;
+        let mut open = self.begun.iter().chain(&self.phases);
+        let change = open.find(|phase| phase.line == next.line && !phase.over && phase.is_change);
+        Some(says(
+            change.map(|phase| &*phase.name),
+            self.tries - next.used,
+            next.used,
+        ))
+    }
+
+    /// What it lets the checks do, as long as a step follows that it starts.
+    pub fn says_checks(&self) -> Option<String> {
+        (self.checks_accept && !self.phases.is_empty()).then(|| CHECKS_ACCEPT.into())
+    }
+
+    /// Whether the checks of the pull request matter to either of them.
+    pub fn says_request_checks(&self) -> Option<String> {
+        let matters = self.says_checks().is_some() || self.says_tries().is_some();
+        (self.request_checks && matters).then(|| REQUEST_CHECKS.into())
     }
 
     /// Something can still start because of it.
@@ -492,7 +566,9 @@ pub(crate) async fn end_because(
         WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
             WHERE s.number=beforehand.number AND (NOT EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows)
-            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))"
+            -- Each change has its own, so this can end one that has none left. That one waits for nothing.
+            OR tries*(SELECT count(*) FROM lines l WHERE l.space=s.space AND l.task=beforehand.task)
+                >(SELECT count(n) FROM went_on g WHERE g.number=s.number)))"
     );
     let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
     end.execute(tx).await?;
@@ -509,7 +585,23 @@ async fn given(
     let mut all = answered(tx, space, task).await?;
     all.extend(read(tx, space, task).await?);
     all.retain(|(_, one)| one.ended.is_none() && one.has_left());
-    Ok(all)
+    // Both the queue and the handoff read this. A look can come between them.
+    let mut ready = Vec::new();
+    for (task, mut one) in all {
+        if one.request_checks {
+            let lines: BTreeSet<_> = one.phases.iter().filter_map(|p| p.line.clone()).collect();
+            for line in lines {
+                if crate::request_checks::holds_next(tx, space, &one, &line).await? {
+                    one.phases
+                        .retain(|phase| phase.line.as_ref() != Some(&line));
+                }
+            }
+        }
+        if one.has_left() {
+            ready.push((task, one));
+        }
+    }
+    Ok(ready)
 }
 
 /// The phases that may start now without another tap, or the ones that only the pause of this project
@@ -537,6 +629,13 @@ pub(crate) async fn ready(
     let mut found: Vec<ToStart> = Vec::new();
     let tasks: Vec<_> = all.iter().map(|(task, _)| task.as_str()).collect();
     for turn in turns(tx, space, &tasks, paused).await? {
+        if turn
+            .phases
+            .values()
+            .any(|status| *status == Status::Working)
+        {
+            continue;
+        }
         for (_, one) in all.iter().filter(|(of, _)| *of == turn.task) {
             // At most one phase of a task can have its turn.
             let can = |phase: &Named| {
@@ -550,29 +649,65 @@ pub(crate) async fn ready(
                 }
             };
             let next = one.phases.iter().find(|phase| can(phase));
-            let next = match (next, one.may_try()) {
-                (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
-                (None, Some(phase)) => due(&mut *tx, space, &turn.task, &phase.id)
-                    .await?
-                    .map(|(_, last, _)| (phase.id.clone(), last, true)),
-                (None, None) => None,
-            };
+            let mut next = next.map(|phase| (phase.id.clone(), phase.follows, false));
+            for phase in one.may_be_tried() {
+                // Whatever is sent back belongs to a change that began before those that wait for a start.
+                let due = match &next {
+                    Some((_, _, true)) => break,
+                    _ => due(&mut *tx, space, &turn.task, &phase.id).await?,
+                };
+                if let Some((_, last, _)) = due {
+                    next = Some((phase.id.clone(), last, true));
+                }
+            }
+            let mut after_files = false;
+            if next.is_none() && paused.is_some() && one.checks_accept {
+                for waiting in &one.begun {
+                    if turn.phases.get(&waiting.id) == Some(&Status::Result)
+                        && let Some(follows) = crate::checks_accept::after_acceptance(
+                            tx,
+                            space,
+                            &turn.task,
+                            one,
+                            &waiting.id,
+                        )
+                        .await?
+                        && let Some(phase) = one.phases.iter().find(|phase| phase.id == follows)
+                    {
+                        next = Some((phase.id.clone(), phase.follows, false));
+                        after_files = true;
+                        break;
+                    }
+                }
+            }
             let Some((phase, follows, again)) = next else {
                 continue;
             };
-            if found.iter().any(|other| other.phase == phase) {
-                continue;
-            }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
+            let needs = held_since(&mut *tx, space, Action::Start, about, tapped).await?;
+            let waits = limited.holds(
+                &one.account,
+                one.signed_in.as_deref(),
+                one.asks.model.as_deref(),
+            );
+            if let Some(other) = found.last().filter(|other| other.task == turn.task) {
+                // A waiting answer keeps its turn within its own change.
+                let line = |id: &str| turn.lines.get(id);
+                if (!other.limited && other.needs.is_none())
+                    || waits
+                    || needs.is_some()
+                    || line(&other.phase) == line(&phase)
+                {
+                    continue;
+                }
+                found.pop();
+            }
             found.push(ToStart {
-                needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
+                after_files,
+                needs,
                 task: turn.task.clone(),
                 phase,
-                limited: limited.holds(
-                    &one.account,
-                    one.signed_in.as_deref(),
-                    one.asks.model.as_deref(),
-                ),
+                limited: waits,
                 follows,
                 again,
                 answers: one.answers,
@@ -661,6 +796,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                 }
                 let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
                 all.push(ToStart {
+                    after_files: false,
                     needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                     task: task.clone(),
                     phase: phase.id.clone(),
@@ -785,8 +921,25 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let before = (number, holds);
         let what = (starts.account, phases, before, starts.pause, starts.keep);
         let said = starts.asks.with(json(&(what, starts.starts_from)));
-        with_tries(said, starts.tries)
+        let said = with_checks(with_tries(said, starts.tries), starts.checks_accept);
+        with_request_checks(said, starts.request_checks)
     })
+}
+
+/// The same for a tap that does not let the checks accept anything.
+pub(crate) fn with_checks(said: String, accept: Option<&[crate::ProjectCheck]>) -> String {
+    match accept {
+        None => said,
+        Some(checks) => json(&(said, "checks accept", checks)),
+    }
+}
+
+/// The same for one whose page did not say that the checks of the pull request count.
+pub(crate) fn with_request_checks(said: String, count: bool) -> String {
+    match count {
+        false => said,
+        true => json(&(said, "request checks")),
+    }
 }
 
 /// A tap without a number says what it always said, so that it can come again after an update.
@@ -815,6 +968,19 @@ pub(crate) async fn add(
     had: Had,
 ) -> Result<std::result::Result<i64, Refusal>> {
     let space = tap.space;
+    if let Some(checks) = starts.checks_accept {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM checks_of WHERE space=? AND task=? AND list=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(json(checks))
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(Err(Refusal::Outdated));
+        }
+    }
     let account = starts.account;
     let phases: BTreeSet<_> = starts.phases.iter().map(|(id, _)| &**id).collect();
     if !(0..=MOST).contains(&starts.tries) {
@@ -867,6 +1033,8 @@ pub(crate) async fn add(
         answers: None,
         without: None,
         tries: starts.tries,
+        checks_accept: starts.checks_accept.is_some(),
+        request_checks: starts.request_checks,
     };
     Ok(Ok(write(tx, tap, task, on, &phases).await?))
 }
@@ -878,6 +1046,8 @@ struct On<'a> {
     answers: Option<&'a str>,
     without: Option<&'a str>,
     tries: i64,
+    checks_accept: bool,
+    request_checks: bool,
 }
 
 /// The phase that asked goes on, on the account of the run with this generation and for whoever was
@@ -909,6 +1079,8 @@ pub(crate) async fn add_answer(
         without,
         // The yes to the design keeps its own.
         tries: 0,
+        checks_accept: false,
+        request_checks: false,
     };
     write(tx, tap, run.try_get("task")?, on, &[(phase, generation)]).await?;
     Ok(())
@@ -926,8 +1098,11 @@ async fn write(
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            answers,without,tries,designs,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, p.designs,
+            answers,without,tries,checks_accept,request_checks,designs,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+            -- Where the owner set who accepts, no yes has this, also not once they take that back.
+            ?13 AND NOT EXISTS (SELECT 1 FROM tasks_with_setting c WHERE c.space=?1 AND c.task=?2),
+            ?14, p.designs,
             (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2)
@@ -945,6 +1120,8 @@ async fn write(
     .bind(on.without)
     .bind(on.tries)
     .bind(phases.first().map(|(phase, _)| *phase))
+    .bind(on.checks_accept)
+    .bind(on.request_checks)
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
@@ -985,6 +1162,12 @@ pub(crate) async fn answered(
     select(tx, space, task, newest).await
 }
 
+/// The owner went on without the rest of the change that the step `p` builds, after the yes `b`.
+const LEFT_OUT_SINCE: &str =
+    "EXISTS (SELECT 1 FROM left_out o JOIN results r ON r.space=o.space AND r.id=o.result
+    JOIN phases q ON q.space=r.space AND q.id=r.phase
+    WHERE o.space=b.space AND o.task=b.task AND o.at>b.at AND q.line IS p.line)";
+
 /// `which` is SQL of the store's own about `b`.
 async fn select(
     tx: &mut SqliteConnection,
@@ -994,9 +1177,9 @@ async fn select(
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
         "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
-        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
+        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries, b.checks_accept,
+        b.request_checks, b.request_stop,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
-        c.id AS change, c.name AS change_name,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
             WHERE s.number=b.number AND w.state='active' AND w.generation>s.follows LIMIT 1)
@@ -1020,13 +1203,13 @@ async fn select(
         b.plan<>p.version AS waits,
         EXISTS (SELECT 1 FROM drops d WHERE d.space=b.space AND d.task=b.task AND d.at>b.at)
             AS dropped,
+        -- Going on without the rest of one change ends nothing for the others, see below.
         EXISTS (SELECT 1 FROM left_out o WHERE o.space=b.space AND o.task=b.task AND o.at>b.at)
-            AS left_out
+            AND NOT EXISTS (SELECT 1 FROM beforehand_phases s
+                JOIN phases p ON p.space=s.space AND p.id=s.phase
+                WHERE s.number=b.number AND NOT {LEFT_OUT_SINCE}) AS left_out
         FROM beforehand b JOIN accounts a ON a.space=b.space AND a.id=b.account
         JOIN plans p ON p.space=b.space AND p.task=b.task
-        LEFT JOIN phases c ON c.space=b.space AND c.task=b.task AND c.position=(SELECT max(l.position)
-            FROM phases l WHERE l.space=b.space AND l.task=b.task AND l.read_only=0
-            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         WHERE b.space=?1 AND (?2 IS NULL OR b.task=?2) AND {which} ORDER BY b.number"
     );
     let rows = sqlx::query(&sql).bind(space).bind(task);
@@ -1036,18 +1219,28 @@ async fn select(
         let number: i64 = row.try_get("number")?;
         let tries: i64 = row.try_get("tries")?;
         // Only a yes with tries asks further, because this is read for every task again and again.
-        let phases: Vec<(String, u32, i64, bool, bool)> = sqlx::query_as(
-            "SELECT p.id, p.position, b.follows, EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id AND w.generation>b.follows) AS begun,
+        let phases = format!(
+            "SELECT p.id, coalesce(p.place,p.position) AS place, p.line, p.name, s.follows, p.read_only=0
+                AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
+                    AND l.line IS p.line AND l.position>p.position AND l.read_only=0
+                    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
+                AS is_change,
+            iif(?2=0, 0, (SELECT count(g.n) FROM went_on g JOIN phases q ON q.space=g.space
+                AND q.id=g.phase WHERE g.number=s.number AND q.line IS p.line)) AS used,
+            EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=p.space AND w.phase=p.id AND w.generation>s.follows) AS begun,
             ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
                 WHERE f.space=p.space AND f.phase=p.id), 1) AS over
-            FROM beforehand_phases b JOIN phases p ON p.space=b.space AND p.id=b.phase
-            WHERE b.number=?1 ORDER BY p.position",
-        )
-        .bind(number)
-        .bind(tries)
-        .fetch_all(&mut *tx)
-        .await?;
+            FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
+            JOIN beforehand b USING(number)
+            WHERE s.number=?1 AND s.request_stop IS NULL AND (?3 OR NOT {LEFT_OUT_SINCE}) ORDER BY p.position"
+        );
+        let phases = sqlx::query(&phases)
+            .bind(number)
+            .bind(tries)
+            .bind(row.try_get::<bool, _>("left_out")?)
+            .fetch_all(&mut *tx)
+            .await?;
         let end: Option<&str> = row.try_get("ended")?;
         let because: Option<&str> = row.try_get("because")?;
         let since = Since {
@@ -1062,17 +1255,20 @@ async fn select(
             waits: row.try_get("waits")?,
             reopened: row.try_get("reopened")?,
         };
-        let named = phases
-            .into_iter()
-            .map(|(id, position, follows, has, over)| {
-                let phase = Named {
-                    id,
-                    position,
-                    follows,
-                    over,
-                };
-                (has, phase)
-            });
+        let named = phases.iter().map(|row| {
+            let phase = Named {
+                id: row.try_get("id")?,
+                place: row.try_get("place")?,
+                line: row.try_get("line")?,
+                name: row.try_get("name")?,
+                is_change: row.try_get("is_change")?,
+                used: row.try_get("used")?,
+                follows: row.try_get("follows")?,
+                over: row.try_get("over")?,
+            };
+            Ok((row.try_get::<bool, _>("begun")?, phase))
+        });
+        let named = named.collect::<Result<Vec<_>>>()?.into_iter();
         let (begun, phases): (Vec<_>, Vec<_>) = named.partition(|(has, _)| *has);
         let only = |all: Vec<(bool, Named)>| all.into_iter().map(|(_, one)| one).collect();
         let one = Beforehand {
@@ -1093,7 +1289,9 @@ async fn select(
             begun: only(begun),
             tries,
             used: row.try_get("used")?,
-            change: Option::zip(row.try_get("change")?, row.try_get("change_name")?),
+            checks_accept: row.try_get("checks_accept")?,
+            request_checks: row.try_get("request_checks")?,
+            request_stop: row.try_get("request_stop")?,
         };
         all.push((row.try_get("task")?, one));
     }
@@ -1112,6 +1310,9 @@ pub(crate) async fn started_on(
     sqlx::query(
         "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account<>?3
         AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
+        AND (answers IS NULL OR EXISTS (SELECT 1 FROM beforehand_phases s
+            JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.number=beforehand.number
+            AND p.line IS (SELECT line FROM phases WHERE space=?1 AND id=?2)))
         AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
             AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))
         AND NOT EXISTS (SELECT 1 FROM interrupts i WHERE i.space=?1 AND i.phase=?2

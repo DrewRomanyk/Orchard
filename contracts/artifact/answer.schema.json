@@ -241,6 +241,27 @@
                 }
               }
             },
+            "whyFailed": {
+              "description": "What checks that failed on this version said last. Only if `whyFailed` of the question asks for it. Left out if the program cannot tell.",
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "says"],
+                "properties": {
+                  "name": {
+                    "description": "As in the field that `failed` of `checks` names.",
+                    "$ref": "#/$defs/text",
+                    "maxLength": 200
+                  },
+                  "says": {
+                    "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 6000 characters.",
+                    "type": "string"
+                  }
+                }
+              }
+            },
             "measured": {
               "description": "How the number was in the time that `measure` of the question names. Left out if the program does not know it for sure.",
               "oneOf": [

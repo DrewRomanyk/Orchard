@@ -99,6 +99,8 @@ pub struct OffStep {
     /// The newest worker that it had while it was on, or 0.
     pub generation: i64,
     pub read_only: bool,
+    /// The change that it would build. `None` if an agent designs in it.
+    pub line: Option<String>,
 }
 
 /// Whether `choices` leave a step on.
@@ -322,6 +324,7 @@ pub(crate) async fn of_list(
 }
 
 struct StepNow {
+    line: Option<String>,
     name: String,
     part_of: Option<String>,
     is_on: bool,
@@ -338,8 +341,9 @@ struct Standing {
 
 impl Standing {
     async fn read(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Self> {
-        let rows: Vec<(String, Option<String>, bool, bool, bool)> = sqlx::query_as(
-            "SELECT p.name, p.part_of, NOT EXISTS (SELECT 1 FROM steps_off o
+        type Row = (Option<String>, String, Option<String>, bool, bool, bool);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT p.line, p.name, p.part_of, NOT EXISTS (SELECT 1 FROM parts_off o
                 WHERE o.space=p.space AND o.phase=p.id),
             EXISTS (SELECT 1 FROM results r WHERE r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0),
@@ -351,15 +355,17 @@ impl Standing {
         .bind(task)
         .fetch_all(&mut *tx)
         .await?;
-        let steps = rows
-            .into_iter()
-            .map(|(name, part_of, is_on, is_accepted, has_begun)| StepNow {
-                name,
-                part_of,
-                is_on,
-                is_accepted,
-                has_begun,
-            });
+        let steps =
+            rows.into_iter().map(
+                |(line, name, part_of, is_on, is_accepted, has_begun)| StepNow {
+                    line,
+                    name,
+                    part_of,
+                    is_on,
+                    is_accepted,
+                    has_begun,
+                },
+            );
         let steps = steps.collect();
         // Not through the result of the whole task. An approval ends that it goes on without its last
         // step, and what was sent or merged before is there all the same.
@@ -387,43 +393,62 @@ impl Standing {
         Ok(Self { steps, over })
     }
 
+    /// A choice is for every change of the task, so what fixes it for one fixes it.
     fn of(&self, part: Part, name: &str, on: bool) -> Option<Fixed> {
-        let is_its = |step: &StepNow| match part {
+        let lines: BTreeSet<_> = self.steps.iter().map(|step| &step.line).collect();
+        let mut fixed = lines.into_iter().filter_map(|line| {
+            // Whoever designed did it before each of them.
+            let its = (self.steps.iter()).filter(|step| step.line.is_none() || step.line == *line);
+            Self::of_line(&its.collect::<Vec<_>>(), part, name, on)
+        });
+        let has_it = |step: &StepNow| Self::is_its(step, part, name);
+        let over = self.over.filter(|_| !on && self.steps.iter().any(has_it));
+        fixed.next().or(over)
+    }
+
+    fn is_its(step: &StepNow, part: Part, name: &str) -> bool {
+        match part {
             Part::Phase => step.part_of.as_deref() == Some(name),
             Part::Step => step.name == name,
-        };
-        let mut its = self.steps.iter().enumerate();
+        }
+    }
+
+    fn of_line(steps: &[&StepNow], part: Part, name: &str, on: bool) -> Option<Fixed> {
+        let is_its = |step: &StepNow| Self::is_its(step, part, name);
+        let mut its = steps.iter().enumerate();
         if on {
             let done = its.any(|(_, step)| is_its(step) && step.is_on && step.is_accepted);
             return done.then_some(Fixed::Done);
         }
         // What an agent does later starts from the result of what comes before, so nothing can come in
         // between any more. One that was off can have had work of its own while it was on.
-        let begun = |step: &StepNow| step.is_on && step.has_begun;
-        let last = self.steps.iter().rposition(begun);
+        let begun = |step: &&StepNow| step.is_on && step.has_begun;
+        let last = steps.iter().rposition(begun);
         let first = its.find(|(_, step)| is_its(step)).map(|(at, _)| at)?;
         if last.is_some_and(|last| first < last) {
-            let has_before = self.steps[..first].iter().any(|step| step.is_on);
+            let has_before = steps[..first].iter().any(|step| step.is_on);
             return Some(match has_before {
                 true => Fixed::Passed,
                 false => Fixed::PassedFirst,
             });
         }
-        self.over
+        None
     }
 }
 
-/// The steps that are off, of each task or of one, in order.
+/// The steps that are off, of each task or of one, in order. Also those of a change that the design left
+/// out, because they are still off should it come back.
 pub(crate) async fn off(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<OffStep>>> {
     let rows = sqlx::query(
-        "SELECT p.task, p.id, p.name, p.part_of, p.position, p.read_only,
+        "SELECT p.task, p.id, p.name, p.part_of, coalesce(p.place,p.position) AS place, p.read_only,
+        p.line,
         (SELECT coalesce(max(w.generation),0) FROM workers w
             WHERE w.space=p.space AND w.phase=p.id) AS generation
-        FROM steps_off o JOIN phases p ON p.space=o.space AND p.id=o.phase
+        FROM parts_off o JOIN phases p ON p.space=o.space AND p.id=o.phase
         WHERE o.space=?1 AND (?2 IS NULL OR o.task=?2) ORDER BY p.position",
     )
     .bind(space)
@@ -436,7 +461,8 @@ pub(crate) async fn off(
             id: row.try_get("id")?,
             name: row.try_get("name")?,
             part_of: row.try_get("part_of")?,
-            number: row.try_get("position")?,
+            number: row.try_get("place")?,
+            line: row.try_get("line")?,
             generation: row.try_get("generation")?,
             read_only: row.try_get("read_only")?,
         };
@@ -469,17 +495,20 @@ pub(crate) async fn came_in(
     for step in &came {
         ends_waits(tx, space, task, Some(&step.id), SWITCHED_OFF).await?;
     }
-    let Some(first) = came.iter().map(|step| step.number).min() else {
+    let came: Vec<_> = came.iter().map(|step| &step.id).collect();
+    if came.is_empty() {
         return Ok(());
-    };
+    }
     let later: Vec<String> = sqlx::query_scalar(
-        "SELECT p.id FROM phases p WHERE p.space=? AND p.task=? AND p.position>?
+        "SELECT p.id FROM phases p WHERE p.space=? AND p.task=? AND EXISTS (SELECT 1 FROM phases c
+            WHERE c.space=p.space AND c.task=p.task AND c.line IS p.line AND c.position<p.position
+            AND c.id IN (SELECT value FROM json_each(?)))
         AND EXISTS (SELECT 1 FROM workers w WHERE w.space=p.space AND w.phase=p.id
             AND w.generation>p.redo_after)",
     )
     .bind(space)
     .bind(task)
-    .bind(first)
+    .bind(json(&came))
     .fetch_all(&mut *tx)
     .await?;
     for phase in &later {
@@ -497,5 +526,7 @@ pub(crate) fn steps<'a>(
         .chain(off.iter().map(|one| (one.number, &*one.name)))
         .collect();
     all.sort_unstable();
+    // The same step of each change.
+    all.dedup();
     all.into_iter().map(|(_, name)| name).collect()
 }

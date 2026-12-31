@@ -188,6 +188,14 @@ impl Orchard {
         })
     }
 
+    async fn acceptance_merges(&self, read: &Read) -> Reply<Vec<AcceptanceEffect>> {
+        let task = self.task_view(&read.subject.task).await?;
+        let change = task
+            .change_of_result(&read.subject.result)
+            .ok_or_else(|| outdated("the result"))?;
+        self.linked_merges(&change, &read.subject.result).await
+    }
+
     pub(super) async fn open_merge(&self, artifact: &str) -> Reply<MergeReview> {
         let _turn = self.artifacts.turn(artifact).await;
         let all = self.all_kinds().await?;
@@ -216,8 +224,7 @@ impl Orchard {
         let merges = if basis.accepted {
             vec![]
         } else {
-            self.linked_merges(&read.subject.task, &read.subject.result)
-                .await?
+            self.acceptance_merges(&read).await?
         };
         let shown = basis
             .can_confirm()
@@ -347,7 +354,7 @@ impl Orchard {
         did(self
             .store
             .confirm_merge(tap(owner, &yes.request_id), read.at(), &yes.shown, async {
-                self.linked_merges(&read.subject.task, &read.subject.result)
+                self.acceptance_merges(&read)
                     .await
                     .ok()
                     .map(|now| effects(&now))

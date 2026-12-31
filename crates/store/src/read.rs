@@ -12,6 +12,7 @@ use orchard_core::{
     point::{Point, Stage},
     priority::{Ranked, Sorted},
     question::{Kind, State},
+    request_checks::Stands,
     review::{Scope, Word},
     same_agent::Agent as NextAgent,
 };
@@ -20,15 +21,17 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Named, PluginRun, Steered, Store, archives,
-    board::{Board, Look, PlanView},
+    board::{Board, ChangeLine, Look, PlanView},
     briefs,
     checks::{CheckState, ProjectCheck},
+    checks_accept::looks_first,
     conversations::{self, SameAgent, could_go_on},
     findings::{self, ChangeReview, FindingAnswer},
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
     interrupts::{EditsTo, InterruptView, interrupt},
+    lead_accepts,
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -37,6 +40,7 @@ use crate::{
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
+    request_checks,
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, FileShown, Finding},
     reviews::{ReviewView, review},
@@ -375,7 +379,20 @@ pub struct ResultView {
     pub steered: Option<Steered>,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
+    /// Present if the owner lets the checks accept such results and Orchard looked at this one.
+    pub looked: Option<CheckLook>,
     pub decision: Option<Decision>,
+}
+
+/// What Orchard saw when it looked whether the checks may accept a result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckLook {
+    pub incomplete: bool,
+    pub uncertain: bool,
+    /// Why the owner has it, or `None` if it was accepted.
+    pub because: Option<String>,
+    /// The tests and scripts that the change touches, so a check can say something else by it.
+    pub tests: Vec<String>,
 }
 
 /// The parts of a change that are outside the approved design, in the words of one review. It holds also
@@ -412,6 +429,12 @@ pub struct Decision {
     /// The Lead's own reason, if it accepted this by the owner's setting. `by` is then the account
     /// that it worked on.
     pub lead_said: Option<String>,
+    /// Nobody decided it: every check had passed, and a yes of the owner allows that. `by` is then
+    /// `orchard`.
+    pub by_checks: bool,
+    /// If those of the pull request counted too, the names of those that did not run. Empty if there
+    /// were none at all.
+    pub not_run: Option<String>,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
     /// What it rested on. `None` for one from before Orchard kept that.
@@ -449,6 +472,8 @@ pub struct TaskLine {
     /// The steps that are on, and those that are off.
     pub phases: Vec<PhaseLine>,
     pub off: Vec<OffStep>,
+    /// See [`crate::PlanView::changes`].
+    pub changes: Vec<ChangeLine>,
     pub stage: Stage,
     /// The other task and a sentence for each point that is not reached.
     pub waits: Vec<(String, Point, String)>,
@@ -472,6 +497,8 @@ pub struct PhaseLine {
     pub id: String,
     /// See [`PhaseSummary::number`].
     pub number: u32,
+    /// See [`PhaseSummary::line`].
+    pub line: Option<String>,
     pub name: String,
     pub status: Status,
 }
@@ -540,6 +567,8 @@ pub struct PhaseSummary {
     pub name: String,
     /// It comes before the approval, see [`crate::NewPhase`].
     pub designs: bool,
+    /// The change that it builds, see [`LineView::id`]. `None` if an agent designs in it.
+    pub line: Option<String>,
     pub status: Status,
     /// When the oldest message came that waits for its next worker.
     pub told_at: Option<String>,
@@ -550,12 +579,22 @@ pub struct PhaseSummary {
     /// The newest one that a reopened phase did not undo.
     pub result: Option<ResultView>,
     pub tries: TriesView,
+    /// Orchard looks at its result before the owner has to, because the checks may accept it.
+    pub checks_first: bool,
+    /// What the checks of the pull request come to for its result, if the yes of the owner counts them
+    /// and nobody decided it.
+    pub request_checks: Stands,
+    /// A pass on this commit still needs another reading. It grants nothing yet.
+    pub confirming_request_checks: bool,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskView {
+    pub checks_choice: Option<bool>,
+    pub checks_under: Vec<String>,
+    pub lead_may_accept: Option<Vec<String>>,
     pub summary: TaskSummary,
     pub outcome: String,
     /// The connected tool whose draft the owner made this task of, by the owner's name for it.
@@ -580,15 +619,72 @@ pub struct TaskView {
     pub closes: Vec<String>,
     /// In the order of the summary's phases.
     pub phases: Vec<PhaseView>,
-    /// What was sent to the place of the project.
-    pub sending: Option<SendingView>,
+    /// Its changes, in the order in which they are built. Those that the design left out come last.
+    pub lines: Vec<LineView>,
     /// The pull request of somebody else that it reviews.
     pub review: Option<ReviewView>,
+    /// What its workflow leaves to the owner.
+    pub optional: Vec<OptionalView>,
+}
+
+/// One change of a task, with a pull request of its own. See decision 024.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineView {
+    pub id: String,
+    /// As the design calls it. `None` if no design names changes.
+    pub name: Option<String>,
+    pub title: Option<String>,
+    /// The change whose accepted work it begins on, and that has to be merged before it, by its ID.
+    pub stands_on: Option<String>,
+    /// The design left it out, so nobody works on it.
+    pub is_out: bool,
+    pub is_merged: bool,
+    /// The merge counts for order. The work itself can be open again.
+    pub merge_settled: bool,
+    /// Its accepted result. `None` if the design left it out.
+    pub result: Option<String>,
+    /// What was sent to the place of the project.
+    pub sending: Option<SendingView>,
     /// What the owner went on without, and what they could go on without now.
     pub left_out: Option<LeftOut>,
     pub rest: Option<Rest>,
-    /// What its workflow leaves to the owner.
-    pub optional: Vec<OptionalView>,
+}
+
+impl LineView {
+    /// A merge whose commit the Host needs for ancestry alone.
+    pub fn foreign_merge(&self) -> Option<(&SendingView, i64)> {
+        let one = self.sending.as_ref()?;
+        match one.state {
+            crate::SendingState::Opened {
+                stood: crate::Stood::Merged,
+                as_sent: false,
+                number,
+                ..
+            } if self.merge_settled => Some((one, number)),
+            _ => None,
+        }
+    }
+}
+
+/// A task as far as it is about one of its changes: only its steps are there, beside those that design.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneChange {
+    pub line: LineView,
+    /// The one that it stands on.
+    pub below: Option<LineView>,
+    /// Its accepted commit, also when the owner merged the branch without a pull request.
+    pub below_commit: Option<String>,
+    /// How many changes the design has.
+    pub of: usize,
+    view: TaskView,
+}
+
+impl std::ops::Deref for OneChange {
+    type Target = TaskView;
+
+    fn deref(&self) -> &TaskView {
+        &self.view
+    }
 }
 
 /// How far a task is with its design. See decision 022.
@@ -673,6 +769,8 @@ pub struct PhaseView {
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
     pub base: Option<String>,
+    /// When the work that counts took this base, in Unix milliseconds.
+    pub base_since: Option<i64>,
     /// Why a new worker cannot start yet.
     pub blocked: Option<Blocked>,
     /// Newest first.
@@ -1564,7 +1662,7 @@ impl Store {
         let open = summary.requests.iter().filter(|r| r.state == State::Open);
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
-        let sending = sending(&mut tx, space, task).await?;
+        let lines = line_views(&mut tx, space, task).await?;
         let drafted_by = sqlx::query_scalar(
             "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
             WHERE d.space=?1 AND (d.task=?2 OR d.number=
@@ -1574,15 +1672,40 @@ impl Store {
         .bind(task)
         .fetch_optional(&mut *tx)
         .await?;
+        let lead_may_accept = lead_accepts::at_approval(&mut tx, space, task, &summary).await?;
+        let (checks_choice, checks_under) = match summary
+            .plan
+            .starts
+            .as_ref()
+            .filter(|_| lead_may_accept.is_none())
+        {
+            Some(starts) if starts.ended.is_none() => {
+                let current = crate::beforehand::read(&mut tx, space, Some(task)).await?;
+                match current.get(task) {
+                    Some(one) => {
+                        let ids = crate::checks_accept::choice(&mut tx, space, task, one).await?;
+                        let names = summary
+                            .phases
+                            .iter()
+                            .filter(|p| ids.contains(&p.id))
+                            .map(|p| summary.acceptance_key(p).clone())
+                            .collect();
+                        ((!ids.is_empty()).then_some(one.checks_accept), names)
+                    }
+                    None => (None, vec![]),
+                }
+            }
+            _ => (None, vec![]),
+        };
         Ok(Some(TaskView {
+            checks_choice,
+            checks_under,
+            lead_may_accept,
             drafted_by,
             came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
-            left_out: left_out(&mut tx, space, task).await?,
-            rest: rest(&mut tx, space, task).await?,
             optional: optional::read(&mut tx, space, task).await?,
-
-            sending,
+            lines,
             summary,
             outcome,
             snapshot,
@@ -1897,6 +2020,7 @@ async fn older_checks(
 pub(crate) struct Turn {
     pub task: String,
     pub phases: BTreeMap<String, Status>,
+    pub lines: BTreeMap<String, Option<String>>,
 }
 
 /// Only the steps a pending approval or a run at its limit can still affect.
@@ -1911,7 +2035,7 @@ pub(crate) async fn turns(
         return Ok(vec![]);
     }
     let rows = sqlx::query(&format!(
-        "SELECT f.phase, {FACTS}, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) AS waits
+        "SELECT f.phase, {FACTS}, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) OR f.stands_on IS NOT NULL AS waits
         FROM phase_facts f LEFT JOIN changes c ON c.space=f.space AND c.task=f.task
         WHERE f.space=?1 AND f.task IN (SELECT value FROM json_each(?2))
             AND (?3 IS NULL OR f.project=?3)
@@ -1935,13 +2059,16 @@ pub(crate) async fn turns(
     for row in &rows {
         let task: &str = row.try_get("task")?;
         let state = status(PhaseFacts::rules(row, look.as_ref())?);
-        let phase = row.try_get("phase")?;
+        let phase: String = row.try_get("phase")?;
+        let line = row.try_get("line")?;
         match tasks.last_mut() {
             Some(one) if one.task == task => {
+                one.lines.insert(phase.clone(), line);
                 one.phases.insert(phase, state);
             }
             _ => tasks.push(Turn {
                 task: task.to_owned(),
+                lines: BTreeMap::from([(phase.clone(), line)]),
                 phases: BTreeMap::from([(phase, state)]),
             }),
         }
@@ -1970,11 +2097,12 @@ pub(crate) async fn lines(
         let ran: Option<i64> = row.try_get("generation")?;
         Ok((
             row.try_get("task")?,
-            row.try_get("position")?,
+            row.try_get("place")?,
             row.try_get("name")?,
             row.try_get("result")?,
             row.try_get("left_out")?,
             ran.is_some(),
+            row.try_get("line")?,
         ))
     });
     let board = Board::with(tx, space, known.collect::<Result<_>>()?).await?;
@@ -1992,7 +2120,8 @@ pub(crate) async fn lines(
         }
         let line = PhaseLine {
             id: row.try_get("id")?,
-            number: row.try_get("position")?,
+            number: row.try_get("place")?,
+            line: row.try_get("line")?,
             name: row.try_get("name")?,
             status: status(PhaseFacts::rules(row, Some(&look))?),
         };
@@ -2026,6 +2155,7 @@ pub(crate) async fn lines(
             updated_at: row.try_get("updated_at")?,
             phases: phases.remove(&id).unwrap_or_default(),
             off: off.remove(&id).unwrap_or_default(),
+            changes: look.changes(known),
             stage: look.stage(known),
             waits: look.missing(known),
             followed: look.followed(known),
@@ -2155,6 +2285,21 @@ impl TaskLine {
 }
 
 impl TaskView {
+    /// A workflow may name the Lead, but an automatic worker cannot pass work on to it.
+    /// See `Lead::may_take_from`. For an unstarted step this column applies to a manual start.
+    pub fn lead_by_hand(&self) -> Option<Vec<String>> {
+        let names = self.lead_may_accept.as_ref()?;
+        let manual = self.summary.phases.iter().filter(|phase| {
+            names.contains(self.summary.acceptance_key(phase))
+                && !phase.run.as_ref().is_some_and(|run| run.automatic)
+        });
+        Some(
+            manual
+                .map(|phase| self.summary.acceptance_key(phase).clone())
+                .collect(),
+        )
+    }
+
     /// The number of the owner's yes that a worker of this step works from now, or 0: a yes to the brief
     /// for a step that designs, and else the approval.
     pub fn yes_for(&self, position: usize) -> i64 {
@@ -2163,8 +2308,80 @@ impl TaskView {
 
     /// Whether nothing comes before it on its side of the approval. Then it starts at the base branch.
     pub fn begins(&self, position: usize) -> bool {
-        let before = position.checked_sub(1).map(|before| &self.phases[before]);
-        before.is_none_or(|before| before.designs != self.phases[position].designs)
+        // Two steps of one change have the same line, and those that design have none.
+        let line = |position: usize| &self.summary.phases[position].line;
+        position
+            .checked_sub(1)
+            .is_none_or(|before| line(before) != line(position))
+    }
+
+    /// The change with this ID.
+    pub fn line(&self, id: &str) -> Option<&LineView> {
+        self.lines.iter().find(|line| line.id == id)
+    }
+
+    /// The changes that the design has now.
+    pub fn named(&self) -> impl Iterator<Item = &LineView> {
+        self.lines.iter().filter(|line| !line.is_out)
+    }
+
+    /// The change that this result is of. If the task has only one, that one, whatever the result is.
+    pub fn change_of_result(&self, result: &str) -> Option<OneChange> {
+        self.change_with(|line| {
+            let mut its = self.summary.steps_of(&line.id);
+            its.any(|phase| phase.result.as_ref().is_some_and(|own| own.id == result))
+        })
+    }
+
+    /// The same for a pull request that Orchard sent, by its ID there.
+    pub fn change_of_sending(&self, id: &str) -> Option<OneChange> {
+        self.change_with(|line| line.sending.as_ref().is_some_and(|one| one.id == id))
+    }
+
+    /// The change with this ID, or the only one if there is no ID.
+    pub fn change(&self, id: Option<&str>) -> Option<OneChange> {
+        self.change_with(|line| id == Some(&line.id))
+            .filter(|one| id.is_none_or(|id| one.line.id == id))
+    }
+
+    fn change_with(&self, is_it: impl Fn(&LineView) -> bool) -> Option<OneChange> {
+        let line = match &self.lines[..] {
+            [only] => only,
+            all => all.iter().find(|line| is_it(line))?,
+        };
+        let below = line.stands_on.as_deref().and_then(|on| self.line(on));
+        let below_commit = below.and_then(|lower| {
+            let id = lower.result.as_ref()?;
+            self.summary
+                .steps_of(&lower.id)
+                .filter_map(|step| step.result.as_ref())
+                .find(|result| &result.id == id)
+                .map(|result| result.commit.clone())
+        });
+        Some(OneChange {
+            line: line.clone(),
+            below: below.cloned(),
+            below_commit,
+            of: self.named().count(),
+            view: self.clone().only(&line.id),
+        })
+    }
+
+    /// The task as if this were its only change.
+    fn only(mut self, line: &str) -> Self {
+        let its: Vec<_> = (self.summary.phases.iter())
+            .map(|phase| phase.line.as_deref().is_none_or(|of| of == line))
+            .collect();
+        let mut keeps = its.iter();
+        self.phases.retain(|_| *keeps.next().unwrap_or(&false));
+        let mut keeps = its.iter();
+        self.summary
+            .phases
+            .retain(|_| *keeps.next().unwrap_or(&false));
+        let off = &mut self.summary.off;
+        off.retain(|step| step.line.as_deref().is_none_or(|of| of == line));
+        self.lines.retain(|one| one.id == line);
+        self
     }
 }
 
@@ -2179,6 +2396,15 @@ impl Designing {
 }
 
 impl TaskSummary {
+    /// With several changes each step name occurs once per change. The page needs the exact step.
+    pub(crate) fn acceptance_key<'a>(&self, phase: &'a PhaseSummary) -> &'a String {
+        if self.plan.changes.len() > 1 {
+            &phase.id
+        } else {
+            &phase.name
+        }
+    }
+
     /// Somebody reviewed a design for this brief, and the newest version came after that.
     pub fn is_unreviewed(&self) -> bool {
         let Some(now) = &self.designing else {
@@ -2237,11 +2463,30 @@ impl TaskSummary {
         optional::steps(on, &self.off)
     }
 
+    /// The steps that build this change, in order.
+    pub fn steps_of(&self, change: &str) -> impl DoubleEndedIterator<Item = &PhaseSummary> {
+        let steps = self.phases.iter();
+        steps.filter(move |phase| phase.line.as_deref() == Some(change))
+    }
+
+    /// The change that this phase builds, if the task has more than that one. With only one, nothing has
+    /// to say which.
+    pub fn one_of_several(&self, phase: &PhaseSummary) -> Option<&ChangeLine> {
+        self.change_of_several(phase.line.as_deref()?)
+    }
+
+    pub fn change_of_several(&self, change: &str) -> Option<&ChangeLine> {
+        let mut all = self.plan.changes.iter();
+        let several = self.plan.changes.len() > 1;
+        all.find(|one| several && one.id == change)
+    }
+
     /// The part of it that a list shows, the same as [`Store::task_lines`] gives.
     pub fn line(&self) -> TaskLine {
         let phases = self.phases.iter().map(|phase| PhaseLine {
             id: phase.id.clone(),
             number: phase.number,
+            line: phase.line.clone(),
             name: phase.name.clone(),
             status: phase.status,
         });
@@ -2261,6 +2506,7 @@ impl TaskSummary {
             updated_at: self.updated_at.clone(),
             phases: phases.collect(),
             off: self.off.clone(),
+            changes: self.plan.changes.clone(),
             stage: self.plan.stage,
             waits,
             followed: followed.into_iter().collect(),
@@ -2351,6 +2597,8 @@ impl ResultView {
                 at: row.try_get("decided_at")?,
                 note: row.try_get("note")?,
                 lead_said: row.try_get("lead_said")?,
+                by_checks: row.try_get("by_checks")?,
+                not_run: row.try_get("not_run")?,
                 despite_checks: row.try_get("despite_checks")?,
                 rested_on: RestedOn::from(row)?,
             }),
@@ -2393,9 +2641,61 @@ impl ResultView {
                 }),
                 false => None,
             },
+            looked: (row.try_get::<Option<&str>, _>("checks_touched")?)
+                .map(|touched| {
+                    let mut files = lead_accepts::read(touched)?;
+                    files.checks.append(&mut files.others);
+                    Ok::<_, sqlx::Error>(CheckLook {
+                        incomplete: files.incomplete,
+                        uncertain: files.uncertain,
+                        because: row.try_get("checks_because")?,
+                        tests: files.checks,
+                    })
+                })
+                .transpose()?,
             decision,
         })
     }
+}
+
+/// The changes of a task, each with what became of it.
+async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
+    let rows = sqlx::query(
+        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out
+        FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let board = Board::read(tx, space).await?;
+    let words = board.words();
+    let look = board.look(&words);
+    let known = board.find(task);
+    let mut all = Vec::new();
+    for row in &rows {
+        let id: String = row.try_get("id")?;
+        let is_out = row.try_get("is_out")?;
+        let result = known.and_then(|one| one.result_of(&id));
+        let merge = look.merge(task, &id);
+        all.push(LineView {
+            name: row.try_get("name")?,
+            title: row.try_get("title")?,
+            stands_on: row.try_get("stands_on")?,
+            is_out,
+            is_merged: merge.current(),
+            merge_settled: merge.settled(),
+            result: result.filter(|_| !is_out).map(str::to_owned),
+            sending: sending(tx, space, &id).await?,
+            left_out: left_out(tx, space, &id).await?,
+            rest: match is_out {
+                true => None,
+                false => rest(tx, space, (task, &id)).await?,
+            },
+            id,
+        });
+    }
+    Ok(all)
 }
 
 /// All tasks of a space, or one, with what a list shows of them.
@@ -2506,6 +2806,7 @@ async fn phase_summaries(
             WHERE m.space=r.space AND m.phase=r.phase AND e.kind='note' AND e.connection IS NULL
                 AND e.key=r.id LIMIT 1) END AS receipt,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
+        d.role IS 'checks' AS by_checks, d.not_run, k.owner_because AS checks_because, coalesce(d.owner_files,k.touched,o.touched) AS checks_touched,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
@@ -2522,6 +2823,7 @@ async fn phase_summaries(
         JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
+        LEFT JOIN check_looks k ON k.space=r.space AND k.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)
@@ -2558,9 +2860,17 @@ async fn phase_summaries(
         let status = PhaseFacts::from(row, Some(look))?.status;
         let yes = look.beforehand(row.try_get("task")?);
         let had = tried.remove(&id).unwrap_or_default();
+        let request = match yes.filter(|_| status == Status::Result) {
+            Some(yes) => Some(request_checks::of_step(&mut *tx, space, yes, &id).await?),
+            None => None,
+        };
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
-            number: row.try_get("position")?,
+            checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
+            confirming_request_checks: request.as_ref().is_some_and(|one| one.confirming),
+            request_checks: request.map_or(Stands::NotThere, |one| one.stands),
+            number: row.try_get("place")?,
+            line: row.try_get("line")?,
             name: row.try_get("name")?,
             designs: row.try_get("designs")?,
             status,
@@ -2800,7 +3110,8 @@ const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.a
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
     ORDER BY e.kind='check_changed', ", place!());
 
-const JOINED: &str = "SELECT j.*,
+const JOINED: &str =
+    "SELECT j.*, CAST(round(unixepoch(j.at,'subsec')*1000) AS INTEGER) AS joined_at,
     EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
         AND r.save>=j.save) AS settled
     FROM joined j JOIN current_saves s ON s.space=j.space AND s.phase=j.phase AND s.number=j.save
@@ -2849,14 +3160,15 @@ const TAKEN_UP: &str = concat!(
 
 /// The same for an agent that takes over the work of another one in the middle of a phase of the
 /// workflow: what that one heard in all its steps, also if a result was accepted since. What it heard for
-/// work that is undone now is outdated. An agent
+/// work that is undone now is outdated, and what it heard for another change is not about this one. An agent
 /// can work by what it got and never name it as handled, and nobody hands it out again once its step is over.
 /// This step itself does that. A step with an agent of its own gets nothing of this.
 const TOLD_BEFORE: &str = concat!(
     "SELECT * FROM (",
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
-    AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND (p.shares_agent=1 OR p.id<>?2) AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND (p.line IS NULL OR p.line=(SELECT line FROM phases WHERE space=?1 AND id=?2))
     ORDER BY ",
     place!(),
     ") WHERE outdated=0"
@@ -2905,11 +3217,17 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut evidence = by_phase(tx, EVIDENCE, of, EvidenceView::from).await?;
     with_files(tx, space, task, evidence.values_mut().flatten()).await?;
     let mut waiting = by_phase(tx, WAITING, of, MessageView::from).await?;
-    let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
+    let mut joined = by_phase(tx, JOINED, of, |row| {
+        Ok((JoinedView::from(row)?, row.try_get::<i64, _>("joined_at")?))
+    })
+    .await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.part_of, p.shares_agent, p.designs,
         p.skills, s.note AS save_note, s.at AS save_at,
+        (SELECT CAST(round(unixepoch(first.started_at,'subsec')*1000) AS INTEGER)
+            FROM runs first WHERE first.space=f.space AND first.phase=f.phase
+            AND first.generation>p.redo_after ORDER BY first.generation LIMIT 1) AS began_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.automatic,
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
             AND o.generation=f.generation) AS had_process,
@@ -2936,7 +3254,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let board = Board::if_waiting(tx, space, Some(task)).await?;
+    let board = Board::if_asked(tx, space, task).await?;
     let words = board.as_ref().map(Board::words).unwrap_or_default();
     let look = board.as_ref().map(|board| board.look(&words));
     let mut can_follow = vec![];
@@ -2969,6 +3287,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
         let waiting = waiting.remove(&id).unwrap_or_default();
         let taken_up = taken_up.remove(&id).unwrap_or_default();
         let returned = returned_note(row, waiting.iter().chain(&taken_up))?;
+        let (joined, at) = joined.remove(&id).and_then(|mut all| all.pop()).unzip();
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
             proof: row.try_get("proof")?,
@@ -2980,6 +3299,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             same_agent: None,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
+            base_since: at.or(row.try_get("began_at")?),
             blocked: (old.and_then(|old| {
                 may_replace(old, Disposition::EligibleForDispatch, Asker::Owner).err()
             }))
@@ -3000,7 +3320,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             waiting,
             taken_up,
             went_ahead: facts.went_ahead,
-            joined: joined.remove(&id).and_then(|mut all| all.pop()),
+            joined,
             id,
         })
     });

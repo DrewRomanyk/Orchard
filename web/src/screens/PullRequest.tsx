@@ -8,6 +8,7 @@ import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import type { OneChange } from "../ui/changes.ts";
 import { openableAddress } from "../ui/chips.ts";
 import { comparisonOf, ExactLink } from "../ui/comparison.tsx";
 import { artifactPanel } from "../ui/tabs.ts";
@@ -88,7 +89,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch", standsOn: "the change that it stands on",
   becomes: "how it is opened and followed, and what happens by itself",
 };
 /** One action less that can happen by itself is no change to whoever agrees to it. */
@@ -112,9 +113,9 @@ interface Written { about: string; title?: string; text?: string; draft?: boolea
  * What would be sent, with what the owner changed about it. With `accepting` it is what this result would send once it is
  * accepted. Nothing is asked while `on` is false. `tested` is what they say that they tried themselves.
  */
-export function useProposal(task: Task, project: Project | undefined, { accepting, on = true, tested = "" }: { accepting?: string; on?: boolean; tested?: string } = {}) {
+export function useProposal(task: OneChange, project: Project | undefined, { accepting, on = true, tested = "" }: { accepting?: string; on?: boolean; tested?: string } = {}) {
   const host = useHost();
-  const path = on ? paths.read.pullRequest(task.id, accepting) : undefined;
+  const path = on ? paths.read.pullRequest(task.id, accepting, task.change?.id) : undefined;
   const { value: of, refusal } = useRead(path);
   const [asking, setAsking] = useState(false);
   const again = () => { if (!path || asking) return; setAsking(true); void host.again(path).finally(() => setAsking(false)); };
@@ -127,7 +128,7 @@ export function useProposal(task: Task, project: Project | undefined, { acceptin
     asked.current = rests;
     if (path) void host.again(path);
   }, [host, path, rests]);
-  const key = `send ${task.id}`;
+  const key = `send ${task.change?.id ?? task.id}`;
   const [kept, keep] = useDraft<Written>(key);
   if (!of) return { of, refusal, asking, again, key };
   const { sends, wish } = of;
@@ -296,7 +297,7 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
       <Facts rows={[
         [onto ? "Branch" : "New branch", <><Name of={sends.branch} /> → <Name of={sends.base} /></>],
-        [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
+        [onto || sends.standsOn ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
         ...(sends.joined ? [["Merged base", <><Name of={sends.base} /> at <code>{short(sends.joined)}</code></>] as [string, ReactNode]] : []),
         ["Credit", <Inert text={sends.credit} />],
         ["Opened by", becomes?.opens ? <Inert text={becomes.title} /> : "GitHub’s program gh"],
@@ -399,7 +400,7 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
   return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 }
 
-function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
+function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: OneChange; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Why text={sent.problem} kept={task.kept} /></p>;
   // Nobody accepted what a draft by itself has, so there is no other result that could take its place.
   const early = sent.beforeYes;
@@ -448,7 +449,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           <Button variant={asked === "to_open" ? "default" : "outline"} onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own && !task.change?.out} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
       {sent.state !== "opened" && <WhatWasSent sent={sent} task={task} />}
     </>
   );

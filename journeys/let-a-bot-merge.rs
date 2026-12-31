@@ -35,6 +35,11 @@ fn until<T>(what: &str, mut is: impl FnMut() -> Result<T, Value>) -> T {
     }
 }
 
+#[test]
+fn the_demo_fills_on_the_normal_worker_stack() {
+    assert!(Doors::demo().host.stop().success());
+}
+
 struct Doors {
     host: Orchard,
     task: String,
@@ -203,7 +208,7 @@ fn one_order_after_a_lost_answer(number: u32) {
     fs::write(
         github,
         r#"
-export { signedIn, signIn } from "./demo-github.mjs";
+export { signedIn, signIn, textOf } from "./demo-github.mjs";
 import * as demo from "./demo-github.mjs";
 export async function graphql(...args) {
   const data = await demo.graphql(...args);

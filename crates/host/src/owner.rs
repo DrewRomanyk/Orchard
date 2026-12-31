@@ -73,6 +73,7 @@ struct Text {
 #[derive(Deserialize)]
 struct Accepting {
     result: Option<String>,
+    change: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -251,8 +252,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/tasks/{id}/pull-request",
             async |State(app): Host<D>,
                    Path(id): Given,
-                   Query(Accepting { result }): Query<Accepting>| {
-                let would = app.desk.pull_request(&id, result.as_deref());
+                   Query(Accepting { result, change }): Query<Accepting>| {
+                let (result, change) = (result.as_deref(), change.as_deref());
+                let would = app.desk.pull_request(&id, result, change);
                 would.await.map(Json)
             },
         ),

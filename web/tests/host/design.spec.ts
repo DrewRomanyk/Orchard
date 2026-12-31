@@ -1,7 +1,7 @@
 // Guards tap: what the owner accepts, sends back and approves is what they read
 import type { BrowserContext, Page } from "@playwright/test";
 import { audit, dock, needsYou, step, tapRow } from "../browser/orchard.ts";
-import { expect, loses, plays, test, toTask, type Orchard } from "./orchard.ts";
+import { acceptsEach, expect, loses, plays, test, toTask, type Orchard } from "./orchard.ts";
 
 // Several runs follow each other here, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
@@ -88,6 +88,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await needsYou(page, 1);
   await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Design to approve");
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText(/v1, approved by you/);
@@ -156,6 +157,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
   await button(page, "Review v2 with Stand-in").click();
   await expect(page.getByRole("region", { name: "Review of v2" })).toContainText("this can be built as it stands", PLAYED);
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });
@@ -186,6 +188,7 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
   await expect(step(page, "Review the design"), "nobody said yet that they do without it").toHaveText(/, later$/);
   await button(page, "Approve without a review").click();
+  await acceptsEach(page);
   await button(page, WITHOUT).click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(step(page, "Review the design")).toHaveText(/, left out$/);
@@ -208,6 +211,7 @@ test("a design whose review failed waits for another one, or is approved without
   await button(page, "Approve without a review").click();
   await expect(button(page, WITHOUT)).toBeVisible();
   await audit(page);
+  await acceptsEach(page);
   await button(page, WITHOUT).dblclick();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   expect(taps(orchard, "/approve").map(({ body }) => (body as { withoutReview?: boolean }).withoutReview)).toEqual([true]);
@@ -281,6 +285,7 @@ test("a design is approved although a newer brief waits, and the page says which
   // What the owner was reading stays open.
   await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toContainText("This builds v1, which was made from r1. Brief r3 is not part of it");
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(part(page, "Brief")).toContainText("You never sent r3. v1 was made from r1");

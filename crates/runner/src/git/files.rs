@@ -294,6 +294,43 @@ impl Project {
         Ok((left_out, all.collect()))
     }
 
+    /// Only the named blobs in this commit. No checkout or link target is opened.
+    /// None means that the comparison needs the owner.
+    pub fn check_text(
+        &self,
+        commit: &Commit,
+        wanted: impl Fn(&str, &dyn Fn(&str) -> bool) -> bool,
+    ) -> Result<Option<String>> {
+        let entries = self.entries(commit)?;
+        let exists = |path: &str| entries.contains_key(path.as_bytes());
+        let mut room = COUNTED;
+        let mut text = String::new();
+        let mut read = 0;
+        for (path, entry) in &entries {
+            let Ok(path) = std::str::from_utf8(path) else {
+                return Ok(None);
+            };
+            if !wanted(path, &exists) {
+                continue;
+            }
+            read += 1;
+            if !entry.mode.starts_with("100") || read > 64 || entry.size > room {
+                return Ok(None);
+            }
+            room -= entry.size;
+            let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
+            let Ok(one) = std::str::from_utf8(&bytes) else {
+                return Ok(None);
+            };
+            if one.contains('\0') {
+                return Ok(None);
+            }
+            text.push_str(one);
+            text.push('\n');
+        }
+        Ok(Some(text))
+    }
+
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.
     pub fn files_named(
         &self,

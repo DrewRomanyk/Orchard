@@ -19,8 +19,8 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    Accepts, Approve, Asked, Asking, ByItself, CheckOn, CheckState, Choice, Decide, Finished,
-    LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Order,
+    Accepts, Approve, Asked, Asking, ByItself, ChangesShown, CheckOn, CheckState, Choice, Decide,
+    Finished, LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Order,
     ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts,
     Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Undoes, Verdict, Wording,
     Worker,
@@ -159,6 +159,7 @@ impl Trial {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
         Ok(task)
@@ -181,6 +182,7 @@ impl Trial {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
         Ok(())
@@ -415,7 +417,7 @@ impl Trial {
         let store = &self.desk.store;
         let change = store.change_project(tap(), &self.project, settings(&new), settings(&old));
         done(change.await?);
-        done(store.renew_checks(tap(), task, &new, &old).await?);
+        done(store.renew_checks(tap(), task, &new, &old, None).await?);
         self.check(CheckState::Pass).await
     }
 
@@ -454,6 +456,7 @@ impl Trial {
 
     async fn decide(&self, result: &str, task: &str, verdict: Verdict) -> Result<Tapped<()>> {
         let decide = Decide {
+            touched: None,
             result,
             commit: task,
             publication: 1,
@@ -621,11 +624,15 @@ async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
     // Without the workers that such a review has.
     let own = SqliteConnectOptions::new().filename(&trial.desk.file);
     let mut own = own.foreign_keys(false).connect().await?;
-    let designs = "UPDATE phases SET designs=1, part_of='Design' WHERE id=?1 AND ?2<>''";
+    let designs =
+        "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+            review,designs,part_of)
+        SELECT space,'reviews-the-design',project,task,99,name,purpose,proof,1,skills,1,1,'Design'
+        FROM phases WHERE id=?1 AND ?2<>''";
     let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
             review,decision,decided_by,decided_at)
-        SELECT space,'of-the-design',?1,1,1,files,publication,'','[]','findings','accepted','orchard',at
-        FROM results WHERE id=?2";
+        SELECT space,'of-the-design','reviews-the-design',1,1,files,publication,'','[]','findings','accepted','orchard',at
+        FROM results WHERE id=?2 AND ?1<>''";
     for change in [designs, found] {
         let change = sqlx::query(change).bind(&reviews).bind(&result);
         assert_eq!(change.execute(&mut own).await?.rows_affected(), 1);
@@ -637,6 +644,30 @@ async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
         .fetch_one(&trial.desk.raw)
         .await?;
     assert_eq!(kept, "[]");
+    Ok(())
+}
+
+/// Two changes of one task can have the same files. What a review says is about its own change.
+#[tokio::test]
+async fn a_review_of_another_change_is_none_of_this_one() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (task, result) = trial.built().await?;
+    trial.desk.another_change(&task).await?;
+    // Without the worker that such a review has.
+    let own = SqliteConnectOptions::new().filename(&trial.desk.file);
+    let mut own = own.foreign_keys(false).connect().await?;
+    let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review)
+        SELECT r.space,'of-the-other',p.id,1,1,r.files,r.publication,'','[]','findings'
+        FROM results r JOIN phases p ON p.space=r.space AND p.line=?1||'-2' AND p.review=1 WHERE r.id=?2";
+    let found = sqlx::query(found).bind(&task).bind(&result);
+    assert_eq!(found.execute(&mut own).await?.rows_affected(), 1);
+    let lead = trial.lead_with(&result).await?;
+    assert_eq!(trial.yes(&lead, &result).await?, LeadAnswer::Done);
+    let kept: String = sqlx::query_scalar("SELECT reviews FROM result_decisions WHERE result=?")
+        .bind(&result)
+        .fetch_one(&trial.desk.raw)
+        .await?;
+    assert_eq!(kept, "[]", "and nothing says that it was read for this");
     Ok(())
 }
 
@@ -661,6 +692,8 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
             keep: false,
             starts_from: &from,
             tries,
+            checks_accept: None,
+            request_checks: false,
         };
         let shown = StartsByItself {
             starts,
@@ -703,10 +736,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     };
 
     let steering = Touched {
+        incomplete: false,
+        uncertain: false,
         steering: vec!["AGENTS.md".into()],
         checks: vec!["check.sh".into()],
         others: vec!["tests/loud.rs".into()],
         unread: vec!["bell.png".into()],
+        ..Touched::default()
     };
     let (_, result) = trial.built().await?;
     let why = "The change touches files that agents follow: AGENTS.md. The change touches what a \

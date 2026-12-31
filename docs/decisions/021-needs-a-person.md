@@ -9,7 +9,7 @@ One rule in [core](../../crates/core/src/needs_person.rs): any level is enough, 
 | Action | Who asks |
 |---|---|
 | Start an agent | A start that was approved before, one after an answer, one after news, one after a usage limit, a try, a log reader before a flag opens further, and the Lead for a question or a result |
-| Accept a result | The Lead's yes, and giving it a result at all |
+| Accept a result | The Lead's yes, giving it a result at all, and [accepting a step by its checks](012-who-decides.md#the-checks-accept-a-step) |
 | Push a commit, open a pull request | The right to open something new, before it is written down, before the push and before the opening. It pushes first, so either of the two is enough. |
 | Answer on a pull request, merge it, anything else outside | Rules for artifacts, for themselves, the Lead and a worker. See [what counts as a merge](#what-counts-as-a-merge-and-as-a-flag). |
 | Open a flag for more people | Each step of a schedule, also the first, and a rule for any kind with a `share` |

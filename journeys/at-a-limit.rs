@@ -1529,9 +1529,9 @@ async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Resu
     desk.time_goes_by().await?;
     let ready = desk.store.to_go_on("home").await?;
     assert_eq!(ready.len(), 1);
-    let rest = desk.store.task("home", &task).await?.unwrap().rest.unwrap();
+    let rest = only_line(&desk.store, &task).await?.rest.unwrap();
     done(desk.store.leave_out(tap(), &task, &rest).await?);
-    let left = desk.store.task("home", &task).await?.unwrap().left_out;
+    let left = only_line(&desk.store, &task).await?.left_out;
     let left = left.unwrap().id;
     let back = desk.store.bring_back(tap(), &task, &left);
     done(back.await?);
@@ -2019,8 +2019,11 @@ async fn approve_after(
         keep: false,
         starts_from: &desk.starts_from().await?,
         tries: 0,
+        checks_accept: None,
+        request_checks: false,
     };
     let shown = Approve {
+        changes: orchard_store::ChangesShown::default(),
         revision: 1,
         newest: 1,
         publication: 1,
@@ -2097,6 +2100,8 @@ async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String>
     let plan = desk.plan(&task).await?;
     let shown = orchard_store::StartsByItself {
         starts: orchard_store::ByItself {
+            checks_accept: None,
+            request_checks: false,
             account: order.account,
             phases: &[(phase.clone(), 0)],
             policy: order.policy,
@@ -2989,6 +2994,54 @@ async fn each_name_needs_its_own_success_for_approvals_and_interrupts() -> Resul
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_answer_can_go_on_while_another_change_waits_for_its_account() -> Result<()> {
+    let desk = desk().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    let mut phases = Vec::new();
+    for (position, account) in [(0, "codex"), (3, "codex-2")] {
+        let worker = done(
+            desk.start_on(&task, position, account, &Asks::NOTHING)
+                .await?,
+        )
+        .worker;
+        desk.store.runs_for(&worker, "drew").await?;
+        owner_answers(&desk, &worker, Order { account, ..order() }).await?;
+        phases.push(worker.phase);
+    }
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[0]);
+
+    let other = desk.ready("Bells").await?;
+    let worker = desk.starts_as(&other, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[1]);
+    assert!(!due[0].limited);
+    let on = Order {
+        account: "codex-2",
+        ..order()
+    };
+    let next = desk
+        .store
+        .start_approved("home", &phases[1], "base", on, Some("drew"))
+        .await?
+        .unwrap();
+    assert!(desk.store.to_start("home").await?.is_empty());
+    desk.store
+        .end_run(&next.worker, Ending::Failed, "", None)
+        .await?;
+    desk.store.confirm_stopped(&next.worker).await?;
+    let due = desk.store.to_start("home").await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].phase, phases[0]);
+    assert!(due[0].limited);
     Ok(())
 }
 

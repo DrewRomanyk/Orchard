@@ -99,6 +99,7 @@ impl Letter {
             place: self.place.map(Into::into),
             measured: None,
             logs: None,
+            why_failed: None,
         }
     }
 }
@@ -160,6 +161,7 @@ pub fn letters(digest: &str) -> OfKind {
         rollout_inputs: None,
         over: 0,
         draft: None,
+        checks: None,
         merge: None,
     }
 }

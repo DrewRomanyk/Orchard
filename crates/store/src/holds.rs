@@ -8,7 +8,7 @@ pub(crate) use begin::Start;
 
 use orchard_core::{
     artifact::{Known, Look, Values},
-    merging::{HeldThere, InOrchard, MergeOf, Merging, held_there},
+    merging::{HeldThere, InOrchard, MergeOf, Merging, Work, held_there},
     needs_person::{Action, orders_any_merge},
 };
 use sqlx::{Result, SqliteConnection};
@@ -20,6 +20,7 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{mark_of_id, mark_of_link},
+    lines::place,
     values::json,
 };
 
@@ -665,7 +666,7 @@ pub(crate) async fn merging(
     if !merges(kind, action, says) {
         return Ok(Merging::Free);
     }
-    let here = in_orchard(tx, (space, artifact), version, None).await?;
+    let (here, _) = in_orchard(tx, (space, artifact), version, None).await?;
     Ok(Merging::of(kind.1.merge.as_ref(), now, here))
 }
 
@@ -674,13 +675,104 @@ pub fn merges(kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
     what_it_is(kind, action, says).contains(&Action::Merge)
 }
 
+/// The commit that still counts for the change. A newer sending or another push gives no right.
+pub(crate) const AS_SENT: &str = "s.state='opened' AND s.later IS NULL AND s.as_sent=1";
+
+/// An outside approval cannot replace acceptance in Orchard. A link alone
+/// does not make somebody else's pull request one of Orchard's sendings.
+pub(crate) async fn work_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+) -> Result<(Work, Option<(String, String)>)> {
+    work_when(tx, space, artifact, version, None).await
+}
+
+/// Only the preview supplies the final result. It can become the result of this sending
+/// through the draft triggers or record_acceptance, even when no further push is needed.
+async fn work_when(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+    accepting: Option<&str>,
+) -> Result<(Work, Option<(String, String)>)> {
+    type Sent = (String, String, bool, bool, Option<String>);
+    let rows: Vec<Sent> = sqlx::query_as(&format!(
+        "SELECT s.id, s.line, s.commit_id=?3 AND ?3<>'', {AS_SENT},
+            coalesce(t.result, (SELECT r.id FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+                WHERE r.space=s.space AND r.id=?4 AND p.line=s.line AND r.files=s.files AND NOT r.superseded
+                AND NOT EXISTS (SELECT 1 FROM lines n WHERE n.space=p.space AND n.id=p.line AND n.out_by IS NOT NULL)
+                AND (r.decision IS NULL OR r.decision='accepted')
+                AND (s.result=r.id OR s.by_design IS NOT NULL OR EXISTS (SELECT 1 FROM sending_results h
+                    WHERE h.space=s.space AND h.sending=s.id AND h.commit_id=s.commit_id AND h.result=r.id)
+                    OR r.decision IS NULL AND s.stood='open' AND EXISTS (SELECT 1 FROM artifacts a
+                        WHERE a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id AND NOT a.gone))))
+         FROM changes_of_artifacts c JOIN sendings s ON s.space=c.space AND s.id=c.sending
+         LEFT JOIN task_results t ON t.space=s.space AND t.line=s.line AND t.files=s.files AND NOT t.is_out
+            AND (t.result=s.result OR EXISTS (SELECT 1 FROM sending_results h WHERE h.space=s.space
+                AND h.sending=s.id AND h.commit_id=s.commit_id AND h.result=t.result))
+         WHERE c.space=?1 AND c.artifact=?2"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(version)
+    .bind(accepting)
+    .fetch_all(tx)
+    .await?;
+    let Some(first) = rows.first() else {
+        return Ok((Work::LinkedOnly, None));
+    };
+    if rows.iter().any(|one| one.1 != first.1) {
+        return Ok((Work::Unknown, None));
+    }
+    let mut matching = rows.iter().filter(|one| one.2 && one.3);
+    Ok(match (matching.next(), matching.next()) {
+        (Some((id, _, _, _, Some(result))), None) => {
+            (Work::Accepted, Some((id.clone(), result.clone())))
+        }
+        (Some(_), None) => (Work::Unaccepted, None),
+        (None, _) if rows.iter().any(|one| one.2) => (Work::Replaced, None),
+        _ => (Work::Unknown, None),
+    })
+}
+
+/// A hold can hide another reason the rule will still wait after release.
+pub(crate) async fn after_hold(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    version: &str,
+) -> Result<Option<orchard_core::merging::Place>> {
+    use orchard_core::merging::Place;
+    let (back, sending) = sending_state(tx, space, artifact, version, None).await?;
+    if back.is_some() {
+        return Ok(None);
+    }
+    let (place, _) = place(tx, (space, artifact), version).await?;
+    let possible = match place {
+        Place::Free => {
+            sending
+                || matches!(
+                    work_at(tx, space, artifact, version).await?.0,
+                    Work::LinkedOnly | Work::Accepted
+                )
+        }
+        Place::OnOpen => work_at(tx, space, artifact, version).await?.0 == Work::Accepted,
+        Place::Out | Place::OnAnother => false,
+    };
+    Ok(possible.then_some(place))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakenBack {
     Commit,
     OlderDraft,
 }
 
-const CURRENT_SENDING: &str = "SELECT s.space,s.id,s.task,s.files,s.commit_id FROM sendings s
+const CURRENT_SENDING: &str =
+    "SELECT s.space,s.id,s.task,s.line,s.files,s.commit_id FROM sendings s
     JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id
     WHERE s.state='opened' AND s.stood='open' AND s.later IS NULL AND s.as_sent
         AND NOT a.gone AND s.commit_id<>''";
@@ -696,7 +788,7 @@ pub(crate) async fn record_acceptance(
     sqlx::query(&format!(
         "INSERT OR IGNORE INTO sending_results(space,sending,commit_id,result,first)
         SELECT s.space,s.id,s.commit_id,t.result,0 FROM task_results t
-        JOIN ({CURRENT_SENDING}) s ON s.space=t.space AND s.task=t.task AND s.files=t.files
+        JOIN ({CURRENT_SENDING}) s ON s.space=t.space AND s.task=t.task AND s.line=t.line AND s.files=t.files
         WHERE t.space=? AND s.id=? AND t.result=?"
     ))
     .bind(space)
@@ -714,11 +806,11 @@ async fn sending_state(
     space: &str,
     artifact: &str,
     version: &str,
-    accepting: Option<&str>,
+    preview: Option<&(String, String)>,
 ) -> Result<(Option<TakenBack>, bool)> {
     let (uncertain,pending): (Option<bool>,bool) = sqlx::query_as(&format!(
         "WITH sent AS (
-            SELECT s.id,s.task,s.result,s.files,s.by_design,s.state,s.host,s.repository,
+            SELECT s.id,s.task,s.line,s.result,s.files,s.by_design,s.state,s.host,s.repository,
                 coalesce(s.number,s.onto) AS number FROM sendings s
             JOIN artifacts a ON a.space=s.space AND a.id=?2
             WHERE s.space=?1 AND s.state IN ('opened','sending','half')
@@ -733,7 +825,7 @@ async fn sending_state(
             SELECT s.id,h.result,0 FROM sent s JOIN sending_results h
                 ON h.space=?1 AND h.sending=s.id AND h.commit_id=?3
             UNION ALL
-            SELECT s.id,r.id,1 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
+            SELECT s.id,r.id,1 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task AND p.line=s.line
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
                 WHERE s.by_design IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM sending_results h WHERE h.space=?1 AND h.sending=s.id AND h.first)
@@ -747,21 +839,21 @@ async fn sending_state(
             -- draft. Only a new acceptance can also link a non-draft through
             -- record_acceptance. Leaving steps out never changes who accepted.
             SELECT s.id,r.rowid FROM sendings s
-            JOIN phases p ON p.space=s.space AND p.task=s.task AND NOT p.designs
+            JOIN phases p ON p.space=s.space AND p.task=s.task AND p.line=s.line AND NOT p.designs
             JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
-            WHERE s.space=?1 AND s.commit_id=?3 AND s.later IS NULL AND r.id=?4 AND NOT r.superseded
+            WHERE s.space=?1 AND s.id=?4 AND s.commit_id=?3 AND s.later IS NULL AND r.id=?5 AND NOT r.superseded
                 AND (r.decision='accepted' AND s.by_design IS NOT NULL AND EXISTS (
                     SELECT 1 FROM result_decisions d WHERE d.space=r.space AND d.result=r.id AND d.role='owner')
                 OR r.decision IS NULL AND (s.by_design IS NOT NULL OR EXISTS (
                     SELECT 1 FROM ({CURRENT_SENDING}) c WHERE c.space=s.space AND c.id=s.id))
                 AND NOT EXISTS (SELECT 1 FROM phases later
-                    WHERE later.space=p.space AND later.task=p.task AND later.position>p.position
+                    WHERE later.space=p.space AND later.line=p.line AND later.position>p.position
                     AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=later.space AND x.phase=later.id)))
         )
         SELECT (SELECT l.uncertain FROM links l JOIN results old ON old.space=?1 AND old.id=l.result
         WHERE (old.superseded AND old.decision='accepted' OR old.decision='sent_back') AND NOT EXISTS (
             SELECT 1 FROM accepted newer JOIN sent current ON current.id=newer.sending
-            JOIN sent previous ON previous.id=l.sending AND previous.task=current.task
+            JOIN sent previous ON previous.id=l.sending AND previous.line=current.line
             WHERE newer.turn>old.rowid AND (current.id=previous.id OR
                 (current.host,current.repository,current.number)=(previous.host,previous.repository,previous.number)))
         ORDER BY l.uncertain LIMIT 1), EXISTS (SELECT 1 FROM sent WHERE state<>'opened')"
@@ -769,7 +861,8 @@ async fn sending_state(
     .bind(space)
     .bind(artifact)
     .bind(version)
-    .bind(accepting)
+    .bind(preview.map(|p| &p.0))
+    .bind(preview.map(|p| &p.1))
     .fetch_one(tx)
     .await?;
     Ok((
@@ -790,55 +883,75 @@ pub(crate) async fn in_orchard(
     (space, artifact): (&str, &str),
     version: &str,
     accepting: Option<&str>,
-) -> Result<InOrchard> {
+) -> Result<(InOrchard, String)> {
     let own =
         hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
     let waiting = waiting(tx, space, artifact).await?;
-    let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(
-        "WITH sent AS (SELECT DISTINCT s.task, s.files FROM sendings s
-                WHERE s.space=?1 AND s.commit_id=?2 AND ?2<>'' AND s.artifact=?3 AND s.state='opened'),
-            states AS (SELECT c.state FROM sent s JOIN check_states c ON c.space=?1
-                AND c.task=s.task AND c.files=s.files),
+    let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(&format!(
+        "WITH matching AS (SELECT s.task,s.line,s.files,s.artifact=?2 AS here FROM sendings s
+                WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>'' AND {AS_SENT}),
+            sent AS (SELECT DISTINCT task,line,files FROM matching WHERE here
+                OR NOT EXISTS (SELECT 1 FROM matching WHERE here)),
+            -- Unidentified commits can carry objections but never approval or passing checks.
+            unclear AS (SELECT 1 WHERE (SELECT count(DISTINCT line) FROM sent)>1
+                OR EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2
+                    AND NOT EXISTS (SELECT 1 FROM matching m WHERE m.line=c.line))),
+            foreign_one AS (SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM matching WHERE here)),
+            states AS (SELECT c.state FROM sent s JOIN phases p ON p.space=?1 AND p.line=s.line
+                JOIN check_states c ON c.space=?1 AND c.phase=p.id AND c.files=s.files),
             words AS (SELECT r.review AS word, r.decision,
                     (r.id IS ?4 AND r.decision IS NULL OR r.decision IS 'accepted' AND EXISTS (
                         SELECT 1 FROM result_decisions d WHERE d.space=r.space AND d.result=r.id AND d.role='owner')) AS by_owner
-                FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
+                FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task AND p.line=s.line
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
                 WHERE r.superseded=0),
-            -- The reviews of the work that are on, each with whether it found nothing in these files.
+            -- The reviews of the work that are on, also of a change that the design left out since,
+            -- each with whether it found nothing in these files.
             asked AS (SELECT EXISTS (SELECT 1 FROM results r WHERE r.space=p.space AND r.phase=p.id
                     AND r.files=s.files AND r.superseded=0 AND r.review='clear') AS is_clear
-                FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
+                FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task AND p.line=s.line
                 WHERE p.review=1 AND p.designs=0
                 -- Ending at an earlier accepted result leaves out its later steps.
                 AND NOT EXISTS (SELECT 1 FROM results r JOIN phases e ON e.space=r.space AND e.id=r.phase
-                    WHERE r.space=p.space AND r.id=?4 AND e.task=p.task AND e.position<p.position)
-                AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+                    WHERE r.space=p.space AND r.id=?4 AND e.line=p.line AND e.position<p.position)
+                AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
                 AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
-                    AND o.task=p.task AND o.position<p.position))
-        SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass'),
+                    AND o.line=p.line AND o.position<p.position))
+        SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass')
+                AND NOT EXISTS (SELECT 1 FROM unclear) AND NOT EXISTS (SELECT 1 FROM foreign_one),
             EXISTS (SELECT 1 FROM words WHERE word='findings' AND NOT by_owner OR decision='sent_back'),
-            EXISTS (SELECT 1 FROM words WHERE by_owner), EXISTS (SELECT 1 FROM asked),
-            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear)",
-    )
+            EXISTS (SELECT 1 FROM words WHERE by_owner) AND NOT EXISTS (SELECT 1 FROM foreign_one),
+            EXISTS (SELECT 1 FROM asked) AND NOT EXISTS (SELECT 1 FROM foreign_one),
+            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear UNION ALL SELECT 1 FROM unclear)"
+    ))
     .bind(space)
-    .bind(version)
     .bind(artifact)
+    .bind(version)
     .bind(accepting)
     .fetch_one(&mut *tx)
     .await?;
-    let (back, sending) = sending_state(tx, space, artifact, version, accepting).await?;
-    Ok(InOrchard {
-        taken_back: back.is_some(),
-        sending,
-        held: own || other.as_ref().is_some_and(|one| one.held),
-        hold_unknown: waiting || other.is_some_and(|one| !one.held),
-        checked,
-        opposed,
-        reviewed: if asked { !awaited } else { by_owner },
-        awaited,
-    })
+    let (work, pair) = work_when(tx, space, artifact, version, accepting).await?;
+    let preview = pair
+        .as_ref()
+        .filter(|(_, result)| Some(result.as_str()) == accepting);
+    let (back, sending) = sending_state(tx, space, artifact, version, preview).await?;
+    let (place, below) = place(tx, (space, artifact), version).await?;
+    Ok((
+        InOrchard {
+            taken_back: back.is_some(),
+            work,
+            sending,
+            held: own || other.as_ref().is_some_and(|one| one.held),
+            hold_unknown: waiting || other.is_some_and(|one| !one.held),
+            checked,
+            opposed,
+            reviewed: if asked { !awaited } else { by_owner },
+            awaited,
+            place,
+        },
+        below,
+    ))
 }
 
 /// What the last look says, and nothing if that could not read it.
@@ -898,7 +1011,7 @@ pub(crate) async fn merge_gate(
     }
     let now = says_now(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
-    Ok(match (held_there(kind.1.merge.as_ref(), &now), other) {
+    let held = match (held_there(kind.1.merge.as_ref(), &now), other) {
         (HeldThere::Yes, _) | (_, Some(HeldElsewhere { held: true, .. })) => Some(Refusal::Held),
         (HeldThere::Unknown, _) | (_, Some(_)) => Some(Refusal::HoldUnknown),
         (HeldThere::No | HeldThere::NoSuch, None) => match by {
@@ -906,11 +1019,24 @@ pub(crate) async fn merge_gate(
             _ if waiting(tx, space, artifact).await? => Some(Refusal::HoldUnknown),
             _ => None,
         },
-    })
+    };
+    if held.is_some() {
+        return Ok(held);
+    }
+    let version: String =
+        sqlx::query_scalar("SELECT version FROM artifacts WHERE space=? AND id=?")
+            .bind(space)
+            .bind(artifact)
+            .fetch_one(&mut *tx)
+            .await?;
+    let (place, title) = place(tx, (space, artifact), &version).await?;
+    Ok(place.stops_tap().then_some(Refusal::BelowNotMerged(title)))
 }
 
 /// What the page says about a hold and anything already on the way, from one read.
 pub struct MergeView {
+    pub place: orchard_core::merging::Place,
+    pub below: String,
     pub own: Option<HoldView>,
     pub elsewhere: Option<HeldElsewhere>,
     pub held_at_source: bool,
@@ -940,8 +1066,31 @@ impl Store {
         result: &str,
     ) -> Result<Merging> {
         let mut tx = self.0.begin().await?;
-        let here = in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
+        let (here, _) =
+            in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
         Ok(Merging::of(kind.merge.as_ref(), &there.fields, here))
+    }
+
+    /// A forecast only. The change below still stops a real merge.
+    pub async fn merge_after_lower(
+        &self,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        accepting: Option<&str>,
+    ) -> Result<Option<(Merging, String)>> {
+        use orchard_core::merging::Place;
+        let mut tx = self.0.begin().await?;
+        let (mut here, below) =
+            in_orchard(&mut tx, (space, &there.id), &there.version, accepting).await?;
+        if here.place != Place::OnOpen || here.work != Work::Accepted {
+            return Ok(None);
+        }
+        here.place = Place::Free;
+        Ok(Some((
+            Merging::of(kind.merge.as_ref(), &there.fields, here),
+            below,
+        )))
     }
 
     /// Home may ask for a tap only if the same change is free for it.
@@ -1014,7 +1163,10 @@ impl Store {
             .collect::<Result<_>>()?;
         let under_way = under_way(&mut tx, space, artifact, kind).await?;
         let (taken_back, sending) = sending_state(&mut tx, space, artifact, &version, None).await?;
+        let (place, below) = place(&mut tx, (space, artifact), &version).await?;
         Ok(MergeView {
+            place,
+            below,
             taken_back,
             sending,
             own,

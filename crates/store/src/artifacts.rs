@@ -12,6 +12,7 @@ use orchard_core::{
     effective::Where,
     merging::MergeOf,
     own_work::{Own, gave, whose},
+    request_checks::ChecksOf,
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -26,6 +27,7 @@ use crate::{
     flag_ends,
     holds::{self, STILL_READ},
     overrides::BY_ITSELF,
+    request_checks,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
 };
@@ -45,6 +47,7 @@ pub struct OfKind {
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
     pub draft: Option<DraftOf>,
+    pub checks: Option<ChecksOf>,
     /// What it says about a merge, if it can merge something.
     pub merge: Option<MergeOf>,
     /// The fields that each action of the kind says it changes itself.
@@ -775,6 +778,16 @@ async fn keep_reading(
     };
     let links = read.links;
     keep_drafted(tx, (space, id), read).await?;
+    let interrupted = before.version != reading.version || before.why_since.is_some() || anew;
+    request_checks::read_on(
+        tx,
+        (space, id),
+        kind,
+        look,
+        now,
+        (interrupted, row.try_get("data")?),
+    )
+    .await?;
     let at = (space, id, before.look);
     holds::read_hold(tx, at, kind, &reading.fields, links).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;

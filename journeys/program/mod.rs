@@ -59,6 +59,12 @@ pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance
     and 7 nothing rings.\n- An alarm still does.\n\n## Approach\n\nCheck the clock before ringing unless it is an alarm.\n\n\
     ## Scope\n\nNew cases live beside the code.\n";
 
+pub const TWO_CHANGES: &str = "## Outcome\n\nAt night nothing rings.\n\n\
+## Approach\n\nCheck the time before ringing.\n\n## Scope\n\nChange the clock and its page.\n\n\
+## Acceptance\n\n- An alarm still rings.\n\n## Changes\n\n\
+```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
+```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";
+
 /// A review that found nothing, and nothing outside the design.
 pub const CLEAR: &str = r#"
 call take_messages {}
@@ -288,10 +294,10 @@ impl Place {
             let merged = format!(
                 "PRAGMA foreign_keys=OFF;
                 INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,files,
-                    author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
+                    author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,line)
                 VALUES((SELECT space FROM tasks LIMIT 1),'{commit}','{task}','r','github','github.com',
                     'cafe/shop',0,'main','b','p','[]','Kim','A','','',1,'Kim','w','opened','yes',1,
-                    'merged','{commit}')"
+                    'merged','{commit}','{task}-1')"
             );
             sqlx::raw_sql(&merged).execute(database).await.unwrap();
         });
@@ -341,7 +347,10 @@ impl Place {
         })
     }
 
-    fn in_database<T>(&self, work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T) -> T {
+    pub(crate) fn in_database<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut sqlx::SqliteConnection) -> T,
+    ) -> T {
         use sqlx::{ConnectOptions, Connection};
         let database = self.data().join("private/orchard.db");
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1307,6 +1316,31 @@ pub fn completing(initiative: &Value) -> Value {
 pub fn waiting(phase: &Value) -> Vec<&Value> {
     let waiting = phase["waiting"].as_array().unwrap().iter();
     waiting.map(|message| &message["id"]).collect()
+}
+
+/// The task as if it had only this change, counted from 0. So every tap is made as for any other task.
+pub fn of(task: &Value, change: usize) -> Value {
+    let mine = task["changes"][change]["phaseIds"].as_array().unwrap();
+    let mut one = task.clone();
+    let phases = one["phaseDetails"].as_array_mut().unwrap();
+    phases.retain(|phase| mine.contains(&phase["id"]));
+    for name in ["afterAcceptance", "afterEnding"] {
+        if let Some(value) = task["changes"][change].get(name) {
+            one[name] = value.clone();
+        }
+    }
+    one
+}
+
+/// What the page sends back about the changes that it showed.
+pub fn read_changes(task: &Value) -> Value {
+    let names = &task["namesChanges"];
+    let named = names["changes"].as_array().unwrap().iter();
+    let named =
+        named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
+    let out = names["out"].as_array().unwrap().iter();
+    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
+    json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
 }
 
 /// The newest design on screen, with the review that says the most about it.

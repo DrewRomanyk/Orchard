@@ -515,6 +515,38 @@
         }
       }
     },
+    "checks": {
+      "description": "It has automatic checks for each version, and these fields say how they stand. Each field has `perVersion`. Orchard can ask with `whyFailed` what those that failed said.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "none", "running", "failed", "stopped", "notRun"],
+      "properties": {
+        "field": {
+          "description": "The choice that says how all of them stand together.",
+          "$ref": "#/$defs/name"
+        },
+        "none": {
+          "description": "Its value if there is no check at all.",
+          "$ref": "#/$defs/name"
+        },
+        "running": {
+          "description": "The number field that says how many are at work or wait for their turn.",
+          "$ref": "#/$defs/name"
+        },
+        "failed": {
+          "description": "The text field with the names of those that said no to the work.",
+          "$ref": "#/$defs/name"
+        },
+        "stopped": {
+          "description": "The text field with the names of those that ended without a yes or a no.",
+          "$ref": "#/$defs/name"
+        },
+        "notRun": {
+          "description": "The text field with the names of those that did not run for this version.",
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
     "merge": {
       "description": "One of these can be merged. This says how Orchard can tell what stands in the way. Without `hold` as a clear false nothing is merged from Orchard, and without all of the others nothing merges by itself.",
       "type": "object",

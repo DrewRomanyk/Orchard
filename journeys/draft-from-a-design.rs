@@ -818,6 +818,52 @@ fn no_repair_goes_onto_one_that_became_ready_before_the_push() {
     assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
 }
 
+/// A no holds for its own change, so the owner can still let Orchard open the others with another version of
+/// the design.
+#[test]
+fn a_no_to_one_change_leaves_the_yes_to_drafts_of_the_others() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO_CHANGES);
+    let mut body = with_id(&approval(&orchard.task(&id)));
+    body["changes"] = read_changes(&orchard.task(&id));
+    orchard.tap(&approve(&id), &body);
+    hands_in(&orchard, &id);
+    let says_no = |change: i64| {
+        // The one who built it asked for it.
+        let step = format!(
+            "SELECT id FROM phases WHERE task='{id}' AND line='{id}-{change}' AND name='Implement'"
+        );
+        let step = desk.place.rows(&step).remove(0);
+        desk.place.rows(&format!(
+            "INSERT OR IGNORE INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
+            VALUES ('home','{step}',1,'fenced',0,0,1) RETURNING phase"
+        ));
+        desk.place.rows(&format!(
+            "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,state,turn,at,
+                ended_by,ended_at)
+            SELECT p.space,'no-{change}',p.task,'{id}-{change}',p.id,1,'agent','{{}}','','','declined',1,1,
+                'drew',1 FROM phases p WHERE p.id='{step}' RETURNING id"
+        ));
+    };
+    let writes = |design: &str| {
+        let number = orchard.task(&id)["design"]["latest"]["number"].clone();
+        let new = json!({ "text": design, "after": number });
+        orchard.tap(&format!("/api/tasks/{id}/design"), &new);
+    };
+    says_no(1);
+    writes(&TWO_CHANGES.replace("nothing rings", "no bell rings"));
+    let may = orchard.get(&may_draft(&id));
+    assert!(may["says"].is_string(), "{may:#}");
+    says_no(2);
+    let why = orchard.get(&may_draft(&id))["why"].clone();
+    assert!(text(&why).starts_with("You said no to"), "{why}");
+    writes(&format!(
+        "{TWO_CHANGES}\n```change\nname: mail\ntitle: Quiet hours in the mail\nstands on: nothing\n```\n"
+    ));
+    let may = orchard.get(&may_draft(&id));
+    assert!(may["says"].is_string(), "one more is new: {may:#}");
+}
+
 /// The owner's yes is given and still at work when they add the pull request to another task too. Nothing names
 /// later what the rule of that task does, so this link does.
 #[test]
@@ -964,6 +1010,138 @@ fn a_draft_after_a_design_retries_from_where_building_began() {
     );
     has(&desk, &orchard, &task, &result(&orchard, &task));
     assert_eq!(desk.read("opened"), "7\n");
+}
+
+/// The draft of a change goes on top of the one below, so it waits until that one is there. The owner opens
+/// that one, and nobody has to say anything about the other. Once it is closed, nothing brings its work along.
+#[test]
+fn the_draft_of_a_change_comes_after_the_one_that_it_stands_on() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    desk.set("kind-counts", true);
+    desk.set("kind-refuses", true);
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO_CHANGES);
+    let mut body = yes(&orchard, &id);
+    body["changes"] = read_changes(&orchard.task(&id));
+    orchard.tap(&approve(&id), &body);
+    let page = |orchard: &Orchard, change: usize| of(&orchard.task(&id), change);
+    let change = |orchard: &Orchard, change: usize| orchard.task(&id)["changes"][change].clone();
+    let has = |orchard: &Orchard, at: usize, name: &str| {
+        until("it has a result and its checks ended", || {
+            let now = page(orchard, at);
+            let now = phase(&now, name);
+            let ended = |one: &Value| one["state"] == "pass" || one["state"] == "fail";
+            now["status"] == "result" && now["checks"].as_array().unwrap().iter().all(ended)
+        });
+        page(orchard, at)
+    };
+    let works = |orchard: &Orchard, at: usize, name: &str| {
+        let (path, body) = start(&page(orchard, at), name);
+        orchard.tap(&path, &body);
+        has(orchard, at, name)
+    };
+
+    // GitHub does not take the first one.
+    for name in ["Implement", "Verify", "Review"] {
+        let now = works(&orchard, 0, name);
+        if name == "Implement" {
+            until("it was refused", || {
+                change(&orchard, 0)["pullRequest"]["state"] == "half"
+            });
+        }
+        let (path, mut body) = decide(&now, name, "accept");
+        body["despiteChecks"] = true.into();
+        orchard.tap(&path, &body);
+    }
+    let first = change(&orchard, 0)["pullRequest"].clone();
+    let implement = works(&orchard, 1, "Implement");
+    sleep(Duration::from_millis(1500));
+    assert_eq!(desk.branches(), 1, "the second one waits");
+    let waits = change(&orchard, 1);
+    assert!(waits["pullRequest"].is_null(), "{waits:#}");
+    assert!(
+        waits["wish"].is_null(),
+        "there is nothing to decide: {waits:#}"
+    );
+
+    desk.set("kind-refuses", false);
+    let finish =
+        json!({ "shown": change(&orchard, 0)["pullRequest"]["shown"], "requestId": new_id() });
+    orchard.tap(&format!("{}/finish", pull_request(&id)), &finish);
+    until("both are open", || {
+        (0..2).all(|at| change(&orchard, at)["pullRequest"]["state"] == "opened")
+    });
+    let [low, high] = [0, 1].map(|at| change(&orchard, at)["pullRequest"].clone());
+    assert_eq!((&low["number"], &high["number"]), (&json!(7), &json!(8)));
+    assert_eq!(high["beforeYes"], true, "{high:#}");
+    assert_eq!(
+        high["work"],
+        phase(&implement, "Implement")["result"]["commit"]
+    );
+    let parent = |sent: &Value| {
+        let of = format!("{}^", text(&sent["commit"]));
+        git(&desk.there, &["rev-parse", &of]).trim().to_owned()
+    };
+    assert_eq!(parent(&high), text(&low["commit"]));
+    assert_eq!(first["branch"], low["branch"]);
+    let asked = desk.asked("create");
+    let says = text(&asked.last().unwrap()["input"]["text"]);
+    assert!(
+        says.starts_with("It stands on #7. Merge that one first."),
+        "{says}"
+    );
+
+    // The base branch goes on. That one can only come in once the first change is part of it.
+    let mine = desk.place.path("mine");
+    let (from, to) = (desk.there.to_str().unwrap(), mine.to_str().unwrap());
+    desk.place.git(&["clone", "--quiet", from, to]);
+    fs::write(mine.join("other.txt"), "Of others").unwrap();
+    git(&mine, &["add", "other.txt"]);
+    git(&mine, &["commit", "--quiet", "-m", "Of others"]);
+    git(&mine, &["push", "--quiet", "origin", "HEAD:main"]);
+    let main = git(&mine, &["rev-parse", "HEAD"]).trim().to_owned();
+    let now = page(&orchard, 1);
+    let (path, mut back) = decide(&now, "Implement", "send_back");
+    back["note"] = "Quieter.".into();
+    orchard.tap(&path, &back);
+    let (path, mut body) = resume(&page(&orchard, 1), "Implement");
+    body["newerBase"] = main.into();
+    let (code, why) = orchard.refused(&path, &body);
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("which is not merged yet"), "{why}");
+    until("the newer base is known", || {
+        phase(&page(&orchard, 0), "Implement")["baseMoved"] == true
+    });
+    let now = page(&orchard, 1);
+    let begins = phase(&now, "Implement");
+    assert_ne!(begins["baseMoved"], true, "it is not on that branch");
+    assert!(begins["newerBase"].is_null(), "{begins:#}");
+    orchard.stop();
+
+    // Somebody closes the first one.
+    let all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+    let mut all = all.as_array().unwrap().clone();
+    all[0]["state"] = "closed".into();
+    fs::write(desk.github.join("all"), json!(all).to_string()).unwrap();
+    for one in &all {
+        let file = desk.github.join(one["number"].to_string());
+        fs::write(file, json!([one]).to_string()).unwrap();
+    }
+    let orchard = Orchard::start(&desk.place);
+    until("it is seen", || {
+        change(&orchard, 0)["pullRequest"]["stands"] == "closed"
+    });
+    let (path, body) = resume(&page(&orchard, 1), "Implement");
+    orchard.tap(&path, &body);
+    has(&orchard, 1, "Implement");
+    until("the task says why", || {
+        !change(&orchard, 1)["wish"]["problem"].is_null()
+    });
+    let wish = change(&orchard, 1)["wish"].clone();
+    assert!(
+        text(&wish["problem"]).contains("pull request #7 of that one was closed"),
+        "{wish:#}"
+    );
+    assert_eq!(desk.head(text(&high["branch"])), high["commit"]);
 }
 
 fn keeps_for_a_person(orchard: &Orchard, project: &str, action: &str) -> Value {
@@ -2177,6 +2355,64 @@ fn the_release_warns_while_a_push_has_no_answer() {
 }
 
 #[test]
+fn acceptance_names_the_merge_that_waits_for_checks() {
+    let (desk, host, project) = begun(|place| {
+        show_pull_request(place);
+        let path = place.data().join("kinds/pull/kind.json");
+        let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kind["fields"].as_array_mut().unwrap().push(json!({
+            "name":"checks", "title":"Checks", "type":"choice", "values":["waiting","passed"]
+        }));
+        fs::write(path, kind.to_string()).unwrap();
+        Orchard::start(place)
+    });
+    let task = drafts(&host, &project, "Alarms");
+    merges_by_itself(&host, &project);
+    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    at_github(&desk, |one| one["draft"] = false.into());
+    let checks = |passed| {
+        let state = if passed { "passed" } else { "waiting" };
+        fs::write(
+            desk.github.join("kind-checks"),
+            json!([{"checked":passed,"checks":state}]).to_string(),
+        )
+        .unwrap();
+        host.tap(&format!("{at}/look"), &json!({}))
+    };
+    let page = checks(false);
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":page["version"],"again":0,"byItself":page["afterDraft"]["byItself"]}),
+    );
+    host.accept(&task, "Implement", true);
+    for name in ["Verify", "Review"] {
+        host.start_phase(&task, name);
+        host.until_status(&task, name, "result");
+        if name == "Verify" {
+            host.accept(&task, name, true);
+        }
+    }
+    let page = host.until(&task, "Review", checks_ended);
+    let shown = &page["afterAcceptance"]["accept"];
+    assert_eq!(shown[0]["fact"]["kind"], "merge", "{shown}");
+    assert_eq!(shown[0]["fact"]["then"][0]["action"], "merge");
+    let why = "Orchard is waiting for the checks before it can merge.";
+    assert!(text(&shown[0]["says"]).contains(why), "{shown}");
+    let (path, mut body) = decide(&page, "Review", "accept");
+    body["effects"] = json!([]);
+    body["despiteChecks"] = true.into();
+    assert_eq!(host.refused(&path, &body).0, 409);
+    let accepted = host.accept(&task, "Review", true);
+    assert_eq!(accepted["merging"], why);
+    assert_eq!(desk.merges(), 0);
+    checks(true);
+    until("the checks free the announced merge", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
 fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
     for (held, requested) in [(false, 0), (false, 1), (true, 0)] {
         let (desk, host, project) = begun(|place| {
@@ -2225,6 +2461,21 @@ fn leaving_out_a_review_names_the_merge_that_acceptance_frees() {
             assert_eq!(host.refused(&path, &leave).0, 409);
             assert_eq!(desk.merges(), 0);
             leave["effects"] = json!([effects[0]["fact"]]);
+            if requested == 0 {
+                // Keep even the result and pull request the same. The design now names the change.
+                let line = desk
+                    .place
+                    .rows("UPDATE lines SET name='alarms',title='Alarms' RETURNING id")
+                    .remove(0);
+                assert_eq!(host.refused(&path, &leave).0, 409);
+                assert_eq!(desk.merges(), 0);
+                let now = host.task(&task);
+                let fact = &now["afterEnding"]["accept"][0]["fact"];
+                let result = text(&now["afterEnding"]["endsWith"]);
+                let previous = text(&effects[0]["fact"]["target"]);
+                assert_eq!(fact["target"], format!("{line}@{result}:{previous}"));
+                leave["effects"] = json!([fact]);
+            }
         }
         host.tap(&path, &leave);
         host.tap(&format!("{at}/look"), &json!({}));

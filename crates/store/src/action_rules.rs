@@ -9,7 +9,7 @@ use orchard_core::{
         Standing, Test, Value, Values, Who,
     },
     effective::Again,
-    merging::Merging,
+    merging::{Merging, Place as MergePlace},
     needs_person::{Action, Does, strictest},
     request::Unmet,
 };
@@ -91,6 +91,7 @@ pub struct RuleHere {
     /// What this rule can start now, and what the same reading promises after a hold.
     pub may: Result<Values, No>,
     pub merges_by_itself: bool,
+    pub merges_after_lower: bool,
     /// What is known now, so nothing if nobody could read it.
     pub fields: Values,
     /// The request that failed and is due for its next try by this rule.
@@ -129,10 +130,16 @@ impl RuleHere {
     }
 
     pub fn merge_when(&self, kind: &OfKind) -> Option<MergeWhen> {
+        self.merge_when_after(kind, self.standing.merging)
+    }
+
+    /// A preview does not change the standing that permits the act.
+    pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
         if self.rule.action != "merge"
             || self.needs.is_some()
             || self.came_back.is_some()
             || self.asked_owner && !self.asks_anew
+            || after == self.standing.merging && after != Merging::Free && !self.merges_by_itself
         {
             return None;
         }
@@ -145,6 +152,7 @@ impl RuleHere {
             &Values::new(),
             &self.fields,
             Standing {
+                merging: Merging::Free,
                 paused: false,
                 ..self.standing
             },
@@ -154,15 +162,9 @@ impl RuleHere {
         let requested = ["reviews_awaited", "asked_without_approval"]
             .iter()
             .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.));
-        match may {
-            Ok(_) => Some(MergeWhen::Now),
-            Err(No::Pause) => Some(MergeWhen::Retry),
-            Err(No::Merging(_)) if !self.merges_by_itself => None,
-            Err(No::Merging(Merging::Sending)) => Some(MergeWhen::Push),
-            Err(No::Merging(Merging::Unchecked)) if matches!(checks,Some(Value::Text(value)) if value == "waiting") => {
-                Some(MergeWhen::Checks)
-            }
-            Err(No::Merging(Merging::Unreviewed)) if requested => Some(MergeWhen::Review),
+        let by_rule = match may {
+            Ok(_) => MergeWhen::Now,
+            Err(No::Pause | No::TooSoon) => MergeWhen::Retry,
             Err(No::Condition(_)) => {
                 for condition in choice
                     .conditions
@@ -178,9 +180,25 @@ impl RuleHere {
                         _ => {}
                     }
                 }
-                Some(MergeWhen::Conditions)
+                MergeWhen::Conditions
             }
-            _ => None,
+            _ => return None,
+        };
+        match after {
+            Merging::Free => Some(by_rule),
+            Merging::Sending => Some(MergeWhen::Push),
+            Merging::Unchecked => matches!(checks, Some(Value::Text(value)) if value == "waiting")
+                .then_some(MergeWhen::Checks),
+            Merging::Unreviewed => requested.then_some(MergeWhen::Review),
+            Merging::OnOpen
+            | Merging::Out
+            | Merging::OnAnother
+            | Merging::Held
+            | Merging::HoldUnknown
+            | Merging::Opposed
+            | Merging::TakenBack
+            | Merging::Replaced
+            | Merging::Unaccepted => None,
         }
     }
 }
@@ -771,7 +789,7 @@ impl Store {
             let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
                 continue;
             };
-            if is_over(&mut tx, space, task, rule.choice.who).await? {
+            if is_over(&mut tx, space, (task, artifact), rule.choice.who).await? {
                 continue;
             }
             let says = rule.choice.says_already();
@@ -812,8 +830,7 @@ impl Store {
                 || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
             // A rest or an unanswered push can end without another tap. The
             // warning at release must cover what the rule can do then.
-            let merges_by_itself = merges
-                && standing.merging != Merging::TakenBack
+            let after_hold = if merges
                 && standing.interrupted != Some(true)
                 && questions.always.is_none()
                 && came_back.is_none()
@@ -825,10 +842,15 @@ impl Store {
                         ..standing
                     }),
                     Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
-                );
+                ) {
+                crate::holds::after_hold(&mut tx, space, artifact, &there.reading.version).await?
+            } else {
+                None
+            };
             all.push(RuleHere {
                 may,
-                merges_by_itself,
+                merges_by_itself: after_hold == Some(MergePlace::Free),
+                merges_after_lower: after_hold == Some(MergePlace::OnOpen),
                 asked_owner: needs_answer,
                 asks_anew: needs_answer && !is_settled(&asked),
                 came_back,
@@ -977,6 +999,13 @@ impl Store {
         let version = there.reading.version;
         let what = wanted.what;
         let stamp = stamp(&mut tx, space, what, &rule.project).await?;
+        let accepted = if crate::holds::merges((&there.kind, wanted.kind), what.action, &input) {
+            crate::holds::work_at(&mut tx, space, what.artifact, &version)
+                .await?
+                .1
+        } else {
+            None
+        };
         tx.commit().await?;
         Ok(Some(PreparedAction {
             artifact: what.artifact.into(),
@@ -994,6 +1023,7 @@ impl Store {
             given,
             words,
             stamp,
+            accepted,
         }))
     }
 
@@ -1041,6 +1071,18 @@ impl Store {
                 }));
             }
             let reason = match checked.map_err(|not| not.why) {
+                Ok((_, ref there, _))
+                    if crate::holds::merges(
+                        (&there.kind, &plan.kind),
+                        what.action,
+                        &plan.input,
+                    ) && crate::holds::work_at(tx, space, what.artifact, &plan.version)
+                        .await?
+                        .1
+                        != plan.accepted =>
+                {
+                    Merging::REPLACED
+                }
                 Ok((rule, there, given))
                     if rule == plan.rule
                         && there.reading.version == plan.version
@@ -1080,6 +1122,12 @@ impl Store {
                 Err(NotNow::Rule(No::Merging(Merging::Held | Merging::HoldUnknown))) => {
                     "Somebody holds this merge, or nobody can tell."
                 }
+                Err(NotNow::Rule(No::Merging(Merging::OnOpen))) => Merging::ON_OPEN,
+                Err(NotNow::Rule(No::Merging(Merging::OnAnother))) => Merging::ON_ANOTHER,
+                Err(NotNow::Rule(No::Merging(Merging::Out))) => Merging::OUT,
+                Err(NotNow::Rule(No::Merging(Merging::Replaced))) => Merging::REPLACED,
+                Err(NotNow::Rule(No::Merging(Merging::Unaccepted))) => Merging::UNACCEPTED,
+                Err(NotNow::Rule(No::Merging(Merging::TakenBack))) => "You took this work back.",
                 Err(NotNow::Rule(No::Merging(_))) => {
                     "Exactly this commit is not checked and reviewed any more."
                 }
@@ -1270,6 +1318,7 @@ impl Store {
 
 fn gate_reason(reason: Refusal) -> &'static str {
     match reason {
+        Refusal::BelowNotMerged(_) => Merging::ON_OPEN,
         Refusal::Held => "Somebody holds this merge.",
         Refusal::HoldUnknown => "Orchard could not tell whether somebody holds this merge.",
         _ => "The work changed before this merge could be sent.",
@@ -1333,11 +1382,25 @@ async fn last_permission(
                     "Orchard could not tell whether somebody holds this merge.",
                 ));
             }
+            Merging::OnOpen => return Ok(Err(Merging::ON_OPEN)),
+            Merging::OnAnother => return Ok(Err(Merging::ON_ANOTHER)),
+            Merging::Out => return Ok(Err(Merging::OUT)),
             Merging::Opposed => return Ok(Err("Somebody may still want changes in this commit.")),
             Merging::Unchecked => return Ok(Err("This commit needs to pass its checks.")),
             Merging::Sending => return Ok(Err("Orchard is still checking what reached GitHub.")),
+            Merging::Replaced => return Ok(Err(Merging::REPLACED)),
+            Merging::Unaccepted => return Ok(Err(Merging::UNACCEPTED)),
             Merging::TakenBack => return Ok(Err("You took this work back.")),
             Merging::Unreviewed => return Ok(Err("This commit still needs a review.")),
+        }
+        let reserved: Option<String> = sqlx::query_scalar(
+            "SELECT json_extract(merge_grounds,'$[1]') FROM artifact_actions WHERE space=? AND id=?"
+        ).bind(space).bind(id).fetch_one(&mut *tx).await?;
+        let current = crate::holds::work_at(tx, space, &artifact, &version)
+            .await?
+            .1;
+        if reserved != current.as_ref().map(json) {
+            return Ok(Err(Merging::REPLACED));
         }
         let Some(task) = task else {
             return Ok(Err("The task is gone."));
@@ -1368,7 +1431,7 @@ async fn last_permission(
             if plan.operation != operation
                 || plan.task != task
                 || plan.artifact != artifact
-                || is_over(tx, space, &task, plan.rule.choice.who).await?
+                || is_over(tx, space, (&task, &artifact), plan.rule.choice.who).await?
                 || counts(tx, place, &name, kind).await?.as_ref() != Some(&plan.rule)
                 || stamp(tx, space, plan.what(), &plan.rule.project).await? != plan.stamp
             {
@@ -1400,6 +1463,7 @@ pub struct PreparedAction {
     given: Values,
     words: ActionWords,
     stamp: (String, i64, i64, i64),
+    accepted: Option<(String, String)>,
     pub version: String,
     pub input: Values,
 }
@@ -1574,10 +1638,11 @@ async fn save(
         Ok(id) => id,
         Err(Refusal::Outdated) => return Ok(Allowed::No(NotNow::Outdated)),
         Err(no) => {
-            let why = if no == Refusal::Held {
-                Merging::Held
-            } else {
-                Merging::HoldUnknown
+            let why = match no {
+                Refusal::Held => Merging::Held,
+                Refusal::HoldUnknown => Merging::HoldUnknown,
+                Refusal::BelowNotMerged(_) => Merging::OnOpen,
+                _ => return Ok(Allowed::No(NotNow::Outdated)),
             };
             return Ok(Allowed::No(NotNow::Rule(No::Merging(why))));
         }
@@ -1585,6 +1650,23 @@ async fn save(
     if wanted.what.draft.is_none() {
         let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
         keep_grounds(tx, space, &id, &grounds).await?;
+    }
+    // The same head can come back with another acceptance. A reservation
+    // is for this sending and result, even while it waits in the Host.
+    if crate::holds::merges((&there.kind, wanted.kind), wanted.what.action, &input)
+        && let Some(pair) = crate::holds::work_at(tx, space, artifact, &version)
+            .await?
+            .1
+    {
+        sqlx::query(
+            "UPDATE artifact_actions SET merge_grounds=json_array(json(merge_grounds),?)
+              WHERE space=? AND id=? AND merge_send='waiting'",
+        )
+        .bind(json(&pair))
+        .bind(space)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
     }
     if let Some(outcome) = wanted.kind.later(wanted.what.action) {
         let here = (space, artifact, wanted.what.action);
@@ -1643,7 +1725,7 @@ pub(crate) async fn linked_rules(
             rule,
             project: project.into(),
             confirmed: row.try_get("confirmed")?,
-            stopped: is_over(tx, space, task, Who::ByItself).await?,
+            stopped: is_over(tx, space, (task, artifact), Who::ByItself).await?,
             back: row.try_get("at")?,
         });
     }
@@ -1684,7 +1766,8 @@ async fn allowed(
         Some(draft) if draft.asker == Asker::Lead => Who::Lead,
         Some(_) => Who::Worker,
     };
-    let is_over = is_over(tx, space, wanted.what.task, who).await?;
+    let of = (wanted.what.task, wanted.what.artifact);
+    let is_over = is_over(tx, space, of, who).await?;
     let project = project_of(tx, space, wanted.what.task).await?;
     let Some(project) = project.filter(|_| !is_over) else {
         return Ok(Err(NotNow::TaskIsOver.into()));
@@ -2203,30 +2286,56 @@ async fn ask_owner(
     .bind(json(&does))
     .execute(&mut *tx)
     .await?;
-    let there = (wanted.what.artifact, wanted.what.action);
+    let there = ByItself::Act(wanted.what.artifact, wanted.what.action);
     asked_there(tx, space, wanted.what.task, there).await
 }
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
 /// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
-/// because a merge often can only happen then. It ends with a dropped task and a complete initiative.
-async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -> Result<bool> {
+/// because a merge often can only happen then. It ends with a dropped task, a complete initiative and a
+/// design that left out the change that this is the pull request of.
+async fn is_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, artifact): (&str, &str),
+    who: Who,
+) -> Result<bool> {
     if Touches::Task(task)
         .stops_request(tx, space)
         .await?
         .is_some()
+        || is_of_what_is_out(tx, space, artifact).await?
     {
         return Ok(true);
     }
     Ok(who != Who::ByItself && is_accepted(tx, space, task).await?)
 }
 
+/// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the steps
+/// where the owner has it say that. Without one nobody can tell, and then it is of the whole task.
+async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "WITH its AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
+            UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2)
+        SELECT count(*)>0 AND count(*)=count(l.out_by) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await
+}
+
 async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM task_results WHERE space=? AND task=?)")
-        .bind(space)
-        .bind(task)
-        .fetch_one(tx)
-        .await
+    // Every change of it.
+    sqlx::query_scalar(
+        "SELECT count(*)>0 AND count(*)=count(r.result) FROM lines l
+        LEFT JOIN task_results r ON r.space=l.space AND r.task=l.task AND r.line=l.id
+        WHERE l.space=? AND l.task=? AND l.out_by IS NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
 }
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
@@ -2460,7 +2569,8 @@ pub(crate) async fn finish_attempt(
     sent: bool,
 ) -> Result<bool> {
     let waiting: Option<(String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT artifact, rule IS NOT NULL, merge_grounds FROM artifact_actions
+        "SELECT artifact, rule IS NOT NULL, CASE WHEN json_type(merge_grounds)='array'
+            THEN json_extract(merge_grounds,'$[0]') ELSE merge_grounds END FROM artifact_actions
         WHERE space=? AND id=? AND merge_send='waiting'",
     )
     .bind(space)

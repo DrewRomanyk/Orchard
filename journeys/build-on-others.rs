@@ -1082,6 +1082,7 @@ const ONE_FOR_EACH_TASK: &str = "DROP TRIGGER merge_yes_new_sending;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design; DROP TRIGGER draft_yes_brought_back;
     DROP TRIGGER draft_yes_dropped; DROP TRIGGER draft_yes_not_happened;
     DROP TRIGGER artifacts_newest_sent;
+    DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps; DROP VIEW changes_of_artifacts;
     DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent; DROP VIEW artifacts_sent_as_drafts;
     DROP VIEW drafts_sent; ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
     ALTER TABLE sendings DROP COLUMN joined;
@@ -2552,7 +2553,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         let store = Store::open(&data).await.unwrap();
         let state = async || {
             let view = store.task("home", &task).await.unwrap().unwrap();
-            view.sending.unwrap().state
+            view.lines[0].sending.clone().unwrap().state
         };
         let half = SendingState::Half {
             why: "Late".into(),
@@ -2590,6 +2591,8 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
                 .await
                 .unwrap()
                 .unwrap()
+                .lines
+                .remove(0)
                 .sending
                 .unwrap()
         };

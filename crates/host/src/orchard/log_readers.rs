@@ -214,6 +214,7 @@ impl Orchard {
         let one = one.ok_or_else(|| nothing_here("flag"))?;
         let task = self.task_view(&one.task).await?;
         Ok(Brief {
+            change: None,
             returned: None,
             goes_on: None,
             project: None,

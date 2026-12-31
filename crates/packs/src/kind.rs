@@ -14,12 +14,13 @@ use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
         Input, Logs, Look, Measured, Measurement, OWN_EVENTS, Of, Reading, Signed, Test, Titled,
-        Type, VERSION, Value, ValueTitles, Values, When, check_input,
+        Type, VERSION, Value, ValueTitles, Values, When, WhyFailed, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     merging::MergeOf,
     moment::{moment, moment_of},
     needs_person::{Action, Does},
+    request_checks::ChecksOf,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -40,6 +41,9 @@ const BYTES: usize = 8_000_000;
 const LARGEST_PANEL: usize = 1_000_000;
 const LARGEST_DATA: usize = 256 * 1024;
 const MOST_ENTRIES: usize = 200;
+/// How many checks that failed it tells about, and how much of each.
+const MOST_FAILED: usize = 8;
+const LONGEST_WHY: usize = 6_000;
 /// The page and SQLite hold whole numbers exactly up to this one.
 const EXACT: f64 = 9_007_199_254_740_991.0;
 /// How many artifacts one question is about at most.
@@ -135,6 +139,8 @@ pub struct Kind {
     /// The program can compare the target again before either write.
     pub checks_comparison: bool,
     pub draft: Option<DraftOf>,
+    /// It has automatic checks, and says so how they stand.
+    pub checks: Option<ChecksOf>,
     /// How it tells what stands in the way of a merge.
     pub merge: Option<MergeOf>,
     /// Each is a number, and it can say how that was between two moments.
@@ -229,6 +235,8 @@ pub struct ToLook {
     pub measure: Option<(i64, i64)>,
     /// The time of which somebody wants to read the log. Only for a kind that has logs.
     pub logs: Option<(i64, i64)>,
+    /// Somebody wants to read what the checks that failed said. Only for a kind with `checks`.
+    pub why_failed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -407,6 +415,7 @@ struct KindFile {
     #[serde(default)]
     comparison: bool,
     draft: Option<DraftFile>,
+    checks: Option<ChecksFile>,
     merge: Option<MergeFile>,
     #[serde(default)]
     measures: bool,
@@ -435,6 +444,17 @@ struct DraftFile {
     ever: String,
     again: String,
     ends: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChecksFile {
+    field: String,
+    none: String,
+    running: String,
+    failed: String,
+    stopped: String,
+    not_run: String,
 }
 
 #[derive(Deserialize)]
@@ -832,6 +852,7 @@ impl Kind {
         }
         let draft = file.draft.map(|one| draft(one, &fields, &actions));
         let draft = draft.transpose()?;
+        let checks = file.checks.map(|one| checks(one, &fields)).transpose()?;
         let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
         // The owner can turn any of them into one that merges, such as a comment for a bot.
         let asks = |one: &KindAction| asks_before.contains(&one.name);
@@ -918,6 +939,7 @@ impl Kind {
             contains: file.contains,
             checks_comparison: file.comparison,
             draft,
+            checks,
             merge,
             measures: file.measures,
             logs: file.logs,
@@ -1058,6 +1080,9 @@ impl Kind {
             if let Some((from, until)) = one.logs {
                 let (from, until) = (moment(from), moment(until));
                 asked["logs"] = json!({"from": from, "until": until, "most": MOST_LOGS});
+            }
+            if one.why_failed {
+                asked["whyFailed"] = json!(true);
             }
             asked
         });
@@ -1492,7 +1517,7 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 14] = [
+        const KNOWN: [&str; 15] = [
             "title",
             "link",
             "version",
@@ -1507,6 +1532,7 @@ impl Kind {
             "contains",
             "measured",
             "logs",
+            "whyFailed",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1588,6 +1614,7 @@ impl Kind {
             logs: (body.get("logs"))
                 .map(|given| self.logs(asked.logs, given))
                 .transpose()?,
+            why_failed: self.why_failed(asked.why_failed, body.get("whyFailed"))?,
         };
         Ok(look.with_parts())
     }
@@ -1630,6 +1657,39 @@ impl Kind {
         let all = asked.iter();
         let all = all.map(|one| answers.remove(one).unwrap_or_else(|| silent(one)));
         Ok(Some(all.collect()))
+    }
+
+    /// The end of what each of them said. A program that cannot tell leaves it out.
+    fn why_failed(
+        &self,
+        asked: bool,
+        given: Option<&Json>,
+    ) -> Result<Option<Vec<WhyFailed>>, String> {
+        let Some(given) = given else {
+            return Ok(asked.then(Vec::new));
+        };
+        ensure(self.checks.is_some(), || {
+            "it has whyFailed, and kind.json does not have checks".into()
+        })?;
+        ensure(asked, || "it has whyFailed, and nobody asked for it".into())?;
+        let given = given.as_array().ok_or("whyFailed must be a list")?;
+        ensure(given.len() <= MOST_FAILED, || {
+            format!("whyFailed has more than {MOST_FAILED}")
+        })?;
+        // A check has the name that somebody gave it, and it is cleaned as in the field that `failed` names.
+        let all = given.iter().map(|one| {
+            let one = fields_of(one, &["name", "says"])?;
+            let text =
+                |name: &str, longest| prose(one.get(name).unwrap_or(&Json::Null), name, longest);
+            Ok(WhyFailed {
+                name: one_line(&text("name", SAYS)?),
+                says: text("says", LONGEST_WHY)?,
+            })
+        });
+        let mut all = all.collect::<Result<Vec<_>, String>>()?;
+        // One that says nothing costs only itself. Else a name of somebody else's would hide the whole reading.
+        all.retain(|one| !one.name.is_empty() && !one.says.is_empty());
+        Ok(Some(all))
     }
 
     /// Nobody asked about another time, so an answer about one is none.
@@ -2451,6 +2511,40 @@ fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<D
         ever: file.ever,
         again: file.again,
         ends: file.ends,
+    })
+}
+
+fn checks(file: ChecksFile, fields: &[Titled]) -> Result<ChecksOf, String> {
+    let of = |name: &String| fields.iter().find(|one| one.field.name == *name);
+    let is = |name: &String, kind| {
+        of(name).is_some_and(|one| one.field.of == kind && one.field.per_version)
+    };
+    ensure(is(&file.field, Type::Choice), || {
+        "checks.field names a field that is not there, or that is no choice with perVersion".into()
+    })?;
+    let has = |one: &Titled| one.values.contains(&file.none);
+    ensure(of(&file.field).is_some_and(has), || {
+        "checks.none is no value of that field".into()
+    })?;
+    ensure(is(&file.running, Type::Number), || {
+        "checks.running names a field that is not there, or that is no number with perVersion"
+            .into()
+    })?;
+    let names = [&file.failed, &file.stopped, &file.not_run];
+    ensure(names.iter().all(|name| is(name, Type::Text)), || {
+        "checks names a field that is not there, or that is no text with perVersion".into()
+    })?;
+    let apart: BTreeSet<_> = names.into_iter().collect();
+    ensure(apart.len() == names.len(), || {
+        "checks names the same field twice".into()
+    })?;
+    Ok(ChecksOf {
+        field: file.field,
+        none: file.none,
+        running: file.running,
+        failed: file.failed,
+        stopped: file.stopped,
+        not_run: file.not_run,
     })
 }
 

@@ -167,9 +167,37 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add(
         "AfterAcceptance",
-        vec![json(&full.after_acceptance), json(&full.after_ending)],
+        vec![
+            json(&full.change.after_acceptance),
+            json(&full.change.after_ending),
+        ],
     );
-    add("LeftOut", vec![json(&full.left_out)]);
+    add("LeftOut", vec![json(&full.change.left_out)]);
+    let first = TaskChange {
+        facts: ChangeFacts::default(),
+        stands_on: None,
+        out: None,
+        ..task_change(ChangeState::Waits)
+    };
+    let others = all(ChangeState::ALL, |state| json(&task_change(state)));
+    add("TaskChange", [vec![json(&first)], others].concat());
+    let readable = NamedChanges {
+        if_starts: None,
+        wrong: None,
+        ..named_changes()
+    };
+    add(
+        "NamedChanges",
+        vec![json(&named_changes()), json(&readable)],
+    );
+    let new = NamedChange {
+        id: None,
+        stands_on: None,
+        anew: None,
+        merged: None,
+        ..named_change()
+    };
+    add("NamedChange", vec![json(&named_change()), json(&new)]);
     let free = NeedsPerson {
         here: None,
         above: None,
@@ -223,6 +251,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("FindingChosen", chosen.map(json).collect());
     let alone = OffStep {
         part_of: None,
+        change_id: None,
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
@@ -460,7 +489,28 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Chart", charts);
     add("ProposedToTry", vec![json(&proposed_to_try())]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
-    add("PhaseResult", [vec![json(&result(None))], decided].concat());
+    let mut checking = result(None);
+    checking.offer = None;
+    checking.checks_first = Some(true);
+    checking.gaps.clear();
+    let mut accepted = result(Some(ResultVerdict::Accepted));
+    accepted.gaps.clear();
+    let decision = accepted.decision.as_mut().unwrap();
+    decision.by = "orchard".into();
+    decision.lead_said = None;
+    decision.note = None;
+    decision.setting = None;
+    decision.by_checks = Some(ByChecks {
+        tests: vec!["tests/ring.rs".into()],
+    });
+    add(
+        "PhaseResult",
+        [
+            vec![json(&result(None)), json(&checking), json(&accepted)],
+            decided,
+        ]
+        .concat(),
+    );
     let deliveries = |state| {
         let why = (state == DeliveryState::Failed).then(|| "The folder is not there.".into());
         let failed = why.is_some();
@@ -1041,7 +1091,10 @@ const PARTS: &[&str] = &[
     "AskedNews",
     "AskedOnce",
     "AskedOutside",
+    "ChangeFacts",
+    "ChangeOut",
     "ChangeThere",
+    "ChangesMerged",
     "ChosenPerson",
     "Condition",
     "ConditionHere",
@@ -1078,6 +1131,8 @@ const PARTS: &[&str] = &[
     "Wanted",
     "Became",
     "CameFrom",
+    "ByChecks",
+    "RequestChecks",
     "CheckThen",
     "ClearThis",
     "CheckNews",
@@ -1114,6 +1169,9 @@ const PARTS: &[&str] = &[
     "OneFolder",
     "OutsideClaim",
     "PhaseLine",
+    "ReadChange",
+    "ReadChangeOut",
+    "ReadChanges",
     "RevisionLine",
     "RunningWorker",
     "TestIt",
@@ -1263,6 +1321,7 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
+            "CheckedStep" => reads::<CheckedStep>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),

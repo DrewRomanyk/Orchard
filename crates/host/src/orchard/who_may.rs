@@ -198,9 +198,16 @@ impl Merge {
     }
 }
 
-fn merge_by_rule(one: &store::RuleHere, kind: &store::OfKind, fields: &[Titled]) -> Option<Merge> {
+fn merge_by_rule(
+    one: &store::RuleHere,
+    kind: &store::OfKind,
+    fields: &[Titled],
+    after: Merging,
+    below: Option<&str>,
+) -> Option<Merge> {
     use store::MergeWhen;
-    let says = match one.merge_when(kind)? {
+    let when = one.merge_when_after(kind, after)?;
+    let says = match when {
         MergeWhen::Now => "Orchard will merge it automatically.".to_owned(),
         MergeWhen::Retry => "Orchard will try the merge again.".into(),
         MergeWhen::Push => "Orchard is still checking what reached GitHub.".into(),
@@ -232,9 +239,32 @@ fn merge_by_rule(one: &store::RuleHere, kind: &store::OfKind, fields: &[Titled])
             format!("It merges by itself once {}.", why.join(" and "))
         }
     };
+    let rule = follows_rule(&one.rule, "Merge", fields);
+    let later = one.standing.paused;
+    let before = one.standing.merging;
+    let mut says = if later {
+        format!("When the project goes on, Orchard can {}.", rule.title)
+    } else {
+        says
+    };
+    if let Some(below) = below {
+        if !later && matches!(when, MergeWhen::Now) {
+            says = format!("Once “{below}” is merged, Orchard will merge this change.");
+        } else {
+            says.insert_str(0, &format!("Merge “{below}” first. "));
+        }
+    } else if before != after {
+        if before == Merging::TakenBack {
+            says.insert_str(0, "You are accepting the same files again. ");
+        } else if after == Merging::Free {
+            says.insert_str(0, "Your acceptance counts as the review. ");
+        }
+    }
     Some(Merge {
-        rule: Some(follows_rule(&one.rule, "Merge", fields)),
-        ..Merge::new(&says)
+        on_acceptance: before != after,
+        later,
+        rule: Some(rule),
+        says,
     })
 }
 
@@ -293,42 +323,36 @@ impl Orchard {
                 .store
                 .rules_here(SPACE, &there.id, &kind, now())
                 .await?;
-            for mut one in here.into_iter().filter(|one| one.rule.action == "merge") {
+            for one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
-                    let later = one.standing.paused;
-                    let reason = match one.standing.merging {
-                        Merging::Unreviewed | Merging::Opposed => {
-                            Some("Your acceptance counts as the review.")
+                    let (after, below) = match (one.standing.merging, accepting) {
+                        (Merging::OnOpen, _) => {
+                            let Some((after, title)) = self
+                                .store
+                                .merge_after_lower(SPACE, there, &kind, accepting)
+                                .await?
+                            else {
+                                continue;
+                            };
+                            (after, Some(title))
                         }
-                        Merging::TakenBack => Some("You are accepting the same files again."),
-                        Merging::Free
-                        | Merging::Held
-                        | Merging::HoldUnknown
-                        | Merging::Unchecked
-                        | Merging::Sending => None,
+                        (_, Some(result)) => (
+                            self.store
+                                .merge_after_acceptance(SPACE, there, &kind, result)
+                                .await?,
+                            None,
+                        ),
+                        (now, None) => (now, None),
                     };
-                    let mut on_acceptance = None;
-                    if let (Some(result), Some(reason)) = (accepting, reason)
-                        && self
-                            .store
-                            .merge_after_acceptance(SPACE, there, &kind, result)
-                            .await?
-                            == Merging::Free
-                    {
-                        one.standing.merging = Merging::Free;
-                        on_acceptance = Some(reason);
-                    }
-                    automatic = merge_by_rule(&one, &kind, &known.fields_at(there));
-                    if let Some(effect) = &mut automatic {
-                        if later && let Some(rule) = &effect.rule {
-                            effect.later = true;
-                            effect.says =
-                                format!("When the project goes on, Orchard can {}.", rule.title);
-                        }
-                        if let Some(reason) = on_acceptance {
-                            effect.on_acceptance = true;
-                            effect.says = format!("{reason} {}", effect.says);
-                        }
+                    automatic = merge_by_rule(
+                        &one,
+                        &kind,
+                        &known.fields_at(there),
+                        after,
+                        below.as_deref(),
+                    );
+                    if let Some(merge) = &mut automatic {
+                        merge.on_acceptance &= accepting.is_some();
                         break;
                     }
                 }
@@ -526,7 +550,7 @@ impl Orchard {
             let later = action.and_then(|one| one.later.as_ref());
             let part = later.and_then(|one| one.later.part.as_deref());
             let choice = &one.rule.choice;
-            if known.may_run() && one.merges_by_itself {
+            if known.may_run() && (one.merges_by_itself || one.merges_after_lower) {
                 let unmet = choice.conditions.iter().filter(|condition| {
                     let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
                     let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
@@ -1192,12 +1216,17 @@ fn of_draft(drafted: Drafted) -> Option<&'static str> {
 fn of_merge(merging: Merging) -> Option<&'static str> {
     match merging {
         Merging::Free => None,
+        Merging::Replaced => Some(Merging::REPLACED),
+        Merging::Unaccepted => Some(Merging::UNACCEPTED),
         Merging::Sending => Some("Orchard is still checking what reached GitHub."),
         Merging::TakenBack => Some("You took this work back. It cannot merge by itself."),
         Merging::Held => Some("It is on hold, so nothing merges it."),
         Merging::HoldUnknown => {
             Some("Nobody can tell now whether somebody holds this merge, so nothing merges it.")
         }
+        Merging::OnOpen => Some(Merging::ON_OPEN),
+        Merging::Out => Some(Merging::OUT),
+        Merging::OnAnother => Some(Merging::ON_ANOTHER),
         Merging::Opposed => Some(
             "Somebody still wants changes in it, or nobody can tell. So nothing merges it by itself.",
         ),
@@ -1447,17 +1476,11 @@ mod tests {
         assert!(titles(Some(&asks)).is_empty(), "nobody said yes to it");
     }
 
-    #[test]
-    fn a_manual_merge_is_needed_only_when_nothing_else_is_merging() {
-        use super::super::show::{AfterYes, LastSent, Way, after_yes};
-        use orchard_core::needs_person::Level;
-        use store::{SendingState, Stood};
-
-        let table: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../web/tests/merge-cases.json")).unwrap();
-        let mut one = store::RuleHere {
+    fn merge_rule() -> store::RuleHere {
+        store::RuleHere {
             may: Ok(Values::new()),
             merges_by_itself: true,
+            merges_after_lower: false,
             task: "t".into(),
             rule: RuleView {
                 project: "p".into(),
@@ -1496,7 +1519,110 @@ mod tests {
             asks_anew: false,
             needs: None,
             asks_to_merge: false,
-        };
+        }
+    }
+
+    #[test]
+    fn the_announced_merge_matches_the_rule_after_acceptance() {
+        use Merging::*;
+        let kind = store::OfKind::default();
+        for (after, wait, words) in [
+            (Free, "", Some("merge it automatically")),
+            (Free, "retry", Some("try the merge again")),
+            (Free, "time", Some("try the merge again")),
+            (Free, "paused", Some("When the project goes on")),
+            (Free, "changed", None),
+            (Free, "last try", None),
+            (Unchecked, "waiting", Some("waiting for the checks")),
+            (Unchecked, "failed", None),
+            (Unchecked, "unknown", None),
+            (Unreviewed, "requested", Some("waiting for a review")),
+            (Unreviewed, "", None),
+            (Sending, "", Some("checking what reached GitHub")),
+            (Held, "", None),
+            (HoldUnknown, "", None),
+            (TakenBack, "", None),
+            (Replaced, "", None),
+            (Opposed, "", None),
+            (Unaccepted, "", None),
+            (OnOpen, "", None),
+            (OnAnother, "", None),
+            (Out, "", None),
+            (Free, "lower", Some("Once “Data” is merged")),
+            (Held, "lower", None),
+            (Unaccepted, "lower", None),
+        ] {
+            let mut one = merge_rule();
+            one.rule.choice.conditions.clear();
+            let below = (wait == "lower").then_some("Data");
+            one.standing.merging = if below.is_some() { OnOpen } else { Unaccepted };
+            one.merges_by_itself = false;
+            one.standing.paused = wait == "paused";
+            one.standing.rests = wait == "changed";
+            one.standing.interrupted = match wait {
+                "retry" => Some(false),
+                "last try" => Some(true),
+                _ => None,
+            };
+            if wait == "time" {
+                one.rule.choice.every_hours = Some(1);
+                one.standing.last_ago = Some(1);
+            }
+            one.fields.insert("checks".into(), Value::Text(wait.into()));
+            one.fields.insert(
+                "reviews_awaited".into(),
+                Value::Number(if wait == "requested" { 1. } else { 0. }),
+            );
+            let preview = merge_by_rule(&one, &kind, &[], after, below);
+            let case = format!("{after:?} {wait}");
+            assert_eq!(preview.is_some(), words.is_some(), "{case}");
+            if let (Some(effect), Some(words)) = (&preview, words) {
+                assert!(effect.says.contains(words), "{case} {effect:?}");
+                assert!(effect.on_acceptance && effect.rule.is_some(), "{case}");
+            }
+            let acts = |one: &store::RuleHere| {
+                one.rule
+                    .choice
+                    .allows(
+                        Asker::Orchard,
+                        &Values::new(),
+                        &one.fields,
+                        one.standing,
+                        None,
+                    )
+                    .is_ok()
+            };
+            assert!(!acts(&one), "{case}");
+            one.standing.merging = after;
+            one.merges_by_itself = true;
+            let accepted = merge_by_rule(&one, &kind, &[], after, below);
+            assert_eq!(accepted.is_some(), preview.is_some(), "{case}");
+            assert_eq!(
+                acts(&one),
+                after == Free && (wait.is_empty() || below.is_some()),
+                "{case}"
+            );
+            if let Some(effect) = accepted {
+                assert!(!effect.on_acceptance, "{case}");
+                assert!(preview.unwrap().says.ends_with(&effect.says), "{case}");
+                one.standing.merging = Free;
+                one.standing.paused = false;
+                one.standing.interrupted = None;
+                one.standing.last_ago = None;
+                assert!(acts(&one), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_manual_merge_is_needed_only_when_nothing_else_is_merging() {
+        use super::super::show::{AfterYes, LastSent, Way, after_yes};
+        use orchard_core::needs_person::Level;
+        use store::{SendingState, Stood};
+
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../web/tests/merge-cases.json")).unwrap();
+        let mut one = merge_rule();
         let kind = store::OfKind::default();
         for row in table["rules"].as_array().unwrap() {
             let rule = row["rule"].as_str().unwrap();
@@ -1518,7 +1644,7 @@ mod tests {
             });
             for draft in [false, true] {
                 one.standing.drafted = if draft { Drafted::Still } else { Drafted::No };
-                let automatic = merge_by_rule(&one, &kind, &[]);
+                let automatic = merge_by_rule(&one, &kind, &[], one.standing.merging, None);
                 let progress =
                     (!draft && rule == "merging").then_some(store::ActionProgress::Running);
                 let state = merge_progress(automatic, progress);
@@ -1588,7 +1714,10 @@ mod tests {
             of: Of::Field("checks_ended_well".into()),
             test: Test::Is(Value::YesNo(true)),
         }];
-        assert_eq!(merge_by_rule(&one, &kind, &[]), None);
+        assert_eq!(
+            merge_by_rule(&one, &kind, &[], one.standing.merging, None),
+            None
+        );
         assert!(store::RuleHere::owner_next(&[one], &kind, None));
     }
 

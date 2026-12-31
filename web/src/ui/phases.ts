@@ -1,5 +1,6 @@
 import type { ArtifactSummary, Designing, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
+import { openedFor, wholeOf } from "./changes.ts";
 import { counts, outside } from "./points.ts";
 import { nameOf as nameOfText } from "./design.ts";
 import { tabOf } from "./tabs.ts";
@@ -30,8 +31,8 @@ export interface TaskPhase {
 
 export const isFlag = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "flag";
 const isPull = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "pull_request";
-/** Those that Orchard did not open itself. The one that it opened stands with what it sent. */
-export const pullsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isPull(artifact) && !(task.pullRequest?.state === "opened" && task.pullRequest.artifactId === artifact.id));
+/** Those that Orchard did not open itself. One that it opened stands with what it sent. */
+export const pullsOf = (task: Task): TaskArtifact[] => { const own = openedFor(task); return task.artifacts.filter(({ artifact }) => isPull(artifact) && !own.has(artifact.id)); };
 export const hasOwnPart = (artifact: Pick<ArtifactSummary, "icon">): boolean => isFlag(artifact) || isPull(artifact);
 export const flagsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isFlag(artifact));
 export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0 || task.rollouts.length > 0 || (task.rolloutPlans?.plans.length ?? 0) > 0;
@@ -234,7 +235,8 @@ function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   });
 }
 
-export function rolloutSteps(task: Task): PhaseStep[] {
+export function rolloutSteps(of: Task): PhaseStep[] {
+  const task = wholeOf(of);
   const steps = scheduled(task);
   if (steps.length > 0) return steps;
   const flags = flagsOf(task);

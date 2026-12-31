@@ -679,7 +679,7 @@ async fn warning(
         let task = look.find(&known.id).expect("it is on this board");
         let stage = look.stage(known);
         if stage != Stage::Dropped {
-            warning.results.extend(known.result().map(str::to_owned));
+            warning.results.extend(known.results().map(str::to_owned));
         }
         match stage {
             Stage::Open | Stage::OnItsWay => {
@@ -688,8 +688,9 @@ async fn warning(
                 let seen = seen.map(|point| format!("{:?}", task.reads(point)));
                 let says = what_stays(&known.title, &task, on_for);
                 // The sentence too, so the owner confirms what they read.
+                let results: Vec<_> = known.results().collect();
                 let state = json(&(
-                    (known.publication, known.result(), states.get(&known.id)),
+                    (known.publication, results, states.get(&known.id)),
                     (seen, known.flag.as_deref(), &says),
                 ));
                 warning.open.insert(known.id.clone(), Told { state, says });
@@ -744,9 +745,13 @@ fn last_read(known: &Known) -> i64 {
     let unread = points.into_iter().filter_map(|point| {
         let words = known.heard.iter().map(|heard| &heard.view);
         let yes = words.filter(|word| {
+            let is_its = match point {
+                Point::Merged => known.counted_results().any(|result| result == word.result),
+                _ => known.counted() == Some(&word.result),
+            };
             word.point == point
                 && word.reached
-                && Some(&*word.result) == known.counted()
+                && is_its
                 && (point == Point::Merged || word.flag == known.flag)
         });
         let yes: Vec<_> = yes.collect();

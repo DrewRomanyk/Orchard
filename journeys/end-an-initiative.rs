@@ -27,13 +27,13 @@ use orchard_core::{
 };
 use orchard_store::{
     About, AcceptBrief, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule,
-    CameBack, Choice, Completing, Decide, Dropping, Ending, FindingChoice, FindingChosen, First,
-    FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted, LetAct, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, RestsAt,
-    Saving, Sends, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
-    UpstreamView, Verdict, Waiting, WaitingWords, WaitsFor, Wanted, WantedAction, WarningView,
-    Wished, Worker, Would,
+    CameBack, ChangesShown, Choice, Completing, Decide, Dropping, Ending, FindingChoice,
+    FindingChosen, First, FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown,
+    LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish,
+    NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced,
+    Report, Rest, RestsAt, Saving, Sends, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor,
+    ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitingWords, WaitsFor, Wanted,
+    WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
 use writers::writers;
@@ -364,6 +364,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
     assert_eq!(approved, Tapped::Refused(dropped()));
@@ -1029,6 +1030,8 @@ const STILL: &[(&str, &str)] = &[
     ("offer_result", "refused, see lead-accepts.rs"),
     ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),
+    ("accept_by_checks", "refused, see checks-accept.rs"),
+    ("wait_for_request_checks", "leaves a dropped task out"),
     ("hand_up_result", "refused, see lead-accepts.rs"),
     ("take_result", "refused, see lead-accepts.rs"),
     ("send_by_rule", "refused, see the next test"),
@@ -1321,6 +1324,7 @@ fn sending(result: &str) -> NewSending {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        stands_on: None,
         draft: false,
         chose: None,
         shown: None,
@@ -1394,9 +1398,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let of_half = phase(&half, 1).await?;
     // What was sent of it is open, and no kind found that yet.
     let open = "INSERT INTO sendings (space,id,task,result,kind,host,repository,public,base,branch,
-        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there)
-        VALUES ('home','of half',?,?,'github','github.com','tide/timer',0,'main','orchard/x','base',
-        'save','Kim','Alarms','','',1,'drew','sent','opened',7,'open','yes')";
+        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,
+        line)
+        VALUES ('home','of half',?1,?2,'github','github.com','tide/timer',0,'main','orchard/x','base',
+        'save','Kim','Alarms','','',1,'owner','sent','opened',7,'open','yes',?1||'-1')";
     let open = sqlx::query(open).bind(&half).bind(&accepted);
     open.execute(&desk.raw).await?;
     let before = desk.work().await?;
@@ -1500,6 +1505,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .await?;
     check("withdraw_merge", said == Tapped::Refused(NO)).await?;
     let back = Decide {
+        touched: None,
         result: &result,
         commit: "base",
         publication: 1,
@@ -1508,6 +1514,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         note: "Softer",
     };
     let accept = Decide {
+        touched: None,
         verdict: Verdict::Accept {
             despite_checks: false,
         },
@@ -1578,6 +1585,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
@@ -1626,7 +1634,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .rerun_checks(tap(), &of_undecided, "base", &[])
         .await?;
     check("rerun_checks", said == Tapped::Refused(NO)).await?;
-    let said = store.renew_checks(tap(), &undecided, &[], &[]).await?;
+    let said = store
+        .renew_checks(tap(), &undecided, &[], &[], None)
+        .await?;
     check("renew_checks", said == Tapped::Refused(NO)).await?;
     let said = store
         .choose_task(tap(), &half, PauseShown { number: 1, pace: 0 })
@@ -1724,6 +1734,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         input: &input,
         why: "It is ready.",
         how: "gh",
+        change: None,
     };
     let said = store.wish_to_create(&lead, wish, 4).await?;
     check("wish_to_create", said == Wished::Refused(NO)).await?;
@@ -2040,7 +2051,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let why = ("gh", "A check did not pass.");
     desk.drop(&of.task).await?;
     assert!(!store.wait_for_owner("home", &of, None, why, 5).await?);
-    assert_eq!(store.wish("home", &of.task).await?, None);
+    assert_eq!(store.wish("home", &format!("{}-1", of.task)).await?, None);
     desk.take_up(&of.task).await?;
     desk.lets_rules_act(&of.task).await?;
     assert!(store.wait_for_owner("home", &of, None, why, 5).await?);

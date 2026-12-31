@@ -257,7 +257,7 @@ impl Confirmation {
         if !holds::merges(kind, "merge", &input) {
             return Ok(Next::Wait);
         }
-        let here = holds::in_orchard(tx, (space, at.artifact), &at.target.head, None).await?;
+        let (here, _) = holds::in_orchard(tx, (space, at.artifact), &at.target.head, None).await?;
         let merging = basis.checks.merging(at.kind.merge.as_ref(), &now, here);
         let design = basis.design.to_string();
         let reviewed = Reviewed {

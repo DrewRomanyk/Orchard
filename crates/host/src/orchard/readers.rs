@@ -624,6 +624,7 @@ mod tests {
             task_id: task.into(),
             project: "Bells".into(),
             at: String::new(),
+            change_id: None,
             phase_id: None,
             request_id: None,
             artifact_id: None,

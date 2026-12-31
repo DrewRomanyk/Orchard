@@ -646,6 +646,7 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
             contains: vec![],
             measure: None,
             logs: None,
+            why_failed: false,
         };
         let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
         (
@@ -854,6 +855,99 @@ fn a_number_in_an_older_answer_is_no_case_of_one() {
         let missing = all.contains("No case shows how a number was in a time.");
         assert_eq!(missing, !shows, "{all}");
     }
+}
+
+/// What a check said comes only if somebody asked, and is cut and cleaned as every word from outside.
+#[test]
+fn a_kind_is_asked_what_a_failed_check_said_only_if_it_has_checks() {
+    let folder = example();
+    fs::remove_file(folder.path().join("main.mjs")).unwrap();
+    fs::write(folder.path().join("main.cjs"), RECORDS).unwrap();
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(
+            json!({"name": "checks", "title": "Checks", "type": "choice",
+            "values": ["none", "failed"], "perVersion": true}),
+        );
+        fields.push(
+            json!({"name": "running", "title": "Running", "type": "number",
+            "perVersion": true}),
+        );
+        for name in ["failed", "stopped", "not_run"] {
+            fields.push(json!({"name": name, "title": name, "type": "text", "perVersion": true}));
+        }
+        kind["checks"] = json!({"field": "checks", "none": "none", "running": "running",
+            "failed": "failed", "stopped": "stopped", "notRun": "not_run"});
+    });
+    let look = |why_failed: bool, says: Option<Value>| {
+        let mut reading = json!({"title": "A", "version": "2", "fields": {}});
+        if let Some(says) = says {
+            reading["whyFailed"] = says;
+        }
+        let lines = json!([{"id": "a", "reading": reading}]);
+        fs::write(folder.path().join("says.json"), lines.to_string()).unwrap();
+        let asks = ToLook {
+            id: "a".into(),
+            why_failed,
+            ..ToLook::default()
+        };
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
+        (
+            read(&folder.path().join("question.json")),
+            seen.remove("a").unwrap(),
+        )
+    };
+    let long = format!("line 1\nline \u{202e}2 {}", "x".repeat(7_000));
+    let good = json!([{"name": "unit", "says": long}]);
+    let (question, seen) = look(true, Some(good.clone()));
+    assert_eq!(
+        question["artifacts"],
+        json!([{"id": "a", "whyFailed": true}])
+    );
+    let Seen::Reading(there) = seen else {
+        panic!("{seen:?}");
+    };
+    let all = there.why_failed.unwrap();
+    let [unit] = &all[..] else {
+        panic!("{all:?}");
+    };
+    assert_eq!(unit.name, "unit");
+    assert!(unit.says.starts_with("line 1\nline 2 xxx"), "{}", unit.says);
+    assert!(unit.says.chars().count() <= 6_001);
+
+    let (question, seen) = look(false, None);
+    assert_eq!(question["artifacts"], json!([{"id": "a"}]));
+    assert!(matches!(seen, Seen::Reading(look) if look.why_failed.is_none()));
+    let (_, seen) = look(true, None);
+    assert!(matches!(seen, Seen::Reading(look) if look.why_failed == Some(vec![])));
+
+    // Whoever named the check cannot make the pull request unreadable.
+    let odd = json!([{"name": " end-to-\u{202e}end\n tests ", "says": "no"},
+        {"name": "\u{200b} ", "says": "no"}, {"name": "unit", "says": ""}]);
+    let (_, seen) = look(true, Some(odd));
+    let Seen::Reading(there) = seen else {
+        panic!("{seen:?}");
+    };
+    let names = there.why_failed.unwrap().into_iter().map(|one| one.name);
+    assert_eq!(names.collect::<Vec<_>>(), ["end-to-end tests"]);
+
+    let refused = |asks, given: Value| {
+        let (_, seen) = look(asks, Some(given.clone()));
+        assert!(matches!(seen, Seen::Unknown(..)), "{given}: {seen:?}");
+    };
+    refused(false, good.clone());
+    refused(true, json!("unit"));
+    refused(
+        true,
+        json!([{"name": "unit", "says": "no", "repair": "now"}]),
+    );
+    refused(true, json!(vec![json!({"name": "unit", "says": "no"}); 9]));
+    change(&folder, "kind.json", |kind| {
+        kind.as_object_mut().unwrap().remove("checks");
+    });
+    refused(true, good);
 }
 
 /// An answer about another time than the one that somebody asked for is no answer.
@@ -1399,6 +1493,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         contains: vec![],
         measure: None,
         logs: None,
+        why_failed: false,
     };
     let asked = |asks: &dyn Fn(Ask<'_>)| {
         asked(|ask| asks(Ask { env: &env, ..ask }));
