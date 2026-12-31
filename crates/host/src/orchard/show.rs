@@ -2583,10 +2583,14 @@ pub struct LastSent<'a> {
 }
 
 pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
-    use store::{SendingState, Stood};
-    if let Some(number) = way.linked_merge {
-        return AfterYes::Merge(number);
+    match (own_request(sent, way), way.linked_merge) {
+        (AfterYes::GoesOn | AfterYes::Rests, Some(number)) => AfterYes::Merge(number),
+        (own, _) => own,
     }
+}
+
+fn own_request(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
+    use store::{SendingState, Stood};
     if way.opens_itself {
         return AfterYes::GoesOn;
     }
@@ -3595,6 +3599,26 @@ mod tests {
             owner_merges: true,
             ..there
         };
+        let linked = Way {
+            linked_merge: Some(8),
+            has_other: true,
+            ..ready
+        };
+        assert_eq!(
+            says_with(opened(Stood::Open), false, false, linked),
+            AfterYes::Adds
+        );
+        assert_eq!(
+            says_with(merged(true), false, true, linked),
+            AfterYes::Settles {
+                number: 7,
+                base: "main".into()
+            }
+        );
+        assert_eq!(
+            says_with(opened(Stood::Open), false, true, linked),
+            AfterYes::Merge(7)
+        );
         assert_eq!(
             says_with(opened(Stood::Open), false, true, ready),
             AfterYes::Merge(7)
