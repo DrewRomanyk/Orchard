@@ -292,24 +292,7 @@ impl Orchard {
             let later = action.and_then(|one| one.later.as_ref());
             let part = later.and_then(|one| one.later.part.as_deref());
             let choice = &one.rule.choice;
-            let released = Standing {
-                merging: Merging::Free,
-                ..standing
-            };
-            if known.may_run()
-                && one.needs.is_none()
-                && one.came_back.is_none()
-                && !one.asked_owner
-                && store::merges(
-                    (&there.kind, &of_kind),
-                    &one.rule.action,
-                    &choice.says_already(),
-                )
-                && matches!(
-                    choice.allows(Asker::Orchard, &Values::new(), &one.fields, released, part),
-                    Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
-                )
-            {
+            if known.may_run() && one.merges_by_itself {
                 let unmet = choice.conditions.iter().filter(|condition| {
                     let own_part = matches!(&condition.of,Of::Part(name) if Some(&**name)==part);
                     let ordinary = of_kind.merge.as_ref().is_some_and(|merge| {
@@ -714,11 +697,7 @@ impl Orchard {
                 continue;
             }
             let choice = &one.rule.choice;
-            let act = of_kind.acts.get(&one.rule.action);
-            let later = act.and_then(|act| act.later.as_ref());
-            let part = later.and_then(|one| one.later.part.as_deref());
-            let none = Values::new();
-            let may = choice.allows(Asker::Orchard, &none, &one.fields, one.standing, part);
+            let may = &one.may;
             let action = known.action_at(&there.artifact, &one.rule.action);
             let impossible = action.as_ref().and_then(|it| it.impossible(&one.fields));
             if may.is_err() || impossible.is_some() {

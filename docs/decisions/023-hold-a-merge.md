@@ -37,4 +37,6 @@ The rule is in [core](../../crates/core/src/merging.rs) and what it is asked abo
 
 A complete reading can report a hold even if the rest of the batch fails or another look follows for parts. An answer rejected as older changes nothing. The store checks the final action and input in the transaction that starts it and once more before sending. A rollout refuses merges.
 
+A pending merge reserves its place until the last permission. A hold or a restart cancels the reservation in the same write that restores any previous retry. The cancelled request spends no try and supplies no reason to block the next merge. When an unconfirmed link alone makes a rule ask, a replacement question lasts only as long as the link too. An explicit decline still counts.
+
 The pull request program reads the labels and commit itself just before sending. Orchard can miss a label that comes and goes between readings, or a change after that last look. A hold cannot recall a request already with a bot or a queue. The page shows where to stop one that Orchard knows about.

@@ -115,21 +115,82 @@ async fn own_hold(
 /// Cancel a merge on its way. A tap made before the hold cannot wait out the hold.
 /// After release a rule needs a complete look that began after the release.
 async fn changed_hold(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
-    for statement in [
-        format!(
-            "UPDATE artifacts SET merge_after=reading+1, reading=reading+1, look_after_hold=looks
-            WHERE space=?1 AND id IN {SAME}"
+    sqlx::query(&format!(
+        "UPDATE artifacts SET merge_after=reading+1, reading=reading+1, look_after_hold=looks
+        WHERE space=?1 AND id IN {SAME}"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .execute(&mut *tx)
+    .await?;
+    stop_waiting(tx, space, Stop::Hold(artifact)).await?;
+    Ok(())
+}
+
+pub(crate) enum Stop<'a> {
+    Hold(&'a str),
+    Moved(&'a str),
+    Restart(i64),
+}
+
+/// A reservation has no effect once it loses permission. End it and restore its
+/// predecessor before a card, a new rule or the waiting program can read again.
+pub(crate) async fn stop_waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    why: Stop<'_>,
+) -> Result<usize> {
+    let (artifact, siblings, now, says) = match why {
+        Stop::Hold(id) => (
+            Some(id),
+            true,
+            None,
+            "A hold stopped this merge before it was sent.",
         ),
-        format!(
-            "UPDATE artifact_actions SET held=1 WHERE space=?1 AND artifact IN {SAME} AND state='running'"
+        Stop::Moved(id) => (
+            Some(id),
+            false,
+            None,
+            "The link changed before this merge was sent.",
         ),
-    ] {
-        sqlx::query(&statement)
-            .bind(space)
-            .bind(artifact)
-            .execute(&mut *tx)
-            .await?;
+        Stop::Restart(now) => (
+            None,
+            false,
+            Some(now),
+            "Orchard stopped before it sent this merge.",
+        ),
+    };
+    let stopped: Vec<String> = sqlx::query_scalar(&format!(
+        "UPDATE artifact_actions SET state='refused',merge_send='stopped',merge_grounds=NULL,
+            ended_at=coalesce(?4,CAST(unixepoch('subsec')*1000 AS INTEGER)),says=?5
+        WHERE space=?1 AND state='running' AND merge_send='waiting'
+        AND (?2 IS NULL OR artifact=?2 OR (?3 AND artifact IN {SAME})) RETURNING id"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(siblings)
+    .bind(now)
+    .bind(says)
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in &stopped {
+        crate::requests_outside::cancel(tx, space, id).await?;
     }
+    Ok(stopped.len())
+}
+
+pub(crate) async fn count_attempt(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    by_rule: bool,
+) -> Result<()> {
+    sqlx::query("UPDATE artifacts SET in_a_row=iif(?,in_a_row+1,0) WHERE space=? AND id=?")
+        .bind(by_rule)
+        .bind(space)
+        .bind(artifact)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
@@ -243,13 +304,7 @@ pub(crate) async fn linked_at(
     if changed.rows_affected() != 0 {
         address(tx, space, id, Some(link)).await?;
         set_source(tx, space, id, None).await?;
-        sqlx::query(
-            "UPDATE artifact_actions SET held=1 WHERE space=? AND artifact=? AND state='running'",
-        )
-        .bind(space)
-        .bind(id)
-        .execute(tx)
-        .await?;
+        stop_waiting(tx, space, Stop::Moved(id)).await?;
     }
     Ok(())
 }
@@ -667,9 +722,7 @@ pub(crate) enum MergeBy {
         after: i64,
         ends_draft: bool,
     },
-    Running {
-        held: bool,
-    },
+    Running,
     Rule,
 }
 
@@ -702,7 +755,6 @@ pub(crate) async fn merge_gate(
         (HeldThere::Yes, _) | (_, Some(HeldElsewhere { held: true, .. })) => Some(Refusal::Held),
         (HeldThere::Unknown, _) | (_, Some(_)) => Some(Refusal::HoldUnknown),
         (HeldThere::No | HeldThere::NoSuch, None) => match by {
-            MergeBy::Running { held: true } => Some(Refusal::Held),
             MergeBy::Tap { reading, after, .. } if reading < after => Some(Refusal::Outdated),
             _ if waiting(tx, space, artifact).await? => Some(Refusal::HoldUnknown),
             _ => None,
@@ -801,7 +853,7 @@ async fn under_way(
             FROM artifact_actions x
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state='running' AND x.merge_sent IS NOT 0 OR x.state IN ('unsure','did')
+            WHERE x.space=?1 AND x.artifact IN {SAME} AND (x.state='running' AND x.merge_send IS NOT 'waiting' OR x.state IN ('unsure','did')
                 OR x.state='asked' AND coalesce(r.state,'') NOT IN ('failed','happened'))"
         );
     type Row = (String, String, String, String, Option<String>, bool, bool);

@@ -676,6 +676,30 @@ async fn keep(
     Ok(ends)
 }
 
+pub(crate) async fn cancel(tx: &mut SqliteConnection, space: &str, action: &str) -> Result<()> {
+    let removed: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "DELETE FROM action_requests WHERE space=? AND action=?
+        AND state='sending' AND replaced=0 RETURNING artifact,name,previous_try",
+    )
+    .bind(space)
+    .bind(action)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((artifact, name, Some(previous))) = removed {
+        sqlx::query(
+            "UPDATE action_requests SET replaced=0,next_at=?2->>1
+            WHERE space=?1 AND action=(?2->>0) AND artifact=?3 AND name=?4 AND replaced=1",
+        )
+        .bind(space)
+        .bind(previous)
+        .bind(artifact)
+        .bind(name)
+        .execute(tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// The program of the kind answered, or its trace did after a crash. Without a request the action is
 /// as it says.
 pub(crate) async fn answered(
@@ -719,53 +743,6 @@ pub(crate) async fn answered(
             .await?;
         }
         ActionState::Refused | ActionState::DidNot => {
-            // No request left Orchard. The declined action remains visible, but neither a first
-            // attempt nor a retry can spend a try or displace the preceding one.
-            let held: Option<(String, String, bool)> = sqlx::query_as(
-                "SELECT artifact, action, rule IS NOT NULL FROM artifact_actions
-                WHERE space=? AND id=? AND held AND merge_sent=0",
-            )
-            .bind(space)
-            .bind(action)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if let Some((artifact, name, by_rule)) = held {
-                if by_rule {
-                    sqlx::query(
-                        "UPDATE artifacts SET in_a_row=max(in_a_row-1,0) WHERE space=? AND id=?",
-                    )
-                    .bind(space)
-                    .bind(&artifact)
-                    .execute(&mut *tx)
-                    .await?;
-                    sqlx::query("DELETE FROM rule_grounds WHERE space=? AND last=?")
-                        .bind(space)
-                        .bind(action)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-                let removed: Option<Option<String>> = sqlx::query_scalar(
-                    "DELETE FROM action_requests WHERE space=? AND action=?
-                    AND state='sending' AND replaced=0 RETURNING previous_try",
-                )
-                .bind(space)
-                .bind(action)
-                .fetch_optional(&mut *tx)
-                .await?;
-                if let Some(previous) = removed.flatten() {
-                    sqlx::query(
-                        "UPDATE action_requests SET replaced=0,next_at=?2->>1
-                        WHERE space=?1 AND action=(?2->>0) AND artifact=?3 AND name=?4 AND replaced=1",
-                    )
-                    .bind(space)
-                    .bind(previous)
-                    .bind(artifact)
-                    .bind(name)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                return Ok(());
-            }
             let place: Option<(String, String)> = sqlx::query_as(
                 "UPDATE action_requests SET state='failed', why='unknown', ended_at=?1
                 WHERE space=?2 AND action=?3 AND state='sending'

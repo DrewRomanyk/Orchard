@@ -478,7 +478,6 @@ impl Store {
             let bound = Bound::to(&mut tx, here, new.kind, rule.as_ref()).await?;
             begin(&mut tx, tap.space, &id, outcome, &bound, true).await?;
         }
-        count_anew(&mut tx, tap.space, new.artifact).await?;
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -616,6 +615,8 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(false);
         }
+        // A program failure still uses a try, even when the program failed before asking.
+        crate::action_rules::finish_attempt(&mut tx, space, id, false).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
@@ -645,13 +646,8 @@ impl Store {
         .bind(space)
         .execute(&mut *tx)
         .await?;
-        let stopped:Vec<String> = sqlx::query_scalar(
-            "UPDATE artifact_actions SET state='refused',ended_at=?,says='The merge was held before it was sent.'
-            WHERE space=? AND state='running' AND held AND merge_sent=0 RETURNING id")
-            .bind(now).bind(space).fetch_all(&mut *tx).await?;
-        for id in &stopped {
-            answered(&mut tx, space, id, ActionState::Refused, now).await?;
-        }
+        let stopped =
+            crate::holds::stop_waiting(&mut tx, space, crate::holds::Stop::Restart(now)).await?;
         let unsure = sqlx::query(
             "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
             WHERE space=? AND state='running'",
@@ -665,7 +661,7 @@ impl Store {
         let count = never_sent.rows_affected() + unsure.rows_affected();
         Ok(usize::try_from(count)
             .unwrap_or(usize::MAX)
-            .saturating_add(stopped.len()))
+            .saturating_add(stopped))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an

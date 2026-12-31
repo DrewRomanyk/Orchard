@@ -88,6 +88,9 @@ pub struct RuleHere {
     pub rule: RuleView,
     pub task: String,
     pub standing: Standing,
+    /// What this rule can start now, and what the same reading promises after a hold.
+    pub may: Result<Values, No>,
+    pub merges_by_itself: bool,
     /// What is known now, so nothing if nobody could read it.
     pub fields: Values,
     /// The request that failed and is due for its next try by this rule.
@@ -716,9 +719,37 @@ impl Store {
                 &rule,
             )
             .await?;
+            let outcome = kind.later(action);
+            let part = outcome.and_then(|one| one.later.part.as_deref());
+            let fields = &there.reading.fields;
+            let answer = |at| {
+                rule.choice
+                    .allows(Asker::Orchard, &Values::new(), fields, at, part)
+            };
+            let may = answer(standing);
+            let merges = crate::holds::merges((&there.kind, kind), action, &says);
+            let needs_answer = !asked.is_empty()
+                || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
+            let merges_by_itself = merges
+                && questions.always.is_none()
+                && came_back.is_none()
+                && !needs_answer
+                && matches!(
+                    if standing.merging == Merging::Free {
+                        may.clone()
+                    } else {
+                        answer(Standing {
+                            merging: Merging::Free,
+                            ..standing
+                        })
+                    },
+                    Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
+                );
             all.push(RuleHere {
-                asked_owner: !asked.is_empty(),
-                asks_anew: !asked.is_empty() && !is_settled(&asked),
+                may,
+                merges_by_itself,
+                asked_owner: needs_answer,
+                asks_anew: needs_answer && !is_settled(&asked),
                 came_back,
                 needs: questions.always,
                 asks_to_merge: questions.asks_to_merge,
@@ -991,8 +1022,8 @@ impl Store {
         now: i64,
     ) -> Result<bool> {
         self.before_request(async |tx| {
-            let row: Option<(String, String, String, String, bool)> = sqlx::query_as(
-                "SELECT a.id,a.kind,x.action,x.input,x.held FROM artifact_actions x
+            let row: Option<(String, String, String, String)> = sqlx::query_as(
+                "SELECT a.id,a.kind,x.action,x.input FROM artifact_actions x
                 JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
                 WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running'
                 AND x.rule IS NULL AND x.digest=? AND x.version=a.version AND a.gone=0",
@@ -1003,7 +1034,7 @@ impl Store {
             .bind(&kind.digest)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some((artifact, name, action, input, held)) = row else {
+            let Some((artifact, name, action, input)) = row else {
                 return Ok(false);
             };
             let says = values(&input)?;
@@ -1014,7 +1045,7 @@ impl Store {
                 (space, &artifact),
                 (&name, kind),
                 what,
-                MergeBy::Running { held },
+                MergeBy::Running,
             )
             .await?
             .is_some()
@@ -1061,7 +1092,7 @@ impl Store {
                 "SELECT a.id,a.kind,x.action,x.input,x.version,x.rule IS NOT NULL,x.task
             FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running' AND x.digest=?
-            AND x.version=a.version AND a.gone=0 AND x.held=0",
+            AND x.version=a.version AND a.gone=0 AND x.merge_send='waiting'",
             )
             .bind(space)
             .bind(id)
@@ -1077,7 +1108,7 @@ impl Store {
             let by = if by_rule {
                 MergeBy::Rule
             } else {
-                MergeBy::Running { held: false }
+                MergeBy::Running
             };
             if merge_gate(tx, here, of_kind, what, by).await?.is_some() {
                 return Ok(false);
@@ -1122,14 +1153,7 @@ impl Store {
                     return Ok(false);
                 }
             }
-            let sent = sqlx::query(
-                "UPDATE artifact_actions SET merge_sent=1 WHERE space=? AND id=? AND merge_sent=0",
-            )
-            .bind(space)
-            .bind(id)
-            .execute(tx)
-            .await?;
-            Ok(sent.rows_affected() == 1)
+            finish_attempt(tx, space, id, true).await
         })
         .await
     }
@@ -1342,11 +1366,6 @@ async fn save(
             return Ok(Allowed::No(NotNow::Rule(No::Merging(why))));
         }
     };
-    sqlx::query("UPDATE artifacts SET in_a_row=in_a_row+1 WHERE space=? AND id=?")
-        .bind(space)
-        .bind(artifact)
-        .execute(&mut *tx)
-        .await?;
     if wanted.what.draft.is_none() {
         let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
         keep_grounds(tx, space, &id, &grounds).await?;
@@ -1798,7 +1817,7 @@ async fn asked_owner(
     (task, rule): (&str, &str),
 ) -> Result<Vec<AskedOnce>> {
     let asked: Vec<(String, String, bool, bool, bool)> = sqlx::query_as(
-        "SELECT x.id, x.input, x.reading IS a.reading, x.state='asks', x.kept FROM artifact_actions x
+        "SELECT x.id, x.input, x.reading IS a.reading, x.state='asks', x.kept AND NOT x.only_link FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.artifact=? AND x.action=? AND x.version=? AND x.by='rule'
@@ -1861,8 +1880,9 @@ async fn took_it_back(
     version: &str,
 ) -> Result<bool> {
     let newest: Option<bool> = sqlx::query_scalar(
-        "SELECT kept=1 AND by='rule' AND state='outdated' FROM artifact_actions
+        "SELECT kept=1 AND NOT only_link AND by='rule' AND state='outdated' FROM artifact_actions
         WHERE space=? AND artifact=? AND action=? AND version=?
+        AND merge_send IS NOT 'stopped'
         -- What an agent only proposes answers nothing.
         AND (by='rule' OR state NOT IN ('asks','declined','outdated'))
         ORDER BY rowid DESC LIMIT 1",
@@ -2071,7 +2091,7 @@ async fn standing(
     let paused = pace(tx, space, For::Lead(project), None).await? == orchard_core::Pace::Paused;
     let (acted_on_version, before, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
         "WITH here AS (SELECT * FROM artifact_actions WHERE space=?1 AND artifact=?2
-            AND NOT (held AND merge_sent IS 0 AND state='refused'))
+            AND merge_send IS NOT 'stopped')
         SELECT EXISTS (SELECT 1 FROM here WHERE action=?3 AND version=?4
                 AND state NOT IN ('asks','declined','outdated')),
             (SELECT max(decided_at) FROM here WHERE action=?3 AND rule IS NOT NULL),
@@ -2160,13 +2180,48 @@ async fn keep_grounds(
     action: &str,
     grounds: &Grounds,
 ) -> Result<()> {
+    let grounds = grounds_json(grounds);
+    let waiting=sqlx::query("UPDATE artifact_actions SET merge_grounds=? WHERE space=? AND id=? AND merge_send='waiting'")
+        .bind(&grounds).bind(space).bind(action).execute(&mut *tx).await?;
+    if waiting.rows_affected() == 0 {
+        record_grounds(tx, space, action, &grounds).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn finish_attempt(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    sent: bool,
+) -> Result<bool> {
+    let waiting:Option<(String,bool,Option<String>)>=sqlx::query_as(
+        "UPDATE artifact_actions SET merge_send=iif(?,'sent',NULL)
+        WHERE space=? AND id=? AND merge_send='waiting' RETURNING artifact,rule IS NOT NULL,merge_grounds")
+        .bind(sent).bind(space).bind(id).fetch_optional(&mut *tx).await?;
+    let Some((artifact, by_rule, grounds)) = waiting else {
+        return Ok(false);
+    };
+    crate::holds::count_attempt(tx, space, &artifact, by_rule).await?;
+    if let Some(grounds) = grounds {
+        record_grounds(tx, space, id, &grounds).await?;
+    }
+    Ok(true)
+}
+
+async fn record_grounds(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: &str,
+    grounds: &str,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO rule_grounds(space,artifact,action,grounds,last,settled)
         SELECT space, artifact, action, ?, id, 0 FROM artifact_actions WHERE space=? AND id=?
         ON CONFLICT(space,artifact,action)
         DO UPDATE SET grounds=excluded.grounds, last=excluded.last, settled=0",
     )
-    .bind(grounds_json(grounds))
+    .bind(grounds)
     .bind(space)
     .bind(action)
     .execute(tx)

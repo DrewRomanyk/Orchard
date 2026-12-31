@@ -827,13 +827,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
         ("artifact_actions","only_link","INTEGER NOT NULL DEFAULT 0 CHECK (only_link IN (0,1))"),
-        ("artifact_actions","merge_sent","INTEGER CHECK (merge_sent IN (0, 1))"),
+        ("artifact_actions","merge_send","TEXT CHECK (merge_send IN ('waiting','sent','stopped'))"),
+        ("artifact_actions","merge_grounds","TEXT CHECK (json_valid(merge_grounds))"),
         ("action_requests","previous_try","TEXT CHECK (json_valid(previous_try))"),
-        (
-            "artifact_actions",
-            "held",
-            "INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))",
-        ),
         (
             "beforehand_phases",
             "rested",
