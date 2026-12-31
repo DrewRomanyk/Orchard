@@ -287,6 +287,8 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     assert_eq!(held.as_array().unwrap().len(), 1, "{held:#}");
     assert_eq!(held[0]["event"], "comment_written", "{held:#}");
     assert_eq!(held[0]["version"], first["commit"]);
+    let target = "SELECT about FROM artifact_news WHERE event='comment_written'";
+    assert_eq!(place.rows(target), [text(&first["commit"])]);
     let entry = &held[0]["entry"];
     assert_eq!(entry["id"], comment);
     assert_eq!(entry["byId"], "sam");
