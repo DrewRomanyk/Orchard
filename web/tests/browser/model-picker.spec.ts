@@ -198,7 +198,7 @@ test("a tool that hangs or is signed out holds up no other one", async ({ page, 
   await page.clock.fastForward(2_000);
   await expect(open).toContainText("Asking Claude Code which models it has…");
   await page.clock.fastForward(3_000);
-  await expect(open).toContainText("Claude Code has not answered yet, so nobody knows which models it has. The others do not wait for it.", { timeout: 8_000 });
+  await expect(open).toContainText("Claude Code has not answered yet, so nobody knows which models it has. The others do not wait for it.", { timeout: 2_000 });
   await expect(open.getByRole("button", { name: /^All models/ })).toContainText("Claude Code has not answered yet");
   await expect(open.getByRole("region", { name: "Antigravity" })).toContainText("Signed out of Antigravity.");
   await audit(page);
