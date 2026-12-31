@@ -1404,7 +1404,10 @@ async fn a_try_that_nobody_knows_waits_for_a_look_before_the_next() -> Result<()
         .bind(first)
         .fetch_one(&shop.desk.raw)
         .await?;
-    assert_eq!(answer, "unsure", "a second try says nothing about the first");
+    assert_eq!(
+        answer, "unsure",
+        "a second try says nothing about the first"
+    );
     Ok(())
 }
 
@@ -2539,5 +2542,46 @@ async fn what_was_done_before_stays_done() -> Result<()> {
     sqlx::raw_sql(forget).execute(&dropped.desk.raw).await?;
     dropped.desk.restart().await?;
     assert!(ends(&dropped).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deployed_commit_cannot_override_the_owners_no() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let view = shop.view("menu").await?;
+    let old = view.shown;
+    let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE merged_as=?")
+        .bind(&commit)
+        .fetch_one(&shop.desk.raw)
+        .await?;
+    shop.owner_says_merged(false).await?;
+    shop.desk
+        .store
+        .report(repository(&shop.task, &result, true))
+        .await?;
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::Leaves));
+    refused(
+        &shop.taps(tap(), ("menu", &old), "delete").await?,
+        "old yes",
+    );
+    refused(
+        &shop.tapped("menu", "delete").await?,
+        "a deployment is not a merge",
+    );
+    shop.owner_says_merged(true).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    let begun = shop.begins("menu").await?;
+    shop.owner_says_merged(false).await?;
+    assert!(!shop.may_delete(&begun).await?);
+    shop.ended(&begun.action, ActionState::Refused).await?;
+    for merged in [false, true] {
+        shop.desk
+            .store
+            .report(repository(&shop.task, &result, merged))
+            .await?;
+    }
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     Ok(())
 }

@@ -458,6 +458,11 @@ impl Out {
             }
             _ => (before.commit.clone(), before.result.clone()),
         };
+        let commit = commit.filter(|_| {
+            !result
+                .as_deref()
+                .is_some_and(|id| rule::disputed(&words, id))
+        });
         let was = before.commit.as_deref().filter(|was| !was.is_empty());
         let is_same_commit = was.is_none_or(|was| commit.as_deref() == Some(was));
         let noes: i64 = sqlx::query_scalar(
