@@ -7,7 +7,7 @@ use orchard_core::{
     artifact::{ByShare, Contains, Drafted, Measured, Value, Values},
     flag_end,
     needs_person::Action,
-    point::{Point, Reading, Source},
+    point::{Point, Reading, Source, Task},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Read, Says, Schedule, Tried,
         Why, is, may_be_open, named, next, open_at_most, percent,
@@ -1102,15 +1102,22 @@ pub(crate) async fn merged_on(
     .bind(task)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some((commit, result)) = sent {
-        return Ok(Some(Merged::As(commit, result)));
-    }
     let Some(known) = board.find(task) else {
         return Ok(None);
     };
     // The work that it has now, also if that takes a flag out and its points are about the one before.
     let words = known.words();
     let task = known.task(&words);
+    if let Some((commit, result)) = sent {
+        // A recorded merge names its exact result. The owner's no to that one still holds.
+        let sent = Task {
+            result: Some(&result),
+            ..task
+        };
+        return Ok(
+            (sent.said(Point::Merged) != Reading::NotYet).then_some(Merged::As(commit, result))
+        );
+    }
     let is_merged = task.reads(Point::Merged) == Reading::Reached;
     let result = task.result.filter(|_| is_merged);
     Ok(result.map(|result| Merged::Elsewhere(result.to_owned())))
@@ -2015,6 +2022,7 @@ impl Store {
             let goes = to <= 0.0
                 || number > 0
                     && !row.try_get::<bool, _>("is_off")?
+                    && matches!(live(tx,&row).await?.0,Live::Yes)
                     && match held(tx, &row, &digest).await? {
                         None => true,
                         // The owner tapped for exactly this step.
