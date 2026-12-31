@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useRepository, dock, newTask, step, toSettings } from "../browser/orchard.ts";
-import { expect, QUIET_PLAN, test } from "./orchard.ts";
+import { acceptsEach, expect, QUIET_PLAN, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
   // So long that the page can show it at work, however busy this computer is.
@@ -35,8 +35,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const approve = page.getByRole("region", { name: "Approve r1" });
   // It is the only one that can start, so it stands there, and the tap names it.
   await expect(approve).toContainText(/Stand-in.*Costs nothing/);
+  await acceptsEach(page);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
-  await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText("It could not start yet: Decide first what");
+  await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText("It could not start yet: Implement. Decide first what Stand-in may spend. Until then nothing starts by itself on it.");
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#/accounts`);
   const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
