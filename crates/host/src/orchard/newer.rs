@@ -89,7 +89,7 @@ pub(super) fn can_get(view: &TaskView, position: usize) -> bool {
     view.begins(position)
         && !full.read_only
         && full.base.is_some()
-        && below(view, position).is_none_or(|below| below.is_merged)
+        && below(view, position).is_none_or(|below| below.merge_settled)
         && matches!(line.status, Status::Stopped | Status::Continue)
 }
 
@@ -137,7 +137,7 @@ impl Sides {
         (newer, save): (&str, i64),
     ) -> Reply<Self> {
         let below = below(view, position);
-        if let Some(below) = below.filter(|below| !below.is_merged) {
+        if let Some(below) = below.filter(|below| !below.merge_settled) {
             let title = below.title.as_deref().unwrap_or("the change below");
             return Err(blocked(format!(
                 "This stands on “{title}”, which is not merged yet. The newest base branch can come in \

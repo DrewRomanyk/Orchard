@@ -506,6 +506,8 @@ pub struct LineView {
     /// The design left it out, so nobody works on it.
     pub is_out: bool,
     pub is_merged: bool,
+    /// Its pull request was merged. The work itself can be open again.
+    pub merge_settled: bool,
     /// Its accepted result. `None` if the design left it out.
     pub result: Option<String>,
     /// What was sent to the place of the project.
@@ -2089,22 +2091,23 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
     .fetch_all(&mut *tx)
     .await?;
     let board = Board::read(tx, space).await?;
-    let merged = board.merged_lines(task);
+    let words = board.words();
+    let look = board.look(&words);
     let known = board.find(task);
     let mut all = Vec::new();
     for row in &rows {
         let id: String = row.try_get("id")?;
         let is_out = row.try_get("is_out")?;
+        let result = known.and_then(|one| one.result_of(&id));
+        let merge = look.merge(task, &id);
         all.push(LineView {
             name: row.try_get("name")?,
             title: row.try_get("title")?,
             stands_on: row.try_get("stands_on")?,
             is_out,
-            is_merged: merged.contains(&id),
-            result: known
-                .and_then(|one| one.result_of(&id))
-                .filter(|_| !is_out)
-                .map(str::to_owned),
+            is_merged: merge.current(),
+            merge_settled: merge.settled(),
+            result: result.filter(|_| !is_out).map(str::to_owned),
             sending: sending(tx, space, &id).await?,
             left_out: left_out(tx, space, &id).await?,
             rest: match is_out {

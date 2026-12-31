@@ -1304,12 +1304,14 @@ fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewS
             right.draft || wants || starts
         }
     };
-    new_sending(
+    let mut new = new_sending(
         sends,
         (ready.title.clone(), title.cloned()),
         words.unwrap_or_else(|| ready.plain.clone()),
         draft,
-    )
+    );
+    new.stands_on.clone_from(&ready.stands_on);
+    new
 }
 
 fn speaks_against(

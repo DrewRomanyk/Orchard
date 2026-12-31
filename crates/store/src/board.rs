@@ -287,6 +287,37 @@ impl Heard {
     }
 }
 
+/// The last look at the pull request that counts for a change.
+struct Pull {
+    result: String,
+    commit: String,
+    merged: bool,
+    as_sent: bool,
+    same_files: bool,
+}
+
+/// A report from the branch can arrive before the next look at the pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Merge<'a> {
+    Open,
+    Unread,
+    Otherwise { reopened: bool },
+    Accepted(&'a str),
+}
+
+impl Merge<'_> {
+    pub fn settled(self) -> bool {
+        matches!(self, Self::Otherwise { .. } | Self::Accepted(_))
+    }
+
+    pub fn current(self) -> bool {
+        matches!(
+            self,
+            Self::Otherwise { reopened: false } | Self::Accepted(_)
+        )
+    }
+}
+
 pub(crate) struct Known {
     pub id: String,
     pub project: String,
@@ -314,9 +345,7 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
-    /// How the newest pull request of each change that Orchard sent stood at the last look, if it has
-    /// exactly a result of that change, and that result.
-    sent: BTreeMap<String, Sent>,
+    pulls: BTreeMap<String, Pull>,
     /// The changes of the design, in order.
     lines: Vec<String>,
     /// What the design calls each of them.
@@ -450,10 +479,17 @@ impl Known {
     fn sent(&self, until: Point) -> Option<Sent> {
         let is_merge = until == Point::Merged || until == Point::Done && self.flag.is_none();
         self.result().filter(|_| is_merge)?;
-        let sent: Option<Vec<_>> = self.results().map(|one| self.sent.get(one)).collect();
-        let sent = sent?;
-        let open = sent.iter().find(|one| ***one == Sent::Open);
-        open.or(sent.first()).map(|one| **one)
+        let mut sent = Sent::Merged;
+        for (line, result) in self.lines.iter().zip(&self.results) {
+            let pull = self.pulls.get(line)?;
+            if !pull.as_sent || result.as_deref()? != pull.result {
+                return None;
+            }
+            if !pull.merged {
+                sent = Sent::Open;
+            }
+        }
+        Some(sent)
     }
 
     pub fn list(&self) -> Vec<Wait<String>> {
@@ -573,7 +609,7 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
-                sent: BTreeMap::new(),
+                pulls: BTreeMap::new(),
                 lines: Vec::new(),
                 names: Vec::new(),
                 results: Vec::new(),
@@ -663,16 +699,28 @@ impl Board {
             }
         }
 
-        let sent: Vec<(String, String, bool)> = sqlx::query_as(
-            "SELECT task, result, stood='merged' FROM sendings
-            WHERE space=? AND state='opened' AND later IS NULL AND as_sent=1 AND stood<>'closed'",
-        )
+        let as_sent = crate::holds::AS_SENT;
+        let pulls = sqlx::query(&format!(
+            "SELECT s.task,s.line,s.result,s.commit_id,s.stood='merged' AS merged,
+                ({as_sent}) AS as_sent,r.files=s.files AS same_files
+            FROM sendings s JOIN results r ON r.space=s.space AND r.id=s.result
+            WHERE s.space=? AND s.later IS NULL AND s.stood IN ('open','merged')"
+        ))
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        for (task, result, merged) in sent {
-            let sent = if merged { Sent::Merged } else { Sent::Open };
-            tasks[place(&task)?].sent.insert(result, sent);
+        for row in pulls {
+            let known = &mut tasks[place(row.try_get("task")?)?];
+            known.pulls.insert(
+                row.try_get("line")?,
+                Pull {
+                    result: row.try_get("result")?,
+                    commit: row.try_get("commit_id")?,
+                    merged: row.try_get("merged")?,
+                    as_sent: row.try_get("as_sent")?,
+                    same_files: row.try_get("same_files")?,
+                },
+            );
         }
 
         for (task, one) in beforehand::read(tx, space, None).await? {
@@ -822,7 +870,7 @@ impl Board {
             .lines
             .iter()
             .chain(known.left_out.iter().map(|(line, _)| line));
-        all.filter(|line| look.is_merged(task, line))
+        all.filter(|line| look.merge(task, line).current())
             .cloned()
             .collect()
     }
@@ -855,23 +903,45 @@ impl<'a> Look<'a> {
         })
     }
 
-    /// Whether this change of the task is merged, as far as the repository or GitHub said last.
-    pub fn is_merged(&self, task: &str, line: &str) -> bool {
-        self.merged_for_order(task, line, false)
-    }
-
-    /// A pull request merged with another commit no longer holds up a tap above it.
-    /// That does not establish that the accepted work is in the base branch.
-    pub fn merged_for_order(&self, task: &str, line: &str, other_commit: bool) -> bool {
+    /// What is known about the change below, even if its work has since been opened again.
+    /// A word can settle the order. Only GitHub can say which head it merged.
+    pub fn merge(&self, task: &str, line: &str) -> Merge<'_> {
         let (Some(known), Some(now)) = (self.board.find(task), self.find(task)) else {
-            return false;
+            return Merge::Open;
         };
-        let result = known.result_of(line);
-        result.is_some_and(|result| {
-            let at_github = known.sent.get(result) == Some(&Sent::Merged);
-            now.is_merged(result)
-                || (at_github || other_commit) && !now.owner_says_not_merged(result)
-        })
+        let current = known.result_of(line);
+        let pull = known.pulls.get(line);
+        let Some(result) = current.or_else(|| pull.map(|one| one.result.as_str())) else {
+            return Merge::Open;
+        };
+        if now.owner_says_not_merged(result) {
+            return Merge::Open;
+        }
+        let otherwise = Merge::Otherwise {
+            reopened: current.is_none(),
+        };
+        let pull = pull.filter(|one| one.result == result);
+        if let Some(one) = pull.filter(|one| one.merged) {
+            return if current.is_some() && one.as_sent && one.same_files {
+                Merge::Accepted(&one.commit)
+            } else {
+                otherwise
+            };
+        }
+        if !now.is_merged(result) {
+            return Merge::Open;
+        }
+        let by_owner = now.words.iter().any(|word| {
+            word.source == Source::Owner
+                && word.point == Point::Merged
+                && word.result == result
+                && word.reached
+        });
+        if pull.is_some() && !by_owner {
+            Merge::Unread
+        } else {
+            otherwise
+        }
     }
 
     /// Whether what stands on this change can begin on the base branch: somebody who can tell says now that
@@ -1085,7 +1155,7 @@ impl<'a> Look<'a> {
             id: id.clone(),
             name: name.clone(),
             title: title.clone(),
-            is_merged: self.is_merged(&known.id, id),
+            is_merged: self.merge(&known.id, id).current(),
             result: known.result_of(id).map(str::to_owned),
         });
         changes.collect()

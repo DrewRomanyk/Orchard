@@ -14,7 +14,10 @@ export function changeNow(task: T.Task, change: T.TaskChange, merged: string[]):
   const is = (state: T.ChangeState, says: string): T.TaskChange => ({ ...change, state, says, stage: state === "merged" ? "done" : state === "accepted" ? "on_its_way" : "open" });
   if (steps.every(isFinished)) {
     if (result !== undefined && merged.includes(result)) return is("merged", "Merged.");
-    const first = below && below.state !== "merged" ? ` “${below.title}” has to be merged before it.` : "";
+    let first = "";
+    if (below && below.state !== "merged") {
+      first = below.pullRequest?.stands === "merged" ? ` Work on “${below.title}” is open again.` : ` “${below.title}” has to be merged before it.`;
+    }
     return is("accepted", (sent?.stands === "open" ? `Accepted. Pull request #${sent.number} is open.` : "Accepted, and not merged.") + first);
   }
   const next = steps.find((step) => !isFinished(step))!;

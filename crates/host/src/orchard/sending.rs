@@ -641,6 +641,8 @@ fn stored(got: Got) -> Has {
 
 /// A pull request that can be sent now.
 pub(super) struct Ready {
+    /// The head that the work includes, even when it came in with the base branch.
+    pub stands_on: Option<String>,
     pub shown: PullRequest,
     pub files: Commit,
     pub chose: Option<String>,
@@ -961,7 +963,8 @@ impl Orchard {
         }
         let to = named(&project)?;
         let mut finished = Finished::of(&view, of)?;
-        self.goes_on_top(&view, &project, &mut finished.span)
+        let stands_on = self
+            .goes_on_top(&view, &project, &mut finished.span)
             .await?;
         let earlier = match &view.line.sending {
             Some(one) => self.opened_before(one).await?,
@@ -1227,6 +1230,7 @@ impl Orchard {
             leaves,
         };
         Ok(Ready {
+            stands_on,
             title: own.title,
             plain,
             programs,
@@ -1532,6 +1536,7 @@ impl Orchard {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let project = self.task_view(task).await?.summary.project;
+        new.stands_on = ready.stands_on;
         new.files = ready.files.as_str().into();
         new.chose = ready.chose;
         new.commit = self.commit_of(&project, &new).await?.as_str().into();
@@ -2397,10 +2402,10 @@ impl Orchard {
         view: &OneChange,
         project: &ProjectView,
         span: &mut Span,
-    ) -> Reply<()> {
+    ) -> Reply<Option<String>> {
         let to = named(project)?;
         let Some(below) = &view.below else {
-            return Ok(());
+            return Ok(None);
         };
         let waits = waits_for_below(view).map_err(blocked)?;
         let sent = self.store.opened_so_far(SPACE, &below.id).await?;
@@ -2423,18 +2428,45 @@ impl Orchard {
                 number: *number,
                 is_merged: below.is_merged,
             };
-            return Ok(());
+            return Ok(Some(what.commit.clone()));
         }
         // It can have begun on the base branch too, once the other one was merged.
         let copy = self.copy_of(&project.id).await?;
         let base = self.known_upstream(project, to).await?;
         let start = span.parent.clone();
-        let is_there = match base {
-            Some(base) => runner(move || copy.is_ancestor(&start, &base)).await?,
-            None => false,
-        };
-        if is_there {
-            return Ok(());
+        // A later design can put work begun on an older base on top of this change.
+        // That start is in the base too, but it does not contain the change.
+        if below.is_merged
+            && let Some(base) = base
+        {
+            let mut commits = Vec::new();
+            let sent = below.sending.as_ref();
+            if let Some(one) = sent {
+                commits.push(Commit::parse(&one.what.commit)?);
+                if let SendingState::Opened {
+                    merged_as: Some(commit),
+                    ..
+                } = &one.state
+                {
+                    commits.push(Commit::parse(commit)?);
+                }
+            }
+            let (here, has) = runner(move || {
+                let here = start == base;
+                let has = !commits.is_empty()
+                    && (here || copy.is_ancestor(&start, &base)?)
+                    && copy.contained(&commits, &start)?.contains(&Some(true));
+                Ok((here, has))
+            })
+            .await?;
+            if has {
+                return Ok(sent.map(|one| one.what.commit.clone()));
+            }
+            // A merge with another head may leave no commit that Orchard knows.
+            // The newest base can still come in, but grants no right to merge.
+            if here {
+                return Ok(None);
+            }
         }
         let first = view.summary.steps_of(&view.line.id).next();
         let first = first.map_or("the first phase", |phase| &phase.name);

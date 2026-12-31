@@ -52,8 +52,7 @@ pub struct NewSending {
     /// The commit of the base branch that came into the work after `parent`. The commit names it
     /// as its second parent.
     pub joined: Option<String>,
-    /// The commit that was sent of another change of the task, if this one still brings that along. What
-    /// is merged of that one later has to be the same, or nobody saw both together.
+    /// The head of the change below that went into this work, directly or through the base branch.
     pub stands_on: Option<String>,
     pub draft: bool,
     /// Who opens pull requests of this project, as the owner had chosen it in the settings then.

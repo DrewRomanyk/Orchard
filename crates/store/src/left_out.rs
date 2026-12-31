@@ -122,7 +122,7 @@ impl Store {
         let board = Board::read(&mut tx, space).await?;
         let words = board.words();
         // Somebody can have merged the branch in the owner's folder.
-        if board.look(&words).is_merged(task, &line) {
+        if board.look(&words).merge(task, &line).current() {
             return Ok(Refusal::AlreadyMerged.into());
         }
         let at = tick(&mut tx).await?;

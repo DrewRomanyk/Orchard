@@ -7,7 +7,7 @@ use orchard_core::{
 use serde::{Serialize, de::DeserializeOwned};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
-use crate::board::{Board, Look};
+use crate::board::{Board, Look, Merge};
 
 const POINTS: [(Point, &str); 6] = [
     (Point::DesignApproved, "design_approved"),
@@ -139,7 +139,11 @@ fn below(row: &SqliteRow, look: Option<&Look<'_>>, first: bool) -> Result<Below>
     let Some(look) = look else {
         return Ok(Below::WaitForBranch);
     };
-    if look.is_merged(task, line) {
+    let merge = look.merge(task, line);
+    if merge == Merge::Unread {
+        return Ok(Below::WaitForBranch);
+    }
+    if merge.current() {
         return Ok(if look.has_the_code_of(task, line) {
             Below::Usual
         } else {

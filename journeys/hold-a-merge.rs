@@ -2640,6 +2640,218 @@ async fn stack() -> Result<Change> {
     Ok(change)
 }
 
+async fn says_merged(change: &Change, result: &str, reached: bool) -> Result<()> {
+    let newest = change.desk.plan(&change.task).await?.words;
+    let says = orchard_store::Says {
+        result: Some(result),
+        flag: None,
+        newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
+        point: orchard_core::point::Point::Merged,
+        reached,
+        note: "",
+    };
+    done(
+        change
+            .desk
+            .store
+            .say(tap(), &change.task, says)
+            .await?
+            .expect("theirs"),
+    );
+    Ok(())
+}
+
+async fn on_top() -> Result<Change> {
+    let change = stack().await?;
+    change
+        .sql(
+            "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
+        UPDATE sendings SET stands_on='below' WHERE id='s-1'",
+        )
+        .await?;
+    change.rests_as(Merging::OnOpen, "open").await?;
+    Ok(change)
+}
+
+/// A look at the branch can come between two looks at the pull request. Even the owner's
+/// word that it is merged says nothing about which commit was there.
+#[tokio::test]
+async fn a_right_waits_to_hear_which_head_was_merged() -> Result<()> {
+    for owner in [false, true] {
+        let change = on_top().await?;
+        let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE id='s-2'")
+            .fetch_one(&change.desk.raw)
+            .await?;
+        if owner {
+            says_merged(&change, &result, true).await?;
+            change
+                .rests_as(Merging::OnAnother, "only the owner's word")
+                .await?;
+        } else {
+            change
+                .desk
+                .store
+                .report(repository(&change.task, &result, true))
+                .await?;
+            change.rests_as(Merging::OnOpen, "only the branch").await?;
+            refused(
+                change.taps(MERGE).await?,
+                Refusal::BelowNotMerged("The data".into()),
+            );
+        }
+        change
+            .sql("UPDATE sendings SET stood='merged' WHERE id='s-2'")
+            .await?;
+        change.tries_merge(By::Rule, Merging::Free).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_design_counts_even_if_the_upper_change_was_sent_alone() -> Result<()> {
+    let change = stack().await?;
+    change
+        .sql("UPDATE lines SET stands_on=task||'-2' WHERE number=1")
+        .await?;
+    change
+        .rests_as(Merging::OnOpen, "the new dependency")
+        .await?;
+    change
+        .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='s-2'")
+        .await?;
+    change.rests_as(Merging::OnAnother, "another head").await?;
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn opening_the_work_again_does_not_undo_the_merge_below() -> Result<()> {
+    let change = on_top().await?;
+    change
+        .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='s-2'")
+        .await?;
+    for reopened in [false, true] {
+        if reopened {
+            change
+                .sql(
+                    "UPDATE results SET decision='sent_back',note='Again'
+                WHERE id=(SELECT result FROM sendings WHERE id='s-2')",
+                )
+                .await?;
+        }
+        let view = change.desk.store.task("home", &change.task).await?.unwrap();
+        let below = &view.lines[1];
+        assert!(below.merge_settled);
+        assert_eq!(below.is_merged, !reopened);
+        assert_eq!(below.result.is_none(), reopened);
+        change.rests_as(Merging::OnAnother, "another head").await?;
+    }
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+async fn three() -> Result<Change> {
+    let change = on_top().await?;
+    change.sql("INSERT INTO lines(space,id,task,number) SELECT space,task||'-3',task,3 FROM lines WHERE number=1;
+        INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,review,part_of,line)
+        SELECT space,id||'-3',project,task,position+6,name,purpose,proof,read_only,skills,review,part_of,task||'-3'
+            FROM phases WHERE line=task||'-1'").await?;
+    for position in 6..9 {
+        change.desk.accept(&change.task, position).await?;
+    }
+    change.sql("CREATE TEMP TABLE third AS SELECT * FROM sendings WHERE id='s-2';
+        UPDATE third SET id='s-3', number=9, branch='orchard/z', commit_id='lowest', line=task||'-3', artifact=NULL,
+            result=(SELECT t.result FROM task_results t WHERE t.line=task||'-3');
+        INSERT INTO sendings SELECT * FROM third; DROP TABLE third;
+        UPDATE lines SET stands_on=task||'-3' WHERE number=2;
+        UPDATE sendings SET stands_on='lowest' WHERE id='s-2';
+        UPDATE sendings SET stood='merged', as_sent=0 WHERE id='s-3'").await?;
+    change
+        .rests_as(Merging::OnOpen, "the middle one is open")
+        .await?;
+    Ok(change)
+}
+
+async fn tap_below(change: &mut Change, number: i64, commit: &str) -> Result<String> {
+    let link = &format!("https://github.com/tide/timer/pull/{number}");
+    let id = change.letter(commit, link).await?;
+    let top = std::mem::replace(&mut change.id, id);
+    let mut look = good(commit);
+    look.link = Some(link.into());
+    change.reads(&look).await?;
+    let action = done(change.taps(MERGE).await?);
+    change.recorded_merge(&action).await?;
+    change.id = top;
+    Ok(action)
+}
+
+async fn finish_tap(change: &Change, action: &str) -> Result<()> {
+    change
+        .desk
+        .store
+        .end_action(
+            "home",
+            action,
+            ActionEnd {
+                state: ActionState::Did,
+                says: "Merged.",
+                version: None,
+                entry: None,
+                made: None,
+            },
+            9,
+        )
+        .await?;
+    Ok(())
+}
+
+/// A merge outside Orchard, an unfinished tap and a right all leave the lower changes to check.
+#[tokio::test]
+async fn only_the_owners_own_merge_settles_everything_below_it() -> Result<()> {
+    let mut change = three().await?;
+    let middle = "UPDATE sendings SET stood='merged' WHERE id='s-2'";
+    change.sql(middle).await?;
+    change
+        .rests_as(Merging::OnAnother, "another head two below")
+        .await?;
+    change
+        .sql("UPDATE sendings SET stood='open' WHERE id='s-2'")
+        .await?;
+
+    let action = tap_below(&mut change, 8, "below").await?;
+    change.sql(middle).await?;
+    change
+        .rests_as(Merging::OnAnother, "the tap has not finished")
+        .await?;
+    finish_tap(&change, &action).await?;
+    assert!(
+        change.plan().await?.is_some(),
+        "the owner merged the middle one"
+    );
+    change
+        .sql("UPDATE artifact_actions SET rule='By itself' WHERE state='did'")
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "the right was used")
+        .await?;
+
+    // The same three changes, this time with the owner's tap below the foreign merge.
+    let mut change = three().await?;
+    change
+        .sql("UPDATE sendings SET stood='open',as_sent=1 WHERE id='s-3'")
+        .await?;
+    let action = tap_below(&mut change, 9, "lowest").await?;
+    finish_tap(&change, &action).await?;
+    change
+        .sql("UPDATE sendings SET stood='merged',as_sent=id='s-3' WHERE id IN ('s-2','s-3')")
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "another head above the tap")
+        .await?;
+    change.sql("UPDATE sendings SET as_sent=1").await?;
+    change.tries_merge(By::Rule, Merging::Free).await
+}
+
 /// Both the pull request and what it was built on must be what was accepted. A squash
 /// can put a different commit in the base without changing what was merged.
 #[tokio::test]
@@ -2653,14 +2865,7 @@ async fn only_the_lower_commit_that_was_accepted_frees_a_rule_or_a_bot() -> Resu
         (false, false, Some(false), Merging::OnOpen),
     ] {
         for by in [By::Rule, By::Bot, By::Owner] {
-            let change = stack().await?;
-            change
-                .sql(
-                    "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
-                UPDATE sendings SET stands_on='below' WHERE id='s-1'",
-                )
-                .await?;
-            change.rests_as(Merging::OnOpen, "open").await?;
+            let change = on_top().await?;
             let result: String = sqlx::query_scalar(
                 "UPDATE sendings SET stood='merged',as_sent=?,merged_as=? WHERE id='s-2' RETURNING result"
             ).bind(as_sent).bind(contained.then_some("merge")).fetch_one(&change.desk.raw).await?;
@@ -2670,23 +2875,7 @@ async fn only_the_lower_commit_that_was_accepted_frees_a_rule_or_a_bot() -> Resu
                 .report(repository(&change.task, &result, contained))
                 .await?;
             if let Some(reached) = word {
-                let newest = change.desk.plan(&change.task).await?.words;
-                let says = orchard_store::Says {
-                    result: Some(&result),
-                    flag: None,
-                    newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
-                    point: orchard_core::point::Point::Merged,
-                    reached,
-                    note: "",
-                };
-                done(
-                    change
-                        .desk
-                        .store
-                        .say(tap(), &change.task, says)
-                        .await?
-                        .expect("theirs"),
-                );
+                says_merged(&change, &result, reached).await?;
             }
             change.tries_merge(by, expected).await?;
         }
@@ -2751,8 +2940,18 @@ async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> 
     change
         .rests_as(Merging::OnAnother, "another commit")
         .await?;
-    // It brings no work of the one below, so it was sent after that was merged.
+    // It could have been sent before the design put it on the other one.
     on("NULL").await?;
+    change
+        .rests_as(
+            Merging::OnAnother,
+            "no evidence that both were seen together",
+        )
+        .await?;
+    // A fresh base that contains the merge records its head too.
+    change
+        .sql("UPDATE sendings SET parent='main',stands_on='below' WHERE id='s-1'")
+        .await?;
     assert!(change.plan().await?.is_some(), "built on the project");
 
     // Of a change that the design does not name any more only the owner can merge something.

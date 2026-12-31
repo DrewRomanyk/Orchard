@@ -780,8 +780,12 @@ fn how_it_stands(
             Some(number) => format!("Accepted. Pull request #{number} is open."),
             None => "Accepted, and not merged.".into(),
         };
-        if let Some((_, title)) = below.filter(|(below, _)| !below.is_merged) {
-            says += &format!(" “{title}” has to be merged before it.");
+        if let Some((below, title)) = below.filter(|(below, _)| !below.is_merged) {
+            if below.merge_settled {
+                says += &format!(" Work on “{title}” is open again.");
+            } else {
+                says += &format!(" “{title}” has to be merged before it.");
+            }
         }
         return (ChangeState::Accepted, says);
     }
@@ -1083,7 +1087,7 @@ fn phase(
     });
     let base_commit = base(view, position, around);
     // As long as the change below is open, this one is on top of that and not of the base branch.
-    let is_on_open = newer::below(view, position).is_some_and(|below| !below.is_merged);
+    let is_on_open = newer::below(view, position).is_some_and(|below| !below.merge_settled);
     let commit = full.save.as_ref().map(|save| &save.commit);
     let chosen: Vec<_> = (around.chosen.iter())
         .filter(|before| before.phase == line.name)

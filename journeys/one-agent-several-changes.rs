@@ -298,10 +298,7 @@ fn accepts(orchard: &Orchard, id: &str, change: usize) {
     }
 }
 
-/// The first is merged with a squash. The second stands on it and waits for that. The third is sent back
-/// and repaired meanwhile. The Host dies at one step after another, and nothing leaves twice.
-#[test]
-fn three_changes_of_a_task_go_out_and_merge_each_for_itself() {
+fn at_github(design: &str, stop: Option<&str>) -> (GitHub, Orchard) {
     let place = Place::new();
     let (there, folder) = made_up_github(&place);
     follows_its_branch(&there, &folder);
@@ -316,12 +313,12 @@ fn three_changes_of_a_task_go_out_and_merge_each_for_itself() {
         mine.to_str().unwrap(),
     ]);
 
-    let orchard = Orchard::start_and_die_at(&place, Some("accept recorded:6"));
+    let orchard = Orchard::start_and_die_at(&place, stop);
     let project = orchard.add_project_with(&place, &json!([]));
     let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
     let path = format!("/api/projects/{project}/upstream");
     orchard.tap(&path, &json!({ "upstream": at }));
-    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, THREE);
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, design);
     let task = orchard.task(&id);
     let mut seen = approval(&task);
     seen["changes"] = read_changes(&task);
@@ -334,6 +331,73 @@ fn three_changes_of_a_task_go_out_and_merge_each_for_itself() {
         mine,
     };
 
+    (github, orchard)
+}
+
+/// An earlier design had the page on its own. Its start is still in main.
+#[test]
+fn what_began_on_main_waits_for_what_it_stands_on_now() {
+    let independent = TWO_CHANGES.replace("stands on: data", "stands on: nothing");
+    let (github, orchard) = at_github(&independent, None);
+    let id = &github.id;
+    accepts(&orchard, id, 0);
+    github
+        .place
+        .script("implement", &BUILDS.replace("notes.md", "page.md"));
+    accepts(&orchard, id, 1);
+    github.opens(&orchard, 0, 7).unwrap();
+    let first = github.is_there(&orchard, 0, 7);
+    assert!(orchard.get(&github.path(&orchard, 1))["sends"].is_object());
+    orchard.stop();
+
+    github
+        .place
+        .sql("UPDATE lines SET stands_on=task||'-1' WHERE number=2");
+    let orchard = Orchard::start(&github.place);
+    let (code, why) = orchard.try_get(&github.path(&orchard, 1)).unwrap();
+    assert_eq!(code, 422, "{why}");
+    assert!(text(&why["message"]).contains("Quiet hours in the data"));
+    orchard.stop();
+
+    // The reading says somebody pushed another commit and merged it. Now the newest base can come in.
+    let main = github.merges(&first, true);
+    github
+        .place
+        .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE number=7");
+    let orchard = Orchard::start(&github.place);
+    let task = orchard.task(id);
+    assert_eq!(states(&task), ["merged", "accepted"]);
+    assert!(!text(&task["changes"][1]["says"]).contains("before it"));
+    orchard.stop();
+
+    github.place.sql(
+        "UPDATE results SET decision='sent_back',note='Again'
+        WHERE id=(SELECT result FROM sendings WHERE number=7)",
+    );
+    let orchard = Orchard::start(&github.place);
+    let task = orchard.task(id);
+    let says = text(&task["changes"][1]["says"]);
+    assert!(
+        says.ends_with("Work on “Quiet hours in the data” is open again."),
+        "{says}"
+    );
+    reopens(&orchard, id, 1);
+    until("the newest base is offered", || {
+        let page = of(&orchard.task(id), 1);
+        let (path, mut body) = resume(&page, "Implement");
+        body["newerBase"] = "1".repeat(40).into();
+        assert_eq!(orchard.refused(&path, &body).0, 409);
+        phase(&of(&orchard.task(id), 1), "Implement")["newerBase"] == *main
+    });
+    orchard.stop();
+}
+
+/// The first is merged with a squash. The second stands on it and waits for that. The third is sent back
+/// and repaired meanwhile. The Host dies at one step after another, and nothing leaves twice.
+#[test]
+fn three_changes_of_a_task_go_out_and_merge_each_for_itself() {
+    let (github, orchard) = at_github(THREE, Some("accept recorded:6"));
+    let id = github.id.clone();
     // The second one is built on accepted work that is nowhere but here. The Host dies as the owner
     // accepts the last step of it.
     accepts(&orchard, &id, 0);
@@ -502,6 +566,17 @@ fn three_changes_of_a_task_go_out_and_merge_each_for_itself() {
     assert_eq!(github.opened(), 3, "it is the same pull request");
     orchard.stop();
 
+    let on: Option<String> = github.place.in_database(async |db| {
+        sqlx::query_scalar("SELECT stands_on FROM sendings WHERE number=8 AND later IS NULL")
+            .fetch_one(db)
+            .await
+            .unwrap()
+    });
+    assert_eq!(
+        on.as_deref(),
+        first["commit"].as_str(),
+        "the squash came in with main"
+    );
     github.merges(&second, false);
     github.merges(&words, false);
     let orchard = Orchard::start(&github.place);

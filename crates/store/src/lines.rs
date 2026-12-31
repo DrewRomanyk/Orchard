@@ -12,7 +12,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    board::Board,
+    board::{Board, Merge},
     commands::Refusal,
     sendings::sending,
     values::{json, new_id},
@@ -67,65 +67,91 @@ pub(crate) async fn of_sending(
         .await
 }
 
-/// Where the change of this pull request is among those of its task, and the title of the one that it
-/// waits for. `version` is the commit that is there now. See [`Place`].
-pub(crate) async fn place(
+/// A proposal can keep the name of its author when the owner agrees. A rule always records
+/// which right it used. Only a completed merge of this very head settles what is below it.
+async fn by_owner(
+    tx: &mut SqliteConnection,
+    space: &str,
+    line: &str,
+    commit: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sendings s
+            JOIN artifact_actions x ON x.space=s.space AND x.version=s.commit_id
+            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+            WHERE s.space=? AND s.line=? AND s.commit_id=? AND s.later IS NULL
+            AND (x.artifact=s.artifact OR x.artifact IN
+                (SELECT m.other FROM same_changes m WHERE m.space=s.space AND m.artifact=s.artifact)
+                OR s.artifact IS NULL AND lower(a.link)=lower('https://'||s.host||'/'||s.repository||'/pull/'||s.number))
+            AND x.decided_by IS NOT NULL AND x.rule IS NULL
+            AND EXISTS (SELECT 1 FROM json_each(x.does) d WHERE d.value='merge')
+            AND (x.state='did' OR x.state='asked' AND EXISTS (
+                SELECT 1 FROM action_requests r WHERE r.space=x.space AND r.action=x.id AND r.state='happened')))"
+    )
+    .bind(space).bind(line).bind(commit).fetch_one(tx).await
+}
+
+type Ground = (String, bool, Option<String>, Option<String>, Option<String>);
+
+/// The design can add a dependency after sending, but cannot remove a commit already brought along.
+async fn ground(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
     version: &str,
-) -> Result<(Place, String)> {
-    type Row = (
-        String,
-        bool,
-        Option<String>,
-        Option<String>,
-        bool,
-        bool,
-        bool,
-    );
-    let as_sent = crate::holds::AS_SENT;
-    let rows: Vec<Row> = sqlx::query_as(&format!(
-        "WITH own AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2
-            -- Nobody linked it yet.
-            UNION SELECT s.line FROM sendings s WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>''
+    line: Option<&str>,
+) -> Result<Vec<Ground>> {
+    sqlx::query_as(
+        "WITH own AS (SELECT ?4 AS line WHERE ?4 IS NOT NULL
+            UNION SELECT c.line FROM changes_of_artifacts c WHERE ?4 IS NULL AND c.space=?1 AND c.artifact=?2
+            UNION SELECT s.line FROM sendings s WHERE ?4 IS NULL AND s.space=?1 AND s.commit_id=?3 AND ?3<>''
                 AND s.artifact IS NULL),
         -- If somebody else put another commit there, what was sent last says it.
         it AS (SELECT l.*, (SELECT s.stands_on FROM sendings s WHERE s.space=l.space AND s.line=l.id
                 ORDER BY s.commit_id=?3 DESC, s.rowid DESC LIMIT 1) AS built_on
             FROM own JOIN lines l ON l.space=?1 AND l.id=own.line)
-        SELECT it.task, it.out_by IS NOT NULL, b.id, b.title, it.built_on IS NOT NULL,
-            EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space AND t.line=s.line
-                AND t.files=s.files WHERE s.space=it.space AND s.line=b.id AND s.commit_id=it.built_on
-                AND {as_sent}),
-            EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space AND t.line=s.line
-                AND s.result=t.result WHERE s.space=it.space AND s.line=b.id
-                AND s.state='opened' AND s.later IS NULL AND s.stood='merged' AND s.as_sent=0)
-        -- Revising a design cannot remove a commit that already went into the upper pull request.
+        SELECT it.task, it.out_by IS NOT NULL, b.id, b.title, it.built_on
         FROM it LEFT JOIN lines b ON b.space=it.space AND b.task=it.task AND b.id<>it.id
             AND (b.id=it.stands_on OR EXISTS (SELECT 1 FROM sendings lower
                 WHERE lower.space=it.space AND lower.line=b.id AND lower.commit_id=it.built_on))"
-    ))
-    .bind(space)
-    .bind(artifact)
-    .bind(version)
-    .fetch_all(&mut *tx)
-    .await?;
+    )
+    .bind(space).bind(artifact).bind(version).bind(line).fetch_all(tx).await
+}
+
+/// Where the change of this pull request is among those of its task, and the title of the one that it
+/// waits for. `version` is the commit that is there now. See [`Place`].
+pub(crate) async fn place(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    version: &str,
+) -> Result<(Place, String)> {
+    let mut rows = ground(tx, here, version, None).await?;
     let board = match rows.iter().any(|(_, _, below, ..)| below.is_some()) {
-        true => Some(Board::read(tx, space).await?),
+        true => Some(Board::read(tx, here.0).await?),
         false => None,
     };
     let words = board.as_ref().map(Board::words).unwrap_or_default();
     let look = board.as_ref().map(|board| board.look(&words));
-    let places = rows
-        .into_iter()
-        .map(|(task, is_out, below, title, brings, same, other)| {
-            let merged = |below: &String| {
-                look.as_ref()
-                    .is_some_and(|look| look.merged_for_order(&task, below, other))
-            };
-            let place = Place::of(is_out, below.as_ref().map(merged), brings.then_some(same));
-            (place, title.unwrap_or_default())
-        });
+    let mut visited = BTreeSet::new();
+    let mut places = Vec::new();
+    while let Some((task, out, below, title, built_on)) = rows.pop() {
+        let Some(line) = below else {
+            places.push((Place::of(out, None, built_on.map(|_| false)), String::new()));
+            continue;
+        };
+        let merge = look
+            .as_ref()
+            .expect("there is a change below")
+            .merge(&task, &line);
+        let same = matches!(merge, Merge::Accepted(commit) if built_on.as_deref() == Some(commit));
+        let place = Place::of(out, Some(merge.settled()), Some(same));
+        places.push((place, title.unwrap_or_default()));
+        if let Merge::Accepted(commit) = merge
+            && visited.insert(line.clone())
+            && !by_owner(tx, here.0, &line, commit).await?
+        {
+            rows.extend(ground(tx, here, commit, Some(&line)).await?);
+        }
+    }
     // Two changes can have one pull request, and then what stops one of them stops it.
     let order = |place| match place {
         Place::OnOpen => 0,
@@ -133,7 +159,7 @@ pub(crate) async fn place(
         Place::OnAnother => 2,
         Place::Free => 3,
     };
-    let first = places.min_by_key(|(place, _)| order(*place));
+    let first = places.into_iter().min_by_key(|(place, _)| order(*place));
     Ok(first.unwrap_or_default())
 }
 
