@@ -1,0 +1,11 @@
+[
+  {
+    "accountId": "claude",
+    "getsThem": false,
+    "whyNot": "It never starts without your tap."
+  },
+  {
+    "accountId": "claude",
+    "getsThem": false
+  }
+]

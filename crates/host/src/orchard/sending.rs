@@ -24,8 +24,8 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
-    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker, Stood,
-    TaskView, There as Has, UpstreamView, Worked, within,
+    PhaseSummary, PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker,
+    Stood, Tap, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -38,7 +38,8 @@ use super::{
     fault,
     fits::Sides,
     kinds::{self, AllKinds, Known},
-    lock, may_create,
+    lock,
+    may_create::{self, covers},
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
@@ -48,9 +49,11 @@ use super::{
     upstream::Wants,
     who_may::{has_read, read_all},
 };
+use crate::guard::unless_cut_off;
 use crate::types::{
     Becomes, FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal,
-    ResultDecision, SendPullRequest, Sends, SendsThen, StaysThere, Verdict, WishToSend,
+    ResultDecision, SendPullRequest, SendingShown, Sends, SendsThen, StaysThere, Verdict,
+    WishToSend,
 };
 
 /// What Orchard writes below the words of somebody else, too.
@@ -185,6 +188,16 @@ impl<'a> Of<'a> {
     }
 }
 
+// A designer can start at an older commit than the builder, or never start if the owner wrote
+// the design. A retry must use the same base as the first send.
+fn work_of(view: &TaskView) -> impl Iterator<Item = (&PhaseSummary, &PhaseView)> {
+    view.summary
+        .phases
+        .iter()
+        .zip(&view.phases)
+        .filter(|(summary, phase)| summary.status != Status::LeftOut && !phase.designs)
+}
+
 /// All the work of a task.
 struct Span {
     /// Where it began.
@@ -195,7 +208,9 @@ struct Span {
 impl Span {
     /// Of a draft that went out already. The task can have other work since.
     fn of_draft(view: &TaskView, what: &NewSending) -> Reply<Self> {
-        let first = view.phases.first().and_then(|phase| phase.base.as_ref());
+        let first = work_of(view)
+            .next()
+            .and_then(|(_, phase)| phase.base.as_ref());
         let Some(parent) = first else {
             return Err(blocked(NO_START));
         };
@@ -233,11 +248,7 @@ impl<'a> Finished<'a> {
             ));
         }
         let mut done = Vec::new();
-        for (summary, phase) in view.summary.phases.iter().zip(&view.phases) {
-            // Whoever designed changed nothing, and building can begin at a newer commit than they did.
-            if summary.status == Status::LeftOut || phase.designs {
-                continue;
-            }
+        for (summary, phase) in work_of(view) {
             let result = summary.result.as_ref();
             let accepted = result.filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted));
             let Some(result) = accepted else {
@@ -1183,13 +1194,82 @@ impl Orchard {
 
     /// The owner sends what was on screen. The answer comes before anything has left.
     pub(super) async fn send(&self, owner: &str, task: &str, send: SendPullRequest) -> Reply<()> {
-        let new = self.prepare(owner, task, &send, None).await?;
-        self.record(owner, task, send, new).await
+        let (request, instead) = (send.request_id.clone(), send.instead.clone());
+        let done = async {
+            let new = self.prepare(owner, task, &send, None).await?;
+            self.record(owner, task, send, new).await
+        };
+        let done = done.await;
+        self.unless_sent_meanwhile(tap(owner, &request), task, instead.as_ref(), done)
+            .await
+    }
+
+    /// Whatever stopped this tap says little once another one sent the work of this task. `shown` is
+    /// the one that was on screen, if there was any.
+    async fn unless_sent_meanwhile(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: Option<&SendingShown>,
+        done: Reply<()>,
+    ) -> Reply<()> {
+        let Err(refusal) = done else { return Ok(()) };
+        fault::point("send refused");
+        // These are about the tap itself or about its project, and stay so whoever sent something.
+        if refusal.error == Problem::Invalid || refusal.archived_project.is_some() {
+            return Err(refusal);
+        }
+        let view = self.task_view(task).await;
+        fault::point("send looked");
+        // It came through on another way. The page asks again and hears that. Asked last, or it could
+        // come through in between and count as another one.
+        if self.store.was_made(tap).await.is_ok_and(|made| made) {
+            return Err(refusal);
+        }
+        let Ok(TaskView {
+            sending: Some(now), ..
+        }) = view
+        else {
+            return Err(refusal);
+        };
+        if shown.is_some_and(|shown| (&shown.id, shown.tries) == (&now.id, now.tries)) {
+            return Err(refusal);
+        }
+        let by_tap = self.store.is_by_tap(SPACE, task, (&now.id, now.tries));
+        let Ok(by_tap) = by_tap.await else {
+            return Err(refusal);
+        };
+        if refusal.error == Problem::Failed {
+            eprintln!(
+                "A tap failed after another one sent the same: {}",
+                refusal.message
+            );
+        }
+        Err(outdated(match by_tap {
+            true => "Another tap sent this task's work already, so this one sent nothing.",
+            false => {
+                "Orchard sent this task's work already, as you allowed, so this tap sent nothing."
+            }
+        }))
     }
 
     /// One tap accepts a result and sends it. All of it is looked at before, so what changed refuses
     /// both. Once it is accepted, it stays so.
     pub(super) async fn accept_and_send(
+        &self,
+        owner: &str,
+        (task, phase): (&str, &str),
+        decision: ResultDecision,
+        then: SendsThen,
+    ) -> Reply<()> {
+        let (request, instead) = (decision.request_id.second(), then.instead.clone());
+        let done = self.accept_then_send(owner, (task, phase), decision, then);
+        let done = done.await;
+        self.unless_sent_meanwhile(tap(owner, &request), task, instead.as_ref(), done)
+            .await
+    }
+
+    async fn accept_then_send(
         &self,
         owner: &str,
         (task, phase): (&str, &str),
@@ -1379,7 +1459,7 @@ impl Orchard {
             drop(held);
             done
         });
-        work.await.map_err(failed)?
+        unless_cut_off(work).await.map_err(failed)?
     }
 
     /// The owner lets the one go on that did not get to the end.
@@ -1389,6 +1469,13 @@ impl Orchard {
         task: &str,
         finish: FinishPullRequest,
     ) -> Reply<()> {
+        let (request, shown) = (finish.request_id.clone(), finish.shown.clone());
+        let done = self.go_on_with(owner, task, finish).await;
+        self.unless_sent_meanwhile(tap(owner, &request), task, Some(&shown), done)
+            .await
+    }
+
+    async fn go_on_with(&self, owner: &str, task: &str, finish: FinishPullRequest) -> Reply<()> {
         let tap = tap(owner, &finish.request_id);
         let view = self.task_view(task).await?;
         if !self.store.was_made(tap).await? {
@@ -1728,7 +1815,7 @@ impl Orchard {
             let way = show::Way {
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
                 said_no: noes.contains(&task.id),
-                opens_itself: due.iter().any(|one| one.task == task.id)
+                opens_itself: due.iter().any(|one| covers(one, &task.id))
                     || accepting.contains(&task.id),
                 has_other: (requests.iter())
                     .any(|one| Some(&one.id) != own && show::is_open_for(&task.id, one)),
@@ -2317,13 +2404,15 @@ impl Orchard {
         Ok(all)
     }
 
-    /// The tools whose work this is, in words of Orchard and not of a plugin.
+    /// The tools whose work this is. The name of an account of a plugin has the plugin's own words.
     async fn who_worked(&self, made: &[Vec<Worked>]) -> Reply<String> {
         let names = self.account_names().await?;
-        let plugins = self.store.plugin_accounts(SPACE).await?;
+        let accounts = self.store.accounts(SPACE).await?;
         let mut who = Vec::new();
         for Worked { account, .. } in made.iter().flatten() {
-            let own = !plugins.iter().any(|one| one.account == *account);
+            let own = !accounts
+                .iter()
+                .any(|one| one.id == *account && one.plugin.is_some());
             let name = names.get(account).filter(|_| own);
             let name = name.map_or("an agent", String::as_str);
             if !who.contains(&name) {
@@ -2350,4 +2439,20 @@ fn a_summary_becomes_one_short_line() {
     ] {
         assert_eq!(short_line(text).as_deref(), line, "{text}");
     }
+}
+
+/// Whether it was sent is known only to the record, and the next Host reads that.
+#[tokio::test]
+async fn a_sending_that_a_stop_cuts_off_has_not_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let orchard = super::runs::orchard_in(dir.path()).await;
+    let host = tokio::runtime::Runtime::new().unwrap();
+    let mut work = Box::pin(orchard.to_the_end(|_| std::future::pending()));
+    {
+        let _inside = host.enter();
+        assert!(crate::guard::begun(work.as_mut()).is_pending());
+    }
+    host.shutdown_background();
+    let told = tokio::time::timeout(Duration::from_millis(300), work).await;
+    assert!(told.is_err(), "it said {told:?}");
 }

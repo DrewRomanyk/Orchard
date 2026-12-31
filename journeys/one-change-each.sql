@@ -1,6 +1,27 @@
--- What the data 74 had in place of what knows a change of a task, copied from schema.sql at 0ff9646ee.
--- The columns and the table go in several-changes.rs.
+-- Restore the schema before changes of a task, from data version 85.
+-- The columns and the table go separately for the partial upgrades.
+DROP TRIGGER a_change_stays_with_its_task;
+DROP TRIGGER a_change_goes_with_its_task;
+DROP TRIGGER a_step_stays_with_its_change;
+DROP TRIGGER a_step_builds_one_change;
+DROP TRIGGER a_result_stays_with_its_step;
 DROP VIEW left_out_now;
+DROP VIEW task_results;
+DROP VIEW phase_facts;
+DROP INDEX sent_once;
+DROP INDEX sendings_by_task;
+DROP TRIGGER a_pull_request_is_of_one_change;
+DROP TRIGGER a_pull_request_stays_with_its_change;
+DROP INDEX one_wish;
+DROP TRIGGER a_wish_is_for_one_change;
+DROP TRIGGER a_wish_stays_with_its_change;
+DROP VIEW artifacts_of_tasks;
+DROP VIEW changes_of_artifacts;
+DROP TRIGGER draft_yes_sent_back;
+DROP TRIGGER draft_yes_brought_back;
+DROP TRIGGER drafts_accepted;
+DROP TRIGGER drafts_left_out;
+DROP TRIGGER drafts_insert;
 CREATE VIEW left_out_now AS
 SELECT o.*, p.position FROM left_out o
 JOIN results r ON r.space = o.space AND r.id = o.result
@@ -8,8 +29,6 @@ JOIN results r ON r.space = o.space AND r.id = o.result
 JOIN phases p ON p.space = r.space AND p.id = r.phase
 WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
     WHERE b.space = o.space AND b.task = o.task);
-
-DROP VIEW task_results;
 CREATE VIEW task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
@@ -19,10 +38,8 @@ WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_n
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
         AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = l.space AND x.phase = l.id)));
-
-DROP VIEW phase_facts;
 CREATE VIEW phase_facts AS
-SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
+SELECT p.space, p.id AS phase, p.project, p.task, p.rollout, p.position, p.redo_after,
     NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
         AND e.position < p.position AND e.designs = p.designs
         AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
@@ -76,15 +93,26 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
             WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
-
-DROP INDEX sent_once;
 CREATE UNIQUE INDEX sent_once ON sendings (space, task)
     WHERE state <> 'set_aside' AND later IS NULL;
-
-DROP INDEX one_wish;
 CREATE UNIQUE INDEX one_wish ON create_wishes (space, task) WHERE state = 'open';
-
-DROP TRIGGER drafts_accepted;
+CREATE VIEW artifacts_of_tasks AS
+SELECT space, task, artifact FROM linked_or_sent
+UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact
+    JOIN artifacts b ON b.space = a.space
+        AND (lower(b.link) = lower(a.link) OR a.version <> '' AND b.version = a.version);
+CREATE TRIGGER draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results
+WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT t.artifact FROM artifacts_of_tasks t JOIN phases p ON p.space = t.space AND p.task = t.task
+            WHERE p.space = new.space AND p.id = new.phase);
+END;
+CREATE TRIGGER draft_yes_brought_back AFTER UPDATE OF taken_back ON left_out
+WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
+END;
 CREATE TRIGGER drafts_accepted AFTER UPDATE OF decision ON results
 WHEN new.decision = 'accepted' BEGIN
     UPDATE sendings SET result = (SELECT t.result FROM task_results t
@@ -94,8 +122,6 @@ WHEN new.decision = 'accepted' BEGIN
         AND files = (SELECT t.files FROM task_results t
             WHERE t.space = sendings.space AND t.task = sendings.task);
 END;
-
-DROP TRIGGER drafts_left_out;
 CREATE TRIGGER drafts_left_out AFTER INSERT ON left_out BEGIN
     UPDATE sendings SET result = new.result
     WHERE space = new.space AND by_design IS NOT NULL AND state <> 'set_aside' AND later IS NULL
@@ -103,27 +129,8 @@ CREATE TRIGGER drafts_left_out AFTER INSERT ON left_out BEGIN
         AND files = (SELECT t.files FROM task_results t
             WHERE t.space = new.space AND t.task = new.task AND t.result = new.result);
 END;
-
-DROP TRIGGER drafts_insert;
 CREATE TRIGGER drafts_insert AFTER INSERT ON sendings WHEN new.by_design IS NOT NULL BEGIN
     UPDATE sendings SET result = coalesce((SELECT t.result FROM task_results t
         WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
     WHERE space = new.space AND id = new.id;
 END;
-
-DROP TRIGGER draft_yes_sent_back;
-CREATE TRIGGER draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results
-WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
-    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
-        (SELECT t.artifact FROM artifacts_of_tasks t JOIN phases p ON p.space = t.space AND p.task = t.task
-            WHERE p.space = new.space AND p.id = new.phase);
-END;
-
-DROP TRIGGER draft_yes_brought_back;
-CREATE TRIGGER draft_yes_brought_back AFTER UPDATE OF taken_back ON left_out
-WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
-    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
-        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
-END;
-
-DROP VIEW changes_of_artifacts;

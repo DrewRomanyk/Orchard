@@ -1,0 +1,432 @@
+// Guards rights, tap, data: only what the owner allowed happens while they are away, and nothing is opened twice
+//! One change as a person would tell it: it is built, reviewed, repaired, asked about and merged while the
+//! owner is away, and the Host dies in the middle. Each rule in it has its cases in a journey of its own.
+//! This one shows that they hold together. The review service is made up, a folder stands in for GitHub, and
+//! the agents follow a script.
+//!
+//! **Where Orchard cannot do a step yet, the journey says what happens today** and names what will change
+//! that. Turn that part around once it is there.
+
+mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod sending;
+
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+use program::*;
+use sending::*;
+use serde_json::{Value, json};
+
+const KIND: &str = "cafe/review";
+const STEP: &str = "Implement";
+
+/// Its agent builds, repairs, waits for the checks, asks two things at once, and finishes.
+const WORKER: &str = r#"
+call take_messages {}
+write quiet.txt At night nothing rings.
+call finish_phase {"summary": "Quiet at night", "gaps": []}
+finish
+
+== run 2
+call take_messages {}
+append quiet.txt An alarm still does.
+call finish_phase {"summary": "An alarm still rings", "gaps": [], "handled": "$ids"}
+finish
+
+== run 3
+call take_messages {}
+call save_progress {"note": "Read what Sam wants", "handled": "$ids"}
+call get_brief {}
+among artifacts change call read_artifact {"artifact": "$id"}
+call wait_for {"note": "The next run looks at the checks of the repair.", "on": [{"artifact": "$artifact", "reading": "$reading", "events": ["checks_passed", "checks_failed"]}]}
+finish
+
+== run 4
+call take_messages {}
+call request_help {"kind": "clarification", "goal": "Test it", "situation": "Sam asks for a case.", "ask": "Where does the new case live?", "blocking": true, "safeDefault": "No case yet.", "moreQuestions": [{"kind": "clarification", "goal": "Do what Sam asks", "situation": "The design is about nights only.", "ask": "Are weekends quiet too?", "requestedScope": "Quiet weekends", "blocking": true, "safeDefault": "Only nights.", "recommendation": "Only nights", "options": [{"label": "Only nights", "consequence": "It stays as approved."}, {"label": "Weekends too", "consequence": "It gets larger."}]}]}
+finish
+
+== run 5
+call take_messages {}
+append quiet.txt Its case lives beside it.
+call finish_phase {"summary": "It has a case", "gaps": [], "handled": "$ids"}
+finish
+"#;
+
+/// The review service with its folder, and everything that Orchard asked it.
+struct Service {
+    there: PathBuf,
+    folder: PathBuf,
+}
+
+impl Service {
+    /// Brings its artifact type in too.
+    fn new(place: &Place) -> Self {
+        let (there, folder) = made_up_github(place);
+        follows_its_branch(&there, &folder);
+        let kind = place.data().join("kinds/review");
+        fs::create_dir_all(&kind).unwrap();
+        for private in [place.data(), place.data().join("kinds")] {
+            fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let ours = concat!(env!("CARGO_MANIFEST_DIR"), "/../../journeys/review-service");
+        for file in ["kind.json", "main.mjs"] {
+            fs::copy(format!("{ours}/{file}"), kind.join(file)).unwrap();
+        }
+        fs::write(kind.join("where"), folder.to_str().unwrap()).unwrap();
+        let service = Self { there, folder };
+        let nothing = json!({ "repository": service.there, "checks": {}, "approvals": {},
+            "comments": [] });
+        fs::write(service.folder.join("reviews.json"), nothing.to_string()).unwrap();
+        service
+    }
+
+    /// Something happens there.
+    fn change(&self, change: impl FnOnce(&mut Value)) {
+        let file = self.folder.join("reviews.json");
+        let mut now: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        change(&mut now);
+        // Its program can read it at the same moment.
+        let new = self.folder.join("reviews.new");
+        fs::write(&new, now.to_string()).unwrap();
+        fs::rename(new, file).unwrap();
+    }
+
+    fn comments(&self, id: &str, about: &Value, text: &str) {
+        let one = json!({ "id": id, "type": "comment", "by": { "id": "sam", "name": "Sam" },
+            "text": text, "about": about });
+        self.change(|now| now["comments"].as_array_mut().unwrap().insert(0, one));
+    }
+
+    fn passes(&self, commit: &Value) {
+        self.change(|now| now["checks"][text(commit)] = "passed".into());
+    }
+
+    fn approves(&self, commit: &Value) {
+        self.change(|now| now["approvals"][text(commit)] = json!(["sam"]));
+    }
+
+    fn questions(&self, question: &str) -> Vec<Value> {
+        let all = fs::read_to_string(self.folder.join("questions")).unwrap_or_default();
+        let all = all.lines().map(|line| serde_json::from_str(line).unwrap());
+        let all = all.filter(|one: &Value| one["question"] == question);
+        all.collect()
+    }
+
+    /// Each action that Orchard ever asked for, with its commit.
+    fn acts(&self) -> Vec<(String, String)> {
+        let of = |one: &Value| (one["action"].clone(), one["artifact"]["version"].clone());
+        let acts = self.questions("act").iter().map(of).collect::<Vec<_>>();
+        let acts = acts.iter();
+        acts.map(|(action, commit)| (text(action).into(), text(commit).into()))
+            .collect()
+    }
+
+    fn head(&self, branch: &Value) -> String {
+        git(&self.there, &["rev-parse", text(branch)])
+    }
+}
+
+/// A workflow of one step, because each run takes its time and what the others do has journeys of its own.
+fn one_step(place: &Place) -> &'static str {
+    let folder = place.path("packs/loop");
+    fs::create_dir_all(folder.join("workflows/build")).unwrap();
+    let pack = json!({ "format": 1, "name": "loop", "version": "1.0.0", "skills": [],
+        "description": "One step.", "workflows": ["build"] });
+    fs::write(folder.join("pack.json"), pack.to_string()).unwrap();
+    let step = json!({ "name": STEP, "purpose": "Build it.", "readOnly": false, "skills": [],
+        "proof": "It is there." });
+    let workflow = json!({ "version": "1.0.0", "name": "Build", "description": "One step.",
+        "phases": [{ "name": "Build", "steps": [step] }] });
+    fs::write(
+        folder.join("workflows/build/workflow.json"),
+        workflow.to_string(),
+    )
+    .unwrap();
+    let design =
+        "## Outcome\n\nIt works.\n\n## Acceptance\n\n- It works.\n\n## Scope\n\nAll of it.\n";
+    fs::write(folder.join("workflows/build/design.md"), design).unwrap();
+    "loop/build"
+}
+
+fn kind(orchard: &Orchard) -> Value {
+    let all = orchard.get("/api/kinds");
+    let mut all = all["attached"].as_array().unwrap().iter();
+    all.find(|one| one["id"] == KIND)
+        .expect("it is there")
+        .clone()
+}
+
+fn named<'a>(all: &'a Value, name: &str) -> &'a Value {
+    let mut all = all.as_array().unwrap().iter();
+    let one = all.find(|one| one["name"] == name);
+    one.unwrap_or_else(|| panic!("no {name}"))
+}
+
+/// The change of this task as the page has it, right after a look.
+fn look(orchard: &Orchard, change: &str) -> Value {
+    orchard.tap(&format!("{change}/look"), &json!({}))
+}
+
+fn field<'a>(artifact: &'a Value, name: &str) -> &'a Value {
+    &named(&artifact["fields"], name)["value"]
+}
+
+fn generation(task: &Value) -> &Value {
+    &phase(task, STEP)["run"]["generation"]
+}
+
+/// The change there, once it has this work.
+fn sent(orchard: &Orchard, service: &Service, task: &str) -> Value {
+    until("it goes there by itself", || {
+        let now = orchard.task(task);
+        now["pullRequest"]["work"] == phase(&now, STEP)["result"]["commit"]
+    });
+    let sent = ended(orchard, task, 1);
+    assert_eq!(sent["state"], "opened", "{sent:#}");
+    until("it is linked", || {
+        orchard.task(task)["pullRequest"]["artifactId"].is_string()
+    });
+    let sent = orchard.task(task)["pullRequest"].clone();
+    assert_eq!(service.head(&sent["branch"]), sent["commit"]);
+    sent
+}
+
+/// The owner lets this happen by itself once the checks passed.
+fn by_itself(orchard: &Orchard, project: &str, action: &str) {
+    let rule = json!({ "kindId": KIND, "action": action, "who": "by_itself", "input": [],
+        "conditions": [{ "field": "checks", "is": "passed" }],
+        "shown": named(&kind(orchard)["actions"], action)["shown"], "number": 0 });
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+}
+
+/// The owner opens the page, and Orchard looks for what the last Host was sending.
+fn finds_it(orchard: &Orchard, page: &str) {
+    let (_, answer) = orchard.try_get(page).unwrap();
+    let why = "Pull request #7 was opened for this result already.";
+    assert_eq!(answer["message"], why, "{answer:#}");
+}
+
+#[test]
+fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
+    let place = Place::new();
+    let service = Service::new(&place);
+    let workflow = one_step(&place);
+    place.script("implement", WORKER);
+    // The test makes the calls of the Lead.
+    place.script("lead", "hang\n");
+    // It dies once the change is open and before it wrote that down.
+    let orchard = Orchard::start_and_die_at(&place, Some("sending ended"));
+    let files = json!({ "shown": kind(&orchard)["shown"] });
+    orchard.tap("/api/kinds/cafe%2Freview/agree", &files);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let upstream = json!({ "upstream": at });
+    orchard.tap(&format!("/api/projects/{project}/upstream"), &upstream);
+    orchard.add_lead(&project);
+    // The owner's rule is looser than the repository. It does not ask for an approval.
+    by_itself(&orchard, &project, "merge");
+
+    // 1. The owner approves a design and lets the work out as a draft, and a worker builds.
+    let task = &*orchard.draft_task(&project, "Quiet at night", workflow, DESIGN);
+    let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
+    let mut yes = approval(&orchard.task(task));
+    yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
+    orchard.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    assert_eq!(orchard.task(task).get("pullRequest"), None);
+    assert_eq!(service.questions("create").len(), 0);
+    let page = &*format!("/api/tasks/{task}/pull-request");
+    orchard.start_phase(task, STEP);
+    // 6. The Host is killed while the draft is published. The service shows it only later, and until then the
+    // next Host asks for no second one, although the owner wants it finished. This Host dies at the third
+    // commit.
+    orchard.died();
+    let all = service.folder.join("all");
+    let there = fs::read(&all).unwrap();
+    fs::write(&all, "[]").unwrap();
+    let orchard = Orchard::start_and_die_at(&place, Some("sending ended:2"));
+    let cut = orchard.task(task)["pullRequest"].clone();
+    let finish = json!({ "shown": cut["shown"], "byItself": cut["becomes"]["byItself"] });
+    let (_, why) = orchard.refused(&format!("{page}/finish"), &finish);
+    let arrives = "The pull request can still arrive, and asking again could open a second one.";
+    assert!(why.starts_with(arrives), "{why}");
+    fs::write(&all, there).unwrap();
+    orchard.until_status(task, STEP, "result");
+    orchard.accept(task, STEP, true);
+    finds_it(&orchard, page);
+    let first = sent(&orchard, &service, task);
+    assert_eq!(
+        (&first["number"], &first["draft"]),
+        (&json!(7), &json!(true))
+    );
+    let change = &*format!("/api/artifacts/{}", text(&first["artifactId"]));
+    let there = look(&orchard, change);
+    assert_eq!(there["afterDraft"]["still"], true, "{there:#}");
+
+    // 2. A reviewer asks for a change.
+    service.comments("c1", &first["commit"], "Does an alarm still ring?");
+    look(&orchard, change);
+    let now = orchard.task(task);
+    let held = &now["artifacts"][0]["held"];
+    assert_eq!(held[0]["event"], "comment_written", "{held:#}");
+    // TODAY: the comment is there for the owner, and only their tap lets the task take it up. Row 5 in
+    // docs/proposals/many-changes.md, "Comments", changes that. What comes of it goes onto the draft by itself.
+    assert_eq!(phase(&now, STEP)["status"], "done");
+    assert_eq!(*generation(&now), 1);
+    better(&orchard, task, "Sam asks whether an alarm still rings.");
+    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
+    let second = sent(&orchard, &service, task);
+    assert_ne!(second["commit"], first["commit"]);
+    assert_eq!(second["artifactId"], first["artifactId"]);
+
+    // 3. The task waits for the checks of its repair, and no agent runs meanwhile.
+    service.comments(
+        "c2",
+        &second["commit"],
+        "Add a case. And what about weekends?",
+    );
+    let there = look(&orchard, change);
+    assert_eq!(there["version"], second["commit"]);
+    assert_eq!(*field(&there, "checks"), "waiting");
+    reopen(&orchard, task, "Sam wants a case, and quiet weekends.");
+    orchard.resume(task, STEP);
+    let now = orchard.until_status(task, STEP, "waits");
+    let waits = &phase(&now, STEP)["waitsFor"];
+    assert_eq!(waits["on"][0]["events"].as_array().unwrap().len(), 2);
+    assert_eq!(waits.get("endsAt"), None, "{waits:#}");
+    let agents = || place.number("SELECT count(*) FROM workers WHERE stopped=0");
+    until("no agent runs", || agents() == Some(0));
+
+    // 4. A success for the commit before shows up late, and then once more. Neither moves the task, and the
+    // owner reads why the last state stays.
+    let passed = "SELECT version FROM artifact_news WHERE event='checks_passed' ORDER BY seq";
+    service.passes(&first["commit"]);
+    for _ in 0..2 {
+        service.change(|now| now["stale"] = first["commit"].clone());
+        let old = look(&orchard, change);
+        assert_eq!(old["version"], second["commit"]);
+        let why =
+            "Its source answered with a state that may be from before, so the last one stays.";
+        assert_eq!(old["why"], why);
+        assert_eq!(place.rows(passed), [""; 0]);
+        let waits = phase(&orchard.task(task), STEP)["waitsFor"].clone();
+        assert_eq!(waits.get("endsAt"), None, "{waits:#}");
+        service.change(|now| now["stale"] = Value::Null);
+        let there = look(&orchard, change);
+        assert_eq!(there.get("why"), None);
+        assert_eq!(*field(&there, "checks"), "waiting");
+    }
+    assert_eq!(agents(), Some(0));
+    assert_eq!(*generation(&orchard.task(task)), 3);
+
+    // Its own success lets it go on, without a tap.
+    service.passes(&second["commit"]);
+    look(&orchard, change);
+    assert_eq!(place.rows(passed), [text(&second["commit"])]);
+    // It gets quiet first. The test does not wait for that.
+    place.sql("UPDATE news_waits SET since=since-60000");
+    place.sql("UPDATE artifact_news SET at=at-60000");
+
+    // 5. It asks two things. The design covers the first, and the second makes the work larger.
+    let now = orchard.until_status(task, STEP, "asks");
+    assert_eq!(*generation(&now), 4);
+    // TODAY: the run started by itself, so its questions start no Lead (decision 003). Only the owner's tap
+    // gives them to it. Issue 299 asks whether the owner can choose otherwise.
+    let mut ask = json!({ "generation": 0, "working": false, "waiting": [] });
+    orchard.choose(&mut ask, STAND_IN);
+    for question in now["requests"].as_array().unwrap() {
+        assert_eq!(question["with"], "owner", "turn step 5 around");
+        ask["version"] = question["version"].clone();
+        let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
+        orchard.tap(&path, &ask);
+        // It is at work for the second one.
+        ask["generation"] = 1.into();
+        ask["working"] = true.into();
+    }
+    let lead = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
+    let lead = json!({ "id": place.rows(lead)[0], "run": { "generation": 1 } });
+    let by_lead = |tool: &str, given: Value| call(&place, &lead, tool, &given);
+    by_lead("get_brief", json!({})).unwrap();
+    let asked = by_lead("take_messages", json!({})).unwrap();
+    let asked = asked["questions"].as_array().unwrap();
+    let [case, weekends] = &asked[..] else {
+        panic!("{asked:#?}")
+    };
+    let answer = |of: &Value| {
+        json!({ "requestId": of["id"], "version": of["version"],
+        "note": "As the design says.", "basis": "Approved design, publication 1, Scope" })
+    };
+    let said = by_lead("answer_question", answer(case)).unwrap();
+    assert_eq!(said["state"], "answered", "{said}");
+    let why = by_lead("answer_question", answer(weekends)).unwrap_err();
+    assert!(why.starts_with("Only the owner can settle this"), "{why}");
+    let up = json!({ "requestId": weekends["id"], "version": weekends["version"] });
+    by_lead("pass_up", up).unwrap();
+    by_lead(
+        "finish",
+        json!({ "note": "One is answered, and one is the owner's." }),
+    )
+    .unwrap();
+    // Nobody else lets the work go on, and the owner is asked once.
+    let now = orchard.task(task);
+    assert_eq!(phase(&now, STEP)["status"], "asks");
+    let question = open_question(&now);
+    assert_eq!(question["ask"], "Are weekends quiet too?");
+    assert_eq!(question["with"], "owner");
+    let (path, start) = resume(&now, STEP);
+    orchard.refused(&path, &start);
+    let (path, nights) = answer_and_go_on(&orchard, &now);
+    orchard.tap(&path, &nights);
+
+    // 6 once more, for a later commit.
+    orchard.died();
+    let orchard = Orchard::start(&place);
+    orchard.until_status(task, STEP, "result");
+    orchard.accept(task, STEP, true);
+    assert_eq!(*generation(&orchard.task(task)), 5);
+    finds_it(&orchard, page);
+    let third = sent(&orchard, &service, task);
+    assert_ne!(third["commit"], second["commit"]);
+    assert_eq!(third["artifactId"], first["artifactId"]);
+
+    // 7. The checks of the repair passed long ago, and still no rule did anything, because it is a draft. The
+    // owner ends that with one tap, which names what acts from then on.
+    by_itself(&orchard, &project, "request_review");
+    let there = look(&orchard, change);
+    assert_eq!(service.acts(), [], "nothing acts at a draft");
+    let acts = &there["afterDraft"]["byItself"];
+    assert_eq!(acts.as_array().unwrap().len(), 2, "{acts:#}");
+    let ready = json!({ "action": "make_ready", "input": [], "version": there["version"],
+        "reading": there["reading"], "shown": named(&there["can"], "make_ready")["shown"],
+        "byItself": acts });
+    let ready = orchard.tap(&format!("{change}/act"), &ready);
+    assert_eq!(ready["state"], "did", "{ready:#}");
+
+    // The repository wants an approval of exactly this commit. The owner's rule does not ask for one, and
+    // still Orchard asks for no merge before the repository allows it. The second rule shows that: Orchard
+    // tries both in the order of their names, so once it asked for a review it had left the merge alone.
+    service.approves(&second["commit"]);
+    service.passes(&third["commit"]);
+    let there = look(&orchard, change);
+    assert_eq!(*field(&there, "checks"), "passed");
+    let third = text(&third["commit"]).to_owned();
+    until("a review is asked for", || {
+        let acts = service.acts();
+        acts.iter().any(|(action, _)| action == "request_review")
+    });
+    let mut all = vec![
+        ("make_ready".into(), third.clone()),
+        ("request_review".into(), third.clone()),
+    ];
+    assert_eq!(service.acts(), all, "no merge before the approval");
+    service.approves(&third.clone().into());
+    look(&orchard, change);
+    until("it is merged", || {
+        orchard.task(task)["pullRequest"]["stands"] == "merged"
+    });
+    assert_eq!(service.head(&json!("main")), third);
+    all.push(("merge".into(), third));
+    assert_eq!(service.acts(), all, "nothing else, and nothing is deployed");
+    assert_eq!(service.questions("create").len(), 1, "and no second change");
+    assert!(orchard.stop().success());
+}

@@ -1,3 +1,4 @@
+// Guards rights, data: nothing happens twice after a lost answer, and only for who may ask
 //! A worker that lost a reply hears what its call really did, and nothing happens twice. The
 //! Host finds what is left to do after a crash. Two connections to one SQLite file. The Host,
 //! git and the checks are stand-ins.
@@ -122,10 +123,12 @@ impl Desk {
             newest: 1,
             publication: 0,
             plan: 0,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -235,6 +238,7 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
         waiting: &waiting,
         newer: Some("newer"),
         joins: Some(joins),
+        design: None,
     };
     let first = tap();
     let resume = async |shown| desk.one.resume(first, &build, shown, Desk::order(1)).await;
@@ -394,6 +398,7 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                     waiting: &waiting,
                     newer: None,
                     joins: None,
+                    design: None,
                 };
                 let order = Desk::order(1);
                 done(desk.one.resume(tap(), phase, shown, order).await?).worker
@@ -481,7 +486,11 @@ async fn only_checks_on_a_current_save_run() -> Result<()> {
         commit,
         name: "test",
     };
-    let attempt = desk.one.start_check(on("c1")).await?.unwrap();
+    let attempt = desk
+        .one
+        .start_check(on("c1"), &desk.phases[0])
+        .await?
+        .unwrap();
     assert!(desk.one.check_is_wanted(on("c1"), attempt).await?);
     // Still first after a crash.
     assert_eq!(next().await?, Some(first));
@@ -510,7 +519,7 @@ async fn a_check_result_that_nobody_took_does_not_hold_up_a_finish() -> Result<(
         commit: "c1",
         name: "test",
     };
-    let attempt = desk.one.start_check(on).await?.unwrap();
+    let attempt = desk.one.start_check(on, &desk.phases[0]).await?.unwrap();
     let ended = desk.one.end_check(on, attempt, CheckState::Fail, "Quiet.");
     assert!(ended.await?);
     let untaken = "SELECT count(*) FROM deliveries WHERE state='pending'";
@@ -544,7 +553,11 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
         Ok::<_, sqlx::Error>(told.collect::<Vec<_>>())
     };
     desk.one.save(&worker, saving(0, "c1")).await?;
-    let first = desk.one.start_check(on("c1")).await?.unwrap();
+    let first = desk
+        .one
+        .start_check(on("c1"), &desk.phases[0])
+        .await?
+        .unwrap();
     let ended = desk
         .one
         .end_check(on("c1"), first, CheckState::Fail, "No file.");
@@ -552,7 +565,11 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
     desk.one.save(&worker, saving(1, "c2")).await?;
     let failed = ["fail", "c1", "No file."].map(str::to_owned);
     assert_eq!(told().await?, std::slice::from_ref(&failed));
-    let second = desk.one.start_check(on("c2")).await?.unwrap();
+    let second = desk
+        .one
+        .start_check(on("c2"), &desk.phases[0])
+        .await?
+        .unwrap();
     assert_eq!(
         told().await?,
         [failed],
@@ -567,7 +584,11 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
     // It runs again and nobody knows how that ended. What it printed is not from the pass.
     let seen = [("test".to_owned(), CheckState::Pass, second)];
     done(desk.one.rerun_checks(tap(), &build, "c2", &seen).await?);
-    let third = desk.one.start_check(on("c2")).await?.unwrap();
+    let third = desk
+        .one
+        .start_check(on("c2"), &desk.phases[0])
+        .await?
+        .unwrap();
     let ended = desk
         .one
         .end_check(on("c2"), third, CheckState::Unknown, "Lost.");
@@ -594,13 +615,13 @@ async fn an_accepted_phase_hears_how_a_check_ended_now() -> Result<()> {
         let Finished::Proposed(result) = finished.await? else {
             panic!("not proposed")
         };
-        let first = desk.one.start_check(on()).await?.unwrap();
+        let first = desk.one.start_check(on(), &desk.phases[0]).await?.unwrap();
         let ended = desk.one.end_check(on(), first, before, "Before.");
         assert!(ended.await?);
         desk.accept_with(&result, "c1", before, first).await?;
         let shown = [("test".to_string(), before, first)];
         done(desk.one.rerun_checks(tap(), &build, "c1", &shown).await?);
-        let second = desk.one.start_check(on()).await?.unwrap();
+        let second = desk.one.start_check(on(), &desk.phases[0]).await?.unwrap();
         let ended = desk.one.end_check(on(), second, now, "Now.");
         assert!(ended.await?);
 
@@ -651,6 +672,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         waiting: &desk.waiting(&build).await?,
         newer: None,
         joins: None,
+        design: None,
     };
     // Somebody else goes on with it.
     let agy = AccountKind::Antigravity;

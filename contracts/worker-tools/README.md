@@ -4,7 +4,8 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 
 | Tool | Role | Ends the run |
 |---|---|---|
-| `get_brief`, `take_messages`, both with a [part](read_part.schema.json) | every | no |
+| `get_brief`, with a [part](read_part.schema.json) | every | no |
+| `take_messages`, with a [part](read_part.schema.json) | all but whoever reads logs | no |
 | [save_progress](save_progress.schema.json) | worker, designer, Lead | no |
 | [attach_evidence](attach_evidence.schema.json) | worker | no |
 | [request_help](../request-help/README.md) | worker, designer | yes |
@@ -24,12 +25,13 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [reply_to_owner](reply_to_owner.schema.json) | Lead, [thread](../../docs/decisions/017-threads.md) | no |
 | [finish](finish.schema.json) | Lead, thread | yes |
 | [submit_feedback](../submit-feedback/README.md) | worker, designer, Lead | no |
+| [answer_logs](answer_logs.schema.json) | whoever [reads the logs](../../docs/decisions/020-rollout.md#an-agent-reads-the-logs) of a flag | yes |
 
 - **A designer has only the tools that name it.** It works before the owner approved anything, see [022](../../docs/decisions/022-design-phase.md). Whoever reviews its design has the same ones without `write_design`. A new tool is refused there until somebody adds it, so never add one that reaches anybody outside of Orchard.
-- No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
+- No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for one session: the first one that calls a tool has them until the room ends.
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
-- `read_plan` never says who is signed in. It leaves plugin accounts for the owner to choose when [accepting the list](../proposal/README.md).
+- `read_plan` never says who is signed in.
 
 [Measure what each role sees](field-notes.md), including the first two replies.
 
@@ -72,7 +74,7 @@ If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides
 
 - **A yes is refused until this run was given every part.** Agent tools cut a long answer without a word, so no part has more than 20,000 bytes. What the worker says of its own work comes last, under names that say so.
 - A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner.
-- `steered` says that somebody also wrote to the agent in the product of its plugin, or that Orchard cannot tell. If that turns out after this run began to read, **the first yes is refused with that sentence**, and the next one counts.
+- `steered` says that somebody also wrote to the agent, or that Orchard cannot tell. Only a run from before version 76 through a plugin can have that.
 - A yes counts only if everything that would send the result to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, and the answer says `with: owner` and why. A yes stands. There is no word for accepting despite a check, and none for "no".
 - If the worker should change something, the Lead says `leave_to_owner` with `repair`. The owner finds that text in the field of "Send back" and can change it. Nothing reaches a worker without their tap.
 
@@ -81,7 +83,7 @@ If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides
 Codex and Claude Code are [told to take 500,000 bytes whole](../../crates/runner/README.md#long-answers-from-orchard). For every other tool, and for anything longer, `get_brief`, `take_messages` and `read_plan` come in parts of less than 20,000 bytes. The agent calls without `part` first, and each part names the call that brings the next.
 
 - **All parts belong to one text.** If the brief changed since part 1, the agent is told to begin again. Messages and plan stay as they were at part 1.
-- **Nothing ends without the brief, nor before the last part was handed out.** `finish_phase` and `finish` are refused until then, and no message can be marked as handled or answered. An agent can still ask for help.
+- **Nothing ends without the brief, nor before the last part was handed out.** `finish_phase` and `finish` are refused until then, as is a `clear` of `answer_logs`, and no message can be marked as handled or answered. An agent can still ask for help.
 - Orchard keeps in memory what was read, so after a restart the agent begins again. That a part was handed out does not prove that a model read it.
 
 ## The brief again
@@ -93,3 +95,5 @@ An agent tool can replace a long conversation by a summary. The design, the skil
 `get_brief` can be called as often as needed. Within one run it gives the same design, skills and earlier results.
 
 **[An agent that goes on](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) in its own conversation gets only what is new at first,** if it is certain that the rest arrived there: the owner's order, its last save, its answers, what the checks said and the earlier results. `goesOn` says so. If it calls `get_brief` again, it gets everything from then on. In the next step of its phase it also gets what is new there, and `yours` marks the results that it handed in itself. An agent that takes over from another one in the middle of a phase finds in `toldBefore` what the owner and the Lead said in the steps before.
+
+**A later step hears what was decided in an earlier one.** Beside each earlier result, `told` has the owner's answers and notes that its agents got, with the approval that they are about. It has none from before the present approval and none about work that was undone. That is information, and a permission given there was for that step. What the Lead answered is [left out](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on), unless the owner corrected it: then the owner's answer stands there.

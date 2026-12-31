@@ -7,6 +7,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
+    artifact_links::ends_waits,
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     lines,
@@ -14,7 +15,12 @@ use crate::{
     values::json,
 };
 
-/// The last phases of a change, with the accepted result that is then the one of the whole change.
+/// Why an agent of such a phase waits for nothing any more.
+pub(crate) const WENT_ON: &str = "You went on without this phase meanwhile.";
+pub(crate) const OPENED: &str = "You opened earlier work again meanwhile.";
+pub(crate) const APPROVED: &str = "You approved another brief meanwhile.";
+
+/// The last phases of a task, with the accepted result that is then the one of the whole task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rest {
     /// The approval it is for.
@@ -124,6 +130,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        ends_waits(&mut tx, space, task, None, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
@@ -229,21 +236,24 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now for the change that this step builds. For a tap that
-/// ends it.
-pub(crate) async fn is_left_out(
+/// Whether what the owner saw is what counts now, for a tap that brings back what they had left out. If it also
+/// goes back to earlier work, it says `why`. None of that starts anything, so no later phase goes on by itself with
+/// what it waited for.
+pub(crate) async fn back_to_earlier(
     tx: &mut SqliteConnection,
     space: &str,
-    phase: &str,
-    shown: Option<&str>,
+    task: &str,
+    (shown, why): (Option<&str>, Option<&str>),
 ) -> Result<bool> {
-    let now: Option<String> = sqlx::query_scalar(
-        "SELECT o.id FROM left_out_now o JOIN phases p ON p.space=o.space AND p.line=o.line
-        WHERE p.space=? AND p.id=?",
-    )
-    .bind(space)
-    .bind(phase)
-    .fetch_optional(tx)
-    .await?;
-    Ok(now.as_deref() == shown)
+    let now = match crate::lines::first(tx, space, task).await? {
+        Some(line) => left_out(tx, space, &line).await?,
+        None => None,
+    };
+    if now.as_ref().map(|now| &*now.id) != shown {
+        return Ok(false);
+    }
+    if let Some(why) = shown.map(|_| WENT_ON).or(why) {
+        ends_waits(tx, space, task, None, why).await?;
+    }
+    Ok(true)
 }

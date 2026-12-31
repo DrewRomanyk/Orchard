@@ -43,7 +43,7 @@ export function useTicks(task: Task, revision: number): Ticks {
 
 const inShort = (review: DesignReview): string => {
   const { open, notFollowed, repaired } = answersIn(review);
-  const parts = [open.length > 0 && `${open.length} open`, notFollowed.length > 0 && `${notFollowed.length} not followed`, repaired.length > 0 && `${repaired.length} repaired`].filter((one) => one !== false);
+  const parts = [open.length > 0 && `${open.length} open`, notFollowed.length > 0 && `${notFollowed.length} not followed`, repaired.length > 0 && `${repaired.length} repaired, as its agent says`].filter((one) => one !== false);
   return parts.length > 0 ? `${count(review.findings.length, "finding")}, ${list(parts)}` : review.gaps.length > 0 ? "it could not check everything" : "it found nothing to repair";
 };
 
@@ -54,7 +54,7 @@ export function ReviewLine({ task, revision }: { task: Task; revision: number })
   const [name, of] = [nameOf(task, revision), nameOf(task, found.of.revision)];
   return (
     <p className="text-sm text-muted-foreground">
-      {of !== name && <b className="font-semibold text-foreground">{name} was not reviewed. </b>}
+      {of !== name && <b className="font-semibold text-foreground">Changed since the review. </b>}
       The review of {of}: {inShort(found.review)}. <button type="button" className="link" onClick={() => leadTo(HEAD)}>Read it</button>
     </p>
   );
@@ -76,14 +76,14 @@ export function ReviewPart({ view, revision, ticks }: { view: TaskView; revision
       <div>
         <h3 id={HEAD} tabIndex={-1} className="font-semibold">Review of {name}</h3>
         <p className="text-sm text-muted-foreground">
-          By <Inert text={accountName(accounts, review.accountId)} />, <When at={review.at} />. {review.word === "clear" ? "It says that this can be built as it stands." : "It says that something has to be repaired or could not be checked."} It approves nothing.
-          {of.revision !== revision && <> {nameOf(task, revision)} came after it and was not reviewed.</>}
+          By <Inert text={accountName(accounts, review.accountId)} />, <When at={review.at} />. {review.word === "clear" && "It says that this can be built as it stands. "}{ticks && "You still decide."}
+          {of.revision !== revision && <> {nameOf(task, revision)} came after it.</>}
         </p>
       </div>
       <Findings title="Open" all={open} task={task} ticks={ticks} />
       <Findings title="Not followed" all={notFollowed} task={task} ticks={ticks} />
       {review.gaps.length > 0 && <div><p className="font-semibold">What the review could not check</p><ul className="pl-4.5">{review.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></div>}
-      {repaired.length > 0 && <More title={`Repaired (${repaired.length})`}>{() => <Findings all={repaired} task={task} ticks={undefined} />}</More>}
+      {repaired.length > 0 && <More title={`Repaired, as its agent says (${repaired.length})`}>{() => <Findings all={repaired} task={task} ticks={undefined} />}</More>}
       <More title="What the reviewer says">{() => <Said plain by="Its own words"><Doc text={review.summary} top={4} /></Said>}</More>
     </section>
   );
@@ -97,7 +97,7 @@ function Findings({ title, all, task, ticks }: { title?: string; all: Found[]; t
       <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2.5" aria-label={title ?? "Repaired"}>
         {all.map(({ number, finding }) => (
           <li key={number} className="grid grid-cols-[minmax(0,1fr)] gap-2">
-            <FindingCard finding={finding.found} action={ticks ? <Tick checked={ticks.has(number)} onTick={(yes) => ticks.tick(number, yes)}>Send back finding {number}</Tick> : <span className="text-muted-foreground">Finding {number}</span>} />
+            <FindingCard finding={finding.found} id={`finding-${number}`} action={ticks ? <Tick about={`finding-${number}`} checked={ticks.has(number)} onTick={(yes) => ticks.tick(number, yes)}>Send back finding {number}</Tick> : <span className="text-muted-foreground">Finding {number}</span>} />
             <Answer finding={finding} task={task} />
           </li>
         ))}

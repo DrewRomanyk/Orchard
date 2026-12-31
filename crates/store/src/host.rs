@@ -9,6 +9,7 @@ use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
     Store,
+    checks::may_start,
     commands::Tap,
     leads::may_act,
     projects::kind_name,
@@ -85,6 +86,8 @@ pub struct Standing {
     pub before: Option<String>,
     /// What it reads, if it runs in a thread with a folder.
     pub reads: Option<FolderRead>,
+    /// The owner interrupted the run before, so only the same agent may go on in this one.
+    pub interrupts: bool,
 }
 
 /// Something a worker was handed.
@@ -362,7 +365,7 @@ impl Store {
     /// The worker a token was given to, also after it ended. Only for reading what it did.
     pub async fn once_admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
         let found: Option<Admitted> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.project, p.task, p.designs, p.review
+            "SELECT s.space, s.phase, s.generation, p.project, p.task, p.designs, p.review, p.rollout
             FROM worker_sessions s
             JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.hash=?",
         )
@@ -393,6 +396,7 @@ impl Store {
         type Row = (
             Option<String>,
             Option<String>,
+            Option<String>,
             String,
             bool,
             bool,
@@ -405,13 +409,16 @@ impl Store {
             Option<String>,
             Option<String>,
             Option<String>,
+            bool,
         );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT p.project, p.task, r.account, p.read_only, p.designs, p.review,
+            "SELECT p.project, p.task, p.rollout, r.account, p.read_only, p.designs, p.review,
             r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
             r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
-            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
+            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task),
+            EXISTS (SELECT 1 FROM interrupts i WHERE i.space=r.space AND i.phase=r.phase
+                AND i.started=r.generation)
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
@@ -438,6 +445,7 @@ impl Store {
             |(
                 project,
                 task,
+                rollout,
                 account,
                 read_only,
                 designs,
@@ -450,8 +458,9 @@ impl Store {
                 model,
                 effort,
                 before,
+                interrupts,
             )| Standing {
-                is_for: is_for(project, task),
+                is_for: is_for((project, task, rollout)),
                 account,
                 read_only,
                 designs,
@@ -464,6 +473,7 @@ impl Store {
                 asks: Asks { model, effort },
                 before,
                 reads,
+                interrupts,
             },
         ))
     }
@@ -605,7 +615,7 @@ impl Store {
             return Ok(Reported::Fenced);
         }
         let facts = PhaseFacts::read(&mut tx, &worker.space, &worker.phase).await?;
-        if facts.is_some_and(|facts| facts.is_for == RunFor::Thread) {
+        if facts.is_some_and(|facts| matches!(facts.is_for, RunFor::Thread | RunFor::Logs { .. })) {
             return Ok(Reported::WrongRole);
         }
         let earlier: i64 = sqlx::query_scalar(
@@ -672,8 +682,8 @@ impl Store {
             .collect()
     }
 
-    /// The oldest check of a project that waits, on a commit that is some phase's current save. One
-    /// of a dropped task or an archived project goes on waiting. One that was running when the Host died waits again.
+    /// The oldest check of a project that waits, with a phase that it counts for and whose current save it
+    /// is on. One of a dropped task or an archived project goes on waiting. One that was running when the Host died waits again.
     /// Checks on older commits, and those that count for no task any more, are cancelled.
     pub async fn next_check(&self, space: &str, project: &str) -> Result<Option<NextCheck>> {
         let mut tx = self.write().await?;
@@ -686,15 +696,14 @@ impl Store {
         .bind(project)
         .execute(&mut *tx)
         .await?;
-        let next: Option<(String, String, String)> = sqlx::query_as(
-            "SELECT f.phase, c.files, c.name FROM checks c
-            JOIN phase_facts f ON f.space=c.space AND f.project=c.project AND f.files=c.files
-            WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running')
-            AND f.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=f.space
-                AND d.task=f.task AND d.taken_up IS NULL)
-            AND c.project NOT IN (SELECT project FROM archived_projects r WHERE r.space=c.space)
-            ORDER BY c.rowid, f.position LIMIT 1",
-        )
+        let next: Option<(String, String, String)> = sqlx::query_as(concat!(
+            "SELECT s.phase, c.files, c.name FROM checks c
+            JOIN check_states s USING(space,project,files,name)
+            JOIN phases p ON p.space=s.space AND p.id=s.phase
+            WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running') AND ",
+            may_start!(),
+            " ORDER BY c.rowid, p.position LIMIT 1"
+        ))
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    Disposition, Pace, Trigger,
+    Budget, Disposition, Pace, RoutePolicy, Trigger,
     needs_person::{Action, Level, says, strictest},
     rollout::percent,
 };
@@ -17,7 +17,7 @@ use crate::{
     beforehand::{self, note_rests, set_rested, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
-    draft_rights, leads, limits,
+    interrupts, leads, limits,
     projects::stored_policy,
     rollouts::{WaitingFlag, pause_these, waiting},
     values::{from_json, json},
@@ -102,7 +102,7 @@ async fn holders(
 ) -> Result<Vec<NeedsPerson>> {
     let (tasks, project, id, also) = match about {
         About::Phase(id) => (
-            "SELECT task FROM phases WHERE space=?1 AND id=?3",
+            "SELECT task FROM phase_owners WHERE space=?1 AND phase=?3",
             "SELECT project FROM phases WHERE space=?1 AND id=?3",
             id,
             "",
@@ -138,11 +138,6 @@ async fn holders(
     let mut all: Vec<_> = rows.into_iter().map(|row| read(action, row)).collect();
     all.sort_by_key(|one| one.level);
     Ok(all)
-}
-
-fn named(action: &str) -> Result<Action> {
-    let unknown = || Error::Decode(format!("nobody knows the action {action}").into());
-    Action::named(action).ok_or_else(unknown)
 }
 
 type Row = (i64, Option<String>, Option<String>, String, i64, String);
@@ -238,9 +233,9 @@ impl Store {
             phase,
             generation,
         } = worker;
-        let mut tx = self.0.begin().await?;
-        let (automatic, lead): (bool, bool) = sqlx::query_as(
-            "SELECT w.automatic, p.task IS NULL AND p.project IS NOT NULL FROM workers w
+        let mut tx = self.write().await?;
+        let (automatic, lead, logs): (bool, bool, bool) = sqlx::query_as(
+            "SELECT w.automatic, p.task IS NULL AND p.project IS NOT NULL, p.rollout IS NOT NULL FROM workers w
             JOIN phases p ON p.space=w.space AND p.id=w.phase
             WHERE w.space=? AND w.phase=? AND w.generation=?",
         )
@@ -253,6 +248,22 @@ impl Store {
             return Ok(None);
         }
         let mut kept = held(&mut tx, space, Action::Start, About::Phase(phase)).await?;
+        if logs && kept.is_some() {
+            // The reader was handed out before the setting changed. A retry must leave
+            // this same step with the owner too, even if the setting goes away meanwhile.
+            sqlx::query(
+                "UPDATE log_readers SET kept=1 WHERE space=?1 AND phase=?2 AND EXISTS
+                (SELECT 1 FROM log_readings g WHERE g.space=?1 AND g.rollout=log_readers.rollout
+                AND g.generation=?3 AND g.says IS NULL)",
+            )
+            .bind(space)
+            .bind(phase)
+            .bind(generation)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(kept);
+        }
         if !lead || kept.is_some() {
             return Ok(kept);
         }
@@ -344,6 +355,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if action == Action::Start {
+            interrupts::need_person(&mut tx, space).await?;
             note_rests(&mut tx, space).await?;
         }
         tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
@@ -410,12 +422,24 @@ impl Store {
         if ended.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        // A design can publish before acceptance. Unlike a project rule it has no later acceptance
+        // to separate what waited from what the owner allows next.
+        if matches!(action, Action::Push | Action::Open) {
+            sqlx::query(
+                "UPDATE draft_rights SET ended_by=?1, ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
+                WHERE space=?2 AND ended_at IS NULL AND task IN
+                    (SELECT t.id FROM tasks t WHERE t.space=?2 AND (?3 IS NULL OR t.project=?3)
+                    AND (?4 IS NULL OR t.id IN (SELECT task FROM members WHERE space=?2 AND initiative=?4)))",
+            )
+            .bind(tap.owner)
+            .bind(space)
+            .bind(&project)
+            .bind(&initiative)
+            .execute(&mut *tx)
+            .await?;
+        }
         keep(&mut tx, space, &then, &lets).await?;
         keep_drafts(&mut tx, space, &drafts).await?;
-        if let Action::Push | Action::Open = action {
-            let its = tasks_at(&mut tx, space, (&project, &initiative)).await?;
-            draft_rights::keep(&mut tx, space, number, &its).await?;
-        }
         tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
             .await?;
         tx.commit().await?;
@@ -496,7 +520,9 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) 
     all.flags = shared.all.flags;
     let mut opens = Vec::new();
     for action in [Action::Push, Action::Open] {
-        opens.extend(held(tx, space, action, About::Task(task)).await?);
+        if held(tx, space, action, About::Task(task)).await?.is_some() {
+            opens.push(action);
+        }
     }
     let ended = sqlx::query_scalar(
         "SELECT max(n.ended_at) FROM needs_person n JOIN members m ON m.space=n.space
@@ -576,7 +602,7 @@ async fn keep_drafts(tx: &mut SqliteConnection, space: &str, drafts: &[String]) 
 pub(crate) struct Resting {
     all: GoesOnThen,
     /// What a right to open pull requests could not do for the task.
-    opens: Vec<NeedsPerson>,
+    opens: Vec<Action>,
     /// Until when its initiative kept that before. What waited then stays with the owner too.
     ended: Option<i64>,
     drafts: Vec<String>,
@@ -621,11 +647,10 @@ pub(crate) async fn keep_resting(
         }
     }
     let mut until = ended;
-    for one in opens {
-        let about = About::Task(task);
-        if held(tx, space, one.action, about).await?.is_none() {
+    for action in opens {
+        if held(tx, space, action, About::Task(task)).await?.is_none() {
+            crate::draft_rights::end(tx, (space, task), "Orchard").await?;
             until = Some(tick(tx).await?);
-            draft_rights::keep(tx, space, one.number, &[task.to_owned()]).await?;
         }
     }
     if let Some(until) = until {
@@ -681,8 +706,12 @@ async fn goes_on_then(
                 }
             }
             for one in artifact_links::resting(tx, space).await? {
-                // On an account that asks first it is the owner's turn anyway.
+                // On an account that asks first it is the owner's turn anyway. A budget can come later.
                 let policy = stored_policy(tx, space, &one.account).await?;
+                let policy = policy.map(|policy| RoutePolicy {
+                    budget: Budget::NoLimit,
+                    ..policy
+                });
                 let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
                 if may == Some(Disposition::EligibleForDispatch)
                     && is_only(tx, space, action, &one.phase, (number, None), &mut only).await?
@@ -755,24 +784,11 @@ async fn action_of(tx: &mut SqliteConnection, space: &str, number: i64) -> Resul
     .bind(number)
     .fetch_optional(tx)
     .await?;
-    name.map(|name| named(&name)).transpose()
-}
-
-/// The tasks that a setting there is about.
-async fn tasks_at(
-    tx: &mut SqliteConnection,
-    space: &str,
-    (project, initiative): (&Option<String>, &Option<String>),
-) -> Result<Vec<String>> {
-    sqlx::query_scalar(
-        "SELECT t.id FROM tasks t WHERE t.space=?1 AND (?2 IS NULL OR ?3 IS NULL AND t.project=?2
-            OR t.id IN (SELECT m.task FROM members m WHERE m.space=?1 AND m.initiative=?3))",
-    )
-    .bind(space)
-    .bind(project)
-    .bind(initiative)
-    .fetch_all(tx)
-    .await
+    let read = |name: String| {
+        let unknown = || Error::Decode(format!("nobody knows the action {name}").into());
+        Action::named(&name).ok_or_else(unknown)
+    };
+    name.map(read).transpose()
 }
 
 fn level_of(at: NeedsAt<'_>) -> Level {

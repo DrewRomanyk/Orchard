@@ -1,4 +1,5 @@
-import { audit, expect, pick, test, type Orchard } from "./orchard.ts";
+// Guards tap, data: what one tap archives and brings back, and that deleting needs the name written out
+import { useRepository, audit, expect, pick, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 // Archiving hides a project and stops its work, and it can come back. Only then it can be deleted, for good.
@@ -115,7 +116,7 @@ test("an archived project is deleted only after its name is written", async ({ p
   await open.click();
   const dialog = page.getByRole("dialog", { name: `Delete ${name}?` });
   await expect(dialog).toContainText("Only a copy from before an upgrade still has them. Your repository stays as it is.");
-  await expect(dialog).toContainText("2 tasks have work that is not in your repository. That work is lost.");
+  await expect(dialog).toContainText("2 tasks have work that Orchard couldn’t verify on a local branch. Deleting this project may erase the only copy.");
   await audit(page);
   const sure = dialog.getByRole("button", { name: "Delete", exact: true });
   await dialog.getByRole("textbox").fill(name.slice(0, -1));
@@ -141,6 +142,7 @@ test("the folder of an archived project leads back to it", async ({ page, orchar
   const { repo } = orchard.mock.project("prj-pack");
   const name = await archive(page, orchard);
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(repo);
   await expect(page.getByText(`You archived this as ${name}.`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "true");

@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import type { Account, Phase, Task, Thread } from "../api/types.ts";
+import type { Account, Phase, Task } from "../api/types.ts";
 import * as paths from "../api/paths.ts";
 import { ChevronRight, Talk } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
@@ -12,6 +12,7 @@ import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isRunning, stateWord } from "../ui/words.ts";
 import { PhaseCard, PhaseCards, StepLine } from "./PhaseCards.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { panelOf } from "./Shown.tsx";
 import { useStanding } from "./TaskHead.tsx";
 
@@ -52,14 +53,13 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
     const key = asksAt(task, item);
     if (key !== undefined && !asks.has(key)) asks.set(key, item.kind as State);
   }
-  const lastWork = phases.findLast(({ part }) => part === "build")?.key;
   return (
     <PhaseCards label="The way of this task" count={phases.length}>
       {phases.map(({ key, part, word, steps, talk }) => {
         const all = steps.map((step) => ({ step, at: task.stage === "dropped" && step.is === "now" ? { is: "left", state: "dropped" } as const : atOf(step, asks, now) }));
         // Something in the inbox can be about a flag or a pull request itself, and not about one of these steps.
-        const about = { design: undefined, build: key === lastWork ? "pull-request" : undefined, rollout: "rollout" }[part];
-        const own = about !== undefined && !steps.some((step) => step.key === about) ? asks.get(about) : undefined;
+        const pull = steps.some((step) => step.key === "ok") && !steps.some((step) => step.key === "pull-request") ? asks.get("pull-request") : undefined;
+        const own = part === "rollout" ? asks.get("rollout") ?? pull : pull;
         const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
           <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} />)} head={<>
@@ -109,13 +109,16 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
 
 function FromThread({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const { threadId, begins } = task.cameFrom!;
-  const run = useRead(paths.read.threads).value?.find(({ id }: Thread) => id === threadId)?.run;
+  const thread = useRead(paths.read.threads).value?.find(({ id }) => id === threadId);
+  const run = thread?.run;
   const account = accounts?.find(({ id }) => id === run?.accountId);
   return (
-    <PanelLink panel={`thread.${threadId}`} title={begins} className={STRIP}>
-      <span className="max-w-full min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
-      <End>Thread</End>
-    </PanelLink>
+    <div className="mt-auto flex items-center gap-1">
+      <RowLink of={thread} panel={`thread.${threadId}`} title={begins} className={cn(STRIP, "mt-0 min-w-0 flex-1")}>
+        <span className="max-w-full min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
+        <End>Thread</End>
+      </RowLink>
+    </div>
   );
 }
 

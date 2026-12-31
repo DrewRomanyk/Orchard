@@ -94,7 +94,8 @@ const actions = {
     // GitHub would let an administrator merge past the rules without a word.
     if (WHY_NOT[pr.mergeStateStatus]) no(WHY_NOT[pr.mergeStateStatus]);
     if (pr.mergeStateStatus === "UNSTABLE") {
-      const { fields } = await look(host, pr.id, 1_000_000, [], settings);
+      const { version: seen, fields } = await look(host, pr.id, 1_000_000, [], settings);
+      if (seen !== version) no("GitHub answered about the checks of another commit. Look at it again.");
       const unnamed = (fields.not_passed ?? "").split("; ").filter((name) => name && !despite.split("; ").includes(name));
       if (unnamed.length) no(`These checks did not pass, and the question did not name them: ${unnamed.join("; ")}`);
     }

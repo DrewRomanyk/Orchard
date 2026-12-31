@@ -68,6 +68,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -77,6 +97,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -127,6 +148,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -136,6 +177,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -186,6 +228,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -195,6 +257,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -245,6 +308,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -254,6 +337,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -304,6 +388,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -313,6 +417,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -363,6 +468,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -372,6 +497,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -422,6 +548,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -431,6 +577,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -481,6 +628,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -490,6 +657,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [
@@ -540,6 +708,26 @@
       "level": "project",
       "says": "Merging a pull request always needs a person in “Shop”."
     },
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -549,6 +737,7 @@
         "why": "errors.jsonl was 0.4"
       }
     ],
+    "nextAt": "2026-12-21T22:20:00Z",
     "notEnough": "orders that were made have to be sent again",
     "now": "It is off for everyone. Shall it begin again with 10%?",
     "numbers": [

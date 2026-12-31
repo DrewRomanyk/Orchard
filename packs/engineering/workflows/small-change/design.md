@@ -2,17 +2,16 @@
 
 ## Outcome
 
-Who can do what once this is finished, in one or two sentences.
-
-## Acceptance
-
-- Each case as something a person can try and see.
-- Include the case that goes wrong, such as a repeat, a restart or a refusal.
-
-## Scope
-
-What may change. What stays as it is, even if it looks related.
+What will change for someone?
 
 ## Approach
 
-How it should work, if that is already decided. Link the decision.
+How will you make the change?
+
+## Scope
+
+Where will you change it, and what stays as it is?
+
+## Acceptance
+
+- What can someone try, and what should happen?

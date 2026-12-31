@@ -39,7 +39,7 @@ const MOST_FILES = 300;
 const ALL = `query($id: ID!) {
   viewer { login id }
   node(id: $id) { ... on PullRequest {
-    number title url body state isDraft createdAt headRefOid headRefName baseRefName isCrossRepository
+    number title url body state isDraft createdAt updatedAt headRefOid headRefName baseRefName isCrossRepository
     additions deletions changedFiles mergeable mergeStateStatus reviewDecision isInMergeQueue
     author { ${WHO} }
     headRepositoryOwner { login }
@@ -300,6 +300,8 @@ export async function look(host, id, room, follow = [], settings) {
     link: pr.url,
     place: `${host}/${pr.repository.nameWithOwner}`,
     version: pr.headRefOid,
+    // A push moves it too, also one that brings an earlier commit back.
+    changedAt: pr.updatedAt,
     actsAs: viewer.login,
     ...(follow.length && await followed(host, pr.repository.nameWithOwner, follow)),
     fields: {

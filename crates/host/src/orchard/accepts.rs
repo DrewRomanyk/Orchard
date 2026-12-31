@@ -28,12 +28,12 @@ impl Orchard {
         let only_by_tap = self.store.lead_only_by_tap(SPACE, project).await?;
         let (own, packs) = self.all_packs().await?;
         Ok(WhoAccepts {
+            lead_acts: self.store.lead_acts(SPACE, project).await?,
             settings: (settings.into_iter())
                 .map(|one| shown(one, &packs, &own))
                 .collect(),
             only_by_tap: only_by_tap.map(|why| match why {
                 Only::Plan => OnlyByTap::Plan,
-                Only::Plugin => OnlyByTap::Plugin,
                 Only::Spent => OnlyByTap::Spent,
                 Only::NoBudget => OnlyByTap::NoBudget,
                 Only::AccountAsks => OnlyByTap::AccountAsks,

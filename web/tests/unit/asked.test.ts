@@ -1,3 +1,4 @@
+// Guards tap, data: what an agent asks for is sent as it was shown, and once
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActsThen, ArtifactAction, AskedOutside } from "../../src/api/types.ts";
@@ -72,9 +73,6 @@ test("what rules let happen by itself is one sentence, however many there are", 
   assert.equal(actsThen(acts("Merge")), "Merge can then happen by itself, by your rule, also right away.");
   assert.equal(actsThen(acts("Close", "Merge")), "Close and Merge can then happen by themselves, by your rules, also right away.");
   assert.equal(actsThen(acts("Merge", "Merge")), "Merge can then happen by itself, by your rule, also right away.");
-  const asks = acts("Merge").map((one) => ({ ...one, asks: true }));
-  assert.equal(actsThen(asks), "Merge asks you first, because you chose that it needs a person there.");
-  assert.equal(actsThen([...acts("Close"), ...asks]), "Close can then happen by itself, by your rule, also right away. Merge asks you first, because you chose that it needs a person there.");
   const [merge, close, comment] = acts("Merge", "Close", "Comment") as [ActsThen, ActsThen, ActsThen];
   assert.equal(actsThen([merge, { ...close, who: "lead" }, { ...comment, who: "lead" }, { ...close, who: "worker" }]),
     "Merge can then happen by itself, by your rule, also right away. The Lead can then do this without asking you: Close and Comment. The worker can then do this without asking you: Close.");
@@ -87,9 +85,6 @@ test("only more that can happen by itself is news, or the same action if it does
   assert.equal(actsMore([merge], [close, merge]), true);
   assert.equal(actsMore([merge], [close]), true);
   assert.equal(actsMore([merge], [{ ...merge, shown: "k2" }]), true);
-  // It asked first when the owner read it, and does not any more.
-  assert.equal(actsMore([{ ...merge, asks: true }], [merge]), true);
-  assert.equal(actsMore([merge], [{ ...merge, asks: true }]), false);
   assert.equal(actsMore([{ ...merge, who: "lead" }], [merge]), true);
   assert.equal(actsMore([{ ...merge, who: "lead" }], [{ ...merge, who: "lead" }]), false);
 });

@@ -1,12 +1,13 @@
-use orchard_core::{
-    AccountKind, Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, lead::Skip,
-};
+use std::collections::BTreeSet;
+
+use orchard_core::{AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger, lead::Skip};
 use serde::Serialize;
 use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
-    beforehand::{Because, answered_at, end_because},
+    artifact_links::{self, Clock, Over},
+    beforehand::{Because, answered_at, end_because, held_by_budget},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
@@ -30,6 +31,21 @@ pub struct NewProject<'a> {
     pub base: &'a str,
     pub checks: &'a [ProjectCheck],
     pub how_to_try: Option<&'a HowToTry>,
+}
+
+impl NewProject<'_> {
+    pub(crate) fn receipt(&self, folder: &str) -> String {
+        let how = self.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
+        json(&(
+            "project",
+            self.name,
+            folder,
+            self.git,
+            self.base,
+            json(self.checks),
+            how,
+        ))
+    }
 }
 
 /// What the owner can change about a project later.
@@ -113,6 +129,17 @@ pub(crate) async fn starts_from(
     Ok(base.map(|base| mark_of_start(&base, upstream.as_ref())))
 }
 
+/// What the page showed of the work that goes on once an account is allowed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Allows<'a> {
+    /// What [`Store::starts_when_allowed`] gave, each phase with its [`crate::ToStart::approval`].
+    pub starts: &'a [(String, i64)],
+    /// What [`Store::continues_when_allowed`] gave, each phase with its [`crate::ToContinue::generation`].
+    pub goes_on: &'a [(String, i64)],
+    /// It said that agents there go on by themselves from then on, once their news has come.
+    pub later: bool,
+}
+
 impl Store {
     /// Make an account known. What the owner decided about a known one stays.
     pub async fn save_account(
@@ -136,7 +163,8 @@ impl Store {
         Ok(())
     }
 
-    /// The owner decides what an account may spend.
+    /// The owner decides what an account may spend. If that would let approved work start, it takes
+    /// [`Store::allow`] with the names of that work.
     pub async fn set_budget(
         &self,
         tap: Tap<'_>,
@@ -144,8 +172,42 @@ impl Store {
         budget: Budget,
         was: Budget,
     ) -> Result<Tapped<()>> {
+        self.decide_budget(tap, account, budget, was, None).await
+    }
+
+    /// The owner allows an account without a limit and names what goes on then. If that is anything else
+    /// by now, nothing changes, and the owner looks again.
+    pub async fn allow(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        was: Budget,
+        allows: Allows<'_>,
+        now: Clock<'_>,
+    ) -> Result<Tapped<()>> {
+        self.decide_budget(tap, account, Budget::NoLimit, was, Some((allows, now)))
+            .await
+    }
+
+    async fn decide_budget(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        budget: Budget,
+        was: Budget,
+        said: Option<(Allows<'_>, Clock<'_>)>,
+    ) -> Result<Tapped<()>> {
+        let allows = said.map(|(allows, _)| allows).unwrap_or_default();
+        let may_start = matches!(budget, Budget::NoLimit | Budget::Left);
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
-        let what = json(&("budget", account, budget, was));
+        let shown: BTreeSet<_> = allows.starts.iter().map(|(id, n)| (&**id, *n)).collect();
+        let named: BTreeSet<_> = allows.goes_on.iter().map(|(id, n)| (&**id, *n)).collect();
+        // Without any it says what it always said, so that it can come again after an update.
+        let what = match (shown.is_empty(), allows.later) {
+            (_, true) => json(&("budget", account, budget, was, &shown, &named)),
+            (true, false) => json(&("budget", account, budget, was)),
+            (false, false) => json(&("budget", account, budget, was, &shown)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -161,6 +223,27 @@ impl Store {
             Some(now) if now != was => return Ok(Refusal::Outdated.into()),
             Some(_) => {}
         }
+        if may_start {
+            if let Some((_, now)) = said {
+                // Its wait can be over although no look of the Host has ended it yet.
+                let here = Over::CameOn(account);
+                artifact_links::end_over(&mut tx, tap.space, here, now()).await?;
+            }
+            let now = held_by_budget(&mut tx, tap.space, account).await?;
+            let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
+            let goes_on = artifact_links::held_by_budget(&mut tx, tap.space, account).await?;
+            let next = goes_on.iter().flatten();
+            let next = next.map(|one| (&*one.phase, one.generation));
+            if now != shown || next.collect::<BTreeSet<_>>() != named {
+                return Ok(Refusal::Outdated.into());
+            }
+            if goes_on.is_some() {
+                if said.is_some() && !allows.later {
+                    return Ok(Refusal::Outdated.into());
+                }
+                artifact_links::others_ask(&mut tx, tap.space, account, &named).await?;
+            }
+        }
         sqlx::query("UPDATE accounts SET budget=? WHERE space=? AND id=?")
             .bind(budget)
             .bind(tap.space)
@@ -172,6 +255,42 @@ impl Store {
         if budget != was && budget == name_of(&BUDGETS, Budget::NotSet) {
             end_because(&mut tx, tap.space, Because::Budget(account)).await?;
         }
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner keeps this much of the account's limit for themselves, or nothing with `None`. `was` is what
+    /// the screen showed. Whether it can be kept there at all is for the Host to say.
+    pub async fn set_keeps(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        keeps: Option<u8>,
+        was: Option<u8>,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("keeps", account, keeps, was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let now: Option<Option<u8>> =
+            sqlx::query_scalar("SELECT keeps FROM accounts WHERE space=? AND id=?")
+                .bind(tap.space)
+                .bind(account)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match now {
+            None => return Ok(Refusal::Missing.into()),
+            Some(now) if now != was => return Ok(Refusal::Outdated.into()),
+            Some(_) => {}
+        }
+        sqlx::query("UPDATE accounts SET keeps=? WHERE space=? AND id=?")
+            .bind(keeps)
+            .bind(tap.space)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -253,16 +372,27 @@ impl Store {
         tap: Tap<'_>,
         new: NewProject<'_>,
     ) -> Result<Tapped<String>> {
-        let how = new.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
-        let what = json(&(
-            "project",
-            new.name,
-            new.repo,
-            new.git,
-            new.base,
-            json(new.checks),
-            how,
-        ));
+        let what = new.receipt(new.repo);
+        self.add_project(tap, new, what).await
+    }
+
+    /// A retry needs only the path on screen, even if the folder has since gone away.
+    pub async fn create_empty_project(
+        &self,
+        tap: Tap<'_>,
+        new: NewProject<'_>,
+        folder: &str,
+    ) -> Result<Tapped<String>> {
+        let what = json(&("empty-project", new.name, folder));
+        self.add_project(tap, new, what).await
+    }
+
+    async fn add_project(
+        &self,
+        tap: Tap<'_>,
+        new: NewProject<'_>,
+        what: String,
+    ) -> Result<Tapped<String>> {
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -386,6 +516,11 @@ impl Store {
         }
         if upstream(&mut tx, tap.space, project).await?.as_ref() != was {
             return Ok(Refusal::Outdated.into());
+        }
+        // An older Host could leave the right behind while disconnected.
+        if new.is_none() || was.is_none() {
+            crate::wishes::end_create_rule(&mut tx, tap, project, None).await?;
+            crate::draft_rights::disconnect(&mut tx, tap, project).await?;
         }
         sqlx::query("DELETE FROM upstreams WHERE space=? AND project=?")
             .bind(tap.space)
@@ -794,10 +929,9 @@ pub(crate) async fn stored_policy(
     space: &str,
     account: &str,
 ) -> Result<Option<RoutePolicy>> {
-    // `holds` is not there for an account that Orchard starts itself.
-    let stored: Option<(String, String, bool, bool, Option<bool>)> = sqlx::query_as(
+    let stored: Option<(String, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT kind,budget,balanced,by_use IS NOT NULL,
-            (SELECT holds FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
+            EXISTS (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
         FROM accounts a WHERE space=? AND id=?",
     )
     .bind(space)
@@ -805,17 +939,17 @@ pub(crate) async fn stored_policy(
     .fetch_optional(tx)
     .await?;
     Ok(
-        stored.map(|(kind, budget, balanced, by_use, holds)| RoutePolicy {
+        stored.map(|(kind, budget, balanced, by_use, by_plugin)| RoutePolicy {
             route: match kind_named(&kind) {
-                _ if holds.is_some() => ExecutionRoute::Plugin,
                 kind if by_use => kind.route_by_use(),
                 kind => kind.route(),
             },
             source_allowed: true,
             provider_allowed: true,
             data_allowed: true,
-            // The owner can have taken their yes to it back.
-            grant_active: holds != Some(false),
+            // Orchard starts agents only by itself. So nothing starts on an account of a plugin,
+            // whatever the owner said about it then.
+            grant_active: !by_plugin,
             budget: budget_named(&budget),
             balanced,
         }),

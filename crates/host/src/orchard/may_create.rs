@@ -81,6 +81,7 @@ fn stopped(why: Stops) -> &'static str {
         Stops::Paused => "This project was paused.",
         Stops::NeedsPerson => "You chose that this always needs a person here.",
         Stops::Dropped => "You dropped this task.",
+        Stops::CameBack(why) => why.says(),
         Stops::Elsewhere => "This project's work goes somewhere else now.",
         Stops::Changed => "The result that it was for does not count any more.",
     }
@@ -135,22 +136,14 @@ fn text<'a>(input: &'a Values, name: &str) -> Option<&'a String> {
     }
 }
 
-/// Without those that ask first. If one of them asks no more, that is news to whoever said yes.
 fn actions(all: &[ActsThen]) -> Vec<Then> {
     all.iter()
-        .filter(|one| one.asks.is_none())
         .map(|one| Then {
             action: one.action.clone(),
             shown: one.shown.clone(),
             title: one.title.clone(),
         })
         .collect()
-}
-
-/// What keeps opening something new for a person. It pushes first.
-fn opening(kept: &BTreeMap<Action, KeptForPerson>) -> Option<KeptForPerson> {
-    let mut both = [Action::Push, Action::Open].iter();
-    both.find_map(|one| kept.get(one).cloned())
 }
 
 fn bound_of(sends: &Sends, account: Option<Account>) -> Bound {
@@ -218,8 +211,6 @@ pub(super) struct Drafts {
     digest: String,
     says: String,
     shown: String,
-    /// What keeps it for a person there now.
-    kept: Option<KeptForPerson>,
 }
 
 impl Drafts {
@@ -279,7 +270,6 @@ impl Orchard {
         wanted: CreateArtifact,
     ) -> Reply<CreateAnswer> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let task = self.task_for(&worker, wanted.task).await?;
         let view = self.task_view(&task).await?;
         if view.review.is_some() {
@@ -413,10 +403,16 @@ impl Orchard {
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
                 let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
+                let rests = self
+                    .store
+                    .asks_before_opening(SPACE, &view.summary.id)
+                    .await?;
                 let kept = self.store.kept_at_task(SPACE, &view.summary.id).await?;
                 let mut kept = kept.iter();
                 let is_kept = kept.any(|one| matches!(one.action, Action::Push | Action::Open));
                 wish.problem.is_empty()
+                    && !rests
+                    && !wish.is_left
                     && no.is_none()
                     && !is_kept
                     && rule.is_some_and(|rule| wish.by.may(rule.right.who))
@@ -435,7 +431,7 @@ impl Orchard {
 
     async fn is_covered(&self, task: &str) -> Reply<bool> {
         let due = self.store.to_create(SPACE).await?;
-        Ok((due.iter()).any(|one| one.task == task && one.needs.is_none()))
+        Ok(due.iter().any(|one| covers(one, task)))
     }
 
     /// Those that wait for a decision of the owner. One that a right covers does not, and one that is out
@@ -443,21 +439,21 @@ impl Orchard {
     pub(super) async fn wishes_for_owner(&self) -> Reply<Vec<WishView>> {
         let mut all = self.store.wishes_that_ask(SPACE).await?;
         if all.is_empty() {
-            return Ok(all);
+            return Ok(Vec::new());
         }
         let due = self.store.to_create(SPACE).await?;
-        let goes = |wish: &WishView| {
-            let mut due = due.iter();
-            due.any(|one| one.task == wish.task && one.needs.is_none())
-        };
-        all.retain(|wish| !goes(wish));
+        all.retain(|(_, wish)| !due.iter().any(|one| covers(one, &wish.task)));
+        fault::point("wishes read");
+        let active = self.store.projects(SPACE).await?;
         let mut fresh = Vec::new();
         let mut projects = BTreeMap::new();
-        for wish in all {
-            let project = self.task_view(&wish.task).await?.summary.project;
+        for (project, wish) in all {
             if !projects.contains_key(&project) {
-                let view = self.project_view(&project).await?;
-                let how = self.how_now(&view).await.ok().map(|(how, _)| how);
+                // It can have been archived or deleted since the wishes were read.
+                let Some(view) = active.iter().find(|one| one.id == project) else {
+                    continue;
+                };
+                let how = self.how_now(view).await.ok().map(|(how, _)| how);
                 projects.insert(project.clone(), how);
             }
             if projects[&project].as_ref() == Some(&wish.how) {
@@ -582,7 +578,7 @@ impl Orchard {
                      artifact can do it without your tap, because you agreed to what its program does."
                 }
                 _ => {
-                    "No kind of artifact opens pull requests here. Only one that you agreed to can do \
+                    "No artifact type opens pull requests here. Only one that you agreed to can do \
                      it without your tap."
                 }
             }));
@@ -643,7 +639,10 @@ impl Orchard {
             .await
             .map(|(opens, _)| opens);
         let paused = view.pause.now.is_some();
-        let kept = opening(&self.kept_in(project).await?);
+        let kept = self.kept_in(project).await?;
+        // The push comes first.
+        let kept = [Action::Push, Action::Open].map(|one| kept.get(&one).cloned());
+        let kept = kept.into_iter().flatten().next();
         let now = rule.as_ref().map(|rule| {
             let rests = match &opens {
                 Err(refusal) => Some(refusal.message.clone()),
@@ -793,21 +792,7 @@ impl Orchard {
         // Nothing acts at a draft, and the yes after it names what does then.
         opens.bound.by_itself.clear();
         let begins = begins_there(&opens.creates);
-        let kept = match task {
-            Some(view) => {
-                let all = self.store.kept_at_task(SPACE, &view.summary.id).await?;
-                let all = all
-                    .iter()
-                    .map(|one| (one.action, super::needs_person::kept(one)));
-                opening(&all.collect())
-            }
-            None => opening(&self.kept_in(&project.id).await?),
-        };
-        // Once nothing keeps it any more, the same words let more happen, so the owner looks again.
-        let shown = match kept {
-            Some(_) => format!("{} kept", opens.shown()),
-            None => opens.shown(),
-        };
+        let shown = opens.shown();
         let right = Right {
             who: Who::ByItself,
             draft: true,
@@ -820,7 +805,6 @@ impl Orchard {
             kind: opens.kind,
             digest: opens.digest,
             shown,
-            kept,
         };
         Ok((drafts, turn))
     }
@@ -839,6 +823,27 @@ impl Orchard {
         if project.upstream.is_none() || task.is_some_and(only_reads) {
             return Ok(MayDraft::default());
         }
+        let kept = match task {
+            Some(view) => self
+                .store
+                .kept_at_task(SPACE, &view.summary.id)
+                .await?
+                .iter()
+                .find(|one| matches!(one.action, Action::Push | Action::Open))
+                .map(super::needs_person::kept),
+            None => {
+                let all = self.kept_in(&project.id).await?;
+                all.get(&Action::Push)
+                    .or_else(|| all.get(&Action::Open))
+                    .cloned()
+            }
+        };
+        if let Some(one) = kept {
+            return Ok(MayDraft {
+                kept: Some(one),
+                ..MayDraft::default()
+            });
+        }
         let rule = self.store.create_rule(SPACE, &project.id).await?;
         let others = rule.filter(|rule| rule.right.who == Who::ByItself);
         Ok(match self.drafts_there(&project, task).await {
@@ -847,7 +852,7 @@ impl Orchard {
                 shown: Some(drafts.shown),
                 why: None,
                 after_yes: others.map(|_| true),
-                kept: drafts.kept,
+                kept: None,
             },
             Err(refusal) => MayDraft {
                 why: Some(refusal.message),
@@ -894,6 +899,11 @@ impl Orchard {
 
     pub(super) async fn create_by_rules(&self) {
         let mut tries = self.creating.lock().await;
+        match self.store.ask_what_is_left(SPACE).await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("Nobody asked again about a pull request: {error}"),
+        }
         let due = match self.store.to_create(SPACE).await {
             Ok(due) => due,
             Err(error) => {
@@ -928,6 +938,23 @@ impl Orchard {
         }
     }
 
+    /// What a right would open for these tasks that came back is with the owner after this, if anybody can ask about it now,
+    /// and nothing leaves.
+    /// What nobody can ask now asks after the tap.
+    pub(super) async fn only_ask_to_open(&self, tasks: &[&str]) -> Reply<()> {
+        for one in self.store.to_create(SPACE).await? {
+            let is_of_these = one.came_back.is_some() && tasks.contains(&&*one.task);
+            // The owner sends this one with the tap that accepted it.
+            if is_of_these
+                && !lock(&self.accepting).contains(&one.task)
+                && let Err(refusal) = self.create_one(&one).await
+            {
+                eprintln!("A right could not ask: {}", refusal.message);
+            }
+        }
+        Ok(())
+    }
+
     /// It waits for the owner from now on, with the reason.
     async fn ask_owner(&self, one: &ToCreate, why: &str) -> Reply<()> {
         let project = self.project_view(&one.project).await?;
@@ -958,6 +985,9 @@ impl Orchard {
             return Ok(());
         };
         if of_design {
+            if one.needs.is_some() {
+                return Ok(());
+            }
             return self.draft_one(one, &rule).await;
         }
         let view = self.task_view(&one.task).await?;
@@ -975,7 +1005,7 @@ impl Orchard {
             return Ok(());
         }
         if let Some(needs) = &one.needs {
-            return self.ask_owner(one, needs).await;
+            return self.ask_owner(one, &needs.says()).await;
         }
         let ready = self.ready_to_send(&one.task, Of::Accepted).await?;
         let becomes = ready.shown.sends.becomes.as_ref();
@@ -995,6 +1025,10 @@ impl Orchard {
         if let Some(why) = against {
             return self.ask_owner(one, &why).await;
         }
+        // Last, so that only what would really be opened now is asked for this reason.
+        if let Some(because) = one.came_back {
+            return self.ask_owner(one, because.says()).await;
+        }
         let with = (wish.as_ref().map(|wish| &*wish.id), &*how);
         self.send_it(one, what, (ready.files, ready.chose), with)
             .await
@@ -1006,10 +1040,6 @@ impl Orchard {
         let view = self.task_view(&one.task).await?;
         if let Stage::Dropped | Stage::Done = view.summary.plan.stage {
             return Ok(());
-        }
-        // Nobody accepted this yet, so it is no question, and the task says why nothing opens.
-        if let Some(needs) = &one.needs {
-            return self.ask_owner(one, needs).await;
         }
         let project = self.project_view(&one.project).await?;
         let Ok((how, _)) = self.how_now(&project).await else {
@@ -1166,6 +1196,11 @@ impl Orchard {
             .or_else(|| rule.right.speaks_against(nothing_against(&opens.bound)));
         against.map_or(Ok(turn), |why| Err(blocked(why)))
     }
+}
+
+/// Whether it leaves without a word of the owner.
+pub(super) fn covers(due: &ToCreate, task: &str) -> bool {
+    due.task == task && due.came_back.is_none() && due.needs.is_none()
 }
 
 /// Of the work itself, for a question that is only about the place.

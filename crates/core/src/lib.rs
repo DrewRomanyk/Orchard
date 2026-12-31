@@ -58,12 +58,13 @@ impl Subscription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionRoute {
     PersonalSubscription(Subscription),
-    Managed {
-        allow_automatic: bool,
-    },
-    /// It may not be able to prove that nothing is left. So only what the owner asked for runs there,
-    /// also beforehand.
-    Plugin,
+    Managed { allow_automatic: bool },
+}
+
+impl ExecutionRoute {
+    pub fn keeps_what_it_reads(self) -> bool {
+        self == Self::PersonalSubscription(Subscription::Google)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +118,9 @@ pub enum Trigger {
     /// By someone the owner chose.
     ChosenComment,
     LeadQuestion,
+    /// Before a step of a flag, as the owner approved it. It comes days later and more than once, so it
+    /// is no [`Self::ApprovedStart`].
+    LogsBeforeStep,
     /// The news came that an agent ended its run to wait for. See [`artifact`].
     Awaited,
     /// The last run ended at a usage limit, and the owner chose for its account what follows. See
@@ -127,20 +131,18 @@ pub enum Trigger {
     /// The owner answered the question that the last run ended with, and let the phase go on with
     /// the same tap.
     Answered,
+    /// The owner ended the last run a moment ago, so that the same agent goes on with their words. See
+    /// decision 003. Whatever they say after that tap ends its right, also that starts need a person.
+    Interrupted,
 }
 
 impl Trigger {
-    /// A tap of the owner was for exactly this start, now or before.
-    fn is_the_owners(self) -> bool {
-        matches!(
-            self,
-            Self::OwnerRequest | Self::ApprovedStart | Self::Answered
-        )
-    }
-
     /// Words that go to a worker who is there start nobody.
     fn starts_by_itself(self) -> bool {
-        !matches!(self, Self::OwnerRequest | Self::ChosenComment)
+        !matches!(
+            self,
+            Self::OwnerRequest | Self::ChosenComment | Self::Interrupted
+        )
     }
 }
 
@@ -205,20 +207,23 @@ impl RoutePolicy {
             return Disposition::Block;
         }
 
+        // Its tool keeps every conversation, and cannot work without its own tools. See decision 020.
+        if trigger == Trigger::LogsBeforeStep && self.route.keeps_what_it_reads() {
+            return Disposition::Block;
+        }
+
         let may_start_itself = match self.route {
             ExecutionRoute::PersonalSubscription(plan) => plan.may_start_itself(),
             ExecutionRoute::Managed { .. } => true,
-            ExecutionRoute::Plugin => false,
         };
         match (self.route, trigger) {
-            (
-                ExecutionRoute::PersonalSubscription(_) | ExecutionRoute::Plugin,
-                Trigger::SharedJob,
-            ) => Disposition::Block,
-            (ExecutionRoute::Plugin, trigger) if !trigger.is_the_owners() => Disposition::Inbox,
+            (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
             (_, trigger)
                 if self.budget == Budget::NotSet
-                    && !matches!(trigger, Trigger::OwnerRequest | Trigger::Answered) =>
+                    && !matches!(
+                        trigger,
+                        Trigger::OwnerRequest | Trigger::Answered | Trigger::Interrupted
+                    ) =>
             {
                 Disposition::Inbox
             }
@@ -236,19 +241,22 @@ impl RoutePolicy {
                 Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
+                | Trigger::LogsBeforeStep
                 | Trigger::Awaited
                 | Trigger::AfterLimit,
             ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
-            // The first three are the owner's own request, only the last two are from before. So Ask
+            // The first four are the owner's own request, only the last two are from before. So Ask
             // me does not count for them, and a Claude plan takes them as well.
             (
                 _,
                 Trigger::OwnerRequest
                 | Trigger::ApprovedStart
                 | Trigger::Answered
+                | Trigger::Interrupted
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
+                | Trigger::LogsBeforeStep
                 | Trigger::Awaited
                 | Trigger::AfterLimit,
             )
@@ -300,6 +308,12 @@ mod tests {
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
             assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
+            let logs = match route {
+                ExecutionRoute::PersonalSubscription(Subscription::Google) => Disposition::Block,
+                _ => answers[0],
+            };
+            let reads = policy.evaluate(Trigger::LogsBeforeStep, Pace::Runs);
+            assert_eq!(reads, logs, "it would keep the log");
             let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
             if on_a_plan {
                 assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);
@@ -329,8 +343,12 @@ mod tests {
             policy.evaluate(trigger, Pace::Runs)
         };
         let plans = PLANS.map(ExecutionRoute::PersonalSubscription);
-        for route in plans.into_iter().chain([ExecutionRoute::Plugin]) {
-            for trigger in [Trigger::ApprovedStart, Trigger::Answered] {
+        for route in plans {
+            for trigger in [
+                Trigger::ApprovedStart,
+                Trigger::Answered,
+                Trigger::Interrupted,
+            ] {
                 let yes = Disposition::EligibleForDispatch;
                 assert_eq!(on(route, Budget::Left, trigger), yes, "{route:?}");
                 assert_eq!(on(route, Budget::Spent, trigger), Disposition::Block);
@@ -353,10 +371,12 @@ mod tests {
             Trigger::Replacement,
             Trigger::ChosenComment,
             Trigger::LeadQuestion,
+            Trigger::LogsBeforeStep,
             Trigger::Awaited,
             Trigger::AfterLimit,
             Trigger::ApprovedStart,
             Trigger::Answered,
+            Trigger::Interrupted,
         ];
         let routes = [
             ExecutionRoute::PersonalSubscription(Subscription::Claude),
@@ -365,7 +385,6 @@ mod tests {
                 allow_automatic: true,
             },
             AccountKind::Claude.route_by_use(),
-            ExecutionRoute::Plugin,
         ];
         for route in routes {
             for budget in [Budget::Left, Budget::Spent] {
@@ -382,7 +401,7 @@ mod tests {
                     let paused = policy.evaluate(trigger, Pace::Paused);
                     assert_eq!(paused, expected, "{route:?} {budget:?} {trigger:?}");
                     let expected = match trigger {
-                        Trigger::ChosenComment => before,
+                        Trigger::ChosenComment | Trigger::Interrupted => before,
                         _ => expected,
                     };
                     let kept = policy.evaluate(trigger, Pace::NeedsPerson);
@@ -390,25 +409,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_plugin_runs_only_what_the_owner_asked_for() {
-        let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger, Pace::Runs);
-        assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
-        // A Lead that wakes, a restart after a failure, and all the rest. A Lead starts no worker.
-        for by in [
-            Trigger::LeadQuestion,
-            Trigger::Replacement,
-            Trigger::Awaited,
-            Trigger::AfterLimit,
-            Trigger::ChosenComment,
-            Trigger::ExternalMessage,
-            Trigger::FollowUp,
-        ] {
-            assert_eq!(on(by), Disposition::Inbox, "{by:?}");
-        }
-        assert_eq!(on(Trigger::SharedJob), Disposition::Block);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+// Guards tap: which model a tap asks for
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultOf, exactName, goesOnAs, inFull, isGone, isSameAgent, isShort, listed, modelName, type LastRun, modelOf, nextAs, realName, takesDefault } from "../../src/talk/models.ts";
@@ -77,7 +78,7 @@ test("a model is gone only if a full list does not have it", () => {
   const models = [{ name: "opus", standsFor: "claude-opus-5-6" }];
   assert.deepEqual([isGone("claude-opus-5-5", { models }), isGone("opus", { models }), isGone("claude-opus-5-6", { models })], [true, false, false]);
   // Nobody knows it then.
-  assert.deepEqual([isGone("x", { models, cutBy: "T3 Code" }), isGone("x", { models: [] }), isGone("x", undefined), isGone(undefined, { models })], [false, false, false, false]);
+  assert.deepEqual([isGone("x", { models: [] }), isGone("x", undefined), isGone(undefined, { models })], [false, false, false]);
 });
 
 test("a time has its day only if that is not today", () => {

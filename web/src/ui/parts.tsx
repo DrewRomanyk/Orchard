@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -11,13 +11,16 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
-import { useMoved } from "./moved.ts";
+import { isHeld } from "./keys.ts";
+import { beganOn, refuses, UNCLEAR, useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
 import { exactly, list, shortly } from "./words.ts";
 import { cn } from "cn";
 
+/** Of a button that is off and stays focusable, so that its reason can be read. */
+export const IS_OFF = "aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground";
 /** `first` is the answer that somebody suggests. */
 const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destructive" } as const;
 
@@ -30,7 +33,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more, who }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -48,43 +51,60 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
+  /** Whom a tap reaches, where the button does not say it. See `useMoved`. */
+  who?: string | undefined;
+  /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
+  beside?: ReactNode;
+  /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing, and so if the key itself goes down or up. */
+  means?: string | undefined;
 }) {
   const { online } = useStatus();
   const id = useId();
   const own = useId();
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
-  const moved = useMoved(button);
-  // The tap that began too soon after the page had moved the button, and whether the owner reads that.
-  const early = useRef(false);
-  const [missed, miss] = useState(false);
+  const { press, misses, stands } = useMoved(button, who);
+  const [missed, miss] = useState<string>();
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
     : !facts ? "Off until everything has loaded."
     : off;
   const disabled = Boolean(reason) || change.busy;
+  const means = (held = false) => (disabled ? undefined : JSON.stringify([facts, more, more !== undefined && held]));
   const all = [{ name: children, onAct, look, title }, ...also];
-  // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
     <button
       key={i}
-      ref={i === 0 ? button : undefined}
+      ref={(one) => {
+        if (i === 0) button.current = one;
+        stands(one, means);
+      }}
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
-      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground", className)}
+      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none", IS_OFF, className)}
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.
-      onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
-      onPointerDown={() => { early.current = moved(); }}
-      // The second tap of a double tap was aimed at whatever was here before, and so was one right after the page moved this. A key was not.
+      onKeyDown={(event) => {
+        if (!event.repeat) press(event.currentTarget, "key", means());
+        else if (event.key === "Enter") event.preventDefault();
+      }}
+      onPointerDown={(event) => press(event.currentTarget, "finger", means(isHeld(event)))}
+      // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) return;
-        const late = event.detail === 0 || !early.current;
-        miss(!late);
-        if (late) onAct(facts);
+        // A key on the button does what the button says, whatever else is held.
+        const by = event.detail === 0 ? "key" : "finger", held = by === "finger" && isHeld(event);
+        const why = misses(event.currentTarget, by, means(held));
+        if (why) {
+          const changedKey = more !== undefined && by === "finger" && !misses(event.currentTarget, by, means(!held));
+          return refuses(() => flushSync(() => miss(changedKey ? "The key went down or up during the click, so nothing was sent."
+            : why === "changed" ? "The page had just changed here, so nothing was sent." : UNCLEAR)));
+        }
+        miss(undefined);
+        onAct(facts);
       }}
     >
       {name}
@@ -94,15 +114,16 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
     <div className="act">
       {!second && <Place id={change.place} />}
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
-      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
+      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div>
+        : beside ? <div className="flex max-w-full gap-px [&>:first-child]:rounded-r-none">{all.map(draw)}{beside}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
+        : missed && <span className="hint" role="status">{missed}</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
 }
 
-function Sending({ text, late }: { text: string; late: string | undefined }) {
+export function Sending({ text, late }: { text: string; late: string | undefined }) {
   const [long, setLong] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setLong(true), 3000);
@@ -133,7 +154,7 @@ export function Changed({ shown, then, about, why }: { shown: Shown<object>; the
       <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}
         // The page can come back during a press that began while this was off, and then it counts for what was there at its start.
         onPointerDownCapture={press} onKeyDownCapture={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
-        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
+        onClick={(event) => { if (beganOn(event.currentTarget)) shown.read(pressed.current ?? shown.round); }}>I read what changed</Button>
     </div>
   );
 }
@@ -195,19 +216,19 @@ export function Place({ id }: { id: string }) {
 }
 
 /** A creation nobody confirmed. The form stays as it was sent until the Host says what happened. */
-export function Unsure({ at, what, where }: { at: string; what: string; where: string }) {
+export function Unsure({ at, what, where, onForget }: { at: string; what: string; where: string; onForget?: () => void }) {
   const host = useHost();
   return (
     <div className="note">
       <p>It is not known whether this {what} was created. Send it again to find out. It will not be created twice.</p>
-      <button type="button" className="link" onClick={() => host.forget(at)}>Change it and add another one</button>
+      <button type="button" className="link" onClick={() => { host.forget(at); onForget?.(); }}>Change it and add another one</button>
       <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
     </div>
   );
 }
 
 /**
- * The button of every form that shows `Unsure`, so that its promise holds. `send` gets what `make` says, or what was sent before,
+ * A creation that can be repeated until this session ends. `send` gets what `make` says, or what was sent before,
  * unchanged, until it is known what became of that. Nothing that the form reads meanwhile can withdraw or change it.
  */
 export function Create<T extends object, B extends Command>({ at, shown, off, make, send, ...button }: {
@@ -277,7 +298,7 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
 }
 
 /** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
-export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread" | "artifact"; children: (value: T) => ReactNode }) {
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread" | "artifact" | "workflow"; children: (value: T) => ReactNode }) {
   if (of.value === undefined && of.refusal) {
     const { error, message } = of.refusal;
     return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;
@@ -307,9 +328,14 @@ export function Summary({ id, className, children }: { id?: string; className?: 
   );
 }
 
-/** What is inside only exists while it is open, so it always starts from the newest state. */
-export function More({ title, open: begins = false, children }: { title: ReactNode; open?: boolean; children: () => ReactNode }) {
+/** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later, or when `of` changes, which is what stands in it. */
+export function More({ title, open: begins = false, of = String(begins), children }: { title: ReactNode; open?: boolean; of?: string; children: () => ReactNode }) {
   const [open, setOpen] = useState(begins);
+  const [was, now] = useState(of);
+  if (was !== of) {
+    now(of);
+    if (begins) setOpen(true);
+  }
   return (
     <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <Summary>{title}</Summary>

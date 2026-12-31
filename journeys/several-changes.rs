@@ -66,11 +66,7 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
         gone += "DROP TABLE lines;";
     }
     sqlx::raw_sql(&format!(
-        "DROP TRIGGER a_step_builds_one_change; DROP TRIGGER a_pull_request_is_of_one_change;
-        DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER a_step_stays_with_its_change;
-        DROP TRIGGER a_pull_request_stays_with_its_change; DROP TRIGGER a_wish_stays_with_its_change;
-        DROP TRIGGER a_change_stays_with_its_task; DROP TRIGGER a_change_goes_with_its_task;
-        DROP INDEX sendings_by_task; {} {gone} PRAGMA user_version = {};",
+        "{} {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
         orchard_store::VERSION - 1
     ))
@@ -314,7 +310,7 @@ async fn each_change_has_a_beginning_of_its_own() -> Result<()> {
         (None, None),
         "it builds on no accepted step"
     );
-    done(desk.start_on(&task, 3, "later").await?);
+    done(desk.start_from(&task, 3, "later").await?);
     assert_eq!(facts().await?, (None, Some("later".into())));
     Ok(())
 }

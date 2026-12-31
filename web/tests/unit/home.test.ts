@@ -1,3 +1,4 @@
+// Guards tap: no other decision moves under the finger
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";
@@ -79,7 +80,7 @@ test("a start is told in one line only if there is nothing else to say about it"
   assert.equal(plainStart(phase, { ...project, paused: { number: 1, at, by: "Drew", goesOn: [task.id] } }, codex), false);
   assert.equal(plainStart({ ...phase, startsWithout: { says, asksFirst: false } }, project, codex), false);
   for (const change of [
-    { available: false }, { asking: true }, { limit: { until: at, guessed: true } }, { kept: { at, why: says } }, { plugin: "away" }, { byUse: { mark: "m", number: 1 } }, { budget: "spent" },
+    { available: false }, { asking: true }, { limit: { until: at, guessed: true } }, { kept: { at, why: says } }, { plugin: "away" }, { billed: "by_use" }, { billed: "unknown" }, { budget: "spent" },
   ] as const) assert.equal(plainStart(phase, project, { ...codex, ...change } as typeof codex), false, JSON.stringify(change));
 });
 

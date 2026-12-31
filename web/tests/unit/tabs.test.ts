@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Phase, Task } from "../../src/api/types.ts";
@@ -18,10 +19,11 @@ test("what is open already is not opened twice, and keeps its place", () => {
   assert.deepEqual(withTab(open, "changes.t1.p2"), [...open, "changes.t1.p2"], "another phase changed other files");
 });
 
-test("each thing has a tab of its own, and one walks through decisions in one", () => {
+test("each thing has a tab of its own, and one walks through decisions and workflows in one", () => {
   assert.equal(tabOf("phase.t1.p1.q1"), tabOf("phase.t2.p4"));
   assert.equal(tabOf(designPanel({ id: "t1" }, "design", 2)), tabOf(designPanel({ id: "t1" }, "design")));
   assert.notEqual(tabOf(designPanel({ id: "t1" }, "brief")), tabOf(designPanel({ id: "t1" }, "design")), "one reads the brief beside its design");
+  assert.equal(tabOf("flow.engineering/ship-it.step.Build"), tabOf("flow.engineering/ship-it.phase.Rollout"), "one walks through a workflow in one tab");
   assert.notEqual(tabOf(artifactPanel("t1", "a1")), tabOf(artifactPanel("t1", "a2")));
   assert.notEqual(tabOf("thread.h1"), tabOf("thread.h2"));
   assert.deepEqual(readOf(artifactPanel("t1", "a1.b").slice("artifact.".length)), ["t1", "a1.b"], "the ID can have dots");

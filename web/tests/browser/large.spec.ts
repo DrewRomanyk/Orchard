@@ -1,3 +1,4 @@
+// Guards nothing
 import type { Page } from "@playwright/test";
 import { expect, test, tapRow } from "./orchard.ts";
 
@@ -75,6 +76,8 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   await expect(until).toBeInViewport({ ratio: 1 });
   await tapRow(until);
   await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
+  // Right after it changed, a tap would not be meant for how it stands now.
+  await page.waitForTimeout(1100);
   await more.click();
   await tapRow(page.getByRole("menuitem", { name: "Settle" }));
   await expect(page.getByText("Settled. A message brings it back.")).toBeVisible();

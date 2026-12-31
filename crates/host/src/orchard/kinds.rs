@@ -250,11 +250,14 @@ impl Known {
     }
 
     /// The owner's yes to what is there is still to come, and that one names what acts. So no yes before
-    /// it has to, such as one to a link. Where its kind is silent about drafts, nothing acts at all.
+    /// it has to, such as one to a link. Once it is given, whatever comes after it names that itself. Where its kind is silent about drafts, nothing acts at all.
     pub fn names_later(&self, there: &ArtifactView) -> bool {
+        if there.draft.given {
+            return false;
+        }
         match self.drafted(there) {
             Drafted::Still | Drafted::Unapproved | Drafted::Untold => true,
-            Drafted::No | Drafted::Unknown => there.draft.was && !there.draft.yes,
+            Drafted::No | Drafted::Unknown => there.draft.was,
         }
     }
 
@@ -461,7 +464,7 @@ impl AllKinds {
 const UNSURE: &str = "Nobody knows for sure where this is, and at some places you changed this action. So it can be \
                       another one than you would want here.";
 
-/// Each folder in here that says that it is a kind.
+/// Each folder in here that says that it is an artifact type.
 fn inside(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();
@@ -666,6 +669,8 @@ impl Orchard {
         did(agreed.await?)?;
         self.changed();
         self.look_soon.notify_one();
+        self.asks_anew_soon().await?;
+        self.create_soon();
         self.show_kinds().await
     }
 
@@ -721,6 +726,7 @@ fn show(
             .map(|one| KindFinds {
                 says: one.says.clone(),
                 example: one.example.clone(),
+                starts: one.starts.clone(),
             })
             .collect(),
         fields: shown_fields(known.fields_in(Place::Everywhere)),

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use orchard_runner::{Attempt, CheckRoom, Recorded};
+use orchard_runner::{Attempt, CheckRoom, Recorded, sweep_locks};
 use orchard_store::{Ending, LogKind, Loose, Reason};
 use tokio::{task::JoinHandle, time::timeout};
 
@@ -20,6 +20,14 @@ impl Orchard {
     /// Call this once nothing of the last Host can write any more, and before anyone can reach
     /// this one.
     pub async fn repair(&self) -> Reply<()> {
+        // Before anything asks a git.
+        let places = self.places.clone();
+        blocking(move || {
+            for copy in places.copies() {
+                sweep_locks(&copy);
+            }
+        })
+        .await?;
         // Listed first, so nothing of this Host is in it, and removed last, when the processes
         // of the last one are gone.
         let unused = self.places.unused();
@@ -129,7 +137,7 @@ impl Orchard {
             }
             // Nobody listens, because there is no process to tell anything.
             let _ = self.live.add(&run.worker);
-            // A plugin's product can be away for long, so the start waits only for the others.
+            // Only the owner can end the wait of one that a plugin started.
             let is_waited_for = run.plugin.is_none();
             let settled = self.spawn(|orchard| orchard.settle_one(run));
             if is_waited_for {
@@ -158,7 +166,7 @@ impl Orchard {
             };
             Some(Remains::Process(recorded, vec![]))
         });
-        let remains = run.plugin.map(|run| Remains::Plugin(run, None));
+        let remains = run.plugin.map(Remains::Plugin);
         let remains = remains.or(process);
         let remains = remains.filter(|_| !run.stopped);
         self.forget_wait(&run.worker);

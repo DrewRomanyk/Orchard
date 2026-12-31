@@ -62,7 +62,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 
 | Tap | Compared | The owner's own words and choices |
 |---|---|---|
-| `POST /api/projects/:id/initiatives` | | `name`, and `goal` `reachedWhen` `wantedBy`, which can be empty. The page guesses the name from the words. |
+| `POST /api/projects/:id/initiatives` | | `name`, and `goal` `reachedWhen` `wantedBy`, which can be empty. The page guesses the name from the words. A message to the Lead can make one too, as `newInitiative` with the same fields: both or neither. |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
@@ -73,6 +73,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 | `POST /api/tasks/:id/read-again`, not there yet | `revision` `designs` | `note` |
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
+| `POST /api/tasks/:id/let-rules-act` | `tasks` | also at `/api/initiatives/:id/let-rules-act`, see [003](../../docs/decisions/003-dispatch.md#work-that-comes-back) |
 
 `open` holds the whole state of each open task, so the page asks again if 10% became 50%. `unchecked` lists what is done and cannot be read now. `newest` is the highest number on screen. `stops` are the workers that the tap stops, and `opens` is a completed initiative that it opens again, also when a phase is reopened. Approving a design and starting also compare `plan`, the version of the flag and the waits. A later change of it [ends a start by itself](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand).
 

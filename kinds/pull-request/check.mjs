@@ -1,3 +1,4 @@
+// Guards leaves, rights, data: no token shows or goes to another server, no action without asking first, and a lost answer does nothing twice
 // Plays the cases against a GitHub that answers like the real one: only what a request asks for.
 // `orchard check-kind` gives each recorded answer whole, so it cannot notice a field that the program forgot to ask for.
 import assert from "node:assert/strict";
@@ -118,6 +119,7 @@ async function playCase(name, folder) {
 
 /** Without each of these a case has to fail. The first three are those that nobody noticed once. */
 const FAULTS = [
+  ["merge-queue.json", "act.mjs", "  await stillFree();\n  written = true;\n  return graphql", "  written = true;\n  return graphql"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
   ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],
@@ -134,6 +136,7 @@ const FAULTS = [
   ["test-merge.json", "look.mjs", " && !unsettled", ""],
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
+  ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],

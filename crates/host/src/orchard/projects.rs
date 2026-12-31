@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -22,15 +23,13 @@ use tokio::{
 
 use super::{
     Orchard, Reply, SPACE, blocking,
-    disk_room::refused as no_room,
+    disk_room::{note_copy_of, refused as no_room},
     fault, lock,
     merges::{Attempt, Done},
     owner::{outdated, refused},
     places, runner, sentence, show,
 };
-use crate::types::{
-    CheckCommand, CheckState, Preview, PreviewState, Problem, ProjectIdentity, Refusal, Trial,
-};
+use crate::types::{CheckCommand, CheckState, Problem, ProjectIdentity, Refusal, Trial};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -239,14 +238,51 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// A receipt only tells us where the work once was. Without a fresh answer the owner
+    /// must be warned, even if the whole repository is missing.
+    pub(super) async fn on_branches(&self, project: &store::ArchivedProject) -> BTreeSet<String> {
+        let commits: Vec<_> = project
+            .delivered()
+            .into_iter()
+            .filter_map(|id| Commit::parse(id).ok())
+            .collect();
+        if commits.is_empty() {
+            return BTreeSet::new();
+        }
+        let (repo, git) = (PathBuf::from(&project.repo), PathBuf::from(&project.git));
+        // A filesystem read can outlive the timeout. It holds its own trial folder and the
+        // project's reading turn, so it neither races cleanup nor piles up with later looks.
+        let window = self.places.project(&places::trial());
+        let until = Instant::now() + SOON;
+        let lookup = async {
+            let reading = self.reading(&project.id).lock_owned().await;
+            runner(move || {
+                let _reading = reading;
+                let owner = connected(&repo, &git)?;
+                let left = until.saturating_duration_since(Instant::now());
+                let found = Repository::on_local_branches(owner, &window, &commits, left)?;
+                Ok(commits
+                    .into_iter()
+                    .zip(found)
+                    .filter(|(_, there)| *there)
+                    .map(|(commit, _)| commit.to_string())
+                    .collect())
+            })
+            .await
+        };
+        match tokio::time::timeout_at(until, lookup).await {
+            Ok(Ok(found)) => found,
+            _ => BTreeSet::new(),
+        }
+    }
+
     /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
     /// store.
     pub(super) fn uses_its_folders(&self, project: &str) -> bool {
         // Checks that wait for room use nothing, and deleting a project can make that room.
         let checks = self.checks.is_busy(project) && self.checks_wait(project).is_none();
         let tried = |trial: &Trial| trial.state == CheckState::Running;
-        let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
-        checks || self.trials_of(project).iter().any(tried) || self.all_previews().iter().any(shown)
+        checks || self.trials_of(project).iter().any(tried) || self.preview_uses(project)
     }
 
     fn looking_at(&self, project: &str) -> Arc<RwLock<()>> {
@@ -311,13 +347,19 @@ impl Orchard {
                 let mut open = self.copies.lock().await;
                 folders.iter().for_each(|folder| drop(open.remove(folder)));
                 drop(open);
+                let scratch: Vec<_> = runs.iter().map(|run| self.places.scratch(run)).collect();
                 // One that cannot go keeps none of the others here.
                 let gone = blocking(move || {
+                    let ways = scratch
+                        .iter()
+                        .map(|one| orchard_runner::remove_short_way(one));
+                    let ways: Vec<_> = ways.collect();
                     let away: Vec<_> = folders.iter().map(|one| move_away(one)).collect();
                     fault::point("deleted folders moved away");
                     let gone: Vec<_> = folders.iter().map(|one| remove_what_moved(one)).collect();
                     away.into_iter().try_for_each(|one| one.map(drop))?;
-                    gone.into_iter().collect::<orchard_runner::Result<()>>()
+                    gone.into_iter().collect::<orchard_runner::Result<()>>()?;
+                    Ok::<_, orchard_runner::Error>(ways.into_iter().collect::<io::Result<()>>()?)
                 });
                 gone.await??;
                 forgotten?;
@@ -396,6 +438,8 @@ impl Orchard {
         let copy = self.copy_to_read(&folder.git).await?;
         let reading = self.reading(&folder.git);
         let _reading = reading.lock().await;
+        let (at, of) = (self.places.read_by_threads(&folder.git), folder.clone());
+        blocking(move || note_copy_of(&at, &of)).await??;
         let store::Folder { path, git } = folder.clone();
         let (path, git) = (PathBuf::from(path), PathBuf::from(git));
         let last = last.map(Commit::parse).transpose()?;
@@ -571,14 +615,34 @@ impl Orchard {
         head
     }
 
-    /// The same for showing it, at most a few seconds old. `None` if it cannot be read soon.
-    /// It is then shown when it is there.
+    /// The same for showing it, at most a few seconds old. If it cannot be read soon, it is the one from
+    /// before, or `None`. The newer one is shown when it is there.
     pub(super) async fn head(&self, project: &ProjectView) -> Option<Reply<String>> {
-        let read = {
+        let mut read = {
             let (project, orchard) = (project.clone(), self.clone());
             tokio::spawn(async move { orchard.shown_head(&project).await })
         };
-        timeout(SOON, read).await.ok()?.ok()
+        if let Ok(read) = timeout(SOON, &mut read).await {
+            return read.ok();
+        }
+        let before = {
+            let heads = lock(&self.heads);
+            let head = heads.get(&project.id);
+            head.filter(|head| !head.forgotten && head.is_of(project))
+                .map(|head| head.commit.clone())
+        };
+        let (project, orchard) = (project.id.clone(), self.clone());
+        let shown = before.clone().map(Result::ok);
+        tokio::spawn(async move {
+            // Nothing of this is stored, so no page would hear of it. Each page loads everything again then.
+            // So it hears only of what is new, or two slow projects would have each other read for ever.
+            if let Ok(now) = read.await
+                && shown != Some(now.ok())
+            {
+                orchard.tell_project(&project);
+            }
+        });
+        before
     }
 
     async fn shown_head(&self, project: &ProjectView) -> Reply<String> {
@@ -626,7 +690,7 @@ impl Orchard {
                 self.notes_of(&project).await?,
             ),
             // Its files never change, so no branch has to follow.
-            RunFor::Thread => return Ok(()),
+            RunFor::Thread | RunFor::Logs { .. } => return Ok(()),
         };
         let to = Commit::parse(commit)?;
         let step = (copy.clone(), branch.clone(), to.clone());

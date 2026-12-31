@@ -160,3 +160,25 @@ fn put(new: &Path, folder: &Path) -> Result<()> {
         Err(error) => Err(io::Error::from(error).into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever begins a repository looks before. So only this shows what happens to a folder that somebody
+    /// makes right after that look.
+    #[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
+    #[test]
+    fn the_last_step_takes_no_place_of_an_empty_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let [new, empty, free] = ["new", "empty", "free"].map(|name| dir.path().join(name));
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("file"), "Mine").unwrap();
+        fs::create_dir(&empty).unwrap();
+        let why = put(&new, &empty).unwrap_err().to_string();
+        assert!(why.contains("already something"), "{why}");
+        assert!(new.join("file").is_file());
+        put(&new, &free).unwrap();
+        assert!(free.join("file").is_file() && !new.exists());
+    }
+}

@@ -2,10 +2,10 @@
   {
     "afterYes": true,
     "kept": {
-      "action": "merge",
+      "action": "push",
       "id": "pr-1",
-      "level": "initiative",
-      "says": "Merging a pull request always needs a person in “Shop”."
+      "level": "project",
+      "says": "Pushing a commit always needs a person in “Shop”."
     },
     "says": "As soon as the work of this task is handed in, Orchard opens it.",
     "shown": "mark",

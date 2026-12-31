@@ -19,7 +19,7 @@ use crate::{
     Feed,
     desk::{LogPart, OwnerDesk, Reply},
     door::Visitor,
-    guard::{Sent, cookie_name},
+    guard::{Sent, cookie_name, left},
     panel,
     server::{Access, App, Route},
     types::*,
@@ -203,6 +203,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/actions/{id}/decline", decline_action),
         tap!("/api/actions/{id}/settle", settle_action),
         tap!("/api/tasks/{id}/rollouts", let_move),
+        tap!("/api/tasks/{id}/log-readers", let_logs_go),
         tap!("/api/rollouts/{id}", move_rollout),
         tap!("/api/links/{id}", change_link),
         tap!("/api/links/{id}/unlink", unlink),
@@ -219,6 +220,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/may-draft", may_draft_list, id),
         show!("/api/tasks/{id}/may-draft", may_draft, id),
         show!("/api/previews", previews),
+        show!("/api/storage", storage),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/projects/{id}/archive", archiving, id),
@@ -234,6 +236,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             id
         ),
         show!("/api/needs-person/{id}/goes-on", would_go_on, id),
+        show!("/api/accounts/{id}/budget", allowing, id),
         show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
@@ -284,7 +287,6 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
         show!("/api/accounts/{id}/left", what_is_left, id),
-        show!("/api/accounts/{id}/at-work", at_work_on_account, id),
         show!("/api/packs", packs),
         read(
             "/api/packs/{pack}/skills/{skill}",
@@ -293,8 +295,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/bundles", bundles),
-        show!("/api/plugins", plugins),
-        show!("/api/plugins/{id}/at-work", at_work_on_plugin, id),
+        show!("/api/left-runs", left_runs),
+        show!("/api/workflow-uses", workflow_uses),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
@@ -377,6 +379,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         change(
+            "/api/new-folder",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.create_folder(&by.owner, new).await.map(Json)
+            },
+        ),
+        change(
             "/api/beginnings",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
                 app.desk.begin_with_lead(&by.owner, new).await.map(Json)
@@ -400,6 +408,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         tap!("/api/threads/{id}/messages", write_in_thread),
         tap!("/api/threads/{id}/messages/change", change_words_in_thread),
+        tap!("/api/threads/{id}/messages/interrupt", interrupt_thread),
         tap!("/api/threads/{id}/stop", stop_thread),
         tap!("/api/threads/{id}/seen", see_thread),
         tap!("/api/threads/{id}/away", put_away),
@@ -407,6 +416,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/previews/stop",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(stop)| {
                 app.desk.stop_preview(&by.owner, stop).await.map(Json)
+            },
+        ),
+        change(
+            "/api/storage/clear",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(clear)| {
+                app.desk.clear_storage(&by.owner, clear).await.map(Json)
             },
         ),
         tap!("/api/projects/{id}/settings", change_project),
@@ -459,6 +474,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/projects/{id}/lead/messages/change",
             change_words_to_lead
         ),
+        tap!("/api/projects/{id}/lead/messages/interrupt", interrupt_lead),
         tap!("/api/tasks/{id}/design", edit_design),
         tap!("/api/tasks/{id}/accept-brief", accept_brief),
         tap!("/api/tasks/{id}/approve", approve),
@@ -472,6 +488,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/phases/{id}/notes", add_note),
         tap!("/api/phases/{id}/ask-at-limit", ask_at_limit),
         tap!("/api/phases/{id}/notes/change", change_note),
+        tap!("/api/phases/{id}/notes/interrupt", interrupt_phase),
         tap!("/api/phases/{id}/result", decide_result),
         tap!("/api/phases/{id}/result/take", take_result),
         tap!("/api/phases/{id}/preview", start_preview),
@@ -486,17 +503,14 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/accounts/{id}/favorite", set_favorite),
         tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/at-limit", set_at_limit),
-        tap!("/api/accounts/{id}/risk", accept_risk),
-        tap!("/api/accounts/{id}/lost", accept_lost),
-        tap!("/api/plugins/{id}/agree", agree_to_plugin),
-        tap!("/api/plugins/{id}/accounts", confirm_account),
-        tap!("/api/plugins/{id}/take-back", take_back_plugin),
-        tap!("/api/accounts/{id}/take-back", take_back_account),
+        tap!("/api/accounts/{id}/keeps", set_keeps),
+        tap!("/api/left-runs/{id}/looked", looked),
         tap!("/api/accounts/{id}/ask", ask_tool),
         tap!("/api/projects/{id}/initiatives", add_initiative),
         tap!("/api/initiatives/{id}", change_initiative),
         tap!("/api/initiatives/{id}/complete", complete),
         tap!("/api/initiatives/{id}/reopen", open_initiative),
+        tap!("/api/initiatives/{id}/let-rules-act", let_rules_act_for_all),
         tap!("/api/tasks/{id}/initiative", move_task),
         tap!("/api/projects/{id}/priority", set_project_priority),
         tap!("/api/initiatives/{id}/priority", set_initiative_priority),
@@ -505,6 +519,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),
         tap!("/api/tasks/{id}/take-up", take_up),
+        tap!("/api/tasks/{id}/let-rules-act", let_rules_act),
         tap!("/api/tasks/{id}/leave-out", leave_out),
         tap!("/api/tasks/{id}/bring-back", bring_back),
         tap!("/api/tasks/{id}/pull-request", send_pull_request),
@@ -522,14 +537,25 @@ fn session(visitor: Option<&Visitor>, page_key: Option<String>, demo: bool) -> J
         owner: visitor.map(|v| v.owner.clone()),
         page_key,
         demo: visitor.filter(|_| demo).map(|_| true),
+        began: visitor.map(|v| v.began),
+        left: None,
     })
 }
 
 async fn who<D: OwnerDesk>(
     State(app): Host<D>,
     visitor: Option<Extension<Visitor>>,
+    headers: HeaderMap,
 ) -> Json<Session> {
-    session(visitor.as_deref(), None, app.demo)
+    let mut session = session(visitor.as_deref(), None, app.demo);
+    if visitor.is_none()
+        && let Some(began) = left(&app, &headers)
+    {
+        session.began = Some(began);
+        session.left = Some(true);
+        session.demo = app.demo.then_some(true);
+    }
+    session
 }
 
 async fn sign_in<D: OwnerDesk>(

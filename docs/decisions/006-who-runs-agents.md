@@ -1,5 +1,7 @@
 # 006 · Who runs agents
 
+> **Replaced on 2026-12-29:** the owner decided that [Orchard runs agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285). The plugins for T3 Code and Omnigent are gone, and the contract follows. This page keeps what the trials showed.
+
 **Accepted by Drew on 2026-12-22,** as a contract with replaceable plugins, see issue old-1. An alpha such as Omnigent is fine behind it, because only its plugin has to follow a change.
 
 **Orchard decides what to work on and whether it is done. Something proven runs the agents.** Starting tools by itself passes by the owner's own tools and settings, and a worker cannot be spoken to while it works. T3 Code and Omnigent already solve most of this.
@@ -40,7 +42,7 @@ On 2026-12-24, 0.27.0 with `codex-native` in a closed room on Ubuntu 24.04 under
 - After the stop, the person can go on with the conversation on another machine, without Orchard's tools (read, not tried).
 - Each run leaves one offline host in the person's list.
 
-**Recommendation, not yet decided:** build only the shared form, as a trial on Linux, once there is a shared server to use it with. The [plugin](../../runners/omnigent/README.md) names the version it was tested with. It sets `approvals_reviewer = "user"`, or Codex lets a second model decide a permission, and uses an agent of Orchard's own, because the built-in one brings a terminal without a sandbox.
+**Recommendation, not yet decided:** build only the shared form, as a trial on Linux, once there is a shared server to use it with. The [plugin](https://github.com/Zulbi-Labs/Orchard/blob/077ad65a2/runners/omnigent/README.md) names the version it was tested with. It sets `approvals_reviewer = "user"`, or Codex lets a second model decide a permission, and uses an agent of Orchard's own, because the built-in one brings a terminal without a sandbox.
 
 **Before it is used for real work:** Orchard's real tools with a token that ends with the run, and signing in to a real shared server. **Never shown:** a company's single sign-on or model gateway, Claude, a Mac, a reboot, a full disk, many runs at once. Such a gateway takes API keys, not personal subscriptions.
 
