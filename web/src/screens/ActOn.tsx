@@ -312,7 +312,8 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
 }
 
 /** Whether only the owner can go on with it. */
-export const isOpen = ({ state, request }: ArtifactAction): boolean => state === "unsure" || (request !== undefined && requestNeedsYou(request));
+export const isOpen = ({ state, request, triedAgain }: ArtifactAction): boolean =>
+  state === "unsure" ? !triedAgain : request !== undefined && requestNeedsYou(request);
 
 /** Only the owner can find out what became of it, or whether it is worth another try. */
 export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction; of: KindAction | undefined; kind: Kind | undefined; ask: (question: Question) => void; open: (url: string) => void }) {

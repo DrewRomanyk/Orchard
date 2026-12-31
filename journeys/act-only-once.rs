@@ -146,7 +146,7 @@ impl Post {
 
     /// The owner taps at what was on screen at this reading.
     async fn taps(&self, reading: i64, draft: Option<&str>) -> Result<Tapped<String>> {
-        self.taps_for(SEND, reading, draft).await
+        self.taps_for(SEND, reading, draft, None).await
     }
 
     async fn taps_for(
@@ -154,6 +154,7 @@ impl Post {
         action: &str,
         reading: i64,
         draft: Option<&str>,
+        again_of: Option<&str>,
     ) -> Result<Tapped<String>> {
         let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
         let new = NewAction {
@@ -169,7 +170,7 @@ impl Post {
             words: &words(),
             operation: &outside::request(),
             proposal: draft,
-            again_of: None,
+            again_of,
             names: &[],
             tasks: &[],
             retry_of: None,
@@ -673,7 +674,7 @@ async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     // Nobody saw a reading that does not exist yet.
     let ahead = post.taps(post.reading().await? + 1, None).await?;
     assert_eq!(ahead, Tapped::Refused(Refusal::Outdated));
-    let other = post.taps_for("print", screen, None).await?;
+    let other = post.taps_for("print", screen, None, None).await?;
     post.ends(&done(other), ActionState::Did).await?;
 
     // Who looked again does it a second time on purpose. One that did nothing is no reason to look.
@@ -3310,5 +3311,59 @@ async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<(
     post.desk.drop(&post.task).await?;
     post.desk.take_up(&post.task).await?;
     assert_eq!(heard().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fifty_newer_declines_leave_the_older_decision_on_the_artifact() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let id = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&id, ActionState::Unsure).await?;
+    for _ in 0..50 {
+        let draft = post.wants(&worker).await?;
+        done(store.decline_action(tap(), &draft, 2).await?);
+    }
+    assert_eq!(store.open_actions("home").await?[0].id, id);
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert!(
+        page.actions.iter().any(|one| one.id == id),
+        "Home asks about {id} but the action is missing"
+    );
+    assert_eq!(page.actions.len(), 51);
+    assert_eq!(page.actions.last().unwrap().id, id);
+    done(store.settle_action(tap(), &id, true, 3).await?);
+    assert!(store.open_actions("home").await?.is_empty());
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert_eq!(page.actions.len(), 50);
+    assert!(page.actions.iter().all(|one| one.id != id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_leaves_the_earlier_attempt_only_in_history() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let first = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&first, ActionState::Unsure).await?;
+    let reading = post.reading().await?;
+    assert_eq!(
+        post.taps(reading, None).await?,
+        Tapped::Refused(Refusal::StillUnsure)
+    );
+    let next = done(post.taps_for(SEND, reading, None, Some(&first)).await?);
+    post.ends(&next, ActionState::Did).await?;
+    assert!(store.open_actions("home").await?.is_empty());
+    assert_eq!(
+        store.settle_action(tap(), &first, false, 3).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    let page = store.artifact("home", &post.ids.artifact).await?.unwrap();
+    assert_eq!(page.actions.len(), 2);
+    assert_eq!(page.actions[0].id, next);
+    assert_eq!(page.actions[1].id, first);
+    assert_eq!(page.actions[1].state, ActionState::Unsure);
+    assert!(page.actions[1].tried_again);
     Ok(())
 }
