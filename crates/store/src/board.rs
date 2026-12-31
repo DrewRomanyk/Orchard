@@ -67,6 +67,8 @@ pub struct ChangeLine {
     pub name: Option<String>,
     pub title: Option<String>,
     pub is_merged: bool,
+    /// GitHub merged another head and nobody has confirmed the accepted work in the branch.
+    pub needs_settling: bool,
     pub result: Option<String>,
 }
 
@@ -296,25 +298,30 @@ struct Pull {
     same_files: bool,
 }
 
+/// Whether the accepted work is accounted for when the pull request alone cannot prove that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Work {
+    Current,
+    Unconfirmed,
+    Reopened,
+}
+
 /// A report from the branch can arrive before the next look at the pull request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Merge<'a> {
     Open,
     Unread,
-    Otherwise { reopened: bool },
+    Otherwise(Work),
     Accepted(&'a str),
 }
 
 impl Merge<'_> {
     pub fn settled(self) -> bool {
-        matches!(self, Self::Otherwise { .. } | Self::Accepted(_))
+        self != Self::Open
     }
 
     pub fn current(self) -> bool {
-        matches!(
-            self,
-            Self::Otherwise { reopened: false } | Self::Accepted(_)
-        )
+        !matches!(self, Self::Open | Self::Otherwise(Work::Reopened))
     }
 }
 
@@ -917,10 +924,13 @@ impl<'a> Look<'a> {
         if now.owner_says_not_merged(result) {
             return Merge::Open;
         }
-        let otherwise = Merge::Otherwise {
-            reopened: current.is_none(),
-        };
+        let work_merged = now.is_merged(result);
         let pull = pull.filter(|one| one.result == result);
+        let otherwise = Merge::Otherwise(match current {
+            None => Work::Reopened,
+            Some(_) if !work_merged && pull.is_some_and(|one| !one.as_sent) => Work::Unconfirmed,
+            Some(_) => Work::Current,
+        });
         if let Some(one) = pull.filter(|one| one.merged) {
             return if current.is_some() && one.as_sent && one.same_files {
                 Merge::Accepted(&one.commit)
@@ -928,7 +938,7 @@ impl<'a> Look<'a> {
                 otherwise
             };
         }
-        if !now.is_merged(result) {
+        if !work_merged || current.is_none() {
             return Merge::Open;
         }
         let by_owner = now.words.iter().any(|word| {
@@ -1151,12 +1161,16 @@ impl<'a> Look<'a> {
 
     pub fn changes(&self, known: &Known) -> Vec<ChangeLine> {
         let named = known.lines.iter().zip(&known.names);
-        let changes = named.map(|(id, (name, title))| ChangeLine {
-            id: id.clone(),
-            name: name.clone(),
-            title: title.clone(),
-            is_merged: self.merge(&known.id, id).current(),
-            result: known.result_of(id).map(str::to_owned),
+        let changes = named.map(|(id, (name, title))| {
+            let merge = self.merge(&known.id, id);
+            ChangeLine {
+                id: id.clone(),
+                name: name.clone(),
+                title: title.clone(),
+                is_merged: merge.current(),
+                needs_settling: merge == Merge::Otherwise(Work::Unconfirmed),
+                result: known.result_of(id).map(str::to_owned),
+            }
         });
         changes.collect()
     }

@@ -656,7 +656,7 @@ pub(super) struct Ready {
 
 /// Waiting for a draft needs no tap. A closed pull request needs the owner and no further tries.
 pub(super) fn waits_for_below(view: &OneChange) -> Result<bool, String> {
-    let Some(below) = view.below.as_ref().filter(|one| !one.is_merged) else {
+    let Some(below) = view.below.as_ref().filter(|one| !one.merge_settled) else {
         return Ok(false);
     };
     let state = below.sending.as_ref().map(|one| &one.state);
@@ -1936,7 +1936,7 @@ impl Orchard {
         let changes = tasks.flat_map(|task| {
             let changes = task.plan.changes.iter();
             let changes = changes.map(move |change| (task, &change.id));
-            changes.filter(|(task, change)| show::may_go_on(task, change))
+            changes.filter(|(task, change)| show::may_need_answer(task, change))
         });
         let changes: Vec<_> = changes.collect();
         let mut all = BTreeMap::new();
@@ -2395,6 +2395,41 @@ impl Orchard {
         known.ok_or_else(|| blocked("The branch at GitHub was not read yet. Try again."))
     }
 
+    /// Only when preparing a start or a sending. The merge of a different head shows
+    /// ancestry, never acceptance or permission to merge.
+    pub(super) async fn contains_merge(
+        &self,
+        project: &ProjectView,
+        (sent, number): (&SendingView, i64),
+        start: &str,
+    ) -> Reply<()> {
+        let to = named(project)?;
+        let what = &sent.what;
+        if (&what.host, &what.repository, &what.base) != (&to.host, &to.repository, &to.branch) {
+            return Err(blocked(
+                "The change below went to another project or branch.",
+            ));
+        }
+        let request = self.request(&sent.what)?;
+        let number = u64::try_from(number).unwrap_or_default();
+        let answer = runner(move || request.merge_commit(number)).await;
+        let Some(merge) = answer.ok().flatten() else {
+            return Err(blocked(format!(
+                "GitHub did not confirm the merge of #{number}. Try again."
+            )));
+        };
+        let copy = self.copy_of(&project.id).await?;
+        let start = Commit::parse(start)?;
+        let has =
+            runner(move || Ok(copy.contained(&[merge], &start)?.contains(&Some(true)))).await?;
+        if !has {
+            return Err(blocked(format!(
+                "This start misses the merge of #{number}. Bring in the newest base branch."
+            )));
+        }
+        Ok(())
+    }
+
     /// A change that began on the accepted work of another one goes on top of the commit that was sent of
     /// that one. It has the same files, and nothing else of the task goes along then.
     async fn goes_on_top(
@@ -2408,6 +2443,11 @@ impl Orchard {
             return Ok(None);
         };
         let waits = waits_for_below(view).map_err(blocked)?;
+        if let Some(merge) = below.foreign_merge() {
+            self.contains_merge(project, merge, span.parent.as_str())
+                .await?;
+            return Ok(None);
+        }
         let sent = self.store.opened_so_far(SPACE, &below.id).await?;
         let its = |what: &NewSending| {
             let start = span.parent.as_str();
@@ -2426,7 +2466,7 @@ impl Orchard {
             span.parent = Commit::parse(&what.commit)?;
             span.on = On::Sent {
                 number: *number,
-                is_merged: below.is_merged,
+                is_merged: below.merge_settled,
             };
             return Ok(Some(what.commit.clone()));
         }
@@ -2436,7 +2476,7 @@ impl Orchard {
         let start = span.parent.clone();
         // A later design can put work begun on an older base on top of this change.
         // That start is in the base too, but it does not contain the change.
-        if below.is_merged
+        if below.merge_settled
             && let Some(base) = base
         {
             let mut commits = Vec::new();
@@ -2462,8 +2502,7 @@ impl Orchard {
             if has {
                 return Ok(sent.map(|one| one.what.commit.clone()));
             }
-            // A merge with another head may leave no commit that Orchard knows.
-            // The newest base can still come in, but grants no right to merge.
+            // A word alone leaves no merge commit for Orchard to look for.
             if here {
                 return Ok(None);
             }
@@ -2472,7 +2511,7 @@ impl Orchard {
         let first = first.map_or("the first phase", |phase| &phase.name);
         Err(blocked(if waits {
             format!("This stands on “{title}”. Open the pull request of that one first.")
-        } else if below.is_merged {
+        } else if below.merge_settled {
             format!(
                 "This stands on “{title}”, which was merged as something else than this was built on. \
                  Reopen {first}, and bring in the newest base branch when you continue it."
@@ -2639,7 +2678,10 @@ impl Orchard {
             (title, view.summary.plan.stage, phases.collect::<Vec<_>>())
         };
         let settings = |project: &ProjectView| (project.base.clone(), project.upstream.clone());
-        if task(&now) == task(view) && settings(&place) == settings(project) {
+        if task(&now) == task(view)
+            && now.below == view.below
+            && settings(&place) == settings(project)
+        {
             return Ok(());
         }
         let why = "This task or its project changed a moment ago. Look again.";

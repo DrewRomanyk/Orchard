@@ -124,7 +124,7 @@ pub(crate) async fn place(
     here: (&str, &str),
     version: &str,
 ) -> Result<(Place, String)> {
-    let mut rows = ground(tx, here, version, None).await?;
+    let rows = ground(tx, here, version, None).await?;
     let board = match rows.iter().any(|(_, _, below, ..)| below.is_some()) {
         true => Some(Board::read(tx, here.0).await?),
         false => None,
@@ -133,7 +133,10 @@ pub(crate) async fn place(
     let look = board.as_ref().map(|board| board.look(&words));
     let mut visited = BTreeSet::new();
     let mut places = Vec::new();
-    while let Some((task, out, below, title, built_on)) = rows.pop() {
+    // Once the immediate change was merged, its own ground only matters to a standing right.
+    let mut rows: Vec<_> = rows.into_iter().map(|row| (true, row)).collect();
+    while let Some((direct, (task, out, below, title, built_on))) = rows.pop() {
+        let out = direct && out;
         let Some(line) = below else {
             places.push((Place::of(out, None, built_on.map(|_| false)), String::new()));
             continue;
@@ -143,13 +146,18 @@ pub(crate) async fn place(
             .expect("there is a change below")
             .merge(&task, &line);
         let same = matches!(merge, Merge::Accepted(commit) if built_on.as_deref() == Some(commit));
-        let place = Place::of(out, Some(merge.settled()), Some(same));
+        let place = Place::of(out, Some(!direct || merge.settled()), Some(same));
         places.push((place, title.unwrap_or_default()));
         if let Merge::Accepted(commit) = merge
             && visited.insert(line.clone())
             && !by_owner(tx, here.0, &line, commit).await?
         {
-            rows.extend(ground(tx, here, commit, Some(&line)).await?);
+            rows.extend(
+                ground(tx, here, commit, Some(&line))
+                    .await?
+                    .into_iter()
+                    .map(|row| (false, row)),
+            );
         }
     }
     // Two changes can have one pull request, and then what stops one of them stops it.

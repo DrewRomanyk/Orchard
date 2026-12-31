@@ -2559,7 +2559,7 @@ pub fn inbox(
     }
     let changes = tasks.flat_map(|task| task.plan.changes.iter().map(move |one| (task, &one.id)));
     for (task, change) in changes {
-        let Some(after) = (after.get(change)).filter(|_| may_go_on(task, change)) else {
+        let Some(after) = (after.get(change)).filter(|_| may_need_answer(task, change)) else {
             continue;
         };
         let base = item_of(task, Some(change));
@@ -2942,6 +2942,17 @@ fn lines(
         known.sorted.compare(one, other)
     });
     lines
+}
+
+/// A merge with another head can still need an answer about the work the owner accepted.
+pub fn may_need_answer(task: &store::TaskSummary, change: &str) -> bool {
+    may_go_on(task, change)
+        || !matches!(task.plan.stage, Stage::Done | Stage::Dropped)
+            && task
+                .plan
+                .changes
+                .iter()
+                .any(|one| one.id == change && one.needs_settling)
 }
 
 /// All of this change is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.

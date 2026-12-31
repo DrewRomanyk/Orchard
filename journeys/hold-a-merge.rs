@@ -2693,11 +2693,12 @@ async fn a_right_waits_to_hear_which_head_was_merged() -> Result<()> {
                 .store
                 .report(repository(&change.task, &result, true))
                 .await?;
-            change.rests_as(Merging::OnOpen, "only the branch").await?;
-            refused(
-                change.taps(MERGE).await?,
-                Refusal::BelowNotMerged("The data".into()),
-            );
+            let view = change.desk.store.task("home", &change.task).await?.unwrap();
+            assert!(view.lines[1].is_merged, "the work is in the branch");
+            assert!(view.lines[1].merge_settled, "the work counts for order");
+            change
+                .rests_as(Merging::OnAnother, "only the branch")
+                .await?;
         }
         change
             .sql("UPDATE sendings SET stood='merged' WHERE id='s-2'")
@@ -2720,6 +2721,15 @@ async fn a_later_design_counts_even_if_the_upper_change_was_sent_alone() -> Resu
         .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='s-2'")
         .await?;
     change.rests_as(Merging::OnAnother, "another head").await?;
+    change
+        .sql("UPDATE sendings SET joined='the new base' WHERE id='s-1'")
+        .await?;
+    change
+        .rests_as(
+            Merging::OnAnother,
+            "bringing in main grants no right over a foreign head",
+        )
+        .await?;
     done(change.taps(MERGE).await?);
     Ok(())
 }
@@ -2744,6 +2754,7 @@ async fn opening_the_work_again_does_not_undo_the_merge_below() -> Result<()> {
         assert!(below.merge_settled);
         assert_eq!(below.is_merged, !reopened);
         assert_eq!(below.result.is_none(), reopened);
+        assert_eq!(view.summary.plan.changes[1].needs_settling, !reopened);
         change.rests_as(Merging::OnAnother, "another head").await?;
     }
     done(change.taps(MERGE).await?);
@@ -2770,6 +2781,174 @@ async fn three() -> Result<Change> {
         .rests_as(Merging::OnOpen, "the middle one is open")
         .await?;
     Ok(change)
+}
+
+#[tokio::test]
+async fn only_the_change_being_merged_can_be_out_of_the_design() -> Result<()> {
+    let change = on_top().await?;
+    change
+        .sql(
+            "UPDATE lines SET out_by=1 WHERE number=2;
+        UPDATE sendings SET stood='merged' WHERE id='s-2'",
+        )
+        .await?;
+    change.tries_merge(By::Rule, Merging::Free).await
+}
+
+#[tokio::test]
+async fn a_merge_in_the_middle_settles_the_order_but_gives_no_right() -> Result<()> {
+    let change = three().await?;
+    change
+        .sql(
+            "UPDATE sendings SET stood='open',as_sent=1 WHERE id='s-3';
+        UPDATE sendings SET stood='merged' WHERE id='s-2'",
+        )
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "only the middle one was merged")
+        .await?;
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+/// The page and the action see the same lower change before, during and after the work.
+#[tokio::test]
+async fn what_the_change_above_can_do_at_each_step() -> Result<()> {
+    use orchard_core::phase::{Blocker, Status};
+
+    let open = Merging::OnOpen;
+    let another = Merging::OnAnother;
+    let free = Merging::Free;
+    for (lower, waits_for, right) in [
+        ("open", None, open),
+        ("as sent", Some(Blocker::MergeUnconfirmed), free),
+        ("another head", None, another),
+        ("reopened", Some(Blocker::ChangeBelow), another),
+        ("left out", None, free),
+    ] {
+        for upper in ["not begun", "working", "accepted"] {
+            let change = Change::open().await?;
+            let result = change.sent("below").await?;
+            let (desk, task) = (&change.desk, &change.task);
+            desk.another_change(task).await?;
+            change
+                .sql(
+                    "UPDATE sendings SET number=8,artifact=NULL,branch='below';
+                UPDATE lines SET title='The data' WHERE number=1;
+                UPDATE lines SET stands_on=task||'-1' WHERE number=2",
+                )
+                .await?;
+            let working = if upper == "not begun" {
+                None
+            } else {
+                let started = done(desk.start_from(task, 3, "below").await?);
+                if upper == "working" {
+                    Some(started)
+                } else {
+                    desk.finish(&started).await?;
+                    desk.accept(task, 4).await?;
+                    desk.accept(task, 5).await?;
+                    change.sql("CREATE TEMP TABLE top AS SELECT * FROM sendings;
+                        UPDATE top SET id='s-2',number=7,branch='page',commit_id='one',stands_on='below',
+                            line=task||'-2',result=(SELECT result FROM task_results WHERE line=task||'-2');
+                        INSERT INTO sendings SELECT * FROM top; DROP TABLE top").await?;
+                    None
+                }
+            };
+            if lower != "open" {
+                change
+                    .sql("UPDATE sendings SET stood='merged' WHERE number=8")
+                    .await?;
+            }
+            match lower {
+                "another head" => {
+                    change
+                        .sql("UPDATE sendings SET as_sent=0 WHERE number=8")
+                        .await?;
+                    desk.store.report(repository(task, &result, false)).await?;
+                }
+                "reopened" => {
+                    change
+                        .sql(
+                            "UPDATE results SET decision='sent_back',note='Again'
+                    WHERE id=(SELECT result FROM sendings WHERE number=8)",
+                        )
+                        .await?
+                }
+                "left out" => {
+                    change
+                        .sql(
+                            "UPDATE lines SET out_by=1 WHERE number=1;
+                    UPDATE lines SET stands_on=NULL WHERE number=2",
+                        )
+                        .await?
+                }
+                _ => {}
+            }
+            let view = desk.store.task("home", task).await?.unwrap();
+            let below = &view.lines[0];
+            assert_eq!(below.merge_settled, lower != "open", "{lower}, {upper}");
+            assert_eq!(
+                below.is_merged,
+                !matches!(lower, "open" | "reopened"),
+                "{lower}, {upper}"
+            );
+            let first = if lower == "left out" { 0 } else { 3 };
+            let page = view.summary.phases[first].status;
+            if upper == "not begun" {
+                let base = if lower == "open" { "below" } else { "base" };
+                let tap = desk.start_from(task, first, base).await?;
+                if let Some(reason) = waits_for {
+                    assert_eq!(page, Status::Blocked(reason), "{lower}");
+                    refused(tap, Refusal::PhaseBlocked(reason));
+                } else {
+                    assert_eq!(page, Status::Ready, "{lower}");
+                    assert_eq!(done(tap).files, base, "{lower}");
+                }
+            } else if let Some(started) = working {
+                assert_eq!(page, Status::Working, "{lower}");
+                desk.finish(&started).await?;
+                assert_eq!(
+                    desk.phases(task).await?[first + 1].1,
+                    Status::Ready,
+                    "{lower}"
+                );
+            } else {
+                assert_eq!(page, Status::Done, "{lower}");
+                assert_eq!(change.plan().await?.is_some(), right == free, "{lower}");
+                change.tries_merge(By::Owner, right).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_branch_merge_counts_for_one_change_and_allows_a_tap_above_it() -> Result<()> {
+    let single = Change::open().await?;
+    let result = single.sent("one").await?;
+    single
+        .desk
+        .store
+        .report(repository(&single.task, &result, true))
+        .await?;
+    let view = single.desk.store.task("home", &single.task).await?.unwrap();
+    assert!(view.lines[0].is_merged && view.summary.plan.changes[0].is_merged);
+
+    let change = on_top().await?;
+    let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE number=8")
+        .fetch_one(&change.desk.raw)
+        .await?;
+    change
+        .desk
+        .store
+        .report(repository(&change.task, &result, true))
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "GitHub has not confirmed the head")
+        .await?;
+    done(change.taps(MERGE).await?);
+    Ok(())
 }
 
 async fn tap_below(change: &mut Change, number: i64, commit: &str) -> Result<String> {

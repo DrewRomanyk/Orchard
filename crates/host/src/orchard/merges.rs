@@ -13,15 +13,16 @@ use orchard_core::{
 };
 use orchard_runner::Commit;
 use orchard_store::{
-    AcceptedCommit, LineView, ProjectView, Report, StartTap, Taken, TaskView, UpstreamView,
-    WaitView,
+    AcceptedCommit, ProjectView, Report, StartTap, Taken, TaskView, UpstreamView, WaitView,
 };
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::{
     Orchard, Reply, SPACE, fault,
     first::StartedBy,
-    lock, runner,
+    lock,
+    newer::below,
+    runner,
     show::{self, Around},
     upstream::{Wants, name},
 };
@@ -254,12 +255,6 @@ fn step_at(view: &TaskView, position: usize) -> Step {
     Step::Phase(view.summary.phases[position].number)
 }
 
-/// The change that the one of this phase stands on.
-fn below(view: &TaskView, position: usize) -> Option<&LineView> {
-    let own = view.line(view.summary.phases[position].line.as_deref()?)?;
-    view.line(own.stands_on.as_deref()?)
-}
-
 impl Orchard {
     /// Looks at every project. One slow repository keeps no other one waiting.
     pub(super) async fn look_everywhere(&self) {
@@ -411,7 +406,9 @@ impl Orchard {
         let own = &*view.summary.id;
         let first = (0..=position).rfind(|at| view.begins(*at)).unwrap_or(0);
         let mut needed = needed(&view.summary.plan.waits, step_at(view, position));
-        let below = below(view, position).filter(|below| below.is_merged);
+        // A different head is checked against the actual merge before a start.
+        let below = below(view, position)
+            .filter(|below| below.is_merged && below.foreign_merge().is_none());
         if below.is_some() {
             // Whoever said that it is merged, only the commit itself shows that its work is there.
             let (seen, by) = (false, step_at(view, first));

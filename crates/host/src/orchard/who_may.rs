@@ -883,7 +883,7 @@ fn of_merge(merging: Merging) -> Option<&'static str> {
             Some("The design does not name this change any more, so nothing merges it by itself.")
         }
         Merging::OnAnother => Some(
-            "The change that it stands on was merged as something else than this was built on. So nobody has checked both together, and nothing merges it by itself. Bring in the newest base branch, or merge it yourself.",
+            "Orchard cannot confirm that these changes were checked together. Only you can merge this change.",
         ),
         Merging::Opposed => Some(
             "Somebody still wants changes in it, or nobody can tell. So nothing merges it by itself.",

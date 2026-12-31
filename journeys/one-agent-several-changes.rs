@@ -3,6 +3,8 @@
 //! program, git and the owner's repository. The agents follow scripts, and the owner merges by hand. A
 //! folder and a script stand in for GitHub.
 
+#[allow(dead_code)]
+mod opening;
 mod program;
 #[allow(dead_code)] // The journeys that send need more of it.
 mod sending;
@@ -233,6 +235,18 @@ impl GitHub {
         git(&self.mine, args).trim().to_owned()
     }
 
+    fn merges_another_head(&self, first: &Value) -> String {
+        let main = self.merges(first, true);
+        let file = self.folder.join("7");
+        let mut one: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        one[0]["head"]["sha"] = "1".repeat(40).into();
+        std::fs::write(file, one.to_string()).unwrap();
+        self.place
+            .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE number=7");
+        main
+    }
+
     /// Somebody merges it there. A squash makes one commit that is not the one that was sent.
     fn merges(&self, sent: &Value, squash: bool) -> String {
         self.git(&["fetch", "--quiet"]);
@@ -334,6 +348,54 @@ fn at_github(design: &str, stop: Option<&str>) -> (GitHub, Orchard) {
     (github, orchard)
 }
 
+/// A squash of somebody else's head need never contain the accepted commit.
+#[test]
+fn a_start_above_another_head_needs_the_merge_in_its_base() {
+    let (github, orchard) = at_github(TWO_CHANGES, None);
+    let id = &github.id;
+    accepts(&orchard, id, 0);
+    github.opens(&orchard, 0, 7).unwrap();
+    let first = github.is_there(&orchard, 0, 7);
+    orchard.stop();
+    let main = github.merges_another_head(&first);
+    let file = github.folder.join("7");
+    let answer = std::fs::read_to_string(&file).unwrap();
+    let silent = github.folder.join("silent-7");
+    std::fs::write(&silent, "").unwrap();
+    let orchard = Orchard::start(&github.place);
+    let page = || of(&orchard.task(id), 1);
+    until("the newest base", || {
+        phase(&page(), "Implement")["baseCommit"] == main
+    });
+    let looks = || {
+        std::fs::read_to_string(github.folder.join("asked"))
+            .unwrap()
+            .matches("pulls/7")
+            .count()
+    };
+    let before = looks();
+    let task = page();
+    assert_eq!(phase(&task, "Implement")["status"], "ready");
+    assert_eq!(looks(), before, "showing the page does not ask GitHub");
+    let (path, body) = start(&task, "Implement");
+    let (code, why) = orchard.refused(&path, &body);
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("Try again"), "{why}");
+    std::fs::remove_file(silent).unwrap();
+    std::fs::write(&file, answer.replace(&main, &"2".repeat(40))).unwrap();
+    let (code, why) = orchard.refused(&path, &body);
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("base branch"), "{why}");
+    assert_eq!(phase(&page(), "Implement")["status"], "ready");
+    std::fs::write(file, answer).unwrap();
+    orchard.tap(&path, &body);
+    until("it has a result", || {
+        phase(&page(), "Implement")["status"] == "result"
+    });
+    assert_eq!(phase(&page(), "Implement")["baseCommit"], main);
+    orchard.stop();
+}
+
 /// An earlier design had the page on its own. Its start is still in main.
 #[test]
 fn what_began_on_main_waits_for_what_it_stands_on_now() {
@@ -360,10 +422,7 @@ fn what_began_on_main_waits_for_what_it_stands_on_now() {
     orchard.stop();
 
     // The reading says somebody pushed another commit and merged it. Now the newest base can come in.
-    let main = github.merges(&first, true);
-    github
-        .place
-        .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE number=7");
+    let main = github.merges_another_head(&first);
     let orchard = Orchard::start(&github.place);
     let task = orchard.task(id);
     assert_eq!(states(&task), ["merged", "accepted"]);
@@ -389,7 +448,111 @@ fn what_began_on_main_waits_for_what_it_stands_on_now() {
         assert_eq!(orchard.refused(&path, &body).0, 409);
         phase(&of(&orchard.task(id), 1), "Implement")["newerBase"] == *main
     });
+    let page = of(&orchard.task(id), 1);
+    let (path, mut body) = resume(&page, "Implement");
+    body["newerBase"] = main.clone().into();
+    orchard.tap(&path, &body);
+    accepts(&orchard, id, 1);
+    let ask = github.path(&orchard, 1);
+    let silent = github.folder.join("silent-7");
+    std::fs::write(&silent, "").unwrap();
+    let (code, why) = orchard.try_get(&ask).unwrap();
+    assert_eq!(code, 422, "{why}");
+    assert!(text(&why["message"]).contains("Try again"), "{why}");
+    std::fs::remove_file(silent).unwrap();
+    let (code, why) = orchard.try_get(&ask).unwrap();
+    assert_eq!(code, 200, "the page offered the merge below: {why}");
     orchard.stop();
+
+    github.git(&["commit", "--quiet", "--allow-empty", "-m", "More on main"]);
+    github.git(&["push", "--quiet", "origin", "HEAD:main"]);
+    let orchard = Orchard::start(&github.place);
+    let (code, why) = orchard.try_get(&ask).unwrap();
+    assert_eq!(code, 200, "the start still contains the merge: {why}");
+    assert_eq!(why["sends"]["parent"], main);
+    orchard.stop();
+}
+
+/// The middle one took the work of the lowest one along. That one is still open at GitHub.
+#[test]
+fn the_owner_can_merge_above_the_middle_change_that_brought_the_lowest_along() {
+    let desk = opening::Desk::new();
+    desk.set("kind-counts", true);
+    follows_its_branch(&desk.there, &desk.github);
+    desk.place.script("implement", BUILDS);
+    desk.place.script("verify", READS);
+    desk.place.script("review", CLEAR);
+    let orchard = Orchard::start(&desk.place);
+    opening::agree(&orchard);
+    let project = orchard.add_project_with(&desk.place, &json!([]));
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    orchard.tap(
+        &format!("/api/projects/{project}/upstream"),
+        &json!({ "upstream": at }),
+    );
+    let design = THREE.replace(
+        "Words for quiet hours\nstands on: nothing",
+        "Words for quiet hours\nstands on: page",
+    );
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, &design);
+    let task = orchard.task(&id);
+    let mut seen = approval(&task);
+    seen["changes"] = read_changes(&task);
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &seen);
+    let path = opening::pull_request(&id);
+    let sent = |at: usize| orchard.task(&id)["changes"][at]["pullRequest"].clone();
+    for at in 0..3 {
+        accepts(&orchard, &id, at);
+        let task = orchard.task(&id);
+        let line = text(&task["changes"][at]["id"]);
+        let ready = orchard.get(&format!("{path}?change={line}"));
+        orchard.tap(&path, &send_all(&ready));
+        until("it is linked", || !sent(at)["artifactId"].is_null());
+    }
+    let artifact = format!("/api/artifacts/{}", text(&sent(2)["artifactId"]));
+    let middle = sent(1);
+    orchard.stop();
+
+    let mine = desk.place.path("mine");
+    desk.place.git(&[
+        "clone",
+        "--quiet",
+        desk.there.to_str().unwrap(),
+        mine.to_str().unwrap(),
+    ]);
+    let branch = format!("origin/{}", text(&middle["branch"]));
+    git(
+        &mine,
+        &["merge", "--quiet", "--no-ff", "-m", "Together", &branch],
+    );
+    git(&mine, &["push", "--quiet", "origin", "HEAD:main"]);
+    let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+    all[1]["state"] = "closed".into();
+    all[1]["merged_at"] = "2026-01-01T00:00:00Z".into();
+    all[1]["merge_commit_sha"] = git(&mine, &["rev-parse", "HEAD"]).trim().into();
+    std::fs::write(desk.github.join("all"), all.to_string()).unwrap();
+    for one in all.as_array().unwrap() {
+        std::fs::write(
+            desk.github.join(one["number"].to_string()),
+            json!([one]).to_string(),
+        )
+        .unwrap();
+    }
+    let orchard = Orchard::start(&desk.place);
+    until("the middle one was merged", || {
+        let task = orchard.task(&id);
+        task["changes"][1]["pullRequest"]["stands"] == "merged"
+    });
+    let there = orchard.tap(&format!("{artifact}/look"), &json!({}));
+    let mut can = there["can"].as_array().unwrap().iter();
+    let merge = can.find(|one| one["name"] == "merge").unwrap();
+    let yes = json!({ "action": "merge", "input": [], "version": there["version"],
+        "reading": there["reading"], "shown": merge["shown"] });
+    assert_eq!(
+        orchard.tap(&format!("{artifact}/act"), &yes)["state"],
+        "did"
+    );
+    assert_eq!(desk.merges(), 1);
 }
 
 /// The first is merged with a squash. The second stands on it and waits for that. The third is sent back

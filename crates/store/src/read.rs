@@ -506,7 +506,7 @@ pub struct LineView {
     /// The design left it out, so nobody works on it.
     pub is_out: bool,
     pub is_merged: bool,
-    /// Its pull request was merged. The work itself can be open again.
+    /// The merge counts for order. The work itself can be open again.
     pub merge_settled: bool,
     /// Its accepted result. `None` if the design left it out.
     pub result: Option<String>,
@@ -515,6 +515,22 @@ pub struct LineView {
     /// What the owner went on without, and what they could go on without now.
     pub left_out: Option<LeftOut>,
     pub rest: Option<Rest>,
+}
+
+impl LineView {
+    /// A merge whose commit the Host needs for ancestry alone.
+    pub fn foreign_merge(&self) -> Option<(&SendingView, i64)> {
+        let one = self.sending.as_ref()?;
+        match one.state {
+            crate::SendingState::Opened {
+                stood: crate::Stood::Merged,
+                as_sent: false,
+                number,
+                ..
+            } if self.merge_settled => Some((one, number)),
+            _ => None,
+        }
+    }
 }
 
 /// A task as far as it is about one of its changes: only its steps are there, beside those that design.
