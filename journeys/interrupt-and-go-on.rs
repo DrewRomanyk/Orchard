@@ -1,4 +1,6 @@
 // Guards rights, tap, data: nothing starts without a proven end, and no crash doubles or loses a tap
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! The owner interrupts an agent at work and gives it their words first. The real `orchard` program with
 //! real processes and a stand-in for the agent. The rules themselves are in [`interrupt-an-agent.rs`].
 //!

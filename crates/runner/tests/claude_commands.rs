@@ -1,4 +1,6 @@
 // Guards room: a command of Claude Code reaches only what the run may, however it is written
+// Runs with: room
+// In Orchard: no, A local port and a real agent tool
 //! What Orchard relies on in the real Claude Code. In place of the model stands a server of this test,
 //! which names the commands, so nobody signs in and nothing is paid. Without Claude Code there is
 //! nothing to try, and the tests say so.

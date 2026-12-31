@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a wait never lets a step start too early, and what was approved starts once
+// Runs with: slow data, start
+// In Orchard: yes
 //! What a step waits for is kept, said once, and never lets it start too early. Each case runs over
 //! real connections to one SQLite file. The repository, the flag service and workers are stand-ins.
 

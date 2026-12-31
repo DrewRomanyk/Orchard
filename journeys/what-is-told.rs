@@ -1,4 +1,6 @@
 // Guards rights, tap, data: what the owner decides on is what happened
+// Runs with: slow rights
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 

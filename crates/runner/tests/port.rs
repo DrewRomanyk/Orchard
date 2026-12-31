@@ -1,4 +1,6 @@
 // Guards room: a stranger with the same port gets nothing
+// Runs with: room
+// In Orchard: no, To start a sandbox, and `nettop`. On Linux it is empty.
 //! A server with a port of its own, on a leash in the sandbox, and who else has that number. Each
 //! row about ports in decision 015 is a test here.
 #![cfg(target_os = "macos")]

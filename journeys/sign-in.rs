@@ -1,4 +1,6 @@
 // Guards rights, leaves: only the owner gets in, and only from Orchard's page
+// Runs with: rights
+// In Orchard: no, A local port
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]

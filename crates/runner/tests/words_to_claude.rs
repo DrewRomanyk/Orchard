@@ -1,4 +1,6 @@
 // Guards rights, room: words reach a Claude Code at work, nobody says they did without its word, and every run ends
+// Runs with: start
+// In Orchard: no, A local port and a real agent tool
 //! Words on their way into Claude Code. Most tests play it in the form that its documentation describes.
 //! The others run the real one with a server of the test in place of the model, or say that it is not
 //! there. So nobody signs in and nothing is paid.

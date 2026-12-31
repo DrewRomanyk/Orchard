@@ -1,4 +1,6 @@
 // Guards room, rights: the owner's words reach the turn at work and begin no other, in a room as closed as before
+// Runs with: start
+// In Orchard: no, A local port and a real agent tool
 //! The owner's words on their way into the real Codex. In place of the model stands a server of this
 //! test, so nobody signs in and nothing is paid. Without Codex there is nothing to ask, and the test
 //! says so.

@@ -1,4 +1,6 @@
 // Guards rights, leaves, data: a right to send counts only for what came after it, and once
+// Runs with: rights
+// In Orchard: yes
 //! Somebody asks for a pull request while the owner decides something else. Whatever came last counts, and
 //! a word of the Host that comes late changes nothing. Each case runs over real connections to one SQLite
 //! file. The Host, the repository and workers are stand-ins.

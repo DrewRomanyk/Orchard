@@ -11,13 +11,14 @@
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
 // pass, and neither is a test that no part ran. docs/decisions/005-join.md says why.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
 import { keyOf, MOST_BY_CHANCE, ROW_TRIES, verdict } from "../chance.mjs";
+import { onOneLine, say as sayKept, take } from "../failed-pages.mjs";
 import { isDivided, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
@@ -239,6 +240,20 @@ async function plan() {
   }
 }
 
+/** For the step that makes a file of the run from it, also if what failed passed in the tries. That one takes only this folder, which is new, and only if this came to its end. */
+async function kept() {
+  let says;
+  try {
+    const folder = mkdtempSync(path(temporary, "failed-")), its = take(path(root, "web/test-results"), folder, { isPublic: true });
+    says = sayKept(its, "the files of this run whose names begin with \"failed-\"");
+    if (its.taken > 0) appendFileSync(process.env.GITHUB_OUTPUT, `folder=${folder}\n`);
+  } catch (error) {
+    says = `What failed page tests left could not be kept: ${error.message}`;
+    process.exitCode = 1;
+  }
+  if (says) await quietly(() => console.log(onOneLine(says)));
+}
+
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
   const file = path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`);
@@ -345,7 +360,7 @@ async function wait() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance, kept }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance | kept");
   await what(...more);
 }

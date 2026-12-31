@@ -1,4 +1,6 @@
 // Guards leaves, rights, tap, data: a draft opens only by the yes to its design, says who can read it, and opens once
+// Runs with: any
+// In Orchard: no, A local port and Node
 //! With the approval of a design the owner lets Orchard open the work as a draft. It opens once, as soon as
 //! the work is handed in, and repairs go onto it. Nothing else follows from that yes, and whatever ends it
 //! or speaks against it leaves the rest to their own tap. A folder stands in for GitHub.

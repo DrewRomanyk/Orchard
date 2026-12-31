@@ -1,4 +1,6 @@
 // Guards room, leaves: what each tool of an agent is forbidden, and no token shows
+// Runs with: accounts
+// In Orchard: yes
 //! Command lines and output of each tool. No tool is started here.
 
 #[path = "common/written_program.rs"]

@@ -2,6 +2,7 @@
 //
 //   node scripts/github/checks.mjs run    checks this copy in the lane and puts down how that ended
 //   node scripts/github/checks.mjs say    says so at the commit, and ends well only if it passed
+//   node scripts/github/checks.mjs kept   behind that: keeps pictures of failed page tests for a week
 //
 // `say` is a step of its own, because it also runs after somebody cut the first one. Then nothing was put down, and that
 // is no result. Only a check that says of each of its steps that it passed has passed.
@@ -10,6 +11,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keep, onOneLine, say as sayKept } from "../failed-pages.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
@@ -21,14 +23,12 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const MOST_BUILT = 20;
 const FULL = 73;
 
-/** With what a change is compared: the branch that it goes into, which can be another than the scripts of the change itself mean. The workflow starts for no other than these two. */
-const basisOf = event => ["next", "main"].includes(event.pull_request?.base?.ref) ? `refs/remotes/origin/${event.pull_request.base.ref}` : ORIGINS;
 /** What runs for a push of `main` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
-  const branch = event.pull_request?.head.ref ?? TRUNK, base = basisOf(event);
+  const branch = event.pull_request?.head.ref ?? TRUNK;
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser", ...(event.merge_group ? ["--row"] : [])], leaves: true };
   const strict = saidStrict(event.pull_request.body);
-  return { branch, runs: QUICK, flags: ["--quick", base, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
+  return { branch, runs: QUICK, flags: ["--quick", ORIGINS, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
@@ -107,12 +107,37 @@ async function run() {
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
-    tests: leaves ? testsIn(readFileSync(log, "utf8")) : [],
-    again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
+  if (!isStopped) {
+    const its = { commit, base: git("merge-base", ORIGINS, "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+      tests: leaves ? testsIn(readFileSync(log, "utf8")) : [],
+      again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] };
+    writeFileSync(outcome(), JSON.stringify(its));
+  }
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
   execFileSync("sh", ["-c", 'find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \\;; rm -rf "$1" || true', "sh", own], { stdio: "inherit" });
+}
+
+/** What `run` found out about this commit, or nothing if it was stopped or never began. */
+function found() {
+  const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
+  return put.commit === process.env.SHA ? put : undefined;
+}
+
+/** Keeps what failed page tests left, beside the log, and says where. Also if all of them passed in the tries. The status stands by then, so nothing here can delay, lose or change it. */
+function kept() {
+  // Without a result, what lies there can be of an earlier commit.
+  if (!found()) return;
+  const { SHA: commit, RUNNER_TEMP, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt } = process.env;
+  let says;
+  try {
+    const home = join(RUNNER_TEMP, "../failed-pages"), its = keep(join(root, "web/test-results"), home, { commit, run: `${id}-${attempt}` });
+    says = sayKept(its, `the folder ${join(home, its.name)} on the computer that ran this`);
+  } catch (error) {
+    says = `What failed page tests left could not be kept: ${error.message}`;
+    process.exitCode = 1;
+  }
+  if (says) publish(onOneLine(says));
 }
 
 /** The tests that failed by chance and that nobody repaired in time. */
@@ -127,23 +152,27 @@ function late() {
 
 function say() {
   const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
-  const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
-  const { state, title, text = "", base, again = [], tests = [] } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
+  const { state, title, text = "", base, again = [], tests = [] } = found() ?? { state: "error", title: `${NONE}: it was stopped or cut before its end` };
   const page = `${server}/${repository}/actions/runs/${id}`;
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
+  publish([`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n"), tests);
+  if (state !== "success") process.exitCode = 1;
+}
+
+/** Puts text into the log and onto the page of the run, without the home folder. */
+function publish(text, tests = []) {
+  const clean = text.replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}${tests.map(one => `\n${TEST}${one}`).join("")}\n::${word}::`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${clean.replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
-  if (state !== "success") process.exitCode = 1;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const what = { run, say }[process.argv[2]];
-  if (!what) throw new Error("Usage: node scripts/github/checks.mjs run | say");
+  const what = { run, say, kept }[process.argv[2]];
+  if (!what) throw new Error("Usage: node scripts/github/checks.mjs run | say | kept");
   await what();
 }
