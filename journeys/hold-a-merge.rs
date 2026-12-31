@@ -1724,3 +1724,274 @@ async fn a_release_on_a_finished_task_still_gets_its_look_after_a_restart() -> R
     goes(change.by_rule().await?);
     Ok(())
 }
+
+mod orders {
+    use super::*;
+    use orchard_store::{Aim, Linked};
+
+    #[derive(Debug, Clone, Copy, Ord, PartialOrd, Eq, PartialEq)]
+    enum Event {
+        Tap,
+        ChecksGood,
+        Try,
+        Link,
+        Remove,
+        Confirm,
+        Decline,
+        Restart,
+        ReadLabel,
+        HoldAndRelease,
+    }
+    use Event::*;
+
+    const EVENTS: [Event; 9] = [
+        Tap, ChecksGood, Try, Link, Remove, Confirm, Decline, Restart, ReadLabel,
+    ];
+
+    #[derive(Clone, Default, Debug, Ord, PartialOrd, Eq, PartialEq)]
+    struct State {
+        green: bool,
+        label: bool,
+        confirmed: Option<bool>,
+        waiting: Option<Event>,
+        declined: bool,
+        question: Option<(String, String, bool, bool)>,
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct Answer {
+        automatic: bool,
+        merges: bool,
+        question: Option<String>,
+        declined: bool,
+        tries: i64,
+    }
+
+    impl State {
+        fn reading(&self) -> Look {
+            let look = if self.label { held("one") } else { good("one") };
+            but(look, "green", Some(Value::YesNo(self.green)))
+        }
+    }
+
+    async fn play(events: &[Event]) -> Result<(State, Answer)> {
+        let change = Change::open().await?;
+        let desk = &change.desk;
+        let store = &desk.store;
+        let other = desk.ready("Beside it").await?;
+        let scope = done(
+            store
+                .create_initiative(
+                    tap(),
+                    &desk.project,
+                    Aim {
+                        name: "Bells",
+                        goal: "Alert on time.",
+                        reached_when: "The bells ring.",
+                        wanted_by: None,
+                    },
+                )
+                .await?,
+        );
+        done(store.move_task(tap(), &other, None, Some(&scope)).await?);
+        done(
+            store
+                .always_needs_person(tap(), NeedsAt::Initiative(&scope), Action::Merge)
+                .await?,
+        );
+        let worker = done(desk.start(&other, 0).await?).worker;
+        let mut link = String::new();
+        let mut at = State::default();
+        change.reads(&at.reading()).await?;
+        for event in events {
+            match event {
+                Tap if at.waiting.is_none() && !at.label && !at.declined => {
+                    done(change.taps(MERGE).await?);
+                    at.waiting = Some(Tap);
+                }
+                Try if at.waiting.is_none() => {
+                    if matches!(change.by_rule().await?, Allowed::Now { .. }) {
+                        at.waiting = Some(Try);
+                    }
+                }
+                ChecksGood => at.green = true,
+                ReadLabel => at.label = !at.label,
+                Link if at.confirmed.is_none() => {
+                    let mut new = outside::letter("7", &other);
+                    new.link = Some(ADDRESS);
+                    let Linked::New(ids) = store.link_for_agent(&worker, new, 9).await? else {
+                        panic!("link {events:?}")
+                    };
+                    link = ids.link;
+                    at.confirmed = Some(false);
+                }
+                Remove if at.confirmed == Some(false) => {
+                    done(store.unlink(tap(), &link, 1, 10).await?);
+                    at.confirmed = None;
+                }
+                Confirm if at.confirmed == Some(false) => {
+                    done(
+                        store
+                            .change_link(tap(), &link, 1, outside::letter("7", &other).about)
+                            .await?,
+                    );
+                    at.confirmed = Some(true);
+                }
+                Decline => {
+                    if let Some(one) = store.asked_by_rules("home", &change.id).await?.first() {
+                        done(store.decline_action(tap(), &one.question.0, 10).await?);
+                        at.declined = true;
+                    }
+                }
+                HoldAndRelease => {
+                    let number = change.hold().await?;
+                    let questions = store.asked_by_rules("home", &change.id).await?;
+                    let questions: Vec<_> = questions.into_iter().map(|one| one.question).collect();
+                    store.ask_no_more("home", &questions, 10).await?;
+                    done(change.ends(number).await?);
+                    at.waiting = None;
+                }
+                Restart => {
+                    store.cut_off_actions("home", "Interrupted.", 10).await?;
+                    at.waiting = None;
+                }
+                _ => {}
+            }
+            if matches!(event, ChecksGood | ReadLabel | HoldAndRelease) {
+                change.reads(&at.reading()).await?;
+                if at.label {
+                    at.waiting = None;
+                }
+            }
+            if at.label {
+                let questions = store.asked_by_rules("home", &change.id).await?;
+                let questions: Vec<_> = questions.into_iter().map(|one| one.question).collect();
+                store.ask_no_more("home", &questions, 10).await?;
+            } else if at.green && at.confirmed.is_some() && at.waiting.is_none() {
+                assert!(
+                    matches!(change.by_rule().await?, Allowed::No(_)),
+                    "{events:?}"
+                );
+            }
+        }
+        at.question = sqlx::query_as(
+            "SELECT state,why,kept,only_link FROM artifact_actions
+            WHERE by='rule' AND state IN ('asks','declined','outdated') ORDER BY rowid DESC LIMIT 1",
+        )
+        .fetch_optional(&desk.raw)
+        .await?;
+        // Nothing still waiting received final permission. Give both runs the
+        // same opportunity to recover and act on a fresh reading.
+        if at.waiting.is_some() {
+            store.cut_off_actions("home", "Interrupted.", 11).await?;
+            change.reads(&at.reading()).await?;
+        }
+        let rule = store
+            .rules_here("home", &change.id, &change.kind, 12)
+            .await?
+            .into_iter()
+            .find(|one| one.task == change.task)
+            .unwrap();
+        let mut answer = Answer {
+            automatic: rule.merges_by_itself,
+            ..Answer::default()
+        };
+        let operation = outside::request();
+        let wanted = ByRule {
+            look: change.look().await?,
+            what: change.wanted(),
+            kind: &change.kind,
+            operation: &operation,
+            words: &|given, _| Ok((given.clone(), words())),
+        };
+        if let Allowed::Now { id, .. } = store.begin_by_rule("home", wanted, 12).await? {
+            answer.merges = store
+                .may_still_merge("home", &id, &operation, &change.kind, None)
+                .await?;
+            assert!(answer.merges, "{events:?}");
+        }
+        answer.question = change.asks().await?.pop().map(|(_, why)| why);
+        answer.declined = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM artifact_actions WHERE state='declined')",
+        )
+        .fetch_one(&desk.raw)
+        .await?;
+        answer.tries = sqlx::query_scalar("SELECT in_a_row FROM artifacts WHERE id=?")
+            .bind(&change.id)
+            .fetch_one(&desk.raw)
+            .await?;
+        assert_eq!(answer.declined, at.declined, "a decline stays: {events:?}");
+        assert_eq!(
+            answer.merges,
+            at.green && !at.label && !at.declined && at.confirmed.is_none(),
+            "{events:?}: {answer:?}"
+        );
+        assert_eq!(answer.tries, i64::from(answer.merges), "{events:?}");
+        assert_eq!(
+            answer.automatic,
+            at.confirmed.is_none() && !at.declined,
+            "{events:?}"
+        );
+        Ok((at, answer))
+    }
+
+    // Replay each distinct transition in the real Store. The key includes
+    // the outstanding reservation and question, not just what is on the card.
+    type Transitions = BTreeMap<(State, Event), (State, Answer)>;
+
+    async fn run(events: &[Event], seen: &mut Transitions) -> Result<Answer> {
+        let mut at = State::default();
+        if events.is_empty() {
+            return Ok(play(events).await?.1);
+        }
+        let mut answer = Answer::default();
+        for (i, event) in events.iter().enumerate() {
+            use std::collections::btree_map::Entry;
+            (at, answer) = match seen.entry((at, *event)) {
+                Entry::Occupied(entry) => entry.get().clone(),
+                Entry::Vacant(entry) => entry.insert(play(&events[..=i]).await?).clone(),
+            };
+        }
+        Ok(answer)
+    }
+
+    /// The two lasting decisions are a decline and final permission before
+    /// the hold. The latter is already under way and cannot be called back.
+    #[tokio::test]
+    async fn a_hold_has_no_memory_in_any_order_of_four_events() -> Result<()> {
+        let mut seen = Transitions::new();
+        for length in 0..=4 {
+            for mut n in 0..EVENTS.len().pow(length) {
+                let events: Vec<_> = (0..length)
+                    .map(|_| {
+                        let event = EVENTS[n % EVENTS.len()];
+                        n /= EVENTS.len();
+                        event
+                    })
+                    .collect();
+                let plain = run(&events, &mut seen).await?;
+                for position in 0..=events.len() {
+                    let mut held = events.clone();
+                    held.insert(position, HoldAndRelease);
+                    assert_eq!(run(&held, &mut seen).await?, plain, "{held:?}");
+                }
+            }
+        }
+        let change = Change::open().await?;
+        let operation = outside::request();
+        let id = done(change.taps_as(MERGE, &operation).await?);
+        let store = &change.desk.store;
+        assert!(
+            store
+                .may_still_merge("home", &id, &operation, &change.kind, None)
+                .await?
+        );
+        let number = change.hold().await?;
+        done(change.ends(number).await?);
+        assert_eq!(
+            store.action("home", &id).await?.unwrap().state,
+            ActionState::Running
+        );
+        Ok(())
+    }
+}
