@@ -1117,7 +1117,10 @@ fn going_back_before_lines_restores_the_one_change_of_a_task() {
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{previous}")].into());
     assert_eq!(schema().len(), 8);
-    assert_eq!(place.rows("SELECT task FROM lines"), [task.clone()]);
+    assert_eq!(
+        place.rows("SELECT task FROM lines"),
+        std::slice::from_ref(&task)
+    );
     assert_eq!(orchard.task(&task)["phases"], original["phases"]);
     orchard.stop();
     went_back(&place, &[], &format!("{previous}\n"));

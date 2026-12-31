@@ -833,7 +833,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
     let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
-    tables.insert("lines");
+    tables.extend(["lines", "artifact_addresses"]);
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -961,13 +961,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
     }
-    let old = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='artifact_addresses')";
-    let no_addresses: bool = sqlx::query_scalar(old).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
-    if no_addresses {
+    if !known.contains_key("artifact_addresses") {
         holds::addresses_so_far(&mut tx).await?;
     }
     // What was opened as a draft before Orchard kept that.
