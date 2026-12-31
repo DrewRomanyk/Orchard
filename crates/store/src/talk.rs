@@ -132,6 +132,7 @@ pub enum TalkState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TalkView {
+    pub receipt: Option<String>,
     pub seq: i64,
     /// The owner's name, or the account that the Lead ran on.
     pub by: String,
@@ -192,6 +193,24 @@ impl Talk {
             // A task's worker finds nothing there.
             _ => Self::Lead,
         })
+    }
+
+    async fn reply(
+        self,
+        tx: &mut SqliteConnection,
+        worker: &Worker,
+        call: &str,
+    ) -> Result<Option<i64>> {
+        let table = self.table();
+        sqlx::query_scalar(&format!(
+            "SELECT seq FROM {table} WHERE space=? AND phase=? AND generation=? AND call=?",
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(call)
+        .fetch_optional(tx)
+        .await
     }
 
     pub(crate) fn table(self) -> &'static str {
@@ -265,7 +284,7 @@ impl Talk {
                 WHEN w.state='active' THEN 'got'
                 WHEN w.stopped=0 THEN 'may_work'
                 WHEN m.generation IS NOT NULL THEN 'unsure'
-                {first} ELSE 'waits' END, m.given
+                {first} ELSE 'waits' END, m.given, m.receipt
             FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase
                 AND w.generation=m.generation{more}"
         )
@@ -304,6 +323,7 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
@@ -323,9 +343,11 @@ pub(crate) fn view(row: Row) -> TalkView {
         more,
         fate,
         given,
+        receipt,
     ) = row;
     let more: More = more.map_or_else(More::default, |more| read(&more));
     TalkView {
+        receipt,
         seq,
         by,
         says,
@@ -568,6 +590,19 @@ impl Store {
         Ok(Tapped::Done((handed, stopped)))
     }
 
+    /// A reply already committed by this run, even when it cannot write a new one yet.
+    pub async fn prior_reply(&self, worker: &Worker, call: &str) -> Result<Option<i64>> {
+        let mut tx = self.write().await?;
+        if !may_act(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(None);
+        }
+        Talk::of(&mut tx, worker)
+            .await?
+            .reply(&mut tx, worker, call)
+            .await
+    }
+
     /// The Lead answers the owner. That settles the message with the number `answers` and those
     /// before it, as far as this run got them from [`Store::talk_for_lead`]. A later one may never
     /// have reached the Lead, even if Orchard sent it. It is a word and nothing more: it approves,
@@ -591,16 +626,7 @@ impl Store {
         }
         let talk = Talk::of(&mut tx, lead).await?;
         let table = talk.table();
-        let before: Option<i64> = sqlx::query_scalar(&format!(
-            "SELECT seq FROM {table} WHERE space=? AND phase=? AND generation=? AND call=?",
-        ))
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .bind(call)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(before) = before {
+        if let Some(before) = talk.reply(&mut tx, lead, call).await? {
             return Ok(Said::Kept(before));
         }
         let (asked, wrote): (bool, i64) = sqlx::query_as(&format!(
@@ -868,14 +894,15 @@ pub(crate) async fn say(
 ) -> Result<std::result::Result<(i64, Option<String>), Refusal>> {
     let space = tap.space;
     let message: i64 = sqlx::query_scalar(
-        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
-        VALUES (?,?,'owner',?,?,?) RETURNING seq",
+        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase,receipt)
+        VALUES (?,?,'owner',?,?,?,?) RETURNING seq",
     )
     .bind(space)
     .bind(project)
     .bind(tap.owner)
     .bind(word.says.trim())
     .bind(phase)
+    .bind(tap.request)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(up_to) = word.thread

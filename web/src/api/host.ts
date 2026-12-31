@@ -2,7 +2,8 @@ import { eventReader } from "./events.ts";
 import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
-import type { Command, LogLine, Refusal, Session } from "./types.ts";
+import { read } from "./paths.ts";
+import type { Command, LogLine, Project, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
 export type Read<T> = string & { readonly answer?: T };
@@ -342,7 +343,7 @@ export class Host {
     return one.mark === undefined && other.mark === undefined ? undefined : one.mark === other.mark;
   }
 
-  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
+  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) || key.startsWith("preference ") || resultWords(key) ? this.#answers : undefined);
 
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
@@ -357,7 +358,10 @@ export class Host {
 
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
-    if (this.#drafts.get(key)?.value === sent) this.setDraft(key, undefined);
+    if (this.#drafts.get(key)?.value !== sent) return;
+    // The tap used only the current passage. Earlier results still have words of their own.
+    if (resultWords(key) && sent && typeof sent === "object" && "old" in sent && sent.old) this.setDraft(key, { ...sent, text: "" });
+    else this.setDraft(key, undefined);
   }
 
   /** Whether the owner finds anything again that they were writing. */
@@ -365,13 +369,15 @@ export class Host {
     return this.#drafts.size > 0;
   }
 
-  /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
+  /** Closing the tab also clears its storage. Warn for notes and requests for changes even though they survive a reload. */
   hasDrafts(): boolean {
     const whose = this.#whose;
     return [...this.#drafts.keys()].some((key) => {
+      // A preference survives reload in this tab, but closing the tab would lose the edit.
+      if (key.startsWith("preference ")) return true;
       const [words, kept] = [wordsOf(key), this.#keptAt(key)];
       // Without words it does not matter for which project they are.
-      return key !== WISH_IN && (!whose || !kept?.holds(whose, words, this.#parts(words)));
+      return key !== WISH_IN && (resultWords(key) || !whose || !kept?.holds(whose, words, this.#parts(words)));
     });
   }
 
@@ -627,6 +633,7 @@ export class Host {
     shows?: Read<T>,
     at: string = path,
     copies = false,
+    onSend?: (requestId: string) => void,
   ): Promise<Outcome<T>> {
     if (!this.#status.online || this.#busy.has(at)) return { kind: "ignored" };
     const life = this.#life;
@@ -636,6 +643,7 @@ export class Host {
     this.#busy.add(at);
     this.#going.set(at, body);
     this.#tries.set(at, requestId);
+    onSend?.(requestId);
     const isMine = () => life === this.#life && this.#tries.get(at) === requestId;
     this.#tell(false);
     const patience = new AbortController();
@@ -834,6 +842,7 @@ export class Host {
           if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after && !same(entry.loaded, next)) this.#news++;
           entry.loaded = next;
           entry.after = after;
+          if (path === read.projects && next.value) void this.#forgetDeleted(next.value as Project[]);
           this.#tell();
         } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
@@ -844,6 +853,32 @@ export class Host {
     } catch {
       if (life === this.#life && line === this.#line) this.#lost();
       return false;
+    }
+  }
+
+  // An archived project can come back. A failed or superseded read must not erase any drafts.
+  async #forgetDeleted(projects: Project[]): Promise<void> {
+    const missing = [...this.#drafts.keys()].flatMap((key) => {
+      if (!key.startsWith("preference ")) return [];
+      const id = key.slice("preference ".length, key.lastIndexOf(" "));
+      return projects.some((one) => one.id === id) ? [] : [{ key, id }];
+    });
+    if (!missing.length) return;
+    const archived = await this.#read(read.archived, this.#line.signal).catch(() => undefined);
+    if (!archived || archived === "signed_out" || this.peek(read.projects).value !== projects) return;
+    const all = archived.value;
+    if (!Array.isArray(all)) return;
+    const gone = missing.filter(({ id }) => !all.some((one) => one.id === id));
+    if (!gone.length) return;
+    // A project brought back between the two reads could be absent from both.
+    const again = await this.#read(read.projects, this.#line.signal).catch(() => undefined);
+    if (!again || again === "signed_out" || this.peek(read.projects).value !== projects) return;
+    const active = again.value;
+    if (!Array.isArray(active)) return;
+    for (const { key, id } of gone) {
+      if (active.some((one) => one.id === id)) continue;
+      this.forget(key);
+      this.setDraft(key, undefined);
     }
   }
 
@@ -1193,6 +1228,8 @@ export class Host {
   }
 }
 
+
+const resultWords = (key: string) => /^(back|reopen|tested|note|say) /.test(key);
 
 /** Why the page itself let go of a stream. */
 const DOUBT = new DOMException("Lost", "AbortError");

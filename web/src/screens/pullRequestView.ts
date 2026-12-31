@@ -14,42 +14,28 @@ export interface SnippetLine {
  * Extracts a small window of lines around `targetLine` (new-file line number) from a unified diff patch.
  * Returns undefined when the file has no patch or the target line does not appear in any hunk.
  */
-export function diffSnippet(changes: Changes | undefined, file: string, targetLine: number, radius = 3): SnippetLine[] | undefined {
-  const patch = changes?.files.find((one) => one.path === file)?.patch;
-  if (!patch) return undefined;
-  const raw = patch.replace(/\n$/, "").split("\n");
-  const lines: SnippetLine[] = [];
-  let oldNum = 0;
-  let newNum = 0;
-  let inHunk = false;
-
-  for (const row of raw) {
+/** The lines of a patch as Git counts them, without the headers of its files. */
+export function linesOf(patch: string): (SnippetLine | { hunk: string })[] {
+  const lines: (SnippetLine | { hunk: string })[] = [];
+  let [oldNum, newNum, inHunk] = [0, 0, false];
+  for (const row of patch.replace(/\n$/, "").split("\n")) {
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
     if (hunk) {
-      oldNum = Number(hunk[1]);
-      newNum = Number(hunk[2]);
-      inHunk = true;
-      continue;
-    }
-    if (!inHunk) continue;
-    if (row.startsWith("\\")) continue;
-    if (row.startsWith("+")) {
-      lines.push({ newNum, kind: "add", text: row.slice(1), target: newNum === targetLine });
-      newNum++;
-    } else if (row.startsWith("-")) {
-      lines.push({ oldNum, kind: "del", text: row.slice(1), target: false });
-      oldNum++;
-    } else {
-      const text = row.startsWith(" ") ? row.slice(1) : row;
-      lines.push({ oldNum, newNum, kind: "ctx", text, target: newNum === targetLine });
-      oldNum++;
-      newNum++;
-    }
+      [oldNum, newNum, inHunk] = [Number(hunk[1]), Number(hunk[2]), true];
+      lines.push({ hunk: row });
+    } else if (!inHunk || row.startsWith("\\")) continue;
+    else if (row.startsWith("+")) lines.push({ newNum: newNum++, kind: "add", text: row.slice(1), target: false });
+    else if (row.startsWith("-")) lines.push({ oldNum: oldNum++, kind: "del", text: row.slice(1), target: false });
+    else lines.push({ oldNum: oldNum++, newNum: newNum++, kind: "ctx", text: row.startsWith(" ") ? row.slice(1) : row, target: false });
   }
+  return lines;
+}
 
+export function diffSnippet(changes: Changes | undefined, file: string, targetLine: number, radius = 3): SnippetLine[] | undefined {
+  const patch = changes?.files.find((one) => one.path === file)?.patch;
+  const lines = linesOf(patch ?? "").flatMap((one) => ("hunk" in one ? [] : [{ ...one, target: one.newNum === targetLine }]));
   const index = lines.findIndex((one) => one.target);
-  if (index === -1) return undefined;
-  return lines.slice(Math.max(0, index - radius), Math.min(lines.length, index + radius + 1));
+  return index === -1 ? undefined : lines.slice(Math.max(0, index - radius), index + radius + 1);
 }
 
 /** Matches a complete pull request URL for this project's GitHub repository. */
@@ -121,10 +107,12 @@ const objects = <T>(of: unknown, texts: (keyof T & string)[]): T[] => (Array.isA
 const number = (of: unknown): number | undefined => (typeof of === "number" ? of : undefined);
 
 /** What the kind's program handed in. It is a stranger's text, so whatever has another shape is left out. */
-export function parsePrData(raw: string | undefined): PrData | undefined {
+export function parsePrData(raw: string | undefined, dataLinks?: string[]): PrData | undefined {
   if (!raw) return undefined;
   try {
-    const parsed = JSON.parse(raw) as Partial<PrData> | null;
+    const allowed = new Set(dataLinks);
+    const parsed = JSON.parse(raw, (key, value: unknown) =>
+      key !== "link" || (typeof value === "string" && allowed.has(value)) ? value : undefined) as Partial<PrData> | null;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     const position = number(parsed.queue?.position);
     return {

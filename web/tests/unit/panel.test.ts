@@ -40,6 +40,7 @@ const artifact = {
   can: [{ name: "set", from: { "starts.way": "place", who: "place" }, fixed: [{ name: "reason", title: "Reason", value: "a-secret-reason" }], starts: [{ name: "way", value: "slowly" }], input: [
     { name: "percent", type: "number", values: [], entries: [], startsWith: "percent" }, { name: "way", type: "choice", values: ["at_once", "slowly"], entries: [] }, { name: "how", type: "choice", values: ["a", "b"], valuesFrom: "ways", entries: [] }, { name: "note", type: "text", values: [], entries: [] },
   ] }],
+  dataLinks: ["https://a.example/file"],
   rules: [{ number: 1 }], data: '{"files":[{"url":"https://a.example/file"}],"note":"at https://b.example/in-a-text"}',
 } as unknown as Artifact;
 
@@ -56,6 +57,7 @@ test("a panel gets its artifact and nothing about Orchard", () => {
 });
 
 test("a panel opens only a whole address that stands in the artifact", () => {
+  assert.ok(!knowsLink({ ...artifact, dataLinks: [] }, "https://a.example/file"));
   for (const known of ["https://a.example/1", "https://a.example/page", "https://a.example/c1", "https://a.example/file"]) assert.ok(knowsLink(artifact, known), known);
   for (const no of ["https://a.example/1?took=this", "https://b.example/in-a-text", "https://evil.example/x", "javascript:alert(1)", "file:///etc/hosts", ""]) assert.ok(!knowsLink(artifact, no), no);
 });

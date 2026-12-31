@@ -481,7 +481,9 @@ impl Menu {
         (measures, logs): (bool, LogsHere<'_>),
     ) -> Result<FlagMove> {
         let one = self.view().await?;
-        let numbers = [self.measured(one.at.read_to)];
+        let numbers = [self
+            .measured(one.at.read_to)
+            .map(orchard_core::artifact::Measurement::Values)];
         let share = by_share();
         let with = Values::from([("variant".into(), Value::Text("new".into()))]);
         let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);

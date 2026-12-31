@@ -545,7 +545,7 @@ test("what stands beside a result that went back is true of that one, whatever i
   await expect(main).not.toContainText("This task has no checks");
 });
 
-test("a review belongs to the version that it looked at, and its findings fold once the work went on", async ({ page, orchard }) => {
+test("a review belongs to the version that it looked at, and says so once the work went on", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [build] = mock.phase("t-index-build");
   const [review, task] = mock.phase("t-index-review");
@@ -555,7 +555,7 @@ test("a review belongs to the version that it looked at, and its findings fold o
   await orchard.open("tasks/t-index");
   const says = page.getByRole("region", { name: "Result of Review" });
   await expect(says).toContainText(`It looked at commit ${review.result!.commit.slice(0, 7)}.`);
-  await expect(says.getByRole("heading", { name: "What the reviewer found (1)" })).toBeVisible();
+  await expect(says).toContainText("1 finding: 1 open.");
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
   await audit(page);
   // One that saved something itself has another commit than the work, and still looked at the newest.
@@ -564,6 +564,8 @@ test("a review belongs to the version that it looked at, and its findings fold o
   build.save.commit = "0c0c0c0c0c0c";
   mock.changed([task.id]);
   await expect(line, "it saved nothing").toContainText("An earlier version");
+  await expect(line).toContainText("0c0c0c0 came after this review. Nobody has reviewed it yet.");
+  await expect(line.getByText("The index misses one journey."), "it is still there to read").toBeVisible();
   review.save = { ...build.save, commit: review.result!.commit };
   mock.changed([task.id]);
   await expect(line).toContainText("1 open finding");
@@ -576,9 +578,8 @@ test("a review belongs to the version that it looked at, and its findings fold o
   // Nobody knows which of them still hold, so none of them is called repaired.
   build.save = { ...build.save, number: 10, commit: "9f8e7d6c5b4a" };
   mock.changed([task.id], []);
-  await expect(says.getByText("Found in an earlier version (1)")).toBeVisible();
-  await expect(says.getByText("The index misses one journey.")).toHaveCount(0);
-  await says.getByText("Found in an earlier version (1)").click();
+  await expect(says).toContainText("9f8e7d6 came after this review. Nobody has reviewed it yet.");
+  await expect(says).toContainText("1 finding: 1 open.");
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
   await expect(says).not.toContainText(/(is|are|was|were) repaired/);
   // What the reviewer said to itself is not offered, and that of the build is.
@@ -1221,7 +1222,7 @@ test("the word of a review stands with who said it, and not as a check", async (
   await page.reload();
   await expect(result).toContainText("The review says: findings.");
   await expect(result).toContainText("Claude Code said this. Model: opus-made-up. It is no check of Orchard.");
-  await expect(result).toContainText("What the review could not check");
+  await expect(result).toContainText("What the review found or could not check");
   await audit(page);
 
   // Who pays for a plugin's account says nothing about the tool that ran.
@@ -1232,7 +1233,7 @@ test("the word of a review stands with who said it, and not as a check", async (
 
   // The made-up Host ends a review with a word, as the real one does.
   orchard.mock.finish(review, task);
-  expect(review.result!.review).toEqual({ word: "clear", generation: 2 });
+  expect(review.result!.review).toEqual({ word: "clear", generation: 2, scope: "inside" });
 });
 
 test("a result says if somebody else wrote to its agent, and blocks nothing", async ({ page, orchard }) => {

@@ -430,6 +430,7 @@ impl World {
             proposal: None,
             again_of,
             names: &[],
+            places: &[],
             tasks: &[],
             retry_of: None,
         };
@@ -1637,6 +1638,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     proposal: None,
                     again_of: None,
                     names: &[],
+                    places: &[],
                     tasks: &[],
                     retry_of: None,
                 };

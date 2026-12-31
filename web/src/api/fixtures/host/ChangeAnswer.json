@@ -1,0 +1,17 @@
+[
+  {
+    "became": "repaired",
+    "commit": "c2",
+    "why": "The switch waits now."
+  },
+  {
+    "became": "not_followed",
+    "commit": "c2",
+    "why": "The switch waits now."
+  },
+  {
+    "became": "answered",
+    "commit": "c2",
+    "why": "The switch waits now."
+  }
+]

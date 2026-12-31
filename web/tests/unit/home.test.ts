@@ -146,6 +146,19 @@ test("whatever speaks against a result is named in its row, and nothing else is"
   assert.deepEqual(few({ review: { word: "clear", generation: 1 }, offer: { with: "owner" }, steered: { word: "unknown", products: ["A"], plugins: ["a"] } }), [], "none of these is a word against it");
   assert.deepEqual(few({ gaps: ["One."] }), ["The agent names 1 gap"]);
   assert.deepEqual(few({ gaps: ["One.", "Two."], review: { word: "findings", generation: 1 } }), ["The review says: findings", "The reviewer names 2 gaps"]);
+  const claim = (id: string, ...parts: string[]) => ({ resultId: id, phaseId: "p", generation: 1, parts });
+  assert.deepEqual(few({ review: { word: "clear", generation: 1, scope: "outside" }, outside: [claim("a", "A dark mode")] }), ["A review says that 1 part is outside what you approved"], "also beside a clear word");
+  assert.deepEqual(few({ outside: [claim("a", "A dark mode"), claim("b", "A dark mode", "A sound")] }), ["A review says that 2 parts are outside what you approved"], "what two of them say is said once");
+  assert.deepEqual(few({ review: { word: "clear", generation: 1, scope: "unknown" } }), ["The review does not say if it stays inside what you approved"]);
+  const silent = { word: "clear", generation: 1, scope: "unknown" } as const;
+  const why = "A review of this commit did not say whether the change stayed inside what you approved.";
+  for (const because of [why, `Not every check passed. ${why}`]) {
+    const offer = { with: "owner", because } as const;
+    assert.deepEqual(few({ review: silent, offer }), [because.slice(0, -1)]);
+    assert.deepEqual(against({ ...result, review: silent, offer }, phase.checks, task, project).flatMap(({ all }) => all), [because]);
+  }
+  assert.deepEqual(few({ review: silent, offer: { with: "owner", because: "The project has no Lead." } }), ["The review does not say if it stays inside what you approved", "The project has no Lead"]);
+  assert.deepEqual(few({ review: { word: "clear", generation: 1, scope: "inside" } }), []);
   const found = (...weights: Weight[]) => few({ findings: weights.map((weight) => ({ weight, text: "It is slow.", evidence: "" })), review: { word: "findings", generation: 1 } });
   assert.deepEqual([found("small"), found("blocks"), found("blocks", "blocks"), found("blocks", "matters", "small"), found("blocks", "blocks", "small")].flat(), [
     "The reviewer found 1 problem", "The reviewer found 1 problem that blocks", "The reviewer found 2 problems that block", "The reviewer found 3 problems, 1 that blocks", "The reviewer found 3 problems, 2 that block",

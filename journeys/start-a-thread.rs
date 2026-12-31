@@ -962,6 +962,9 @@ fn the_same_tap_twice_at_once_is_one_thread_and_one_message() {
     let mut more = write(&done, Some("And now?"));
     more["requestId"] = json!("one-message");
     twice(&at(&thread, "/messages"), &more);
+    let messages = orchard.get(&at(&thread, "/messages"));
+    assert_eq!(messages[0]["receipt"], "one-start");
+    assert_eq!(messages[2]["receipt"], "one-message");
     until(&orchard, &thread, "idle");
     let said = says(&orchard, &thread);
     assert_eq!(said.len(), 4, "{said:?}");

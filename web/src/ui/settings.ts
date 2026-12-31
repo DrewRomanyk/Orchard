@@ -23,6 +23,8 @@ export interface Settings extends Look {
   views?: Record<string, OtherView>;
   /** The cards that the owner opened or folded, by what each is about. Any other opens by itself if it needs somebody. The one that changed last is at the end. */
   cards?: Record<string, CardIs>;
+  /** Where the findings of a review stand, if not beside the code. */
+  review?: "inside";
   /** What is open at the right of a task, a project or another page, as the addresses say it. The place that changed last is at the end. */
   tabs?: Record<string, string[]>;
 }
@@ -49,6 +51,7 @@ export function known(text: string | null): Settings {
     // theme.css keeps it within the window.
     ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
     ...(Array.isArray(all.folded) && all.folded.length && all.folded.every((one) => typeof one === "string") ? { folded: all.folded } : {}),
+    ...(all.review === "inside" ? { review: all.review } : {}),
     ...(views.length ? { views: Object.fromEntries(views) } : {}),
     ...(cards.length ? { cards: Object.fromEntries(cards) } : {}),
     ...(tabs.length ? { tabs: Object.fromEntries(tabs) } : {}),

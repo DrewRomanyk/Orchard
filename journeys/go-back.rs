@@ -855,6 +855,73 @@ fn the_command_names_work_that_an_earlier_way_back_took_away() {
     assert!(said.contains("in no folder of newer data either"), "{said}");
 }
 
+#[test]
+fn an_upgrade_keeps_each_picture_and_never_reuses_its_number() {
+    let place = Place::new();
+    let image = include_bytes!("../crates/host/demo/agents/free-places-before.webp");
+    fs::write(place.scripts().join("places.webp"), image).unwrap();
+    place.script(
+        "implement",
+        r#"call get_brief {}
+append quiet.txt Nothing rings.
+call save_progress {"note": "Quiet"}
+bring places.webp .orchard-proof/places.webp
+call attach_evidence {"claim": "Places", "file": ".orchard-proof/places.webp"}
+call finish_phase {"summary": "Quiet", "gaps": []}
+finish
+"#,
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let add = |orchard: &Orchard, title: &str| {
+        let task = orchard.add_task(&project, title);
+        orchard.start_phase(&task, PART);
+        orchard.until_status(&task, PART, "result");
+        phase(&orchard.task(&task), PART)["evidence"][0]["file"]["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let id = add(&orchard, "Places");
+    let deleted = add(&orchard, "Yesterday");
+    assert!(deleted > id);
+    let url = format!("/api/evidence/{id}");
+    assert_eq!(orchard.bytes(&url).1, image.as_slice());
+    orchard.stop();
+
+    // The previous table had the same columns and let SQLite reuse the last number.
+    let schema = || {
+        place
+            .rows("SELECT sql FROM sqlite_master WHERE name='evidence_files'")
+            .remove(0)
+    };
+    let old = schema().replace(" AUTOINCREMENT", "");
+    place.rows("ALTER TABLE evidence_files RENAME TO saved_files");
+    place.rows(&old);
+    place.rows("INSERT INTO evidence_files SELECT * FROM saved_files");
+    place.rows("DROP TABLE saved_files");
+    place.rows(&format!("DELETE FROM evidence_files WHERE id={deleted}"));
+    let older = make_older(&place);
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{older}")].into());
+    assert_eq!(orchard.bytes(&url).1, image.as_slice());
+
+    // Delete the highest number before any new file has been added on this version.
+    place.rows("DELETE FROM evidence_files");
+    let next = add(&orchard, "More places");
+    assert!(next > id, "{id} was used again");
+    assert!(next > deleted, "{deleted} was used again");
+    assert!((1 << 40..1 << 53).contains(&next));
+    orchard.stop();
+
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+    assert_eq!(schema(), old);
+    assert_eq!(
+        place.rows("SELECT CAST(id AS TEXT) FROM evidence_files"),
+        [id.to_string()]
+    );
+}
+
 /// An Orchard before number 58 knows no snooze. What it had put away is settled after the update, and
 /// is as it was after going back.
 #[test]
@@ -879,12 +946,17 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
         assert!(std::time::Instant::now() < deadline, "{now:#}");
         std::thread::sleep(std::time::Duration::from_millis(40));
     };
+    let messages = format!("/api/threads/{id}/messages");
+    assert!(orchard.get(&messages)[0]["receipt"].is_string());
     let away = format!("/api/threads/{id}/away");
     let put =
         json!({ "newest": answered["newest"], "generation": 1, "working": false, "away": true });
     orchard.tap(&away, &put);
     orchard.stop();
     let as_before = [
+        "ALTER TABLE deliveries DROP COLUMN receipt",
+        "ALTER TABLE lead_messages DROP COLUMN receipt",
+        "ALTER TABLE thread_messages DROP COLUMN receipt",
         "DROP TRIGGER threads_away_update",
         "ALTER TABLE threads_away DROP COLUMN back",
         "ALTER TABLE threads_away DROP COLUMN until",
@@ -897,6 +969,9 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
 
     let orchard = Orchard::start(&place);
     assert_eq!(copies(&place), [format!("data-{older}")].into());
+    let talk = orchard.get(&messages);
+    assert_eq!(talk[0]["text"], "Is it?");
+    assert!(talk[0].get("receipt").is_none());
     assert_eq!(thread(&orchard)["place"], "settled");
     let tomorrow = std::time::SystemTime::UNIX_EPOCH
         .elapsed()
@@ -910,6 +985,10 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
 
     went_back(&place, &[], &format!("{older}\n"));
     assert_eq!(number(&place), older);
+    for table in ["deliveries", "lead_messages", "thread_messages"] {
+        let columns = format!("SELECT name FROM pragma_table_info('{table}') WHERE name='receipt'");
+        assert!(place.rows(&columns).is_empty());
+    }
     let kept = place.rows("SELECT id FROM threads_away");
     assert_eq!(kept, [&*id]);
     let columns = place.rows("SELECT name FROM pragma_table_info('threads_away')");
@@ -1825,6 +1904,27 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();
+}
+
+#[test]
+fn going_back_restores_the_rollouts_from_before_missing_numbers() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let previous = make_older(&place);
+    place.rows("ALTER TABLE rollouts DROP COLUMN missing_since");
+    let columns = || place.rows("SELECT name FROM pragma_table_info('rollouts') ORDER BY name");
+    let old = columns();
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert!(columns().iter().any(|name| name == "missing_since"));
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(columns(), old);
 }
 
 #[test]

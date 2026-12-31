@@ -116,7 +116,7 @@ export function Shell({ panel, room, children }: { panel: Panel | undefined; roo
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <JustArchived />
       <div className="warning"><Place id={FRAME} /></div>
-      <Needs count={work.needs} say={voice.say} />
+      <Needs count={work.needs} />
       <Notices inbox={work.inbox} projects={work.projects} />
       {/* What lies above the page hides all of it from a screen reader, but not what says `aria-live` itself. So this stays, and only its words are new. */}
       <p className="unseen top-0" role="status" aria-live="polite"><span key={said.n % 2}>{said.text}</span></p>
@@ -163,18 +163,20 @@ function useNewTaskKey(project: string | undefined, place: string): void {
 }
 
 /** Says when something new needs the owner, without moving anything on the page. */
-function Needs({ count, say }: { count: number | undefined; say: (text: string) => void }): ReactNode {
+function Needs({ count }: { count: number | undefined }): ReactNode {
   const [last, setLast] = useState(count);
+  const [notice, setNotice] = useState("");
   useEffect(() => countOnWindow(count), [count]);
   useEffect(() => () => countOnWindow(undefined), []);
   useEffect(() => {
     if (count === last) return;
     setLast(count);
-    if (count !== undefined && last !== undefined && count > last) {
-      say(count === 1 ? "One thing needs you" : `${count} things need you`);
-    }
-  }, [count, last, say]);
-  return null;
+    setNotice(count !== undefined && last !== undefined && count > last
+      ? count === 1 ? "One thing needs you" : `${count} things need you`
+      : "");
+  }, [count, last]);
+  // A tap can make the count go up. Its answer must not be replaced by the count.
+  return <span className="unseen top-0" aria-live="polite" aria-atomic="true">{notice}</span>;
 }
 
 function Offline() {

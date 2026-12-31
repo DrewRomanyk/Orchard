@@ -13,8 +13,8 @@ pub use orchard_core::effective::Action as KindAction;
 use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
-        Input, Logs, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION,
-        Value, ValueTitles, Values, When, check_input,
+        Input, Logs, Look, Measured, Measurement, OWN_EVENTS, Of, Reading, Signed, Test, Titled,
+        Type, VERSION, Value, ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     moment::{moment, moment_of},
@@ -1393,7 +1393,7 @@ impl Kind {
                 version: version.clone(),
                 is: is.ok_or("contains needs yes, no or cannot_tell")?,
                 says: one_line(&says(one.get("says").unwrap_or(&Json::Null))?),
-                link: link_of(one.get("link"))?,
+                link: beside_text(one.get("link"))?,
                 last: None,
                 asked: true,
             };
@@ -1410,11 +1410,19 @@ impl Kind {
     }
 
     /// Nobody asked about another time, so an answer about one is none.
-    fn measured(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Measured, String> {
+    fn measured(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Measurement, String> {
         ensure(self.measures, || {
             "it has measured, and kind.json does not say measures".into()
         })?;
         let (first, last) = asked.ok_or("it has measured, and nobody asked for a time")?;
+        if let Some(empty) = given.get("emptyUntil") {
+            fields_of(given, &["emptyUntil"])?;
+            let at = moment_of(&time_of(empty)?).ok_or("emptyUntil needs a real time")?;
+            ensure(first < at && at <= last, || {
+                "emptyUntil needs a line in the time that was asked for".into()
+            })?;
+            return Ok(Measurement::EmptyUntil(at));
+        }
         let given = fields_of(given, &["highest", "lowest", "samples", "from", "until"])?;
         let one = |name: &str| {
             let value = given.get(name).and_then(number);
@@ -1439,7 +1447,7 @@ impl Kind {
         ensure(fits, || {
             "measured needs a lowest that is no more than its highest, and samples from 0".into()
         })?;
-        Ok(measured)
+        Ok(Measurement::Values(measured))
     }
 
     fn logs(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Logs, String> {
@@ -1482,7 +1490,7 @@ impl Kind {
                 run: line_of(one.get("run"), "run", 200)?,
                 state: state.ok_or("a part must be running, passed, failed or skipped")?,
                 outcome: outcome.map(Into::into),
-                link: link_of(one.get("link"))?,
+                link: beside_text(one.get("link"))?,
             };
             let is_asked = |one: &Follow| one.name == part.name && one.version == part.version;
             ensure(follow.iter().any(is_asked), || {
@@ -1633,7 +1641,7 @@ impl Kind {
             by_id: by_id.map(|_| line_of(by_id, "by", 200)).transpose()?,
             by: name.map(|name| one_line(&name)),
             at: one.get("at").map(time_of).transpose()?,
-            link: link_of(one.get("link"))?,
+            link: beside_text(one.get("link"))?,
             place: one
                 .get("where")
                 .map(|_| line_of(one.get("where"), "where", 300))
@@ -1736,21 +1744,33 @@ fn says(value: &Json) -> Result<String, String> {
     Ok(said)
 }
 
+// A link beside a comment, run or deployment is just for display. Keep
+// its words even when the address cannot be offered.
+fn beside_text(value: Option<&Json>) -> Result<Option<String>, String> {
+    let link = value.map(|v| text_of(Some(v), "link")).transpose()?;
+    Ok(link.filter(|s| is_kind_link(s)).map(str::to_owned))
+}
+
 fn link_of(value: Option<&Json>) -> Result<Option<String>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
     let link = text_of(Some(value), "link")?;
+    ensure(is_kind_link(link), || {
+        "link must start with http:// or https://".into()
+    })?;
+    Ok(Some(link.into()))
+}
+
+/// Whether a whole string from a kind may be offered as an outside address.
+pub fn is_kind_link(link: &str) -> bool {
     let place = link
         .strip_prefix("https://")
         .or_else(|| link.strip_prefix("http://"));
     let fits = place.is_some_and(|place| {
         !place.is_empty() && place.bytes().all(|b| (b'!'..=b'~').contains(&b))
     });
-    ensure(fits && link.len() <= 2000, || {
-        "link must start with http:// or https://".into()
-    })?;
-    Ok(Some(link.into()))
+    fits && link.len() <= 2000
 }
 
 fn time_of(value: &Json) -> Result<String, String> {

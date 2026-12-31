@@ -141,7 +141,12 @@ finish
     let done = orchard.until_checked(&task, BUILD);
     let (path, mut back) = decide(&done, BUILD, "send_back");
     back["note"] = note.into();
+    back["requestId"] = json!("note-on-result");
     let sent = orchard.tap(&path, &back);
+    assert_eq!(
+        phase(&sent, BUILD)["waiting"][0]["receipt"],
+        "note-on-result"
+    );
     assert_eq!(said(&sent, "waiting"), std::slice::from_ref(&noted));
     assert!(said(&sent, "takenUp").is_empty());
 
@@ -426,6 +431,30 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
+/// A reviewer that predates the question about the design still has to give its word.
+#[test]
+fn a_clear_review_without_a_scope_keeps_the_scope_unknown() {
+    let read = r#"call finish_phase {"summary": "Read it", "gaps": []}"#;
+    let (place, orchard, _, task) = a_task(&format!("write bells.txt Quiet.\n{read}\nfinish\n"));
+    place.script("verify", &format!("{read}\nfinish\n"));
+    let clear = r#"call finish_phase {"summary": "Read it", "gaps": [], "review": "clear"}"#;
+    place.script("review", &format!("{read}\n{clear}\nfinish\n"));
+    for name in [BUILD, "Verify"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.until_checked(&task, name);
+        orchard.accept(&task, name, true);
+    }
+    orchard.start_phase(&task, "Review");
+    let done = orchard.until_status(&task, "Review", "result");
+    let review = phase(&done, "Review");
+    let expected = json!({ "word": "clear", "generation": 1, "scope": "unknown" });
+    assert_eq!(review["result"]["review"], expected);
+    let log = orchard.log_text(review);
+    assert!(log.contains("`review` is missing"), "{log}");
+    orchard.stop();
+}
+
 /// It is what the reviewer says, so the page gets it with the run that said it.
 #[test]
 fn a_review_ends_with_a_word_that_fits_what_it_found() {
@@ -446,11 +475,14 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         assert_eq!(brief["review"], Value::Null);
         let why = finish(&now, Some("clear"), &[]).unwrap_err();
         assert!(why.contains("Leave `review` out"), "{why}");
+        let given = json!({ "summary": "Done", "gaps": [], "outside": ["A dark mode"] });
+        let why = call(&place, &now, "finish_phase", &given).unwrap_err();
+        assert!(why.contains("Leave `scope` and `outside` out"), "{why}");
         // Said before anything about the place, which is wrong too.
         let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
         let given = json!({ "summary": "Done", "gaps": [], "findings": list });
         let why = call(&place, &now, "finish_phase", &given).unwrap_err();
-        assert!(why.contains("Only the review of a pull request"), "{why}");
+        assert!(why.contains("This phase is no review"), "{why}");
         finish(&now, None, &["No phone"]).unwrap();
         let done = orchard.until_status(&task, name, "result");
         assert_eq!(phase(&done, name)["result"]["review"], Value::Null);
@@ -465,7 +497,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         (None, &[][..], "`review` is missing"),
         (None, &["No phone"], "`review` is missing"),
         (Some("clear"), &["No phone"], "keep it and say `findings`"),
-        (Some("findings"), &[], "`gaps` is empty"),
+        (Some("findings"), &[], "needs one that is more than `small`"),
         (Some("fine"), &[], "must be one of"),
     ] {
         let why = finish(&review, word, gaps).unwrap_err();
@@ -476,7 +508,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
     assert_eq!(phase(&now, "Review")["status"], "working");
     finish(&review, Some("findings"), &["It rings at night"]).unwrap();
     let done = orchard.until_status(&task, "Review", "result");
-    let expected = json!({ "word": "findings", "generation": 1 });
+    let expected = json!({ "word": "findings", "generation": 1, "scope": "unknown" });
     assert_eq!(phase(&done, "Review")["result"]["review"], expected);
     orchard.stop();
 }
@@ -1805,6 +1837,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "newerBase" => json!("1".repeat(40)),
         "of" => json!({ "is": "copy", "id": "none", "version": 1 }),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
+        "findings" => json!({
+            "reviewId": "r99", "chosen": [{ "finding": 1, "choice": "follow", "words": "" }]
+        }),
         "continues" => {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
@@ -2658,12 +2693,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         (
             format!("/api/links/{}", text(&link["id"])),
             link["number"].clone(),
-            link["byItself"].clone(),
+            link,
         )
     };
-    let (path, number, by_itself) = link(&menu);
+    let (path, number, shown) = link(&menu);
     let seen = json!({"number": number, "role": "The switch of the menu", "wants": [],
-        "byItself": by_itself});
+        "byItself": shown["byItself"], "lead":shown["lead"], "worker":shown["worker"]});
     taps.tap("POST /api/links/:id", &path, &seen);
     outside.change("new-menu", |switch| switch["on"] = false.into());
     switch::look(&orchard, &menu);
@@ -3544,6 +3579,14 @@ finish
         &json!({ "was": try_it }),
     );
     let shown = orchard.get("/api/projects");
+    let name = &shown.as_array().unwrap().last().unwrap()["name"];
+    let path = format!("{project}/name");
+    taps.tap(
+        "POST /api/projects/:id/name",
+        &path,
+        &json!({"name":"Chimes","was":name}),
+    );
+    orchard.tap(&path, &json!({"name":name,"was":"Chimes"}));
     let shown = shown.as_array().unwrap().last().unwrap()["identity"].clone();
     let mut identity = shown.clone();
     identity["key"] = "BLL".into();
@@ -4409,7 +4452,10 @@ hang
         let (status, said) = orchard.refused(&path, &write(&text, 0, 0));
         assert!(status == 400 && said.contains(why), "{said}");
     }
-    let wrote = orchard.tap(&path, &write("What is left?", 0, 0));
+    let mut ask = write("What is left?", 0, 0);
+    ask["requestId"] = json!("first-question");
+    let wrote = orchard.tap(&path, &ask);
+    assert_eq!(wrote[0]["receipt"], "first-question");
     // A quick program can have read it already.
     let state = text(&wrote[0]["state"]);
     assert!(["waits", "with_lead"].contains(&state), "{state}");
@@ -5467,10 +5513,7 @@ esac
     assert!(!look.status.success(), "the tool goes on without Orchard");
 }
 
-/// Orchard cannot tell Antigravity to take a long answer whole, and a cut one would look like a
-/// whole one. So the brief and the messages come in parts, and nothing ends before the last part.
-#[test]
-fn a_tool_that_could_cut_an_answer_gets_it_in_parts_and_has_to_read_them_all() {
+fn with_short_answers() -> (Place, Orchard) {
     let place = Place::lasting();
     let (tools, home) = (place.path("tools"), place.path("home"));
     fs::create_dir(&tools).unwrap();
@@ -5497,6 +5540,110 @@ esac
         assert!(began.elapsed().as_secs() < 60, "{account}");
         sleep(Duration::from_millis(100));
     }
+    (place, orchard)
+}
+
+#[test]
+fn a_lead_cannot_answer_before_the_whole_attachment_arrives() {
+    answer_after_both_parts(true);
+}
+
+#[test]
+fn a_thread_cannot_answer_before_the_whole_conversation_arrives() {
+    answer_after_both_parts(false);
+}
+
+fn answer_after_both_parts(lead: bool) {
+    let (place, orchard) = with_short_answers();
+    let account = "antigravity";
+    let thread_account = if lead {
+        place.script("thread", "hang\n");
+        orchard.allow_spending();
+        STAND_IN
+    } else {
+        account
+    };
+    let mut begin = json!({"text": "Make a plan"});
+    orchard.choose(&mut begin, thread_account);
+    let thread = orchard.tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}/messages", text(&thread["id"]));
+    for n in 1..=2 {
+        let body = json!({"text": "夜".repeat(3900), "newest": n, "generation": 1, "working": true, "accountId": thread_account});
+        orchard.tap(&path, &body);
+    }
+    let (messages, phases) = if lead {
+        let project = orchard.add_project(&place);
+        orchard.tap(
+            &format!("/api/projects/{project}/lead"),
+            &json!({"accountId": account, "startsItself": false}),
+        );
+        let lead = format!("/api/projects/{project}/lead/messages");
+        let mut ask = json!({"text": "Plan from this discussion", "generation": 0, "newest": 0, "working": false,
+            "thread": {"threadId": thread["id"], "newest": 3}});
+        orchard.choose(&mut ask, account);
+        orchard.tap(&lead, &ask);
+        (
+            lead,
+            place.rows("SELECT id FROM phases WHERE task IS NULL AND project IS NOT NULL"),
+        )
+    } else {
+        (path, place.rows("SELECT phase FROM threads"))
+    };
+    until_noted(&place);
+    let run = json!({"id": phases[0], "run": {"generation": 1}});
+    let first = told(&place, &run, "take_messages", &json!({})).unwrap();
+    assert!(first.contains(if lead {
+        "Plan from this discussion"
+    } else {
+        "Make a plan"
+    }));
+    assert!(
+        first.contains("This was only part 1 of 2"),
+        "{}",
+        first.rsplit_once("\n\n").unwrap().1
+    );
+    let reply = json!({"answers": 1, "text": "Here is the plan."});
+    let early = call(&place, &run, "reply_to_owner", &reply);
+    let now = orchard.get(&messages);
+    assert_eq!(now[0]["state"], "with_lead", "{early:?}");
+    assert!(early.unwrap_err().contains("`part`: 2"));
+    told(&place, &run, "take_messages", &json!({"part": 2})).unwrap();
+    let id = program::new_id();
+    let answer = || program::told_as(&place, &run, "reply_to_owner", &reply, &id).unwrap();
+    let kept = answer();
+    let now = orchard.get(&messages);
+    assert_eq!(now[0]["state"], "answered");
+    let count = if lead { 2 } else { 4 };
+    assert_eq!(now.as_array().unwrap().len(), count);
+
+    // A later delivery cannot undo the receipt for an answer already on the page.
+    for n in count..count + 2 {
+        orchard.tap(
+            &messages,
+            &json!({"text": "夜".repeat(3900), "newest": n,
+            "generation": 1, "working": true, "accountId": account}),
+        );
+    }
+    let next = told(&place, &run, "take_messages", &json!({})).unwrap();
+    assert!(
+        next.contains("This was only part 1 of "),
+        "{}",
+        next.rsplit_once("\n\n").unwrap().1
+    );
+    assert_eq!(answer(), kept);
+    let new = json!({"answers": count + 1, "text": "Another plan."});
+    let early = call(&place, &run, "reply_to_owner", &new).unwrap_err();
+    assert!(early.contains("`part`: 2"), "{early}");
+    let now = orchard.get(&messages);
+    assert_eq!(now.as_array().unwrap().len(), count + 2);
+    assert_eq!(now[count]["state"], "with_lead");
+}
+
+/// Orchard cannot tell Antigravity to take a long answer whole, and a cut one would look like a
+/// whole one. So the brief and the messages come in parts, and nothing ends before the last part.
+#[test]
+fn a_tool_that_could_cut_an_answer_gets_it_in_parts_and_has_to_read_them_all() {
+    let (place, orchard) = with_short_answers();
     let design = format!(
         "# Quiet hours\n\n{DESIGN}\nfirst-code\n\n{}\n\nmiddle-code\n\n{}\n\nlast-code",
         "\u{591c}\u{95f4}\u{9759}\u{97f3}".repeat(1_500),

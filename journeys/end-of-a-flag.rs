@@ -455,13 +455,15 @@ impl Shop {
         }
         let flag = self.look_at_flag(name).await?;
         let place = AtPlace::Looked(self.look_at_place("production").await?);
-        let numbers = [Some(Measured {
-            highest: 0.01,
-            lowest: 0.0,
-            samples: 800.0,
-            from: one.at.read_to,
-            until: self.now,
-        })];
+        let numbers = [Some(orchard_core::artifact::Measurement::Values(
+            Measured {
+                highest: 0.01,
+                lowest: 0.0,
+                samples: 800.0,
+                from: one.at.read_to,
+                until: self.now,
+            },
+        ))];
         let (share, (with, shows)) = (by_share(), with());
         let looked = Looked {
             rollout,

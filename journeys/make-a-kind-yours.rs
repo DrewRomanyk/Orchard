@@ -1509,3 +1509,88 @@ fn a_link_names_a_place_rule_for_an_agent_and_refuses_without_it() {
     assert!(linked["id"].is_string(), "{linked}");
     desk.host.stop();
 }
+
+#[test]
+fn both_projects_show_the_inherited_rule_that_can_act_on_the_same_ticket() {
+    for reverse in [false, true] {
+        let desk = Desk::open(Orchard::start);
+        let other = Place::new();
+        let project = desk.host.add_project(&other);
+        let task = desk.host.add_task(&project, "Another menu");
+        desk.set(&over(by_bot(json!({"may": "by_itself"})), json!({})));
+        desk.write("menu", json!({"ready": true, "agreed": false}));
+        let (a, b) = if reverse {
+            (&task, &desk.task)
+        } else {
+            (&desk.task, &task)
+        };
+        let ticket = desk
+            .host
+            .tap("/api/artifacts", &desk.to_link_to(a, "menu", true));
+        let second = desk.to_link_to(b, "menu", true);
+        assert_eq!(titles(&second), ["Finish with the bot"]);
+        assert_eq!(desk.host.tap("/api/artifacts", &second)["id"], ticket["id"]);
+        let pending = desk.look(&ticket);
+        assert!(desk.comments("menu").is_empty());
+        let shown = |artifact: &Value, project: &str, task: &str| {
+            let rules = artifact["rules"].as_array().unwrap();
+            let mut here = rules.iter().filter(|one| {
+                one["action"] == "finish" && one["projectId"] == project && one["taskId"] == task
+            });
+            let found = here.next().cloned();
+            assert!(here.next().is_none());
+            found
+        };
+        for (project, task) in [(&desk.project, &desk.task), (&project, &task)] {
+            let rule = shown(&pending, project, task)
+                .unwrap_or_else(|| panic!("{project} {task}: {}", pending["rules"]));
+            assert_eq!(rule["who"], "by_itself");
+            assert_eq!(rule["number"], 0);
+            assert!(!rule["waitsFor"].as_array().unwrap().is_empty());
+        }
+
+        let finish = can(&pending, "finish").unwrap();
+        let stop = desk.rule(finish, "owner", json!({"artifactId": ticket["id"]}));
+        desk.host.tap(&desk.rules(""), &stop);
+        let after = desk.look(&ticket);
+        assert!(shown(&after, &desk.project, &desk.task).is_none());
+        assert_eq!(shown(&after, &project, &task).unwrap()["who"], "by_itself");
+        desk.change("menu", json!({"agreed": true}));
+        desk.look(&ticket);
+        until("the other project still acts", || {
+            (desk.comments("menu") == ["/finish"]).then_some(())
+        });
+        desk.host.stop();
+    }
+}
+
+#[test]
+fn two_tasks_in_one_project_show_their_own_choices_until_the_ticket_is_stopped() {
+    let desk = Desk::open(Orchard::start);
+    let task = desk.host.add_task(&desk.project, "Another menu");
+    desk.write("menu", json!({"ready": true, "agreed": false}));
+    let ticket = desk.link("menu");
+    desk.host
+        .tap("/api/artifacts", &desk.to_link_to(&task, "menu", true));
+    let finish = can(&ticket, "finish").unwrap();
+    for (id, who) in [(&desk.task, "worker"), (&task, "by_itself")] {
+        desk.host.tap(
+            &desk.rules(""),
+            &desk.rule(finish, who, json!({"taskId": id})),
+        );
+    }
+    let pending = desk.look(&ticket);
+    let rules = pending["rules"].as_array().unwrap();
+    for (id, who) in [(&desk.task, "worker"), (&task, "by_itself")] {
+        assert!(
+            rules
+                .iter()
+                .any(|one| one["taskId"] == *id && one["action"] == "finish" && one["who"] == who),
+            "{rules:?}"
+        );
+    }
+    let stop = desk.rule(finish, "owner", json!({"artifactId": ticket["id"]}));
+    desk.host.tap(&desk.rules(""), &stop);
+    assert!(desk.look(&ticket)["rules"].as_array().unwrap().is_empty());
+    desk.host.stop();
+}
