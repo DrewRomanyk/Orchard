@@ -187,12 +187,17 @@ test("a tool that hangs or is signed out holds up no other one", async ({ page, 
   mock.keepsQuiet.add("acc-claude");
   Object.assign(mock.world.accounts.find(({ id }) => id === "acc-google")!, { available: false, why: "Signed out of Antigravity." });
   marks(orchard, "acc-claude opus", "acc-codex gpt-large");
+  await page.clock.install();
+  const asked = page.waitForRequest("**/acc-claude/models");
   await orchard.open("tasks/t-logs");
   const open = await picker(start(page));
+  await asked;
   await expect(open.getByRole("button", { name: /^All models/ })).toContainText("asking Claude Code…");
   await expect(open).toContainText("Asking Claude Code which models it has…");
   await expect(row(open, "Claude Code, Opus").first()).toHaveAccessibleDescription("Asking…");
-  // After a while its answer is not about to come any more.
+  await page.clock.fastForward(2_000);
+  await expect(open).toContainText("Asking Claude Code which models it has…");
+  await page.clock.fastForward(3_000);
   await expect(open).toContainText("Claude Code has not answered yet, so nobody knows which models it has. The others do not wait for it.", { timeout: 8_000 });
   await expect(open.getByRole("button", { name: /^All models/ })).toContainText("Claude Code has not answered yet");
   await expect(open.getByRole("region", { name: "Antigravity" })).toContainText("Signed out of Antigravity.");
