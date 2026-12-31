@@ -33,7 +33,7 @@ The Host refuses the whole list, and says which line and why, if
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
-`starts.agents` can suggest exceptions to the task agent. Each names a `step` in `starts.phases`, an `account` and a `model`. Suggest once per conversation. A suggestion gives no permission. In the tap on a list the owner names the step by its workflow name in `phaseId`, since the step gets an ID only as the task is created.
+`starts.agents` can suggest exceptions to the task agent for up to 12 steps. Leave out the workflow’s own model on the task account. Each names a `step` in `starts.phases`, an `account` and a `model`. Suggest once per conversation. A suggestion gives no permission. In the tap on a list the owner names the step by its workflow name in `phaseId`, since the step gets an ID only as the task is created.
 
 **Each message of the owner has at most one open list, and a newer one for the same message replaces it.** So a second wish never erases the first, and the owner decides about each alone. `read_plan` names the message of each open list, and a Lead that changes a list names that one again. Lists without a message, such as those from before data number 46, replace each other in the same way. A list waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
 

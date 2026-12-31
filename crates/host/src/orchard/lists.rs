@@ -114,6 +114,16 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
                 ));
             }
         }
+        if !agents.is_empty() {
+            let saved: Snapshot = serde_json::from_str(&workflow.snapshot)
+                .map_err(|_| nothing_kept("Read the workflow again."))?;
+            let defaults = saved
+                .workflow
+                .steps
+                .iter()
+                .filter_map(|step| Some((step.name.as_str(), step.model.as_deref()?)));
+            keep_exceptions(&mut agents, &starts.account, defaults)?;
+        }
         for a in workflow.phases.iter().filter(|p| p.shares_agent) {
             if let Some(choice) = agents.get(&a.name)
                 && workflow.phases.iter().any(|b| {
@@ -626,4 +636,39 @@ pub(super) fn models(workflow: &orchard_packs::Workflow) -> Option<Vec<Suggested
         })
         .collect();
     (!models.is_empty()).then_some(models)
+}
+
+fn keep_exceptions<'a>(
+    agents: &mut BTreeMap<String, (String, String)>,
+    task: &str,
+    workflow: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Reply<()> {
+    for (step, model) in workflow {
+        if agents
+            .get(step)
+            .is_some_and(|(account, name)| account == task && name == model)
+        {
+            agents.remove(step);
+        }
+    }
+    if agents.len() > 12 {
+        return Err(nothing_kept(
+            "At most 12 steps can differ from the workflow. Leave out the other suggestions.",
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn only_choices_different_from_the_workflow_count_toward_the_limit() {
+    let mut agents: BTreeMap<_, _> = (0..13)
+        .map(|id| (id.to_string(), ("one".into(), "model".into())))
+        .collect();
+    for (account, name) in [("two", "model"), ("one", "other")] {
+        let why = keep_exceptions(&mut agents, account, [("0", name)].into_iter()).unwrap_err();
+        assert!(why.message.contains("At most 12 steps"));
+    }
+    keep_exceptions(&mut agents, "one", [("0", "model")].into_iter()).unwrap();
+    assert_eq!(agents.len(), 12);
+    assert!(!agents.contains_key("0"));
 }

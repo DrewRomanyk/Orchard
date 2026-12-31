@@ -71,7 +71,16 @@ async fn call<D: WorkerDesk>(
         ));
     };
     let arguments = schema::whole_numbers(arguments);
-    schema::check(&tool.contract(), &arguments)
+    let mut contract = tool.contract();
+    if tool == Tool::ProposeTasks {
+        // The contract counts only exceptions. Check every submitted entry
+        // here, up to one per step. Only the Host knows which ones repeat
+        // the saved workflow and removes them before counting exceptions.
+        let starts =
+            &mut contract["properties"]["tasks"]["items"]["properties"]["starts"]["properties"];
+        starts["agents"]["maxItems"] = starts["phases"]["maxItems"].clone();
+    }
+    schema::check(&contract, &arguments)
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
     let desk = &*app.desk;
     if let Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan = tool {
