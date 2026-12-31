@@ -1893,3 +1893,24 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();
 }
+
+#[test]
+fn going_back_restores_the_rollouts_from_before_missing_numbers() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let previous = make_older(&place);
+    place.rows("ALTER TABLE rollouts DROP COLUMN missing_since");
+    let columns = || place.rows("SELECT name FROM pragma_table_info('rollouts') ORDER BY name");
+    let old = columns();
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert!(columns().iter().any(|name| name == "missing_since"));
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(columns(), old);
+}

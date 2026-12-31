@@ -58,6 +58,11 @@ pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "beforehand", &[]).await
 }
 
+/// Before this, only an agent that designs answered a finding, always with a version of its design.
+pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
+    anew(tx, "finding_answers", &[]).await
+}
+
 /// A page can still have a file by number after another page deleted its project.
 pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
     let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
