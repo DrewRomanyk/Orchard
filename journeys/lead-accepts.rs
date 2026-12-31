@@ -706,6 +706,7 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     };
 
     let steering = Touched {
+        incomplete: false,
         steering: vec!["AGENTS.md".into()],
         checks: vec!["check.sh".into()],
         others: vec!["tests/loud.rs".into()],
