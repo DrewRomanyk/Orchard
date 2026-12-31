@@ -1275,7 +1275,7 @@ async fn a_version_after_a_review_can_be_reviewed_and_starts_nobody() -> Result<
     store.confirm_stopped(&designer).await?;
     let reviewer = work.starts(1).await?.remove(0);
     let clear = Some(Word::Clear);
-    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, &[], None, &[]);
+    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, None, &[], None, &[]);
     assert!(matches!(read.await?, Finished::Proposed(_)));
     store.confirm_stopped(&reviewer).await?;
     assert_eq!(work.status(REVIEW).await?, Status::Done);
