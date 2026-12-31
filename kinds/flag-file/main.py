@@ -276,7 +276,7 @@ def did_end(q):
     except (Refusal, *errors):
         return {"unsure": "Nobody can read this file now."}
     if now["version"] == q["artifact"]["version"]:
-        return {"did_not": "The flag is still there as it was before."}
+        return {"unsure": "The flag is there as before. Somebody may have restored it."}
     return {"unsure": "There is a flag with this name, and it says something else."}
 
 

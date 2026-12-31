@@ -1393,12 +1393,18 @@ async fn a_try_that_nobody_knows_waits_for_a_look_before_the_next() -> Result<()
     let view = shop.view("menu").await?;
     assert_eq!(view.next, Some(Next::Asks(Ask::Delete)));
     assert_eq!(view.tried.unwrap().ended, Ended::Unsure);
+    let first = begun.action;
     let begun = shop.begins("menu").await?;
     shop.deletes("menu", &begun).await?;
     shop.ended(&begun.action, ActionState::Did).await?;
     shop.ticks().await?;
     assert!(shop.is_done().await?);
     assert_eq!((shop.tries().await?, shop.deleted.len()), (2, 1));
+    let answer: String = sqlx::query_scalar("SELECT state FROM artifact_actions WHERE id=?")
+        .bind(first)
+        .fetch_one(&shop.desk.raw)
+        .await?;
+    assert_eq!(answer, "unsure", "a second try says nothing about the first");
     Ok(())
 }
 

@@ -1018,7 +1018,8 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
         // There is nothing left to find out about the last try.
         sqlx::query(
             "UPDATE artifact_actions SET state='did' WHERE space=?1 AND artifact=?2 AND state='unsure'
-                AND id IN (SELECT action FROM flag_deletes WHERE space=?1)",
+                AND id IN (SELECT action FROM flag_deletes WHERE space=?1)
+                AND id IN (SELECT id FROM open_actions WHERE space=?1)",
         )
         .bind(space)
         .bind(&state.flag)
@@ -1340,22 +1341,15 @@ async fn delete(
     if runs {
         return Ok(Err(Refusal::StillUnsure));
     }
-    // The flag was just read and is there, so the tries before did not delete it.
-    sqlx::query(
-        "UPDATE artifact_actions SET state='did_not' WHERE space=?1 AND artifact=?2
-            AND state IN ('unsure','did') AND id IN (SELECT d.action FROM flag_deletes d
-                JOIN flag_ends e ON e.space=d.space AND e.rollout=d.rollout
-                WHERE d.space=?1 AND e.over IS NULL)",
-    )
-    .bind(space)
-    .bind(&state.flag)
-    .execute(&mut *tx)
-    .await?;
+    // A new yes replaces an uncertain try. The flag could have been restored since that try.
+    let again = tried(tx, space, &state.flag, None)
+        .await?
+        .filter(|(_, last)| last.ended == Ended::Unsure);
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,
-            state,by,task,at,decided_by,decided_at,runs,settings)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?12,?11,?4,?13)",
+            state,by,task,at,decided_by,decided_at,runs,settings,again_of)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?12,?11,?4,?13,?14)",
     )
     .bind(space)
     .bind(&id)
@@ -1370,6 +1364,7 @@ async fn delete(
     .bind(now)
     .bind(tap.owner)
     .bind(values_json(&new.kind.settings))
+    .bind(again.map(|(_, last)| last.action))
     .execute(&mut *tx)
     .await?;
     sqlx::query(
