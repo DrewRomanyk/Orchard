@@ -1974,10 +1974,15 @@ mod orders {
                     let mut held = events.clone();
                     held.insert(position, HoldAndRelease);
                     let after = run(&held, &mut seen).await?;
-                    // Cancelling the waiting tap can expose the link question in
+                    // Cancelling a waiting tap or rule can expose the link question in
                     // time to decline it. Only that actual answer may differ.
                     if after.declined && !plain.declined {
-                        assert!(held[..position].contains(&Tap), "{held:?}");
+                        assert!(
+                            held[..position]
+                                .iter()
+                                .any(|event| matches!(event, Tap | Try)),
+                            "{held:?}"
+                        );
                         assert!(held[position + 1..].contains(&Decline), "{held:?}");
                         assert!(plain.question.is_some(), "{held:?}");
                         assert_eq!(
