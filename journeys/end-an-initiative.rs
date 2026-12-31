@@ -1077,6 +1077,7 @@ const STILL: &[(&str, &str)] = &[
     ("change_project", "about a project"),
     ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
+    ("save_workflow", "a copy for future tasks only"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),

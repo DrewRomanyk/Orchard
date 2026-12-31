@@ -188,6 +188,11 @@ impl Store {
         if !project || new.phases.is_empty() {
             return Ok(Refusal::Missing.into());
         }
+        if !crate::workflow_versions::current_task(&mut tx, space, new.project, new.snapshot)
+            .await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         if let Some(initiative) = new.initiative
             && let Some(not) = takes_no_more(&mut tx, space, new.project, initiative).await?
         {

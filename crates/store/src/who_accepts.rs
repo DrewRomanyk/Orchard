@@ -203,6 +203,17 @@ impl Store {
         if !known || new.phases.is_empty() {
             return Ok(Refusal::Missing.into());
         }
+        if !crate::workflow_versions::still_current(
+            &mut tx,
+            tap.space,
+            project,
+            new.workflow,
+            new.snapshot,
+        )
+        .await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         let rules: Vec<_> = (new.phases.iter())
             .map(|one| Phase {
                 read_only: one.read_only,

@@ -3870,3 +3870,14 @@ SELECT t.space, t.id, CASE
             AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
     ELSE 'accepted' END
 FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);
+
+-- Empty scope means all projects. Only a new revision can replace a copy.
+CREATE TABLE IF NOT EXISTS workflow_versions (
+    space TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    source TEXT NOT NULL,
+    snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
+    PRIMARY KEY (space, workflow, scope, revision)
+) STRICT;

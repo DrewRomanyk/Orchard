@@ -973,6 +973,11 @@ impl WorkerDesk for Orchard {
         let proposed = (self.store.propose(&lead, call, message, &list, &workflows)).await?;
         let proposal = match proposed {
             store::Proposed::Open(number) => number,
+            store::Proposed::WorkflowChanged => {
+                return Err(lists::nothing_kept(
+                    "The workflow changed. Read the plan again and send a new list.",
+                ));
+            }
             store::Proposed::Empty => return Err(lists::nothing_kept("This list has no task.")),
             store::Proposed::ForWhat => {
                 let why = "Say in `message` which message of the owner this list is for, by its n in \

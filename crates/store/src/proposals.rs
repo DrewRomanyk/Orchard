@@ -229,6 +229,7 @@ pub enum Unfit {
 /// What came of a Lead's list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Proposed {
+    WorkflowChanged,
     /// Its number. It took the place of an earlier one for the same message that was open.
     Open(i64),
     /// It has no tasks, so it takes the place of nothing.
@@ -474,6 +475,19 @@ impl Store {
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
+        for line in &list.tasks {
+            if !crate::workflow_versions::still_current(
+                &mut tx,
+                space,
+                &project,
+                &line.workflow,
+                &workflows[&line.workflow].snapshot,
+            )
+            .await?
+            {
+                return Ok(Proposed::WorkflowChanged);
+            }
+        }
         // Only here: a list from before this rule can still be accepted as the owner read it.
         let reached = reached_of(&mut tx, space, list, None).await?;
         let needless = list.tasks.iter().find(|line| {
@@ -611,11 +625,21 @@ impl Store {
             Ok(list) => list,
             Err(why) => return Ok(Err(why)),
         };
-        let changed = (shown.workflows.iter())
-            .filter(|(name, _)| list.tasks.iter().any(|line| line.workflow == **name))
-            .find(|(name, then)| workflows.get(*name) != Some(&then.snapshot));
-        if let Some((name, _)) = changed {
-            return Ok(Err(NotAccepted::WorkflowChanged(name.clone())));
+        for line in &list.tasks {
+            let id = &line.workflow;
+            let then = &shown.workflows[id].snapshot;
+            if workflows.get(id) != Some(then)
+                || !crate::workflow_versions::still_current(
+                    &mut tx,
+                    tap.space,
+                    &shown.project,
+                    id,
+                    then,
+                )
+                .await?
+            {
+                return Ok(Err(NotAccepted::WorkflowChanged(id.clone())));
+            }
         }
         let checks: String =
             sqlx::query_scalar("SELECT checks FROM projects WHERE space=? AND id=?")
