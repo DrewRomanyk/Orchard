@@ -593,8 +593,21 @@ fn a_hold_in_the_first_of_two_readings_stops_the_bot() {
     let at = std::thread::scope(|scope| {
         let link = scope.spawn(|| doors.add(42));
         hold.until_there();
+        let task = doors.host.task(&doors.task);
+        let linked = task["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| &one["artifact"])
+            .find(|one| one["kindId"] == "orchard/pull-request")
+            .unwrap();
+        let now = doors
+            .host
+            .get(&format!("/api/artifacts/{}", text(&linked["id"])));
+        let shown = now["hold"]["there"].is_string();
         doors.labels(42, &[]);
         hold.go_on();
+        assert!(shown, "{now}");
         link.join().unwrap()
     });
     let now = until("a decision on the merge", || {

@@ -25,6 +25,14 @@ fn read(there: &ArtifactView) -> Values {
     }
 }
 
+fn latest(known: &Known, there: &ArtifactView, now: &Values) -> HeldThere {
+    if there.held_at_source {
+        HeldThere::Yes
+    } else {
+        held_there(known.kind.merge.as_ref(), now)
+    }
+}
+
 /// Why nothing merges it now, also not by a tap.
 fn stops(
     (own, other): (Option<&HoldView>, Option<&Elsewhere>),
@@ -49,8 +57,7 @@ fn stops(
         });
     }
     let now = read(there);
-    let merge = known.kind.merge.as_ref();
-    match held_there(merge, &now) {
+    match latest(known, there, &now) {
         HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.view.held {
             true => format!(
                 "It is on hold: {}. {TAKE_AWAY} If nobody needs that other one any more, unlink it.",
@@ -190,14 +197,14 @@ impl Orchard {
         if shown.is_none() && (!can || is_merged) {
             return Ok((None, None));
         }
-        let merge = known.kind.merge.as_ref();
+        let source = latest(known, there, &now);
         let asked = !is_merged && self.store.merge_under_way(SPACE, &there.id, kind).await?;
         let hold = MergeHold {
-            there: match held_there(merge, &now) {
+            there: match source {
                 HeldThere::Yes => Some(holder(known, &now).unwrap_or_default()),
                 _ => other.as_ref().filter(|one| one.view.held).map(said_by),
             },
-            unknown: held_there(merge, &now) == HeldThere::Unknown
+            unknown: source == HeldThere::Unknown
                 || other.as_ref().is_some_and(|one| !one.view.held),
             // An unsuccessful look gives no permission and cannot cancel a known queue entry.
             under_way: asked || queued,

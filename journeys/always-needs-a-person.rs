@@ -840,7 +840,8 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "forget_by_use",
             "person_is_unknown",
             "end_interrupt",
-            "held_there",
+            "observe_merge",
+            "may_still_merge",
         ],
     ),
     (

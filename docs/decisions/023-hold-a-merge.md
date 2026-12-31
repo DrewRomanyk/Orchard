@@ -52,3 +52,11 @@ The conditions of a rule are the owner's. These come on top, and no rule can lea
 - The owner's own tap needs none of this but the hold. They see what is missing before they tap.
 
 The rule is in [core](../../crates/core/src/merging.rs) and what it is asked about in the [store](../../crates/store/src/holds.rs).
+
+## Where Orchard checks
+
+- The Host records each answer in `observe` before another look can replace it. This includes a batch, each single retry, a second look for parts, a late answer and a hold reported by the action itself. A label or an Orchard hold covers the commit in that answer.
+- `changed_hold` ends earlier taps, pending merges and draft approvals across the known addresses. It runs when a hold starts or ends, when an entry stops being read and when a link or reading first connects entries with a history of holds.
+- `merge_gate` checks the final input in the write for a tap or a rule, including proposals and retries, and before a waiting program may send or start. A rollout refuses merges. The pull request program checks labels both in the extra look at failed checks and just before a merge, a queue request or a comment to a bot.
+
+The journey `every_way_to_see_a_hold_or_start_a_merge_is_known` lists the callers and writes.

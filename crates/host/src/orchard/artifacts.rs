@@ -16,7 +16,6 @@ use orchard_core::{
         self, Contained, Contains, Drafted, GAP, GONE, Logs, Measured, Of, Type, Value, Values,
         shown,
     },
-    merging::{HeldThere, held_there},
     moment::moment_of,
     request::State,
 };
@@ -156,15 +155,34 @@ fn look_at_all(
     kind: &OfPacks,
     ask: Ask<'_>,
     all: &[packs::ToLook],
-) -> (BTreeMap<String, Seen>, Option<String>) {
-    let together = kind.look(ask, all);
+    store: &store::Store,
+    ids: &BTreeMap<String, String>,
+) -> Reply<(BTreeMap<String, Seen>, Option<String>)> {
+    // Even the first single answer after a failed batch can be overtaken by a lift
+    // while the next program runs. Keep its hold before asking anything else.
+    let look = |some: &[packs::ToLook]| -> Reply<_> {
+        let mut recorded = Ok(());
+        let answer = kind.look_and_note(ask, some, |theirs, reading| {
+            if let Some(id) = ids.get(theirs) {
+                let observation = store::Observation::Reading(reading, kind.merge.as_ref());
+                let result =
+                    Handle::current().block_on(store.observe_merge(SPACE, id, observation));
+                if let Err(why) = result {
+                    recorded = Err(why);
+                }
+            }
+        });
+        recorded?;
+        Ok(answer)
+    };
+    let together = look(all)?;
     let Err(problem) = together else {
-        return (together.unwrap_or_default(), None);
+        return Ok((together.unwrap_or_default(), None));
     };
     let why = problem.why.to_string();
     let failed = |why: &str| Seen::Unknown(why.into(), None);
     if let [one] = all {
-        return ([(one.id.clone(), failed(&why))].into(), Some(why));
+        return Ok(([(one.id.clone(), failed(&why))].into(), Some(why)));
     }
     // One of them can be the reason, and the others are fine.
     let mut each = BTreeMap::new();
@@ -173,7 +191,7 @@ fn look_at_all(
         let alone = if ask.stop.load(Ordering::Relaxed) {
             Err(why.clone())
         } else {
-            let alone = kind.look(ask, std::slice::from_ref(one));
+            let alone = look(std::slice::from_ref(one))?;
             alone.map_err(|problem| problem.why.to_string())
         };
         match alone {
@@ -185,7 +203,7 @@ fn look_at_all(
         }
     }
     let all_failed = each.values().all(|seen| matches!(seen, Seen::Unknown(..)));
-    (each, last.filter(|_| all_failed))
+    Ok((each, last.filter(|_| all_failed)))
 }
 
 /// What a kind's program finds in its environment, and nothing else. With the two folders its `gh` has
@@ -300,25 +318,6 @@ impl Orchard {
         Ok(self.look_in_turn(known, all, Over::default()).await?.0)
     }
 
-    /// Either reading can be discarded, even one that saw a held commit.
-    async fn keep_holds(
-        &self,
-        known: &Known,
-        views: &[ArtifactView],
-        seen: &BTreeMap<String, Seen>,
-    ) -> Reply<()> {
-        for there in views {
-            if let Some(Seen::Reading(look)) = seen.get(&there.theirs)
-                && held_there(known.kind.merge.as_ref(), &look.reading.fields) == HeldThere::Yes
-            {
-                self.store
-                    .held_there(SPACE, &there.id, Some(&look.reading.version))
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
     /// The same for whoever has the turn of each. With a time, it also says how the number or the log of the
     /// last one was in it.
     async fn look_in_turn(
@@ -352,8 +351,7 @@ impl Orchard {
             views.push(there);
         }
         let first = parts.iter().map(|one| one.at(&one.version)).collect();
-        let (mut seen, mut why) = self.see(known, first).await;
-        self.keep_holds(known, &views, &seen).await?;
+        let (mut seen, mut why) = self.see(known, &views, first).await?;
         // Where it is and which version is there is known only now. Other values count at another
         // place, and a part belongs to one version.
         let (mut anew, mut again) = (BTreeSet::new(), Vec::new());
@@ -375,8 +373,7 @@ impl Orchard {
         }
         if !again.is_empty() {
             fault::point("looks again for parts");
-            let (again, why_again) = self.see(known, again).await;
-            self.keep_holds(known, &views, &again).await?;
+            let (again, why_again) = self.see(known, &views, again).await?;
             for (id, again) in again {
                 let first = seen.remove(&id);
                 let counts = of_two(first, again, anew.contains(&id));
@@ -490,12 +487,20 @@ impl Orchard {
     async fn see(
         &self,
         known: &Arc<Known>,
+        views: &[ArtifactView],
         all: Vec<packs::ToLook>,
-    ) -> (BTreeMap<String, Seen>, Option<String>) {
-        let asked = self.ask_kind(known, move |kind, ask| look_at_all(kind, ask, &all));
+    ) -> Reply<(BTreeMap<String, Seen>, Option<String>)> {
+        let ids = views
+            .iter()
+            .map(|v| (v.theirs.clone(), v.id.clone()))
+            .collect();
+        let orchard = self.clone();
+        let asked = self.ask_kind(known, move |kind, ask| {
+            look_at_all(kind, ask, &all, &orchard.store, &ids)
+        });
         match asked.await {
             Ok(asked) => asked,
-            Err(why) => (BTreeMap::new(), Some(why)),
+            Err(why) => Ok((BTreeMap::new(), Some(why))),
         }
     }
 

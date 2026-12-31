@@ -106,7 +106,7 @@ pub use drafts::{
 };
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
-pub use holds::{HeldElsewhere, HoldView, merges};
+pub use holds::{HeldElsewhere, HoldView, Observation, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
