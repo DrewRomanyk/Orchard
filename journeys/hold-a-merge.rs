@@ -1477,6 +1477,13 @@ async fn an_earlier_merge_can_still_go_through_outside_orchard() -> Result<()> {
         SELECT space,'more-'||i,artifact,'remark',input,version,digest,words,'declined',by,at+i
         FROM artifact_actions,more WHERE state='unsure'").await?;
     let store = &change.desk.store;
+    // Open questions now survive the history limit. In older data another tap
+    // could settle the question, without cancelling what was sent outside.
+    let waiting = store.artifact("home", &change.id).await?.unwrap();
+    assert!(waiting.actions.iter().any(|one| one.action == MERGE));
+    change
+        .sql("UPDATE artifact_actions SET settled_by='another-tap' WHERE state='unsure'")
+        .await?;
     let page = store.artifact("home", &change.id).await?.unwrap();
     assert!(page.actions.iter().all(|one| one.action != MERGE));
     let under_way = || store.merge_under_way("home", &change.id, ("letter", &change.kind));
