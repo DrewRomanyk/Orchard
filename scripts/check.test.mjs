@@ -754,6 +754,12 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     const unlisted = quick(Array(7).fill(1), [], { lists: lists.filter(one => one !== second) });
     assert.match(unlisted.said, /^Repeated: 1 of 2 .*Not repeated: tests\/browser\/ask\.spec\.ts:\d+$/m, "nobody says that of one that Playwright does not know");
 
+    // Only one of these two fits beside the others. A test at the Host comes between the nearest and the guards.
+    const cost = 350 * workers;
+    const nearest = quick([1, 1, cost, 1, 1, cost, 1]);
+    assert.doesNotMatch(nearest.said, /NO TIME .*ask\.spec\.ts/);
+    const guarding = quick([1, 1, 1, cost, 1, cost, 1]);
+    assert.match(guarding.said, /NO TIME .*decisions\.spec\.ts/);
     // The slow guard would need all of the time by itself, and the second new test finds none for its repeats. Each step has halved by then what it knew, because the stand-in takes a second.
     const less = quick([1, 200 * workers, 1, 600 * workers, 1, 1, 1]);
     assert.equal(less.status, 0, less.said);

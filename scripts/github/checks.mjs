@@ -168,7 +168,11 @@ function publish(text, tests = []) {
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}${tests.map(one => `\n${TEST}${one}`).join("")}\n::${word}::`);
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${clean.replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
+  try {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${clean.replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
+  } catch {
+    console.log("Could not write the summary. The result is in the log above.");
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

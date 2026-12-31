@@ -201,12 +201,12 @@ test("main never passes with a test that failed once, and its report begins with
 test("the job leaves what failed by chance on main for merge.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
   const again = [{ file: "a.rs", name: "it --> breaks", is: "held" }];
-  const say = (outcome, issues) => {
+  const say = (outcome, issues, summary = join(root, "summary")) => {
     write("temp/outcome.json", JSON.stringify({ commit: sha, state: "failure", title: "Failed: x", text: "Why", ...outcome }));
     write("said", "");
     write("summary", "");
     write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\ncase "$2" in *issues*) ${issues} ;; esac\n`);
-    const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") } });
+    const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: join(root, "temp") } });
     return { status, stdout, asked: read("said") };
   };
   const late = [{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }, { number: 6, state: "closed", html_url: "y", body: null }];
@@ -217,6 +217,12 @@ test("the job leaves what failed by chance on main for merge.mjs, and lists what
   assert.match(one.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed by chance\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- again \[.*it --\\u003e breaks.*\] -->\n/);
   assert.doesNotMatch(one.asked, /PATCH|labels\[\]/, "it only reads the issues");
   assert.match(one.stdout, /Failed by chance, and nobody repaired it in time:\n {2}#5 a › b, since 2026-01-01/);
+  for (const [state, code] of [["success", 0], ["failure", 1]]) {
+    const cut = say({ state, title: "Outcome" }, "exit 0", root);
+    assert.equal(cut.status, code);
+    assert.match(cut.asked, new RegExp("state=" + state));
+    assert.match(cut.stdout, /Outcome[\s\S]*Could not write the summary/);
+  }
   const two = say({}, "exit 1");
   assert.doesNotMatch(two.asked, /check-runs/);
   assert.match(two.stdout, /Nobody could read which tests failed by chance/);
