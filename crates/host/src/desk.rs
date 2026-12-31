@@ -561,6 +561,10 @@ told! {
         /// Where the work on this phase started. Its difference to the files is what was done.
         #[serde(skip_serializing_if = "Option::is_none")]
         base_commit: Option<String>,
+        /// Only for the agent that made a change: the findings of a review that the owner sent to it. The
+        /// words of the reviewer are data.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<ReviewToAnswer>,
         /// The base branch came into the work, and nobody handed in a result since.
         #[serde(skip_serializing_if = "Option::is_none")]
         newer_base: Option<NewerBase>,
@@ -836,6 +840,9 @@ told! {
         summary: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         gaps: Option<Vec<String>>,
+        /// What it found if it is a review, the heaviest first.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<Finding>,
         /// What its worker claimed about that commit.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         evidence: Vec<Claim>,
@@ -936,8 +943,12 @@ told! {
 
     struct ReviewToAnswer {
         id: Id,
-        /// The version that it is about.
-        of_version: usize,
+        /// The version of the design that it is about.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        of_version: Option<usize>,
+        /// Or the commit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        of_commit: Option<String>,
         summary: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         could_not_check: Vec<String>,
@@ -951,11 +962,20 @@ told! {
         place: Option<FoundAt>,
         text: String,
         evidence: String,
+        /// What the owner wants, only for a change.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        owner: Option<OwnerWants>,
         /// What was said about it with an earlier version.
         #[serde(skip_serializing_if = "Option::is_none")]
         became: Option<FindingBecame>,
         #[serde(skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+    }
+
+    struct OwnerWants {
+        choice: FindingChoice,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        words: String,
     }
 
     #[derive(Deserialize)]
@@ -1456,8 +1476,13 @@ taken! {
         summary: String,
         gaps: Vec<String>,
         review: Option<ReviewWord>,
+        scope: Option<ReviewScope>,
+        #[serde(default)]
+        outside: Vec<String>,
         #[serde(default)]
         findings: Vec<Finding>,
+        #[serde(default)]
+        answered: Vec<AnsweredFinding>,
         #[serde(default)]
         handled: Vec<Id>,
         how_to_try: Option<HowToTry>,

@@ -580,7 +580,7 @@ export type Artifact = {
   news: Array<ArtifactNews>,
   /** What can be done here. For this artifact it counts instead of `Kind.actions`. */
   can: Array<KindAction>,
-  /** The newest 50, the newest one first. */
+  /** The newest 50 and any older decisions waiting for the owner, newest first. */
   actions: Array<ArtifactAction>,
   /** What counts for it now, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
@@ -691,6 +691,8 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
+  /** A later attempt has taken over this question or settled it. */
+  triedAgain?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,
   /** A draft with words that do the same as this other action, which the owner gave the same ones. */
@@ -1124,6 +1126,22 @@ export type CannotWait = {
   why: string,
 };
 
+/** Words of the agent that made the change. Nobody checked them. */
+export type ChangeAnswer = {
+  became: FindingBecame,
+  why: string,
+  /** What it handed in with this. */
+  commit: string,
+};
+
+export type ChangeFinding = {
+  found: Finding,
+  /** What the owner sent last. */
+  chosen?: FindingChosen,
+  /** What came back since then. */
+  answer?: ChangeAnswer,
+};
+
 /** All of it replaces what was there. */
 export type ChangeInitiative = {
   requestId: string,
@@ -1162,6 +1180,37 @@ export type ChangeProject = {
   checks: Array<CheckCommand>,
   /** The settings on screen before the change. */
   was: SettingsShown,
+};
+
+/**
+ * What somebody who did not write a change found in exactly one commit of it. It approves nothing,
+ * and says nothing about any other commit.
+ */
+export type ChangeReview = {
+  phaseId: string,
+  resultId: string,
+  commit: string,
+  accountId: string,
+  /** The run of that phase which said it. */
+  generation: number,
+  at: string,
+  word: ReviewWord,
+  scope: ReviewScope,
+  /**
+   * Each part of the change that is outside the approved design, in the reviewer's words. Only a
+   * claim of theirs.
+   */
+  outside: Array<string>,
+  summary: string,
+  /** What it should have looked at and could not. */
+  gaps: Array<string>,
+  /** The heaviest first. Everybody counts them from 1 in this order. */
+  findings: Array<ChangeFinding>,
+  /**
+   * The phase whose agent made the change. Only that one can repair something. Absent if there is
+   * none.
+   */
+  madeBy?: string,
 };
 
 /** An answer about one change. It counts for the last look only. */
@@ -1881,10 +1930,23 @@ export type FindingAnswer = {
 };
 
 /**
- * - `repaired`: the next version of the design has it.
- * - `not_followed`: the agent that designs decided against it, and said why.
+ * What the agent whose work was reviewed says. Nobody checked it.
+ * - `repaired`: what it handed in next has it.
+ * - `not_followed`: it decided against it, and said why.
+ * - `answered`: only in a change. It answered what the owner asked, and the finding is still open.
  */
-export type FindingBecame = "repaired" | "not_followed";
+export type FindingBecame = "repaired" | "not_followed" | "answered";
+
+/** What the owner wants of the agent that made the change. `ask` needs words. */
+export type FindingChoice = "follow" | "set_aside" | "ask";
+
+export type FindingChosen = {
+  /** Counted from 1 in the order of the review. */
+  finding: number,
+  choice: FindingChoice,
+  /** In the owner's own words. Empty if they wrote none. */
+  words: string,
+};
 
 export type FinishPullRequest = {
   requestId: string,
@@ -3483,6 +3545,16 @@ export type Original = {
   recommendation?: string,
 };
 
+/** What one reviewer says, and nothing that Orchard checked. */
+export type OutsideClaim = {
+  resultId: string,
+  phaseId: string,
+  /** The run of that phase which said it. */
+  generation: number,
+  /** At least one, in the reviewer's words. */
+  parts: Array<string>,
+};
+
 /** What a text would do. Nothing of it is kept. */
 export type OverrideLook = {
   /** Without problems the owner can say yes to it. */
@@ -3726,7 +3798,12 @@ export type PhaseResult = {
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
-  /** What the review of a pull request found, the heaviest first. Absent if it has no such list. */
+  /**
+   * What reviews of exactly this commit say is outside the approved design, oldest first. One that
+   * went back or was replaced still counts. Absent if none says so.
+   */
+  outside?: Array<OutsideClaim>,
+  /** What a review found, the heaviest first. Absent if it has no such list. */
   findings?: Array<Finding>,
   /**
    * Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
@@ -4289,6 +4366,10 @@ export type Reopen = {
   /** The newest design on screen. Only for a step that designs. */
   design?: SeenDesign,
   note: string,
+  /** What the owner chose for the findings of the newest review of this phase's change. */
+  findings?: SendFindings,
+  /** With the same tap: the phase goes on once, as soon as it can. Absent only opens it. */
+  continues?: Continues,
 };
 
 /** Where a folder's branches really are. A `.git` file or link can name any repository. */
@@ -4346,6 +4427,8 @@ export type ResultDecision = {
   /** Needed to accept while a check failed, is missing or is still running. */
   despiteChecks?: boolean,
   decision: Verdict,
+  /** If it goes back: what the owner chose for the findings of its newest review. */
+  findings?: SendFindings,
   /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
   /**
@@ -4389,6 +4472,12 @@ export type ReviewPart = {
 };
 
 /**
+ * Whether a change stayed inside the design that the owner approved.
+ * - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+ */
+export type ReviewScope = "inside" | "outside" | "unknown";
+
+/**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
  */
@@ -4420,6 +4509,8 @@ export type Reviewed = {
   word: ReviewWord,
   /** Its run in the phase. */
   generation: number,
+  /** Absent if nobody asked it, because it reviews a design or somebody else's pull request. */
+  scope?: ReviewScope,
 };
 
 export type RevisionLine = {
@@ -4860,6 +4951,13 @@ export type SeenTask = {
 export type SeenWorker = {
   phaseId: string,
   generation: number,
+};
+
+/** Refused if this is not the newest review of what the phase made any more. */
+export type SendFindings = {
+  /** `ChangeReview.resultId`. */
+  reviewId: string,
+  chosen: Array<FindingChosen>,
 };
 
 /** The answer comes before anything is sent. Then the task says how far it is. */
@@ -5649,6 +5747,11 @@ export type Task = {
   offSteps?: Array<OffStep>,
   /** What the newest version of the design says about flags, as long as Orchard has no right for it. */
   rolloutPlans?: RolloutPlans,
+  /**
+   * The newest review of the change by each step that is one, also after the work went on. Absent
+   * if nobody reviewed it yet.
+   */
+  changeReviews?: Array<ChangeReview>,
   /** The owner allowed it with the design, and it counts now. */
   drafts?: AllowsDrafts,
   id: string,
@@ -6516,8 +6619,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  ChangeAnswer: { became: "FindingBecame" },
+  ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
+  ChangeReview: { word: "ReviewWord", scope: "ReviewScope", findings: "ChangeFinding" },
   ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -6566,7 +6672,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
   FindingAnswer: { became: "FindingBecame" },
-  FindingBecame: ["repaired", "not_followed"],
+  FindingBecame: ["repaired", "not_followed", "answered"],
+  FindingChoice: ["follow", "set_aside", "ask"],
+  FindingChosen: { choice: "FindingChoice" },
   FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
   FolderKind: ["bundle", "pack", "kind"],
   FolderRead: { at: "ReadAt" },
@@ -6655,7 +6763,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
-  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
   PlanLogs: { agents: "LogAgent" },
@@ -6682,15 +6790,16 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Refusal: { error: "Problem", archiveBlocked: "ArchiveBlocked" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
-  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative", design: "SeenDesign" },
+  Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative", design: "SeenDesign", findings: "SendFindings", continues: "Continues" },
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
-  ResultDecision: { checks: "SeenCheck", decision: "Verdict", continues: "Continues", sends: "SendsThen" },
+  ResultDecision: { checks: "SeenCheck", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
+  ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
-  Reviewed: { word: "ReviewWord" },
+  Reviewed: { word: "ReviewWord", scope: "ReviewScope" },
   Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", kept: "KeptForPerson", logs: "RolloutLogs" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
   RolloutLogs: { readings: "LogReading", asks: "Asks" },
@@ -6709,6 +6818,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SayPoint: { point: "Point" },
   Section: ["needs_you", "working", "waiting", "settled", "paused"],
   SeenCheck: { state: "CheckState" },
+  SendFindings: { chosen: "FindingChosen" },
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },
@@ -6751,7 +6861,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
