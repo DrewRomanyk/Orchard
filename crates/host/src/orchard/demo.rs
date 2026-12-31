@@ -550,20 +550,29 @@ mod tests {
         assert_eq!(fields["variant"], "shown", "{reading}");
         assert_eq!(fields["percent"], 15.0, "{reading}");
 
-        // A gym goes on measuring, also up to a day that the demo's clock is turned to.
-        fs::write(demo.scripts().join("clock"), "86400000").unwrap();
-        let measured = demo.folder().join("flags/failed-bookings.jsonl");
-        let id = json!(measured);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let now = i64::try_from(now.as_millis()).unwrap();
+        // Start at an actual five-minute boundary of the gym's clock. The program chooses
+        // that clock when it writes the first line, after this test has started.
+        let id = demo.folder().join("flags/failed-bookings.jsonl");
+        let mut look = json!({ "question": "look",
+            "artifacts": [{ "id": id, "settings": { "seconds_apart": 300 } }] });
+        let meter = &["node", "demo.mjs"];
+        let first = ask(&number, meter, &look);
+        let at = first["reading"]["fields"]["at"].as_str().unwrap();
+        let start = orchard_core::moment::moment_of(at).unwrap();
         let time = orchard_core::moment::moment;
-        let measure = json!({ "from": time(now), "until": time(now + 86_400_000) });
-        let settings = json!({ "seconds_apart": 300 });
-        let look = json!({ "question": "look",
-            "artifacts": [{ "id": id, "settings": settings, "measure": measure }] });
-        let reading = ask(&number, &["node", "demo.mjs"], &look)["reading"].clone();
+        fs::write(demo.scripts().join("clock"), "86400000").unwrap();
+        let until = time(start + 86_400_000);
+        look["artifacts"][0]["measure"] = json!({ "from": at, "until": until });
+        let reading = ask(&number, meter, &look)["reading"].clone();
         assert_eq!(reading["measured"]["highest"], 0.03, "{reading}");
         assert_eq!(reading["measured"]["samples"], 288 * 40, "{reading}");
+        assert_eq!(reading["measured"]["until"], until, "{reading}");
+
+        // With a start just inside the first interval it is still measured but earns no requests.
+        look["artifacts"][0]["measure"]["from"] = json!(time(start + 1));
+        let partial = ask(&number, meter, &look)["reading"].clone();
+        assert_eq!(partial["measured"]["highest"], 0.03, "{partial}");
+        assert_eq!(partial["measured"]["samples"], 287 * 40, "{partial}");
 
         // What the owner does in one question is still there in the next.
         let conversation = Story::named(demo.folder(), "{conversation}");
