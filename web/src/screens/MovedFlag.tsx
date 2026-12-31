@@ -120,7 +120,7 @@ export function MovedFlag({ task, of, accounts, alone, chosen, open, to }: { tas
         {!gone && <span className="shrink-0 text-sm">{state === "done" && (!end || end.over) ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} end={end} />}
-      {end && state === "done" ? <EndOf task={task} of={of} end={end} heading={heading} chosen={chosen} open={open} to={to} /> : <p><Why text={now} kept={of.kept && [of.kept]} /><Due at={nextAt} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>}
+      {end && state === "done" ? <EndOf task={task} taskId={task.id} of={of} end={end} heading={heading} chosen={chosen} open={open} to={to} /> : <p><Why text={now} kept={of.kept && [of.kept]} /><Due at={nextAt} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>}
       {numbers.length > 0 && !over && (
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (
