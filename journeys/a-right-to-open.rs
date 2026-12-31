@@ -4619,3 +4619,90 @@ async fn a_draft_right_never_outlives_a_person_setting() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn an_older_acceptance_has_no_pending_send_after_upgrade() -> Result<()> {
+    let mut office = Office::open(Who::ByItself).await?;
+    let task = office.accepted("Before the upgrade").await?;
+    let before = office.due(&task).await?.unwrap();
+    sqlx::raw_sql("ALTER TABLE result_decisions DROP COLUMN pending_send; PRAGMA user_version=83;")
+        .execute(&office.desk.raw)
+        .await?;
+    office.desk.restart().await?;
+    assert_eq!(office.due(&task).await?, Some(before));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_owner_send_stops_a_project_rule_at_its_last_write() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let task = office.accepted("Owner sends").await?;
+    let selected = office.due(&task).await?.unwrap();
+    // Stand in for a rule that already holds everything it needs when the owner reserves publication.
+    sqlx::query("UPDATE result_decisions SET pending_send='{}' WHERE result=?")
+        .bind(&selected.result)
+        .execute(&office.desk.raw)
+        .await?;
+    office.is_too_late(&selected).await?;
+    assert_eq!(office.due(&task).await?, None);
+    let store = &office.desk.store;
+    let mut own = sending(&selected.result);
+    own.title = "By hand".into();
+    own.draft = true;
+    done(store.send(tap(), &task, &own, (None, None)).await?);
+    let pending: bool =
+        sqlx::query_scalar("SELECT pending_send IS NOT NULL FROM result_decisions WHERE result=?")
+            .bind(&selected.result)
+            .fetch_one(&office.desk.raw)
+            .await?;
+    assert!(!pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn acceptance_reserves_publication_even_against_an_earlier_draft_right() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let desk = &office.desk;
+    let task = office.drafts("The owner sends").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let selection = office.due(&task).await?.unwrap();
+    assert!(selection.rule.is_design());
+    done(desk.decide_files(tap(), &first, "one").await?);
+    let last = PHASES.len() - 1;
+    office
+        .accepts_the_rest(&task, &(1..last).collect::<Vec<_>>(), "one")
+        .await?;
+    let run = done(desk.start_from(&task, last, "one").await?);
+    desk.store.lease(&run.worker, order().policy).await?;
+    let result = desk.propose_files(&run, "one").await?;
+    let accept = Decide {
+        result: &result,
+        commit: "one",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    let request = tap();
+    done(
+        desk.store
+            .accept_for_sending(request, accept, r#"{"draft":true}"#)
+            .await?,
+    );
+    let changed = desk
+        .store
+        .accept_for_sending(request, accept, r#"{"draft":false}"#)
+        .await?;
+    assert_eq!(changed, Tapped::Refused(Refusal::Conflict));
+    let draft = a_draft(&first, "one", None);
+    assert_eq!(
+        desk.store
+            .send_by_rule("home", &selection, &draft, (None, HOW), 5)
+            .await?,
+        None
+    );
+    assert_eq!(office.due(&task).await?, None);
+    Ok(())
+}

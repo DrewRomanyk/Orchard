@@ -336,7 +336,21 @@ impl Store {
     /// The owner accepts exactly this commit for the current approval, or sends it back. Only
     /// an accepted result makes a phase done. This starts nothing.
     pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
-        self.decided(tap, decide, None).await
+        self.decided(tap, decide, None, None).await
+    }
+
+    /// Keep the owner's publication choice with this acceptance. Only a revalidated owner
+    /// send consumes it, even if Orchard closes between the two writes.
+    pub async fn accept_for_sending(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        choice: &str,
+    ) -> Result<Tapped<()>> {
+        if !matches!(decide.verdict, Verdict::Accept { .. }) {
+            return Ok(Refusal::Outdated.into());
+        }
+        self.decided(tap, decide, None, Some(choice)).await
     }
 
     /// The owner sends it back, and the phase goes on once, as after
@@ -347,7 +361,7 @@ impl Store {
         decide: Decide<'_>,
         goes_on: GoesOn<'_>,
     ) -> Result<Tapped<()>> {
-        self.decided(tap, decide, Some(goes_on)).await
+        self.decided(tap, decide, Some(goes_on), None).await
     }
 
     async fn decided(
@@ -355,6 +369,7 @@ impl Store {
         tap: Tap<'_>,
         decide: Decide<'_>,
         goes_on: Option<GoesOn<'_>>,
+        pending: Option<&str>,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
@@ -383,6 +398,20 @@ impl Store {
             .earlier(&mut tx, &what, Touches::Result(decide.result))
             .await?
         {
+            if matches!(earlier, crate::commands::Earlier::Same(_)) {
+                let different: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM result_decisions WHERE space=? AND result=?
+                        AND pending_send IS NOT NULL AND pending_send IS NOT ?)",
+                )
+                .bind(space)
+                .bind(decide.result)
+                .bind(pending)
+                .fetch_one(&mut *tx)
+                .await?;
+                if different {
+                    return Ok(Refusal::Conflict.into());
+                }
+            }
             return Ok(earlier.into());
         }
         let Some(found) = Proposal::read(&mut tx, space, decide.result).await? else {
@@ -431,6 +460,14 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
+        if let Some(choice) = pending {
+            sqlx::query("UPDATE result_decisions SET pending_send=? WHERE space=? AND result=?")
+                .bind(choice)
+                .bind(space)
+                .bind(decide.result)
+                .execute(&mut *tx)
+                .await?;
+        }
         if only_accept {
             draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
         }

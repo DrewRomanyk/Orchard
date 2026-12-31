@@ -135,6 +135,8 @@ pub(crate) async fn due(
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
         WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
+        AND NOT EXISTS (SELECT 1 FROM task_results t JOIN result_decisions d USING(space,result)
+            WHERE t.space=p.space AND t.task=p.task AND d.pending_send IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.task=p.task
             AND f.is_first=1 AND f.started_from IS r.files)
         AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=a.space AND n.task=a.task

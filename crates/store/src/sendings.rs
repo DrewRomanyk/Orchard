@@ -870,6 +870,8 @@ impl Store {
         } = follow(&mut tx, space, (task, id), new, earlier).await?;
         let of = (task, artifact.as_deref());
         insert(&mut tx, space, id, of, &new, (tap.owner, None)).await?;
+        sqlx::query("UPDATE result_decisions SET pending_send=NULL WHERE space=? AND result=? AND pending_send IS NOT NULL")
+            .bind(space).bind(&new.result).execute(&mut *tx).await?;
         wishes::is_sent(&mut tx, space, task, tap.owner).await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;

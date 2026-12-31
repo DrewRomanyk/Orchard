@@ -636,6 +636,7 @@ impl Orchard {
         owner: &str,
         phase: &str,
         decision: ResultDecision,
+        pending: Option<&str>,
     ) -> Reply<()> {
         let turn = self.owner_turn.lock().await;
         let tap = tap(owner, &decision.request_id);
@@ -660,9 +661,10 @@ impl Orchard {
             verdict,
             note: decision.note.as_deref().unwrap_or_default(),
         };
-        let done = match &decision.continues {
-            None => self.store.decide(tap, decide).await?,
-            Some(on) => {
+        let done = match (&decision.continues, pending) {
+            (None, None) => self.store.decide(tap, decide).await?,
+            (None, Some(choice)) => self.store.accept_for_sending(tap, decide, choice).await?,
+            (Some(on), _) => {
                 if !self.store.was_made(tap).await? {
                     self.can_go_on(on).await?;
                 }
@@ -2911,7 +2913,7 @@ impl OwnerDesk for Orchard {
             ));
         }
         let done = match decision.sends.take() {
-            None => self.decide(owner, phase, decision).await,
+            None => self.decide(owner, phase, decision, None).await,
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,
         };
         // Only now, or a right to open could send it before the owner's own words are on record.
