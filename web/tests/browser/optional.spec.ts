@@ -653,9 +653,9 @@ test("a missing reviewer leads back to the one approval without changing it", as
   await orchard.open("tasks/t-guide");
   await expect(page.getByRole("list", { name: "Reviewers", exact: true })).toContainText("Code · Missing");
   await page.getByRole("button", { name: "Change reviewers" }).click();
-  await expect(box(approve(page), "Code")).toBeChecked();
-  await box(approve(page), "Code").click();
-  await expect(box(approve(page), "Tests")).toBeDisabled();
+  await expect(approve(page).getByRole("checkbox", { name: "Include Code reviewer" })).toBeChecked();
+  await approve(page).getByRole("checkbox", { name: "Include Code reviewer" }).click();
+  await expect(approve(page).getByRole("checkbox", { name: "Include Tests reviewer" })).toBeDisabled();
   expect(taps(orchard)).toHaveLength(0);
   await (await startLater(page)).click();
   await expect(way(page)).not.toContainText("Code");
