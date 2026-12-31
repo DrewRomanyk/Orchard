@@ -1156,7 +1156,7 @@ fn named<'a>(rules: &'a Value, name: &str) -> &'a Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|one| one["action"] == name)
+        .find(|one| one["action"] == name && one["taskId"].is_null() && one["artifactId"].is_null())
         .unwrap()
 }
 
