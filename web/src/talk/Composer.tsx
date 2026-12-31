@@ -269,7 +269,8 @@ export const received = (one: Line, { requestId, receipt }: { requestId?: string
 
 /** A changed line needs an explicit retry to see where the tap went. */
 export const isWhatWasSent = (one: Line, sent: Pick<Told, "requestId" | "receipt" | "text" | "draft" | "newInitiative" | "thread">): boolean =>
-  received(one, sent) &&
+  // Only a tap and a line both from before receipts have to go by the words alone.
+  (received(one, sent) || (one.receipt === undefined && sent.requestId === undefined && sent.receipt === undefined)) &&
   (!sent.thread || ("thread" in one && one.thread?.threadId === sent.thread.threadId && one.thread.newest === sent.thread.newest)) &&
   (sent.draft === undefined ? one.text === sent.text : "draft" in one && one.draft?.number === sent.draft && (!sent.text || one.text === sent.text)) &&
   (!sent.newInitiative || ("initiative" in one && one.initiative?.name === sent.newInitiative.name));

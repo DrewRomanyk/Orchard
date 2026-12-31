@@ -368,13 +368,13 @@ export class Host {
     return this.#drafts.size > 0;
   }
 
-  /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
+  /** Closing the tab also clears its storage. Warn for notes and requests for changes even though they survive a reload. */
   hasDrafts(): boolean {
     const whose = this.#whose;
     return [...this.#drafts.keys()].some((key) => {
       const [words, kept] = [wordsOf(key), this.#keptAt(key)];
       // Without words it does not matter for which project they are.
-      return key !== WISH_IN && (!whose || !kept?.holds(whose, words, this.#parts(words)));
+      return key !== WISH_IN && (resultWords(key) || !whose || !kept?.holds(whose, words, this.#parts(words)));
     });
   }
 

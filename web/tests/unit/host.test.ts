@@ -1225,6 +1225,21 @@ function words(): Kept & { all: Map<string, string> } {
 /** What a page that is loaded now finds there. */
 const foundIn = (box: ReturnType<typeof storage>) => Object.fromEntries([...keptIn(() => box).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
 
+test("task notes and requests for changes survive a reload but hold the tab open", async () => {
+  const answers = words();
+  const { host } = await open({ answers });
+  for (const what of ["back", "reopen", "tested", "note", "say"]) {
+    const key = `${what} result-1`;
+    host.setDraft(key, "Leave the bell alone");
+    assert.equal(host.hasDrafts(), true, what);
+    const next = await open({ answers });
+    assert.equal(next.host.draft(key), "Leave the bell alone");
+    assert.equal(next.host.hasDrafts(), true);
+    host.setDraft(key, undefined);
+    assert.equal(host.hasDrafts(), false);
+  }
+});
+
 test("words for a new task are there for the next page, so nothing waits for them", async () => {
   let renewed = 0;
   const kept = words();

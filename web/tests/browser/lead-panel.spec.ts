@@ -1000,3 +1000,29 @@ test("the first question cannot change the words of a pending send", async ({ pa
   expect(last(orchard).body["text"]).toBe(visible);
   expect(visible).toBe("Start with the tests.");
 });
+
+test("a new task sent before receipts goes to the Lead after an update if the words arrived", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new");
+  const words = "Ring the bell after dark";
+  await page.getByLabel("What should be done?").fill(words);
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  const sent = mock.world.leadTalk.get("prj-orchard")!.at(-1)!;
+  expect(sent.text).toBe(words);
+  expect(sent.receipt).toBeDefined();
+  delete sent.receipt;
+  // Neither the page nor the Host used to keep a receipt.
+  await page.evaluate(() => {
+    const key = "orchard.words.2 new task";
+    const old = JSON.parse(localStorage.getItem(key)!);
+    delete old.beside.sent.value.told.receipt;
+    localStorage.setItem(key, JSON.stringify(old));
+  });
+  mock.loseAnswers = mock.loseNews = false;
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Not read yet" }).getByText(words)).toHaveCount(1);
+  await expect(field(page)).toHaveValue("");
+  expect(await page.evaluate(() => localStorage.getItem("orchard.words.2 new task"))).toBeNull();
+});

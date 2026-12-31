@@ -489,33 +489,37 @@ test("the words for a new initiative can interrupt the Lead at work, and the sam
   expect(made(orchard, "Calm nights")).toHaveLength(1);
 });
 
-test("another completion criterion does not settle a new initiative", async ({ page, browser, orchard }) => {
-  const route = "projects/prj-orchard/new-initiative";
-  const write = async (on: Page, reached: string) => {
-    await wish(on).fill("Calm nights");
-    await on.getByText("More, if you like").click();
-    await on.getByLabel("Reached when").fill(reached);
-    await send(on).click();
-  };
-  await orchard.open(route);
-  await page.route(`**${TO_LEAD}`, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
-  await write(page, "One quiet month");
-  const unknown = page.getByText("It is not known whether this arrived.");
-  await expect(unknown).toBeVisible();
-  orchard.mock.loseNews = true;
-  const other = await browser.newPage();
-  try {
-    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
-    await expect(other.locator("#main")).toBeVisible();
-    await other.goto(`${orchard.url}#/${route}`);
-    await write(other, "One quiet week");
-    await expect(other).toHaveURL(/#\/initiatives\//);
-  } finally {
-    await other.close();
-  }
-  expect(made(orchard, "Calm nights")).toMatchObject([{ reachedWhen: "One quiet week" }]);
-  orchard.mock.loseNews = false;
-  await reads(page, TO_LEAD, () => orchard.mock.changed([], ["prj-orchard"]));
-  await expect(unknown).toBeVisible();
-  await expect(page.getByLabel("Reached when")).toHaveValue("One quiet month");
+test.describe("while the network fails", () => {
+  // A service worker taking over can let the first POST go past the route.
+  test.use({ serviceWorkers: "block" });
+  test("another completion criterion does not settle a new initiative", async ({ page, browser, orchard }) => {
+    const route = "projects/prj-orchard/new-initiative";
+    const write = async (on: Page, reached: string) => {
+      await wish(on).fill("Calm nights");
+      await on.getByText("More, if you like").click();
+      await on.getByLabel("Reached when").fill(reached);
+      await send(on).click();
+    };
+    await orchard.open(route);
+    await page.route(`**${TO_LEAD}`, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+    await write(page, "One quiet month");
+    const unknown = page.getByText("It is not known whether this arrived.");
+    await expect(unknown).toBeVisible();
+    orchard.mock.loseNews = true;
+    const other = await browser.newPage();
+    try {
+      await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+      await expect(other.locator("#main")).toBeVisible();
+      await other.goto(`${orchard.url}#/${route}`);
+      await write(other, "One quiet week");
+      await expect(other).toHaveURL(/#\/initiatives\//);
+    } finally {
+      await other.close();
+    }
+    expect(made(orchard, "Calm nights")).toMatchObject([{ reachedWhen: "One quiet week" }]);
+    orchard.mock.loseNews = false;
+    await reads(page, TO_LEAD, () => orchard.mock.changed([], ["prj-orchard"]));
+    await expect(unknown).toBeVisible();
+    await expect(page.getByLabel("Reached when")).toHaveValue("One quiet month");
+  });
 });
