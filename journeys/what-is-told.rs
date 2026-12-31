@@ -431,7 +431,7 @@ fn a_result_waits_for_its_turn_to_be_written() {
     assert_eq!(place.rows("SELECT summary FROM results"), ["Done"]);
 }
 
-fn review_group(place: &Place) -> (Orchard, String) {
+fn review_group(place: &Place, tries: i64) -> (Orchard, String) {
     let pack = place.path("packs/together");
     let flow = pack.join("workflows/change");
     fs::create_dir_all(&flow).unwrap();
@@ -479,7 +479,7 @@ finish
             .unwrap()
             .push(json!({"phaseId":step["id"],"generation":0}));
     }
-    start["tries"] = 1.into();
+    start["tries"] = tries.into();
     approve["startsItself"] = start;
     approve["optional"] = json!(names.map(|name| json!({"part":"step","name":name,"on":true})));
     orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
@@ -489,9 +489,63 @@ finish
 }
 
 #[test]
+fn when_the_host_dies_each_reviewer_remains_missing_until_another_start() {
+    let place = Place::lasting();
+    let (orchard, task) = review_group(&place, 0);
+    let names = ["Code", "Tests", "Docs"];
+    for name in names {
+        orchard.until_status(&task, name, "working");
+    }
+    orchard.stop_with("-KILL");
+    let orchard = Orchard::start(&place);
+    for name in names {
+        let view = orchard.until_status(&task, name, "stopped");
+        let step = phase(&view, name);
+        assert_eq!(step["run"]["generation"], 1, "{step:#}");
+        assert!(step.get("result").is_none(), "{step:#}");
+    }
+    for name in names {
+        orchard.resume(&task, name);
+        let view = orchard.until_status(&task, name, "working");
+        let step = phase(&view, name);
+        assert_eq!(step["run"]["generation"], 2, "{step:#}");
+        assert_eq!(step["baseCommit"], phase(&view, BUILD)["result"]["commit"]);
+    }
+    orchard.stop();
+}
+
+#[test]
+fn two_clear_reviews_do_not_make_up_for_one_at_its_limit() {
+    let place = Place::lasting();
+    place.script("docs", "limit 3600\n");
+    let (orchard, task) = review_group(&place, 1);
+    let view = orchard.until_status(&task, "Docs", "stopped");
+    let missing = phase(&view, "Docs");
+    assert_eq!(missing["run"]["atLimit"], true, "{missing:#}");
+    assert!(missing.get("afterLimit").is_none(), "{missing:#}");
+    for name in ["Code", "Tests"] {
+        let view = orchard.until_status(&task, name, "working");
+        let clear = json!({"summary":"Checked.","review":"clear","scope":"inside","gaps":[]});
+        call(&place, phase(&view, name), "finish_phase", &clear).unwrap();
+        orchard.until_status(&task, name, "result");
+        orchard.accept(&task, name, false);
+    }
+    let view = orchard.task(&task);
+    let reviews = view["changeReviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2);
+    for one in reviews {
+        assert_eq!(one["complete"], false, "{one:#}");
+        assert!(one.get("round").is_none(), "{one:#}");
+    }
+    assert_eq!(phase(&view, "Docs")["run"]["generation"], 1);
+    assert!(phase(&view, "Docs").get("result").is_none());
+    orchard.stop();
+}
+
+#[test]
 fn a_group_reads_one_commit_and_each_reviewer_gets_only_its_own_findings_again() {
     let place = Place::lasting();
-    let (orchard, task) = review_group(&place);
+    let (orchard, task) = review_group(&place, 1);
     let names = ["Code", "Tests", "Docs"];
     let mut built = Value::Null;
     let mut old = vec![];
