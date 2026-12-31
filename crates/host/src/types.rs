@@ -200,6 +200,10 @@ words! {
     /// - `clear`: nothing has to be repaired before going on.
     /// - `findings`: something has to be, or could not be checked. `gaps` and `findings` name each one.
     enum ReviewWord { Clear, Findings, }
+    /// Whether a change stayed inside the design that the owner approved.
+    ///
+    /// - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+    enum ReviewScope { Inside, Outside, Unknown, }
     /// - `yes`: somebody did.
     /// - `unknown`: Orchard cannot tell.
     enum SteeredWord { Yes, Unknown, }
@@ -1073,6 +1077,10 @@ sent! {
         generation: i64,
         at: String,
         word: ReviewWord,
+        scope: ReviewScope,
+        /// Each part of the change that is outside the approved design, in the reviewer's words. Only a
+        /// claim of theirs.
+        outside: Vec<String>,
         summary: String,
         /// What it should have looked at and could not.
         gaps: Vec<String>,
@@ -1963,6 +1971,9 @@ sent! {
         test_it: TestIt,
         /// Present if its phase is the independent review.
         review: Reviewed,
+        /// What reviews of exactly this commit say is outside the approved design, oldest first. One that
+        /// went back or was replaced still counts. Absent if none says so.
+        outside: Vec<OutsideClaim>,
         /// What a review found, the heaviest first. Absent if it has no such list.
         findings: Vec<Finding>,
         /// Whether somebody wrote to its agents outside of Orchard. Absent if nobody did, and if
@@ -2021,6 +2032,19 @@ sent! {
         word: ReviewWord,
         /// Its run in the phase.
         generation: i64,
+        ;
+        /// Absent if nobody asked it, because it reviews a design or somebody else's pull request.
+        scope: ReviewScope,
+    }
+
+    /// What one reviewer says, and nothing that Orchard checked.
+    struct OutsideClaim {
+        result_id: Id,
+        phase_id: Id,
+        /// The run of that phase which said it.
+        generation: i64,
+        /// At least one, in the reviewer's words.
+        parts: Vec<String>,
     }
 
     /// How the owner gets exactly this commit into a folder of its own, to test it before they

@@ -21,7 +21,7 @@ use orchard_core::{
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
     question::{Kind, State},
-    review::Word as Says,
+    review::{Scope, Word as Says},
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
@@ -1338,6 +1338,16 @@ fn result(result: &store::ResultView) -> PhaseResult {
         review: result.review.map(|word| Reviewed {
             word: review_word(word),
             generation: result.generation,
+            scope: result.scope.map(review_scope),
+        }),
+        outside: (!result.outside.is_empty()).then(|| {
+            let claims = result.outside.iter().map(|one| OutsideClaim {
+                result_id: one.result.clone(),
+                phase_id: one.phase.clone(),
+                generation: one.generation,
+                parts: one.parts.clone(),
+            });
+            claims.collect()
         }),
     }
 }
@@ -1430,6 +1440,8 @@ fn change_review(one: &store::ChangeReview) -> ChangeReview {
         at: one.at.clone(),
         // The store takes no review without one.
         word: one.word.map_or(ReviewWord::Findings, review_word),
+        scope: review_scope(one.scope),
+        outside: one.outside.clone(),
         summary: one.summary.clone(),
         gaps: one.gaps.clone(),
         findings: findings.collect(),
@@ -1582,6 +1594,14 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
             },
             designs,
         )
+    }
+}
+
+fn review_scope(scope: Scope) -> ReviewScope {
+    match scope {
+        Scope::Inside => ReviewScope::Inside,
+        Scope::Outside => ReviewScope::Outside,
+        Scope::Unknown => ReviewScope::Unknown,
     }
 }
 

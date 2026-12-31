@@ -146,6 +146,11 @@ test("whatever speaks against a result is named in its row, and nothing else is"
   assert.deepEqual(few({ review: { word: "clear", generation: 1 }, offer: { with: "owner" }, steered: { word: "unknown", products: ["A"], plugins: ["a"] } }), [], "none of these is a word against it");
   assert.deepEqual(few({ gaps: ["One."] }), ["The agent names 1 gap"]);
   assert.deepEqual(few({ gaps: ["One.", "Two."], review: { word: "findings", generation: 1 } }), ["The review says: findings", "The reviewer names 2 gaps"]);
+  const claim = (id: string, ...parts: string[]) => ({ resultId: id, phaseId: "p", generation: 1, parts });
+  assert.deepEqual(few({ review: { word: "clear", generation: 1, scope: "outside" }, outside: [claim("a", "A dark mode")] }), ["A review says that 1 part is outside what you approved"], "also beside a clear word");
+  assert.deepEqual(few({ outside: [claim("a", "A dark mode"), claim("b", "A dark mode", "A sound")] }), ["A review says that 2 parts are outside what you approved"], "what two of them say is said once");
+  assert.deepEqual(few({ review: { word: "clear", generation: 1, scope: "unknown" } }), ["The review does not say if it stays inside what you approved"]);
+  assert.deepEqual(few({ review: { word: "clear", generation: 1, scope: "inside" } }), []);
   const found = (...weights: Weight[]) => few({ findings: weights.map((weight) => ({ weight, text: "It is slow.", evidence: "" })), review: { word: "findings", generation: 1 } });
   assert.deepEqual([found("small"), found("blocks"), found("blocks", "blocks"), found("blocks", "matters", "small"), found("blocks", "blocks", "small")].flat(), [
     "The reviewer found 1 problem", "The reviewer found 1 problem that blocks", "The reviewer found 2 problems that block", "The reviewer found 3 problems, 1 that blocks", "The reviewer found 3 problems, 2 that block",

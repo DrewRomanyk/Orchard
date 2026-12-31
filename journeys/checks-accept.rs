@@ -667,8 +667,8 @@ async fn what_any_review_of_the_commit_found_keeps_the_checks_from_accepting() -
     for (generation, word) in [(1, "findings"), (2, "clear")] {
         sqlx::query(
             "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
-                review,decision,decided_by,decided_at,superseded)
-            SELECT space,'review-'||?1,?2,?1,1,files,publication,'','[]',?3,'accepted','owner',at,1
+                review,decision,decided_by,decided_at,superseded,outside)
+            SELECT space,'review-'||?1,?2,?1,1,files,publication,'','[]',?3,'accepted','owner',at,1,'[]'
             FROM results WHERE id=?4",
         )
         .bind(generation)
@@ -1348,5 +1348,69 @@ async fn an_old_lead_decision_stands_but_a_pending_offer_must_pass_both_texts() 
             .unwrap()
             .with_lead
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_checks_read_even_a_late_word_about_the_scope_of_the_same_commit() -> Result<()> {
+    let inside = Some("[]");
+    let outside = Some(r#"["Another feature"]"#);
+    let unknown =
+        "A review of this commit did not say whether the change stayed inside what you approved.";
+    let beyond =
+        "A review of this commit says that a part of the change is outside what you approved.";
+    for (first, next, other, reason) in [
+        (None, None, false, unknown),
+        (None, inside, false, ""),
+        (None, inside, true, unknown),
+        (inside, None, false, unknown),
+        (outside, inside, false, beyond),
+    ] {
+        let trial = Trial::open().await?;
+        let (task, result) = trial.built(DESIGN, true).await?;
+        trial.check(CheckState::Pass).await?;
+        let one = trial.one().await?;
+        // The Host already read the files. These reviews arrive before the write, and are replaced.
+        let review = trial.0.phases(&task).await?[REVIEW].0.clone();
+        let own = SqliteConnectOptions::new().filename(&trial.0.file);
+        let mut own = own.foreign_keys(false).connect().await?;
+        if other {
+            sqlx::raw_sql(&format!(
+                "CREATE TEMP TABLE other AS SELECT * FROM phases WHERE id='{review}';
+                UPDATE other SET id='other',name='Other',position=position+1;
+                INSERT INTO phases SELECT * FROM other;"
+            ))
+            .execute(&mut own)
+            .await?;
+        }
+        for (generation, step, scope) in [
+            (1, review.as_str(), first),
+            (2, if other { "other" } else { review.as_str() }, next),
+        ] {
+            let row = sqlx::query(
+                "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+                    review,superseded,outside)
+                SELECT space,'review-'||?1,?2,?1,1,files,publication,'','[]','clear',1,?3
+                FROM results WHERE id=?4",
+            )
+            .bind(generation)
+            .bind(step)
+            .bind(scope)
+            .bind(&result)
+            .execute(&mut own)
+            .await?;
+            assert_eq!(row.rows_affected(), 1);
+        }
+        assert_eq!(trial.look(&one, &nothing()).await?, reason.is_empty());
+        let view = trial.view(&result).await?;
+        assert_eq!(
+            view.looked.unwrap().because.as_deref().unwrap_or(""),
+            reason
+        );
+        assert_eq!(view.decision.is_some(), reason.is_empty());
+        if !reason.is_empty() {
+            assert!(trial.store().to_start("home").await?.is_empty());
+        }
+    }
     Ok(())
 }

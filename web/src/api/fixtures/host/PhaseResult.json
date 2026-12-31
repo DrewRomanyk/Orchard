@@ -182,9 +182,20 @@
       "repair": "Test the alarm at 23:00.",
       "with": "owner"
     },
+    "outside": [
+      {
+        "generation": 1,
+        "parts": [
+          "A dark mode, which nobody asked for."
+        ],
+        "phaseId": "p-1",
+        "resultId": "r-1"
+      }
+    ],
     "publication": 3,
     "review": {
       "generation": 1,
+      "scope": "outside",
       "word": "findings"
     },
     "revision": 1,

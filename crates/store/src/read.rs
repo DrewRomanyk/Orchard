@@ -12,7 +12,7 @@ use orchard_core::{
     point::{Point, Stage},
     priority::{Ranked, Sorted},
     question::{Kind, State},
-    review::Word,
+    review::{Scope, Word},
     same_agent::Agent as NextAgent,
 };
 use serde::Deserialize;
@@ -285,6 +285,10 @@ pub struct ResultView {
     pub gaps: Vec<String>,
     /// How it ended if it is a review.
     pub review: Option<Word>,
+    /// What it says about the approved design if it is the review of a change of this task.
+    pub scope: Option<Scope>,
+    /// What any review of exactly this commit under this approval says is outside of it, oldest first.
+    pub outside: Vec<Outside>,
     /// The heaviest first.
     pub findings: Vec<Finding>,
     pub at: String,
@@ -304,6 +308,17 @@ pub struct CheckLook {
     pub because: Option<String>,
     /// The tests and scripts that the change touches, so a check can say something else by it.
     pub tests: Vec<String>,
+}
+
+/// The parts of a change that are outside the approved design, in the words of one review. It holds also
+/// after that review went back or another one took its place, because a no is stronger than a later yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outside {
+    pub result: String,
+    pub phase: String,
+    /// The run of that phase which said it.
+    pub generation: i64,
+    pub parts: Vec<String>,
 }
 
 /// Who has a result that the owner lets the Lead accept.
@@ -1946,6 +1961,14 @@ impl ResultView {
             None => None,
         };
         let findings = findings::in_order(row.try_get("findings")?)?;
+        let said: Vec<(String, String, i64, Vec<String>)> = from_json(row.try_get("all_outside")?)?;
+        let said = said.into_iter();
+        let said = said.map(|(result, phase, generation, parts)| Outside {
+            result,
+            phase,
+            generation,
+            parts,
+        });
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,
@@ -1957,6 +1980,11 @@ impl ResultView {
             review: row
                 .try_get::<Option<&str>, _>("review")?
                 .and_then(Word::named),
+            scope: match row.try_get("asks_scope")? {
+                true => Some(Scope::of(findings::outside(row)?.as_deref())),
+                false => None,
+            },
+            outside: said.collect(),
             findings,
             at: row.try_get("at")?,
             steered: None,
@@ -2091,7 +2119,14 @@ async fn phase_summaries(
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
-                WHERE q.space=r.space AND q.result=r.id) AS with_lead
+                WHERE q.space=r.space AND q.result=r.id) AS with_lead,
+        p.review=1 AND p.designs=0 AND NOT EXISTS (SELECT 1 FROM reviews v
+            WHERE v.space=p.space AND v.task=p.task) AS asks_scope,
+        (SELECT json_group_array(json_array(id,phase,generation,json(outside)))
+            FROM (SELECT x.* FROM results x JOIN phases y ON y.space=x.space AND y.id=x.phase
+                WHERE x.space=r.space AND y.task=p.task AND y.designs=0 AND p.designs=0
+                AND x.files=r.files AND x.publication=r.publication
+                AND json_array_length(x.outside)>0 ORDER BY x.rowid)) AS all_outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id

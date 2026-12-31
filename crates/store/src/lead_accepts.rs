@@ -2,15 +2,17 @@
 //! decision 012. The Lead only says yes or gives it to the owner. Whether it may is looked at again
 //! in the step that stores its yes.
 
+use std::collections::BTreeSet;
+
 use orchard_core::{
     RoutePolicy,
-    accept::{Checks, Seen, Who, about_texts, doubts},
+    accept::{Checks, Doubt, Seen, Who, about_texts, doubts},
     delivery::RESULT,
     document::Mentions,
     lead::MINUTES,
     needs_person::Action,
     phase::Status,
-    review::Word,
+    review::{Scope, Word},
     touched::Touched,
 };
 use sqlx::{Result, Row, SqliteConnection};
@@ -77,6 +79,26 @@ pub enum LeadAnswer {
     /// It has to say why.
     NoReason,
     Fenced,
+}
+
+/// Before the scope column, every review of a change left this question open. The Lead may
+/// already have read the offer, so give it back during the upgrade, before it can answer.
+pub(crate) async fn before_scope(tx: &mut SqliteConnection) -> Result<()> {
+    sqlx::query(
+        "UPDATE result_offers SET owner_because=? WHERE (space,result) IN (
+            SELECT q.space,q.result FROM lead_queue q
+            JOIN results r ON r.space=q.space AND r.id=q.result
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE p.designs=0 AND NOT EXISTS (SELECT 1 FROM reviews v
+                WHERE v.space=p.space AND v.task=p.task)
+            AND EXISTS (SELECT 1 FROM phases y JOIN results x ON x.space=y.space AND x.phase=y.id
+                WHERE y.space=p.space AND y.task=p.task AND y.designs=0 AND x.review IS NOT NULL
+                AND x.files=r.files AND x.publication=r.publication))",
+    )
+    .bind(Doubt::ScopeUnknown.words())
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Which of the results that are with a Lead.
@@ -665,6 +687,8 @@ pub(crate) struct Facts {
     checks: Checks,
     review: Option<Word>,
     found_something: bool,
+    outside_design: bool,
+    scope_unknown: bool,
     review_steered: bool,
     names_gaps: bool,
     lead_answered: bool,
@@ -680,6 +704,8 @@ impl Facts {
             checks: self.checks,
             review: self.review,
             found_something: self.found_something,
+            outside_design: self.outside_design,
+            scope_unknown: self.scope_unknown,
             review_steered: self.review_steered,
             names_gaps: self.names_gaps,
             lead_answered: self.lead_answered,
@@ -705,11 +731,11 @@ impl Facts {
         };
         // A review that said no about this commit counts also after somebody asked for another one. The
         // review of a design counts its yes in another table, so its number can be the same by chance.
-        let reviews: Vec<(String, String, bool)> = sqlx::query_as(
-            "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back'
-            FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
-            AND r.review IS NOT NULL ORDER BY r.rowid",
+        let reviews: Vec<(String, String, bool, Option<String>)> = sqlx::query_as(
+            "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back', r.outside
+        FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
+        AND r.review IS NOT NULL ORDER BY r.rowid",
         )
         .bind(space)
         .bind(found.task())
@@ -717,18 +743,36 @@ impl Facts {
         .bind(found.publication)
         .fetch_all(&mut *tx)
         .await?;
-        let newest = reviews.iter().rfind(|(.., counts)| *counts);
-        let review = newest.and_then(|(_, word, _)| Word::named(word));
+        let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
+        let review = newest.and_then(|(_, word, ..)| Word::named(word));
+        let mut unanswered = BTreeSet::new();
+        let mut outside_design = false;
+        for (phase, _, _, outside) in &reviews {
+            let outside: Option<Vec<String>> = outside.as_deref().map(from_json).transpose()?;
+            match Scope::of(outside.as_deref()) {
+                Scope::Unknown => {
+                    unanswered.insert(phase);
+                }
+                Scope::Inside => {
+                    unanswered.remove(phase);
+                }
+                Scope::Outside => outside_design = true,
+            }
+        }
+        let of_pull_request = is_of_pull_request(tx, space, found.task()).await?;
         let review_steered = match newest {
             Some((phase, ..)) => lead_answered(tx, space, phase).await?,
             None => false,
         };
         let (gaps, brief, design) = texts(tx, space, result).await?;
         Ok(Self {
-            of_pull_request: is_of_pull_request(tx, space, found.task()).await?,
+            of_pull_request,
             checks,
             review,
-            found_something: (reviews.iter()).any(|(_, word, _)| word == Word::Findings.name()),
+            found_something: (reviews.iter()).any(|(_, word, ..)| word == Word::Findings.name()),
+            outside_design,
+            // Nobody approved the design of somebody else's change, so its reviewer is not asked.
+            scope_unknown: !of_pull_request && !unanswered.is_empty(),
             review_steered,
             names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
             lead_answered: lead_answered(tx, space, &found.phase).await?,

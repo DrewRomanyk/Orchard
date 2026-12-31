@@ -19,7 +19,7 @@ import { accountName, isFinished, list, short, steeredSays } from "../ui/words.t
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
 import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
-import { BeforeSending, Counted, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
+import { BeforeSending, Counted, OutsideDesign, reviewBy, ReviewOfChange, ReviewSays, SendFindings, useToSend } from "./ChangeReview.tsx";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged, NO_BRANCHES, olderOf, steeredChanged } from "./facts.ts";
 import { Size } from "./Files.tsx";
@@ -70,6 +70,10 @@ export function Result({ result, phase, view, bar = true }: {
           <Said plain by="What the worker says it made"><Doc text={result.summary} top={3} /></Said>
         </>
       )}
+      {/* Also from a review that went back since, or from another one of the same commit. */}
+      {(result.outside ?? []).filter((one) => one.resultId !== review?.resultId).map(({ resultId, phaseId, parts }) => (
+        <OutsideDesign key={resultId} parts={parts} by={resultId === result.id ? "the reviewer" : <>a review in <Inert text={task.phaseDetails.find((one) => one.id === phaseId)?.name ?? "another step"} /></>} />
+      ))}
       {result.steered && (
         <p className={result.steered.word === "yes" ? "" : "text-sm text-muted-foreground"}>
           <Inert text={steeredSays(result.steered)} />
@@ -282,7 +286,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
   const who = useWhoGoesOn(back ? { task, phase, project } : undefined, follows, account);
   const older = olderOf(task, project);
   const about = useShown(commands && {
-    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
+    result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings, outside: result.outside, scope: result.review?.scope },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),

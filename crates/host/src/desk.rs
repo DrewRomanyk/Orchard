@@ -1476,6 +1476,9 @@ taken! {
         summary: String,
         gaps: Vec<String>,
         review: Option<ReviewWord>,
+        scope: Option<ReviewScope>,
+        #[serde(default)]
+        outside: Vec<String>,
         #[serde(default)]
         findings: Vec<Finding>,
         #[serde(default)]

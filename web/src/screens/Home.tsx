@@ -264,7 +264,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const checks = ready && phase ? checksFor(ready.commit, phase) : [];
   const speaks = ready && task ? against(ready, checks, task, project) : [];
   const decision = useShown(ready && task && {
-    result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word },
+    result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word, scope: ready.review?.scope, outside: ready.outside },
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     accepted: acceptedByChecks(task), steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
@@ -274,7 +274,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
     id: asking, shown: decision, checks, label: "Accept", brief: true,
-    else: speaks.length > 0 && speaks.map(({ title, all }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && n === 0 && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
+    else: speaks.length > 0 && speaks.map(({ title, all, every }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && (n === 0 || every) && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
     accept: (was, more) => {
       if (!task || !phase) return;
       decides.hold();

@@ -15,7 +15,7 @@ finish
 `;
 const CLEAR = `
 call get_brief {}
-call finish_phase {"summary": "Nothing to repair", "gaps": [], "review": "clear"}
+call finish_phase {"summary": "Nothing to repair", "gaps": [], "review": "clear", "scope": "inside"}
 finish
 `;
 const tick = (page: Page) => page.getByRole("checkbox", { name: "Accept a step by itself if every check passes" });
@@ -49,7 +49,14 @@ test("a named gap comes to the owner with the reason, and so does each step with
   const main = page.getByRole("main");
   await expect(main).toContainText("Why Orchard did not accept this by itself: The result names a gap.", PLAYED);
   await expect(step(page, "Implement")).toHaveText(/, needs you$/);
-  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  // The reason can arrive after the result is already on screen.
+  const read = page.getByRole("button", { name: "I read what changed" });
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(async () => {
+    if (await read.isVisible()) await read.click();
+    await expect(accept).toBeEnabled({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await accept.click();
   // The yes covers the next step too, and its checks have passed already.
   await expect(step(page, "Verify")).toHaveText(/, done$/, PLAYED);
   await expect(await made(page, "Implement")).toContainText("Accepted by you");
