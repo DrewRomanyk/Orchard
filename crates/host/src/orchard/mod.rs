@@ -688,12 +688,10 @@ impl Orchard {
     async fn ask_and_tell(&self, id: &str, when: Ask) -> Reply<()> {
         let (orchard, tool, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
-        if blocking(move || orchard.tools.ask(&tool, when, &at)).await? {
-            if self.tools.is_fresh(id) {
-                let who = self.tools.who(id);
-                self.store
-                    .observed_person(SPACE, id, who.as_deref())
-                    .await?;
+        let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
+        if changed {
+            if let Some(sign_in) = sign_in {
+                self.store.observed_person(SPACE, id, sign_in).await?;
             }
             self.everything_changed();
             // The owner may have signed in again.

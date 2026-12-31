@@ -3,6 +3,7 @@ import type { Account, Phase, Task, Try } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
+import { agentFor } from "../ui/phases.ts";
 import { currentTry, isRunning, triesSay } from "../ui/words.ts";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
 import { Stuck } from "./Limit.tsx";
@@ -56,7 +57,7 @@ export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskV
           {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Named of={one} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
         </ol>
       )}
-      {after && <More title="What comes by itself after this">{() => <StartsItself task={task} accounts={view.accounts} />}</More>}
+      {after && <More title="What comes by itself after this">{() => <StartsItself task={task} accounts={view.accounts} retry={phase.id} />}</More>}
     </section>
   );
 }
@@ -80,7 +81,7 @@ function Next({ phase, task, accounts, said }: { phase: Phase; task: Task; accou
   return (
     <>
       <p><Inert text={next.says} /></p>
-      {stuck && <Stuck kept={task.kept} what="It could not go back yet:" says={stuck} account={accounts?.find((one) => one.id === (yes?.agents?.find((a) => a.phaseId === phase.id)?.accountId ?? yes?.accountId))} />}
+      {stuck && <Stuck kept={task.kept} what="It could not go back yet:" says={stuck} account={accounts?.find((one) => one.id === (yes && agentFor(yes, phase.id).accountId))} />}
       {yes && <AskMeFirst task={task} number={yes.number} focus="title" />}
     </>
   );

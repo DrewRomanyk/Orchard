@@ -3113,6 +3113,8 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     follows INTEGER NOT NULL DEFAULT 0,
+    -- Its right ended while the step was accepted. Reopening work cannot restore it.
+    retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1)),
     -- A null account inherits the entire choice, as before steps could name their own agent.
     agent TEXT,
     person TEXT,

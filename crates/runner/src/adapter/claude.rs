@@ -341,10 +341,10 @@ impl Adapter for Claude {
             None => Some(WhyNot::passing(
                 "Claude Code did not say whether it is signed in",
             )),
-            Some(s) if s["loggedIn"] != true => Some(WhyNot::definite(
+            Some(s) if s["loggedIn"] != true => Some(WhyNot::signed_out(
                 "Claude Code is signed out. Run claude auth login",
             )),
-            Some(s) if at(&s, "/authMethod") != "claude.ai" => Some(WhyNot::definite(
+            Some(s) if at(&s, "/authMethod") != "claude.ai" => Some(WhyNot::signed_out(
                 "Claude Code is not signed in with a Claude plan",
             )),
             Some(_) => None,

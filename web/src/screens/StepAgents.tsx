@@ -3,12 +3,13 @@ import type { Account, Agent, Id, Task, SuggestedModel, PlannedAgent } from "../
 import { SearchMenu, SearchRows } from "../components/command.tsx";
 import { Inert } from "../text/Text.tsx";
 import { everyStep } from "../ui/optional.ts";
+import { href } from "../ui/route.ts";
 import { same } from "../ui/shown.ts";
 import * as paths from "../api/paths.ts";
 import { isGone, listed } from "../talk/models.ts";
 import { useDraft, useReads } from "../ui/use.ts";
 import { BeforeStart, NotListed } from "./AgentLine.tsx";
-import { takesChanged, useAllTakes, type Takes } from "./Asks.tsx";
+import { WAIT_FOR_NAME, takesChanged, useAllTakes, type Takes } from "./Asks.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 import { PaidBy } from "./Paid.tsx";
@@ -108,7 +109,7 @@ export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
   const left = rows.filter((row) => !row.choice && row.id !== editing);
   if (!accounts || (rows.length < 2 && !rows.some((row) => row.choice))) return null;
   return <div className={inline ? "contents" : "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]"}>
-    {rows.map(({ id, choice, label, pick }) => {
+    {rows.map(({ id, ids, choice, label, pick }) => {
       if (!choice && id !== editing) return null;
       const account = accounts.find((one) => one.id === choice?.accountId);
       const choose = (next: Agent | null) => { pick(next); edit(undefined); };
@@ -120,8 +121,9 @@ export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
           {account && <PaidBy account={account} short className="text-sm text-muted-foreground" />}
         </div>
         {choice && !account && <p className="note col-span-full"><Inert text={choice.asks?.model ?? choice.accountId} /> · Choose an account.</p>}
-        {account && whyNot(account) && <p className="note col-span-full"><Inert text={whyNot(account)!} /></p>}
-        {account && <div className="col-span-full grid gap-1 empty:hidden"><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short /></div>}
+        {account && whyNot(account) && <p className="note col-span-full"><Inert text={label} /> needs <Inert text={account.name} />. <Inert text={whyNot(account)!} /> <a href={href(["accounts"])}>Agents and plans</a></p>}
+        {of.agents.some(({ phaseId, takes }) => takes.needsFullName && ids.includes(phaseId)) && <p className="note col-span-full">{WAIT_FOR_NAME}</p>}
+        {account && <div className="col-span-full grid gap-1 empty:hidden"><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short step={label} /></div>}
       </div>;
     })}
     {left.length > 0 && <>

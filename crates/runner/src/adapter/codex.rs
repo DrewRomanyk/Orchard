@@ -468,12 +468,12 @@ impl Adapter for Codex {
         let why_not = match status.map(|a| (a.success, a.out + &a.err)) {
             None => Some(WhyNot::slow("Codex")),
             Some((false, said)) if said.contains("Not logged in") => {
-                Some(WhyNot::definite("Codex is signed out. Run codex login"))
+                Some(WhyNot::signed_out("Codex is signed out. Run codex login"))
             }
             Some((false, _)) => Some(WhyNot::passing("Codex did not say whether it is signed in")),
             Some((true, said)) if said.contains("using ChatGPT") => None,
             // An API key would bill someone other than the plan the owner was shown.
-            Some(_) => Some(WhyNot::definite("Codex is not signed in with ChatGPT")),
+            Some(_) => Some(WhyNot::signed_out("Codex is not signed in with ChatGPT")),
         };
         let why_not = gateway::of_codex(&self.program).why_not("Codex", why_not);
         Availability {

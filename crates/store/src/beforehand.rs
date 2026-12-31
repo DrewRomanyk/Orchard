@@ -509,22 +509,18 @@ pub(crate) async fn end_because(
     space: &str,
     because: Because<'_>,
 ) -> Result<()> {
-    let (word, of, id) = match because {
-        Because::Budget(account) => ("budget", "coalesce(s.agent,beforehand.account)=?3", account),
-        Because::StartsFrom(project) => {
-            let of = "beforehand.task IN (SELECT id FROM tasks WHERE space=?1 AND project=?3)";
-            ("starts_from", of, project)
-        }
+    let project = match because {
+        Because::Budget(account) => return lost_choice(tx, space, account, Loss::Budget).await,
+        Because::StartsFrom(project) => project,
     };
-    let sql = format!(
-        "UPDATE beforehand SET ended='taken_back', because=?2
-        WHERE space=?1 AND ended IS NULL AND EXISTS (SELECT 1 FROM beforehand_phases s
-            WHERE s.number=beforehand.number AND {of} AND (NOT EXISTS (SELECT 1 FROM workers w
+    sqlx::query(
+        "UPDATE beforehand SET ended='taken_back', because='starts_from'
+        WHERE space=?1 AND ended IS NULL AND task IN (SELECT id FROM tasks WHERE space=?1 AND project=?2)
+        AND EXISTS (SELECT 1 FROM beforehand_phases s
+            WHERE s.number=beforehand.number AND (NOT EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows)
-            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))"
-    );
-    let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
-    end.execute(tx).await?;
+            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))",
+    ).bind(space).bind(project).execute(tx).await?;
     Ok(())
 }
 
@@ -1121,7 +1117,7 @@ async fn select(
                 WHERE f.space=p.space AND f.phase=p.id), 1) AS over
             FROM beforehand_phases b JOIN phases p ON p.space=b.space AND p.id=b.phase
             LEFT JOIN accounts a ON a.space=b.space AND a.id=b.agent
-            WHERE b.number=?1 ORDER BY p.position",
+            WHERE b.number=?1 AND b.retired=0 ORDER BY p.position",
         )
         .bind(number)
         .bind(tries)
@@ -1202,16 +1198,22 @@ async fn select(
     Ok(all)
 }
 
+/// Only a definite answer. Some tools can confirm sign-in without identifying the person.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SignIn {
+    Out,
+    In(Option<String>),
+}
+
 impl Store {
-    /// A definite change of sign-in also ends a mixed approval while an earlier step is running.
-    pub async fn observed_person(
-        &self,
-        space: &str,
-        account: &str,
-        who: Option<&str>,
-    ) -> Result<()> {
+    /// A definite change of sign-in ends an approval while an earlier step is running too.
+    pub async fn observed_person(&self, space: &str, account: &str, sign_in: SignIn) -> Result<()> {
         let mut tx = self.write().await?;
-        lost_choice(&mut tx, space, account, Some(who)).await?;
+        let loss = match &sign_in {
+            SignIn::Out => Loss::SignedOut,
+            SignIn::In(who) => Loss::Person(who.as_deref()),
+        };
+        lost_choice(&mut tx, space, account, loss).await?;
         tx.commit().await
     }
 }
@@ -1221,36 +1223,60 @@ pub(crate) async fn lost_account(
     space: &str,
     account: &str,
 ) -> Result<()> {
-    lost_choice(tx, space, account, None).await
+    lost_choice(tx, space, account, Loss::Removed).await
 }
 
-/// A completed step no longer needs the account. A pending try still does.
+enum Loss<'a> {
+    Removed,
+    Budget,
+    SignedOut,
+    Person(Option<&'a str>),
+}
+
+/// A completed step no longer needs the account. It cannot use the old yes again if reopened.
 async fn lost_choice(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
-    person: Option<Option<&str>>,
+    loss: Loss<'_>,
 ) -> Result<()> {
-    sqlx::query(
-        "UPDATE beforehand SET ended=?3, lost_phase=lost.phase FROM (
-            SELECT b.number,s.phase,min(p.position)
-            FROM beforehand b JOIN beforehand_phases s USING(number)
-            JOIN phases p ON p.space=s.space AND p.id=s.phase
-            JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
-            WHERE b.space=?1 AND b.ended IS NULL AND coalesce(s.agent,b.account)=?2
-            AND (?3='account' OR (EXISTS (SELECT 1 FROM beforehand_phases m WHERE m.number=b.number AND m.agent IS NOT NULL)
-                AND iif(s.agent IS NULL,b.signed_in,s.person) IS NOT ?4))
-            AND NOT f.accepted AND NOT f.left_out AND (coalesce(f.generation,0)<=s.follows
-                OR b.tries>(SELECT count(*) FROM went_on g WHERE g.number=b.number))
-            GROUP BY b.number
-        ) lost WHERE beforehand.number=lost.number",
+    let (end, why) = match loss {
+        Loss::Budget => ("taken_back", Some("budget")),
+        Loss::Removed => ("account", None),
+        Loss::SignedOut | Loss::Person(_) => ("signed_in", None),
+    };
+    let person = match loss {
+        Loss::Person(who) => Some(who),
+        _ => None,
+    };
+    let affected: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT b.number,s.phase,f.accepted OR f.left_out
+        FROM beforehand b JOIN beforehand_phases s USING(number)
+        JOIN phase_facts f ON f.space=s.space AND f.phase=s.phase
+        WHERE b.space=?1 AND b.ended IS NULL AND s.retired=0 AND coalesce(s.agent,b.account)=?2
+        AND (?3 OR iif(s.agent IS NULL,b.signed_in,s.person) IS NOT ?4)
+        AND (coalesce(f.generation,0)<=s.follows
+            OR b.tries>(SELECT count(*) FROM went_on g WHERE g.number=b.number))
+        ORDER BY f.position",
     )
     .bind(space)
     .bind(account)
-    .bind(if person.is_some() { "signed_in" } else { "account" })
+    .bind(person.is_none())
     .bind(person.flatten())
-    .execute(tx)
+    .fetch_all(&mut *tx)
     .await?;
+    for (number, phase, finished) in affected {
+        if finished {
+            sqlx::query("UPDATE beforehand_phases SET retired=1 WHERE number=? AND phase=?")
+                .bind(number)
+                .bind(phase)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query("UPDATE beforehand SET ended=?,because=?,lost_phase=? WHERE number=? AND ended IS NULL")
+                .bind(end).bind(why).bind(phase).bind(number).execute(&mut *tx).await?;
+        }
+    }
     Ok(())
 }
 

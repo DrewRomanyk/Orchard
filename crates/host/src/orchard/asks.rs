@@ -122,9 +122,25 @@ fn unfit(
     listed: bool,
 ) -> impl Fn(&[OfferedModel]) -> Option<String> + use<> {
     let (by, asks) = (account.name.clone(), asks.clone());
+    let can_name = matches!(
+        account.kind,
+        orchard_core::AccountKind::Claude | orchard_core::AccountKind::Codex
+    );
     move |offered| {
         let missing = || {
             let name = asks.model.as_ref().filter(|_| listed)?;
+            // A moving name cannot bind a later start, even from a page that did not wait for the list.
+            let short = name.strip_suffix("[1m]").unwrap_or(name);
+            let alias = offered.iter().any(|model| {
+                model.name == *name && model.stands_for.as_ref().is_some_and(|full| full != name)
+            });
+            if alias
+                || (can_name && offered.is_empty() && short.bytes().all(|c| c.is_ascii_lowercase()))
+            {
+                return Some(format!(
+                    "Choose the full name of {name} on {by} before approving a later start."
+                ));
+            }
             let there = offered.is_empty() || offered.iter().any(|model| is_named(model, name));
             (!there).then(|| {
                 format!(
@@ -233,6 +249,13 @@ mod tests {
                 is_default: Some(true),
             }]
         };
+        let alias = asks("opus", "high");
+        assert!(unfit(&account, &alias, true)(&offers("claude-opus-5")).is_some());
+        assert!(unfit(&account, &alias, true)(&[]).is_some());
+        assert_eq!(
+            unfit(&account, &alias, false)(&offers("claude-opus-5")),
+            None
+        );
         let asked = asks("claude-opus-5", "high");
         let unfit = unfit(&account, &asked, true);
         assert_eq!(unfit(&offers("claude-opus-5")), None);

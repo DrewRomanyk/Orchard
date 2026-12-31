@@ -3510,7 +3510,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 pause: PauseShown::default(),
                 keep: false,
                 starts_from: &desk.starts_from().await?,
-                tries: i64::from(loss != "budget"),
+                tries: 3,
             },
             publication: 1,
             newest: 1,
@@ -3529,7 +3529,11 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
             desk.finish(&work).await?;
         }
         store
-            .observed_person("home", "paid-test", Some("second"))
+            .observed_person(
+                "home",
+                "paid-test",
+                orchard_store::SignIn::In(Some("second".into())),
+            )
             .await?;
         assert!(desk.plan(&task).await?.starts.unwrap().ended.is_none());
         if loss == "budget" {
@@ -3542,18 +3546,90 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
             store.forget_by_use("home", "paid-", &[]).await?;
         } else {
             store
-                .observed_person("home", "paid-test", Some("changed"))
+                .observed_person(
+                    "home",
+                    "paid-test",
+                    orchard_store::SignIn::In(Some("changed".into())),
+                )
                 .await?;
             store
-                .observed_person("home", "paid-test", Some("second"))
+                .observed_person(
+                    "home",
+                    "paid-test",
+                    orchard_store::SignIn::In(Some("second".into())),
+                )
                 .await?;
         }
         let start = desk.plan(&task).await?.starts.unwrap();
         assert_eq!(start.ended.is_none(), finished, "{loss}: {}", start.says);
         assert_eq!(store.to_start("home").await?.len(), usize::from(finished));
-        if !finished && loss != "budget" {
+        if !finished {
             assert!(start.says.contains("Verify") && start.says.contains("Second"));
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sign_out_ends_an_approval_even_if_the_tool_names_nobody() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    store
+        .save_account("home", "reviewer", "Second", AccountKind::Antigravity)
+        .await?;
+    done(
+        store
+            .set_budget(tap(), "reviewer", Budget::NoLimit, Budget::NotSet)
+            .await?,
+    );
+    let task = desk.ready("Different reviewers").await?;
+    let all = desk.phases(&task).await?;
+    let phases = [(all[0].0.clone(), 0), (all[1].0.clone(), 0)];
+    let choice = orchard_store::StepAgent {
+        phase: phases[1].0.clone(),
+        account: "reviewer".into(),
+        signed_in: None,
+        policy: orchard_core::RoutePolicy {
+            route: AccountKind::Antigravity.route(),
+            ..order().policy
+        },
+        asks: Asks::NOTHING,
+    };
+    let starts = StartsByItself {
+        starts: ByItself {
+            agents: &[choice],
+            account: "codex",
+            phases: &phases,
+            policy: order().policy,
+            signed_in: Some("first"),
+            before: StartsShown::default(),
+            asks: &Asks::NOTHING,
+            pause: PauseShown::default(),
+            keep: false,
+            starts_from: &desk.starts_from().await?,
+            tries: 3,
+        },
+        publication: 1,
+        newest: 1,
+        plan: 0,
+    };
+    done(store.start_by_itself(tap(), &task, starts).await?);
+    store
+        .observed_person("home", "reviewer", orchard_store::SignIn::In(None))
+        .await?;
+    assert!(desk.plan(&task).await?.starts.unwrap().ended.is_none());
+    store
+        .observed_person("home", "reviewer", orchard_store::SignIn::Out)
+        .await?;
+    store
+        .observed_person("home", "reviewer", orchard_store::SignIn::In(None))
+        .await?;
+    let start = desk.plan(&task).await?.starts.unwrap();
+    assert!(
+        start.ended.is_some() && start.says.contains("Verify"),
+        "{}",
+        start.says
+    );
+    assert!(store.to_start("home").await?.is_empty());
     Ok(())
 }

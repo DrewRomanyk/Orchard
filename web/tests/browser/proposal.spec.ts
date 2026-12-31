@@ -643,3 +643,72 @@ test("an ambiguous model and a lost Lead suggestion each wait for the owner's ch
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(JSON.stringify(lists(orchard)[0]!.body)).not.toContain("agents");
 });
+
+test("a short name for a reviewer waits for the full name", async ({ page, orchard }) => {
+  usual(orchard);
+  const [first] = orchard.mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: "opus" }];
+  let answer = () => {};
+  const late = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/accounts/acc-claude/models", async (route) => {
+    await late;
+    await route.fulfill({ json: { models: [{ name: "opus", standsFor: "claude-opus-5" }] } });
+  });
+  await orchard.open(AT);
+  await expect(page.getByRole("button", { name: /^Agent for Review:/ })).toBeVisible();
+  await expect(accept(page)).toHaveAccessibleDescription(/full name/);
+  answer();
+  await expect(decide(page)).toContainText(/Review ·\s+Claude Code, Opus/);
+  await accept(page).click();
+  await expect.poll(() => lists(orchard).length).toBe(1);
+  expect(lists(orchard)[0]!.body["starts"]).toMatchObject([{ agents: [{ asks: { model: "claude-opus-5" } }] }, {}]);
+});
+
+test("an unfunded review lets Build start and names the step that waits", async ({ page, orchard }) => {
+  usual(orchard);
+  const [first] = orchard.mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: "claude-opus-5" }];
+  orchard.mock.offers.set("acc-claude", [{name:"claude-opus-5"}]);
+  orchard.mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "not_set";
+  await orchard.open(AT);
+  const task = line(page, first!.title);
+  await expect(task).toContainText("Review waits until you decide what Claude Code may spend");
+  await expect(task.getByRole("link", {name: "decide what Claude Code may spend"})).toBeVisible();
+  await expect(task).not.toContainText("Nothing starts");
+  await accept(page).click();
+  await expect.poll(() => lists(orchard).length).toBe(1);
+});
+
+test("a suggested step shows the bill before opening the picker", async ({ page, orchard }) => {
+  usual(orchard);
+  const [first] = orchard.mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: "claude-opus-5" }];
+  const pays = "By use, whoever gets the bill of gateway.example.";
+  Object.assign(orchard.mock.world.accounts.find((a) => a.id === "acc-claude")!, { billed:"by_use", byUse:{mark:"m",number:1}, pays });
+  await orchard.open(AT);
+  await expect(line(page, first!.title)).toContainText(pays);
+});
+
+test("the proposal attributes the change to the agent of Build", async ({ page, orchard }) => {
+  usual(orchard);
+  const [first] = orchard.mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Build", accountId: "acc-claude", model: "claude-opus-5" }];
+  orchard.mock.offers.set("acc-claude", [{name:"claude-opus-5"}]);
+  await orchard.open(AT);
+  await details(decide(page));
+  const facts = decide(page).locator("dl").filter({hasText:"Changes files"});
+  await expect(facts.filter({hasText:"Claude Code"})).toContainText('Build of “Write a month as CSV”');
+  await expect(facts.filter({hasText:"Codex"})).not.toContainText('Build of “Write a month as CSV”');
+});
+
+test("a signed-out step names the reviewer and offers the way to sign in", async ({ page, orchard }) => {
+  usual(orchard);
+  const [first] = orchard.mock.proposes().tasks;
+  first!.starts!.suggestedModels = [{ step: "Review", accountId: "acc-claude", model: "claude-opus-5" }];
+  Object.assign(orchard.mock.world.accounts.find((a) => a.id === "acc-claude")!, { available: false, why: "Claude Code is signed out." });
+  await orchard.open(AT);
+  const task = line(page, first!.title);
+  await expect(task).toContainText("Review needs Claude Code. Claude Code is signed out.");
+  await expect(task.getByRole("link", { name: "Agents and plans" })).toBeVisible();
+  await expect(accept(page)).toHaveAccessibleDescription(/Choose an available agent for each step/);
+});

@@ -6,14 +6,14 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
-import { lastOfAgent } from "../ui/phases.ts";
+import { agentFor, lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, isFinished, lastToChange, whatItDoes } from "../ui/words.ts";
 import { isSameAgent } from "../talk/models.ts";
 import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
 import { changedSteps, StepAgents, useStepAgents, type PickedStep } from "./StepAgents.tsx";
-import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
+import { WAIT_FOR_NAME, InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, type Terms } from "./facts.ts";
 import { Unread } from "./OlderChecks.tsx";
@@ -26,6 +26,7 @@ interface Chosen {
   phaseIds: Id[];
   tries: number;
   agents: PickedStep[];
+  needsFullName: boolean;
 }
 
 const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
@@ -46,7 +47,7 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
   const goesOn = phase && lastOfAgent(task, phase);
   // One that the owner chose here may never have come so far that it was an agent.
   const here = goesOn && !(phase.run && phase.run.startedAt > goesOn.startedAt) ? goesOn : phase?.run;
-  const last = here ?? task.startsItself?.agents?.find((one) => one.phaseId === phase?.id) ?? task.startsItself ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
+  const last = here ?? (task.startsItself && agentFor(task.startsItself, phase?.id)) ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
   return last && { accountId: last.accountId, ...(last.asks && { asks: last.asks }) };
 }
 
@@ -109,6 +110,7 @@ export const whyNotItself = (account: Account): string | undefined =>
 /** Why nothing can start by itself with this choice. */
 export function whyNotStarting(project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
+  if (chosen.needsFullName || chosen.agents.some(({ takes }) => takes.needsFullName)) return WAIT_FOR_NAME;
   for (const { takes, missing } of chosen.agents) {
     if (missing) return "Choose a listed model for the step.";
     const step = accounts?.find((one) => one.id === takes.accountId);
@@ -131,7 +133,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const known = useUsual(view, whyNotItself, task.startsItself?.agents ? undefined : first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
   const steps = useStepAgents(task, phaseIds, agent.agent, view.accounts);
-  const chosen: Chosen = { agents: steps.agents, accountId: agent.accountId, phaseIds, tries };
+  const chosen: Chosen = { needsFullName: Boolean(agent.takes?.needsFullName), agents: steps.agents, accountId: agent.accountId, phaseIds, tries };
   return { steps, phases, chosen, agent, ...known, not, leaveOut, setTries };
 }
 
@@ -168,7 +170,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   };
   return (
     <>
-      <AgentLine steps={<StepAgents inline of={choices} accounts={accounts} usual={agent.agent} whyNot={whyNotItself} />} short={task.designing !== undefined && !goesOn} does={chosen.agents.length ? "Task agent" : whatItDoes(task, all.filter(inherits))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
+      <AgentLine waitsFor={chosen.agents.length ? first?.name : undefined} steps={<StepAgents inline of={choices} accounts={accounts} usual={agent.agent} whyNot={whyNotItself} />} short={task.designing !== undefined && !goesOn} does={chosen.agents.length ? "Task agent" : whatItDoes(task, all.filter(inherits))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
       {account && agent.takes && steps.slice(1).map((step) => {
         const last = goesOn ? lastOfAgent(task, step) : undefined;
         if (asks?.model !== undefined) return last && !isSameAgent(last, account.id, asks) && <p key={step.id} className="note">With this choice a new agent takes over <Inert text={step.name} /> from the saved work.</p>;
@@ -186,10 +188,10 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
 }
 
 /** What the owner let start by itself, for a phase that did not yet, with the way back. */
-export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
+export function StartsItself({ task, accounts, retry }: { retry?: Id; task: Task; accounts: Account[] | undefined }) {
   const now = task.startsItself;
   if (!now?.holds) return null;
-  const next = now.agents?.find((one) => one.phaseId === now.phaseIds[0]) ?? now;
+  const next = agentFor(now, now.phaseIds[0] ?? retry);
   const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">

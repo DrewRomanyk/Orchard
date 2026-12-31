@@ -1836,7 +1836,7 @@ fn a_single_agent_approval_upgrades_and_going_back_restores_no_right() {
     let (path, body) = by_itself(&host, &host.task(&task), STAND_IN, &[PART, "Verify"]);
     let approved = host.tap(&path, &body)["startsItself"].clone();
     host.stop();
-    for column in ["agent", "person", "model", "effort"] {
+    for column in ["agent", "person", "model", "effort", "retired"] {
         place.rows(&format!(
             "ALTER TABLE beforehand_phases DROP COLUMN {column}"
         ));
