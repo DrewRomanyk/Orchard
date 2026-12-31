@@ -181,6 +181,7 @@ pub(super) fn follows_rule(rule: &RuleView, title: &str, fields: &[Titled]) -> F
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Merge {
+    pub on_acceptance: bool,
     pub later: bool,
     pub says: String,
     pub rule: Option<Following>,
@@ -190,6 +191,7 @@ impl Merge {
     fn new(says: &str) -> Self {
         Self {
             says: says.into(),
+            on_acceptance: false,
             later: false,
             rule: None,
         }
@@ -203,8 +205,17 @@ fn merge_by_rule(one: &store::RuleHere, kind: &store::OfKind, fields: &[Titled])
         MergeWhen::Retry => "Orchard will try the merge again.".into(),
         MergeWhen::Push => "Orchard is still checking what reached GitHub.".into(),
         MergeWhen::Checks => "Orchard is waiting for the checks before it can merge.".into(),
-        MergeWhen::Review => "Orchard is waiting for a review before it can merge.".into(),
-        MergeWhen::Conditions => {
+        MergeWhen::Review
+            if !one
+                .rule
+                .choice
+                .conditions
+                .iter()
+                .any(|c| &*c.of.key() == "approvals" && c.holds(&one.fields) != Some(true)) =>
+        {
+            "Orchard is waiting for a review before it can merge.".into()
+        }
+        MergeWhen::Review | MergeWhen::Conditions => {
             let mut why = vec![];
             for condition in one
                 .rule
@@ -249,6 +260,7 @@ impl Orchard {
         &self,
         known: &Known,
         there: &ArtifactView,
+        accepting: Option<&str>,
     ) -> Reply<Option<Merge>> {
         let automatic = if there.why.is_some() {
             // A failed refresh cannot disprove a receipt, or establish that a rule can still act.
@@ -258,14 +270,19 @@ impl Orchard {
         } else if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
             Some(Merge::new("GitHub can merge it automatically."))
         } else {
-            self.merge_rule_for(known, there).await?
+            self.merge_rule_for(known, there, accepting).await?
         };
         // Look last. A tap or a rule can have started since the rules were read.
         let pending = self.store.action_progress(SPACE, there, "merge").await?;
         Ok(merge_progress(automatic, pending))
     }
 
-    async fn merge_rule_for(&self, known: &Known, there: &ArtifactView) -> Reply<Option<Merge>> {
+    async fn merge_rule_for(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        accepting: Option<&str>,
+    ) -> Reply<Option<Merge>> {
         let mut automatic = None;
         if known.may_run()
             && let Some(action) = known.action_at(there, "merge")
@@ -276,15 +293,38 @@ impl Orchard {
                 .store
                 .rules_here(SPACE, &there.id, &kind, now())
                 .await?;
-            for one in here.into_iter().filter(|one| one.rule.action == "merge") {
+            for mut one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
                     let later = one.standing.paused;
+                    let mut on_acceptance = false;
+                    if let Some(result) = accepting
+                        && matches!(
+                            one.standing.merging,
+                            Merging::Unreviewed
+                                | Merging::Opposed
+                                | Merging::Unaccepted
+                                | Merging::TakenBack
+                        )
+                        && self
+                            .store
+                            .merge_after_acceptance(SPACE, there, &kind, result)
+                            .await?
+                            == Merging::Free
+                    {
+                        one.standing.merging = Merging::Free;
+                        on_acceptance = true;
+                    }
                     automatic = merge_by_rule(&one, &kind, &known.fields_at(there));
                     if let Some(effect) = &mut automatic {
                         if later && let Some(rule) = &effect.rule {
                             effect.later = true;
                             effect.says =
                                 format!("When the project goes on, Orchard can {}.", rule.title);
+                        }
+                        if on_acceptance {
+                            effect.on_acceptance = true;
+                            effect.says =
+                                format!("Your acceptance counts as the review. {}", effect.says);
                         }
                         break;
                     }

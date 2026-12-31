@@ -41,7 +41,7 @@ const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
   const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true, approvals: 1 }, entries: [], data: {} } };
+  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { approvals: 1, ...one.extra, state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, against: 0, checked: true }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -66,10 +66,10 @@ switch (asked.question) {
     const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
     const repo = { full_name: "tide/timer" };
-    const others = is("counts") ? all() : [], number = 7 + others.length;
+    const others = all(), number = 7 + (is("counts") ? others.length : 0);
     const one = { number, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), was_draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
-    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([...others, one])); appendFileSync(here("opened"), `${number}\n`); }
+    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify(is("counts") ? [...others, one] : [one, ...others.filter((other) => other.number !== number)])); appendFileSync(here("opened"), `${number}\n`); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
     say({ did: { says: "It is open.", made: { id: `node-${number}`, title, link: link(one), place: at } } });
   }
@@ -108,6 +108,7 @@ impl Desk {
                 {"name": "against", "title": "Who wants changes", "type": "number"},
                 {"name": "checked", "title": "Its checks passed", "type": "yes_no",
                     "perVersion": true},
+                {"name":"reviews_awaited","title":"Requested reviews","type":"number"},
                 {"name": "approvals", "title": "Approvals", "type": "number", "perVersion": true}],
             // Nothing merges by itself without checks and a review, and somebody did both here.
             "merge": {"hold": "on_hold", "heldBy": "held_by",
