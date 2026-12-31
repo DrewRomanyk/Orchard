@@ -380,9 +380,9 @@ test("outside of the lane the page tests run alone, also on a Mac", () => {
 
 const NOT_NAMED = "web/tests/browser/search.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/settings.spec.ts";
 /** What Playwright writes about these tests, each with how it ended on which screen. */
-const pageReport = (tests, more = {}) => ({ config: { rootDir: join(root, "web/tests") }, errors: [], ...more, suites: tests.map(([file, title, status, project = "phone"]) => ({ title: file, suites: [{ title: "group", specs: [{
+const pageReport = (tests, more = {}) => ({ config: { rootDir: join(root, "web/tests") }, errors: [], ...more, suites: tests.map(([file, title, status, project = "phone", expectedStatus = "passed", result]) => ({ title: file, suites: [{ title: "group", specs: [{
   title, file: file.slice("web/tests/".length), ok: status !== "unexpected",
-  tests: [{ projectName: project, status, expectedStatus: "passed", results: [{ errors: status === "unexpected" ? [{ message: "\u001b[31mError: it broke\u001b[39m\nat the end" }] : [] }] }],
+  tests: [{ projectName: project, status, expectedStatus, results: [{ status: result ?? ({ expected: "passed", skipped: "skipped" }[status] ?? "failed"), errors: status === "unexpected" ? [{ message: "\u001b[31mError: it broke\u001b[39m\nat the end" }] : [] }] }],
 }] }] })) });
 const rustReport = (files, more = {}) => ({ isWhole: true, files: Object.fromEntries(files.map(([file, failed = [], ran = 1]) => [file, { ran, wrong: failed.length, failed }])), ...more });
 /**
@@ -445,6 +445,17 @@ test("a whole Linux run tries a failed page in order even when the original fail
       assert.match(said, /^The verdict: FAILED: 1 test passed in all tries, and still counts$/m);
       assert.match(said, /Passed 5 of 5\. It counts/);
     }
+  }
+});
+
+test("a replay keeps an intentional skip on the same screen without excusing a missing or cut case", () => {
+  const skip = [MAY, "other screen", "skipped", "phone", "skipped"];
+  const before = [MAY, "other screen", "expected"], cut = [MAY, "other screen", "skipped"];
+  for (const [first, next, verdict] of [[skip, skip, "held"], [skip, cut, "real"], [skip, null, "real"], [before, skip, "real"], [skip, [...skip, "interrupted"], "real"]]) {
+    const page = [first, [MAY, "a (tap)", "unexpected"]];
+    const file = [0, pageReport([[MAY, "good", "expected"], ...(next ? [next] : []), [MAY, "a (tap)", "expected"]])];
+    const { status, said, again } = failsOnce({ page, file, flags: [], known: null });
+    assert.deepEqual([status, again[0].is], [1, verdict], said);
   }
 });
 
@@ -1213,6 +1224,12 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     assert.deepEqual([wrong.status, wrong.told.failures[0].is], [1, "real"]);
     const cut = partOf("pages:1/2", isolated, inOrder(false, []), initial);
     assert.deepEqual([cut.status, cut.told.failures[0].is], [1, "real"]);
+    const elsewhere = [MAY, "elsewhere", "skipped", "phone", "skipped"];
+    const skipped = partOf("pages:1/2", isolated, inOrder(false, [elsewhere]), initial);
+    assert.equal(skipped.told.failures[0].is, "held", skipped.said);
+    assert.deepEqual(skipped.told.steps.find(step => step.name === "Browser: test:browser").share.skippedInReplay, [`[phone] ${MAY} › group › elsewhere`]);
+    const other = partOf("pages:2/2", ["test:browser", 0, pageReport([elsewhere])]);
+    assert.deepEqual(other.told.steps.find(step => step.name === "Browser: test:browser").share.skipped, [`[phone] ${MAY} › group › elsewhere`]);
     const pages = partOf("pages:1/2", isolated, inOrder(false), initial);
     const ofRust = partOf("rust:1/2", [" --limit ", 0, rustReport([[HELD, [], 6]])], rust(1, ["it_breaks"]));
     for (const [its, name] of [[pages, "group › a"], [ofRust, "it_breaks"]]) {

@@ -638,7 +638,7 @@ function look(one, report, took) {
     return;
   }
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
-  if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage) };
+  if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage), skipped: ran.filter(item => item.skipped).map(keyOfPage) };
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
   if (one.is === "pass") keepTimes({ pages: Object.fromEntries(timed.map(test => [keyOfPage(test), test.seconds])), ...(flags.quick && { steps: { [keptAs(one)]: folderOf(one) ? Math.max(0, took - work) : took } }) });
@@ -1015,15 +1015,23 @@ function passedAgain(one, test, file, times = 1) {
   if (said?.errors?.length !== 0 || !Array.isArray(said.suites)) return 0;
   try {
     const ran = testsInReport(cwd, said);
+    const wanted = keyOfPage({ ...test, titles: test.title });
+    const passed = ran.filter(item => keyOfPage(item) === wanted && item.seconds !== undefined).length;
     if (times === 1) {
       // The original report of a divided run can lack tests of this file that another worker got.
       const all = one.whole?.map(item => item.test) ?? testsInReport(cwd, JSON.parse(readFileSync(reportOf(one.name), "utf8")));
       const expected = all.filter(item => item.file === test.file && item.project === test.project).map(keyOfPage).sort();
       const names = ran.map(keyOfPage).sort();
-      if (ran.some(item => item.seconds === undefined) || names.length !== expected.length || names.some((name, i) => name !== expected[i])) return 0;
+      if (passed !== 1 || names.length !== expected.length || names.some((name, i) => name !== expected[i])) return 0;
+      if (ran.some(item => item.seconds === undefined && !item.skipped)) return 0;
+      // A test can decide to skip on this screen at run time. Only its first worker can confirm that, not --list.
+      const skipped = ran.filter(item => item.skipped).map(keyOfPage);
+      if (skipped.length) {
+        if (one.whole) (one.share.skippedInReplay ??= []).push(...skipped);
+        else if (skipped.some(key => !all.some(item => item.skipped && keyOfPage(item) === key))) return 0;
+      }
     }
-    const wanted = keyOfPage({ ...test, titles: test.title });
-    return ran.filter(item => keyOfPage(item) === wanted && item.seconds !== undefined).length;
+    return passed;
   } catch {
     return 0;
   }

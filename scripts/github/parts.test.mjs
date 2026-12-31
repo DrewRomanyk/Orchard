@@ -108,6 +108,23 @@ test("a test that the split left out is found and named", () => {
   }
 });
 
+test("a deliberate skip on replay needs the same skip from the part that first played the case", () => {
+  const its = wholePlan("group"), told = good(its).map(one => ({ ...one, what: "the whole", failures: [], unnamed: [] }));
+  const decide = () => queueResult({ plan: its, division: "group", told, commit: SHA, base: OLD, seconds: 60 });
+  const [here, there] = told.flatMap(one => one.steps).filter(step => step.name === "Browser: test:browser");
+  const key = there.share.ran[0];
+  assert(key);
+  here.is = "FAIL";
+  told.find(one => one.steps.includes(here)).failures.push(failed("a page", { step: here.name, tries: { of: 20, passed: 20 } }));
+  here.share.skippedInReplay = [key];
+  assert.equal(decide().state, "failure");
+  here.share.skipped = [key];
+  assert.equal(decide().state, "failure", "only the part that had this case can confirm its skip");
+  delete here.share.skipped;
+  there.share.skipped = [key];
+  assert.equal(decide().state, "success");
+});
+
 test("parts that do not agree on what there is to run have no result", () => {
   for (const all of [TESTS.slice(1), undefined, [...TESTS].reverse()]) {
     const told = good();

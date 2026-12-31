@@ -123,6 +123,9 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
     if ([...played.keys(), ...missed].some(key => !expected.has(key))) wrong.push(`a part ran tests outside the list of "${name}"`);
     const uneven = all.find(key => played.has(key) && (played.get(key).length !== copies || missed.has(key)));
     if (uneven) wrong.push(`the parts of "${name}" disagree on how often to play ${uneven}`);
+    const skipped = new Set(ran.flatMap(({ share }) => (share.skipped ?? []).filter(key => share.ran.includes(key))));
+    const changed = ran.flatMap(one => one.share.skippedInReplay ?? []).find(key => !skipped.has(key));
+    if (changed) wrong.push(`only the replay of "${name}" skipped ${changed}`);
   }
   return wrong;
 }
