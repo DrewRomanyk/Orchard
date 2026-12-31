@@ -4,9 +4,10 @@
 //! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
-#![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 
+mod places;
 mod program;
+mod shop;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 
@@ -52,6 +53,7 @@ enum Way {
 use Way::*;
 
 const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
+const LOGS: Way = ByItself("allowing_a_provider_to_read_logs_does_not_start_a_claude_plan");
 const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
 const LEAD: Way = ByItself("a_question_starts_no_lead");
 const INTERRUPT: Way = Same("an_interrupt_lets_the_agent_that_the_owner_named_go_on_once");
@@ -79,6 +81,7 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/beforehand::hand_to", Before),
     ("host/orchard/beforehand::continue_one", NEWS),
     ("host/orchard/limits::go_on_one", LIMIT),
+    ("host/orchard/log_readers::begin_to_read", LOGS),
     ("host/orchard/lead::try_wake_lead", LEAD),
     ("host/orchard/interrupts::go_on", INTERRUPT),
     (
@@ -88,13 +91,11 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/runs::launch", Helps),
     ("host/orchard/beforehand::start_what_is_approved", Helps),
     ("host/orchard/demo/story::ask_lead", Demo),
-    ("host/orchard/demo/story::bring", Demo),
+    ("host/orchard/demo/story::play_phases", Demo),
     ("host/orchard/demo/story::go_on", Demo),
     ("host/orchard/demo/story::start", Demo),
     ("host/orchard/demo/story::talk", Demo),
     ("host/orchard/demo/story::tell", Demo),
-    ("host/orchard/held_room::start_room", Unrelated),
-    ("host/orchard/mod::open", Unrelated),
     ("host/orchard/previews::hold_preview", Unrelated),
     (
         "host/orchard/runs::a_refused_call_still_reached_orchard",
@@ -112,12 +113,15 @@ const WAYS: &[(&str, Way)] = &[
     ("store/beforehand::start_approved", Before),
     ("store/artifact_links::continue_awaited", NEWS),
     ("store/limits::go_on_after_limit", LIMIT),
+    ("store/log_readers::may_ever", LOGS),
+    ("store/log_readers::may_begin", LOGS),
+    ("store/log_readers::begin", LOGS),
     ("store/leads::may_take", LEAD),
     ("store/leads::start_lead", LEAD),
     ("store/leads::start_or_not", LEAD),
     ("store/interrupts::give", Tap),
     ("store/interrupts::begin", INTERRUPT),
-    ("store/artifact_links::continues_when_allowed", Helps),
+    ("store/artifact_links::held_by_budget", Helps),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),
@@ -126,6 +130,8 @@ const WAYS: &[(&str, Way)] = &[
     ("store/leads::start_no_lead", Helps),
     ("store/leads::withdraw_refused", Helps),
     ("store/limits::goes_on_after_pause", Helps),
+    ("store/needs_person::goes_on_then", Helps),
+    ("store/projects::dispatch", Helps),
     ("store/projects::choose_lead", Helps),
     ("store/read::phases", Helps),
     ("store/workers::first_worker", Helps),
@@ -133,6 +139,9 @@ const WAYS: &[(&str, Way)] = &[
     ("store/workers::hand_over", Helps),
     ("store/workers::replace", Helps),
     ("store/action_rules::allowed", Unrelated),
+    // There `follow` finds the pull request that a later commit goes onto.
+    ("store/sendings::send", Unrelated),
+    ("store/sendings::send_by_rule", Unrelated),
     ("store/talk::say", Unrelated),
 ];
 
@@ -243,6 +252,17 @@ struct World {
     project: String,
 }
 
+/// On a Mac a Host that is stopped in the middle of a run leaves the short link to its scratch folder.
+impl Drop for World {
+    fn drop(&mut self) {
+        drop(self.host.take());
+        let runs = fs::read_dir(self.place().data().join("scratch"));
+        for run in runs.into_iter().flatten().flatten() {
+            let _ = orchard_runner::remove_short_way(&run.path());
+        }
+    }
+}
+
 impl World {
     fn new() -> Self {
         let outside = Outside::at(Place::lasting());
@@ -260,8 +280,10 @@ impl World {
             r#"here=$(dirname "$0")
 case "$*" in
   auth*) exec cat "$here/who";;
+  *--replay-user-messages*) ;;
   *--input-format*) exit 1;; # It is asked for its models.
 esac
+printf '%s\0' "$PWD" "$CLAUDE_CODE_TMPDIR" "$@" > "$here/launch"
 echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
 sh '{agent}' claude
 if [ -e "$here/limit" ]; then
@@ -284,7 +306,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
         world.start();
         // Everything that the owner can allow for an account is allowed.
         for (account, _) in ACCOUNTS {
-            let budget = json!({ "budget": "no_limit", "was": "not_set" });
+            let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
             let path = format!("/api/accounts/{account}/budget");
             world.host().tap(&path, &budget);
         }
@@ -467,6 +489,61 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
 }
 
 #[test]
+fn allowing_a_provider_to_read_logs_does_not_start_a_claude_plan() {
+    for (account, starts) in ACCOUNTS {
+        let shop = shop::Shop::new();
+        made_up(&shop.place, CLAUDE)(
+            r#"
+case "$*" in
+  auth*) echo '{"loggedIn":true,"authMethod":"claude.ai","email":"owner@example.invalid","orgId":"7"}'; exit 0;;
+  *--replay-user-messages*) ;;
+  *--input-format*) exit 1;; # It is asked for its models.
+esac
+touch "$(dirname "$0")/launched"
+"#,
+        );
+        shop.place.script("logs", "call get_brief {}\nalone call answer_logs {\"says\":\"clear\",\"words\":\"All well.\"}\nfinish\n");
+        let host = shop.host();
+        let (task, artifact) = shop::with_logs(&shop, &host);
+        let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+        host.tap("/api/accounts/claude/budget", &budget);
+        let permission = json!({ "artifactId": artifact, "accountId": account, "yes": true });
+        let shown = host.tap(&format!("/api/tasks/{task}/log-readers"), &permission);
+        let agents = shown["rolloutPlans"]["plans"][0]["logs"]["agents"]
+            .as_array()
+            .unwrap();
+        let agent = agents
+            .iter()
+            .find(|one| one["accountId"] == account)
+            .unwrap();
+        assert_eq!(agent["getsThem"], true);
+        assert_eq!(agent.get("whyNot").is_none(), starts, "{agent}");
+        let mut body = approval(&shown);
+        body["rollouts"] = shop::read_plans(&shown);
+        body["rollouts"][0]["reader"] = json!({ "accountId": account });
+        let path = format!("/api/tasks/{task}/approve");
+        if starts {
+            host.tap(&path, &body);
+            shop.merged(&task);
+            shop.passes(shop::HOUR, 0.01);
+            shop::until_share(&shop, &host, &task, 10);
+            shop.passes(shop::DAY, 0.01);
+            shop::until_share(&shop, &host, &task, 50);
+        } else {
+            let (_, why) = host.refused(&path, &body);
+            assert!(why.contains("may not read"), "{why}");
+            assert!(host.task(&task)["rollouts"].as_array().unwrap().is_empty());
+        }
+        assert_eq!(
+            shop.place.number("SELECT count(*) FROM runs"),
+            Some(i64::from(starts))
+        );
+        assert!(!shop.place.path("tools/launched").exists());
+        host.stop();
+    }
+}
+
+#[test]
 fn news_that_an_agent_waited_for_starts_nothing() {
     for (account, starts) in ACCOUNTS {
         let mut world = World::new();
@@ -597,6 +674,135 @@ fn a_question_starts_no_lead() {
             assert_eq!(open_question(&shown)["with"], "owner");
         }
     }
+}
+
+/// What Claude Code received at one start.
+struct Received {
+    flags: Vec<String>,
+    /// Without the folders that are exactly this start's own.
+    settings: String,
+    /// By which it reaches its scratch folder. On a Mac this is a short link.
+    temporary: String,
+    scratch: String,
+}
+
+/// Each run gets fresh folders and its own connection to Orchard. Compare the settings and
+/// command line as Claude Code receives them, apart from those names and the conversation ID.
+/// The names have to be those of exactly this start.
+fn received(world: &World, task: &str, start: u32) -> Received {
+    let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
+    let mut args = launch.split_terminator('\0');
+    let folder = args.next().unwrap();
+    let temporary = args.next().unwrap();
+    let shown = world.host().task(task);
+    let run = format!("{}-{start}", text(&phase(&shown, BUILD)["id"]));
+    let data = world.place().data();
+    let own = |kind: &str| data.join(kind).join(&run).to_str().unwrap().to_owned();
+    let scratch = own("scratch");
+    assert_eq!(folder, own("work"));
+    let mut reads = vec![json!(folder), json!(scratch)];
+    if cfg!(target_os = "linux") {
+        assert_eq!(temporary, scratch);
+    } else {
+        // Claude Code passes over a longer one.
+        let name = temporary.strip_prefix("/private/tmp/orch-");
+        assert_eq!(name.map(str::len), Some(8), "{temporary}");
+        assert_eq!(fs::read_link(temporary).unwrap(), Path::new(&scratch));
+        reads.push(json!(temporary));
+    }
+    let mut settings = None;
+    let mut flags = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--session-id" | "--resume" | "--mcp-config" => {
+                args.next().unwrap();
+            }
+            // On the next start Orchard names the model that the first run reported.
+            "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
+            "--settings" => {
+                let file = fs::read_to_string(args.next().unwrap()).unwrap();
+                let mut given: Value = serde_json::from_str(&file).unwrap();
+                let files = &mut given["sandbox"]["filesystem"];
+                assert_eq!(files["allowWrite"].take(), json!([scratch]));
+                let more = files["allowRead"].as_array_mut().unwrap();
+                assert_eq!(more.drain(..reads.len()).collect::<Vec<_>>(), reads);
+                // Two starts that both reach the folders of all runs look the same.
+                for all in [data.as_path(), Path::new(temporary).parent().unwrap()] {
+                    let reaches = |path: &Path| path.starts_with(all) || all.starts_with(path);
+                    assert!(!more.iter().any(|path| reaches(Path::new(text(path)))));
+                }
+                let rest = given.to_string();
+                assert!(!rest.contains("ITS WORK") && !rest.contains("/.."));
+                // A path, and a rule, which has one slash more.
+                let rest = rest.replace(&format!("\"{folder}/"), "\"ITS WORK/");
+                settings = Some(rest.replace(&format!("(/{folder}/"), "(ITS WORK/"));
+            }
+            _ => flags.push(arg.to_owned()),
+        }
+    }
+    let settings = settings.unwrap();
+    // Neither this run nor another one is named anywhere else.
+    let all = format!("{settings}{}", flags.concat());
+    for runs in [
+        data.join("work"),
+        data.join("scratch"),
+        "/private/tmp/orch-".into(),
+    ] {
+        assert!(!all.contains(runs.to_str().unwrap()), "{}", runs.display());
+    }
+    Received {
+        flags,
+        settings,
+        temporary: temporary.to_owned(),
+        scratch,
+    }
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Only there a link leads to the scratch folder")]
+#[test]
+fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
+    let world = World::new();
+    let task = world.task("Test the change");
+    world.starts(&task, BUILD, CLAUDE);
+    world.until_began(&[CLAUDE]);
+    let before = received(&world, &task, 1);
+    let brief = world.asks(&task, BUILD, "get_brief", &json!({}));
+    let grant = "Grant Bash for this phase";
+    let asks = json!({
+        "kind": "permission", "goal": "Run the tests", "situation": "A command was refused.",
+        "ask": "May I run Bash commands in this worktree?", "blocking": true,
+        "subjectRevision": brief["design"]["subjectRevision"], "requestedScope": "Bash",
+        "recommendation": grant, "safeDefault": "Wait.",
+        "options": [
+            {"label": grant, "consequence": "I run the tests."},
+            {"label": "Skip the tests", "consequence": "The change is untested."}
+        ],
+    });
+    world.asks(&task, BUILD, "request_help", &asks);
+    world.ends();
+    let host = world.host();
+    let shown = host.until_status(&task, BUILD, "asks");
+    let question = open_question(&shown);
+    assert_eq!(question["recommendation"], question["options"][0]["label"]);
+    let (path, mut body) = answer_and_go_on(host, &shown);
+    host.choose(&mut body["continues"], CLAUDE);
+    host.tap(&path, &body);
+
+    world.until_began(&[CLAUDE, CLAUDE]);
+    let after = received(&world, &task, 2);
+    assert!(after.flags == before.flags, "Claude’s access flags changed");
+    let same = after.settings == before.settings;
+    assert!(same, "Claude’s sandbox settings changed");
+    let earlier = fs::canonicalize(&before.temporary).ok();
+    assert_ne!(
+        earlier,
+        Some(after.scratch.into()),
+        "each start has its own"
+    );
+    world.asks(&task, BUILD, "get_brief", &json!({}));
+    let heard = world.asks(&task, BUILD, "take_messages", &json!({}));
+    assert_eq!(heard["messages"][0]["chosen"]["label"], grant, "{heard}");
+    world.ends();
 }
 
 /// The one way in which something begins on a Claude plan without a tap at that moment: the owner named

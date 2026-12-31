@@ -34,7 +34,7 @@ fn scripts(place: &Place) {
 fn new_task(orchard: &Orchard, project: &str) -> Value {
     let task = json!({
         "title": "Quiet hours", "outcome": "At night nothing rings.",
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "design": DESIGN,
     });
     orchard.tap(&format!("/api/projects/{project}/tasks"), &task)
@@ -64,7 +64,11 @@ fn allow(shown: &Value) -> Value {
     let starts = shown["starts"].as_array().unwrap().iter();
     let starts =
         starts.map(|one| json!({ "phaseId": one["phaseId"], "approval": one["approval"] }));
-    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>() })
+    let goes_on = shown["goesOn"].as_array().unwrap().iter();
+    let goes_on = goes_on
+        .map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }))
+        .collect::<Vec<_>>();
+    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>(), "goesOn": goes_on, "later": shown["later"] })
 }
 
 /// The same tap from a page that shows this pause.
@@ -139,6 +143,15 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
         "{}",
         stuck()
     );
+    // Another default for new tasks changes nothing of what the owner approved, neither now nor at its runs.
+    let default = format!("/api/projects/{project}/agent");
+    let (was, other) = (
+        json!({ "accountId": STAND_IN }),
+        json!({ "accountId": STAND_IN, "asks": { "effort": "high" } }),
+    );
+    let approved = orchard.task(id)["startsItself"].clone();
+    orchard.tap(&default, &json!({ "was": was, "agent": other }));
+    assert_eq!(orchard.task(id)["startsItself"], approved);
     let shown = orchard.get(SPENDS);
     let first = &shown["starts"][0];
     assert_eq!(
@@ -156,8 +169,10 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
     assert_eq!(done["stage"], "on_its_way");
     for phase in done["phaseDetails"].as_array().unwrap() {
         assert_eq!(phase["run"]["generation"], 1, "{phase:#}");
+        assert_eq!(phase["run"].get("asks"), None, "the new default: {phase:#}");
     }
     assert_eq!(done["startsItself"], Value::Null);
+    orchard.tap(&default, &json!({ "was": other, "agent": was }));
     // It asked once which agent works here.
     let agent = |orchard: &Orchard| orchard.get("/api/projects")[0]["agent"].clone();
     assert_eq!(agent(&orchard), json!({ "accountId": STAND_IN }));
@@ -181,7 +196,7 @@ fn a_list(orchard: &Orchard, place: &Place, lead: &Value, project: &str) -> Valu
     let line = |key: &str, waits: Value, accept: bool| {
         json!({
             "key": key, "title": key, "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "waits": waits,
+            "workflow": SMALL_CHANGE, "waits": waits,
             "design": { "text": DESIGN, "accept": accept },
         })
     };
@@ -410,7 +425,7 @@ fn what_a_list_lets_start_ends_with_the_budget_of_its_account() {
     let holds = || orchard.task(held)["startsItself"]["holds"].clone();
     assert_eq!(holds(), true);
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     };
     budget("not_set", "no_limit");
@@ -432,7 +447,8 @@ fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let empty = orchard.get(SPENDS);
-    assert_eq!(empty, json!({ "starts": [], "goesOn": [] }));
+    let nothing = |later: bool| json!({ "starts": [], "goesOn": [], "later": later });
+    assert_eq!(empty, nothing(true));
     let approved = || {
         let (path, body) = approve_and_start(&orchard, &new_task(&orchard, &project));
         text(&orchard.tap(&path, &body)["id"]).to_owned()
@@ -469,7 +485,7 @@ fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
     }
     assert_eq!(
         orchard.get(SPENDS),
-        empty,
+        nothing(false),
         "nothing waits for this any more"
     );
     // Its answer was lost. The same tap again only shows what it did.
@@ -721,7 +737,7 @@ fn allowing_an_account_does_not_name_an_answer_that_waits_for_a_limit() {
         stuck.is_some_and(|why| why.contains("limit"))
     });
     let shown = orchard.get(SPENDS);
-    assert_eq!(shown, json!({ "starts": [], "goesOn": [] }));
+    assert_eq!(shown, json!({ "starts": [], "goesOn": [], "later": true }));
     orchard.tap(SPENDS, &allow(&shown));
     stays_with(&orchard, &project, &task, 1);
     limited("NULL");
@@ -761,7 +777,7 @@ fn what_the_owner_takes_back_from_an_account_ends_an_answer_that_waits() {
     assert!(text(&goes_on()["stuck"]).contains("limit"));
 
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     };
     budget("not_set", "no_limit");

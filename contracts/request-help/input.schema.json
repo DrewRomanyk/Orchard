@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["kind", "goal", "situation", "ask", "blocking", "safeDefault"],
   "properties": {
-    "kind": { "description": "What you need. Use decision for anything that changes how the product behaves, and permission for any access.", "enum": ["clarification", "decision", "permission", "dependency", "environment", "failure"] },
+    "kind": { "description": "Use decision for product behavior and permission for consent. If a command is refused, try a simpler command first. Do not ask for Bash.", "enum": ["clarification", "decision", "permission", "dependency", "environment", "failure"] },
     "goal": { "description": "What you want to reach, in one sentence.", "$ref": "#/$defs/text" },
     "situation": { "description": "What is true now and why it holds you up, for someone who has not seen your work.", "$ref": "#/$defs/text" },
     "ask": { "description": "One question the owner can answer from this text and the options.", "$ref": "#/$defs/text" },
@@ -14,10 +14,10 @@
     "canContinue": { "description": "What a worker can still do without the answer.", "$ref": "#/$defs/text" },
     "attempts": { "description": "What you tried or read already, one thing in each.", "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
     "evidenceRefs": { "description": "IDs or commits that support the question. They are shown as words.", "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
-    "subjectRevision": { "description": "Copy design.subjectRevision from get_brief. For older briefs use publication- plus design.publication. Keep it out of owner-facing text.", "$ref": "#/$defs/ref" },
+    "subjectRevision": { "description": "Copy it from `design` in get_brief, or from `brief` before there is an approved design. Keep it out of owner-facing text.", "$ref": "#/$defs/ref" },
     "textFormat": { "enum": ["plain", "markdown"] },
     "designRef": {
-      "description": "The part of the approved design that the question is about.",
+      "description": "The part of the approved design, or of the brief before there is one, that the question is about.",
       "type": "object",
       "additionalProperties": false,
       "required": ["artifactRef"],
@@ -43,7 +43,7 @@
         }
       }
     },
-    "requestedScope": { "description": "Exactly what a permission would allow.", "$ref": "#/$defs/text" },
+    "requestedScope": { "description": "The exact action you need consent for. An answer cannot give the tool more access.", "$ref": "#/$defs/text" },
     "presentation": {
       "type": "object",
       "additionalProperties": false,

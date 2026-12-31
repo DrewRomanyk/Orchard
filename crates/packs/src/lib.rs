@@ -1,9 +1,9 @@
 //! Reads packs and extensions from folders the caller names, and runs an extension.
 //!
 //! A pack only distributes text. An extension is a program with no authority: it reports, and
-//! the Host decides what a report means. A runner's folder only says how to start its program.
-//! The formats are in `contracts/pack`, `contracts/extension` and `contracts/runner`. A bundle, in
-//! `contracts/bundle`, brings such parts from a private folder. Only its packs are used so far.
+//! the Host decides what a report means. The formats are in `contracts/pack` and
+//! `contracts/extension`. A bundle, in `contracts/bundle`, brings such parts from a private folder.
+//! Only its packs are used so far.
 
 mod bundle;
 mod check;
@@ -19,7 +19,6 @@ mod r#override;
 mod pack;
 mod program;
 mod run;
-mod runner;
 
 pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use check::{Fits, Misfit, check_kind_of_artifact};
@@ -35,7 +34,6 @@ pub use pack::{
 };
 pub use program::{Problem, Why};
 pub use run::{CHECK_CHANGED, Job, Observation, Report};
-pub use runner::{RunnerPlugin, load_runners};
 
 use std::{
     collections::BTreeSet,

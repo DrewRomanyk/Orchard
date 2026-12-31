@@ -22,7 +22,7 @@ test("what needs you is listed, and what is quiet is folded into one row that co
   await expect(nav.getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
   await expect(project.getByRole("link")).toHaveText([
-    "Orchard", "Write the first-run guide, brief to approve", "Keep long logs readable, ready to start",
+    "Orchard", "Write the first-run guide, ready to approve", "Keep long logs readable, ready to start",
     "Replay an approval after a restart, question",
     "Package skills without their drafts, stopped",
     // Its initiatives come after what belongs to none.
@@ -527,6 +527,12 @@ test("keeping the focus in the sidebar does not scroll it or the page, and says 
   expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
   await expect(page.locator("p.unseen[role=status]")).toHaveText("");
   await page.keyboard.press("Tab");
+  if (phone()) {
+    const menu = group.locator('button[data-more="initiative.p20-i2"]');
+    await expect(menu).toBeFocused();
+    await expect(menu).toHaveAttribute("aria-haspopup", "menu");
+    await page.keyboard.press("Tab");
+  }
   await expect(group.getByRole("list", { name: "More tasks" }).getByRole("link").first()).toBeFocused();
 });
 

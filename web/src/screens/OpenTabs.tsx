@@ -2,11 +2,12 @@ import { useLayoutEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, InboxItem, Phase, Task } from "../api/types.ts";
 import { Bolt, Changed, Check, List, Page, SidePanel, Thing, ToTask } from "../components/icons.tsx";
-import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
-import { leadIs, threadGroup } from "../frame/state.ts";
+import { Glyph, threadSign } from "../frame/Glyph.tsx";
+import { leadIs } from "../frame/state.ts";
 import type { OpenTab, OpenTabs } from "../frame/Tabs.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
+import { textAt } from "../ui/design.ts";
 import { readAcceptsPanel, readFlowPanel } from "../ui/flow.ts";
 import { thingWord, whatItIs } from "../ui/kinds.ts";
 import { sharing, tabWith, threadName } from "../ui/phases.ts";
@@ -23,7 +24,7 @@ import { checksOn, CheckSign, saidOf, signOf } from "./Shown.tsx";
 // nothing and starts nothing.
 
 /** The kinds of panels that are about a task, whose ID stands first in their address. */
-const OF_TASK = ["talk", "changes", "checks", "task", "phase", "artifact", "design", "do"];
+const OF_TASK = ["talk", "changes", "checks", "task", "phase", "artifact", "brief", "design", "do"];
 
 /** What is open beside this page. `link` is the one that is seen, and `known` says whether an address that was kept still opens something. */
 export function useOpenTabs({ path }: Place, link: string | undefined, known: (at: string) => boolean): OpenTabs | undefined {
@@ -59,10 +60,12 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
   return {
     all, at,
     show: (key) => { const one = all.find((tab) => tab.key === key); if (one && key !== at) toTab(one.link); },
-    close: (key) => {
-      if (key !== at) return keep(open.filter((one) => keyOf(one) !== key));
-      leavesWithStep([link, ...open.filter((one) => keyOf(one) === key)]);
-      const next = all.find((tab) => tab.key === neighbour(keys, key));
+    close: (key, others = false) => {
+      if (!keys.includes(key)) return;
+      const removes = (one: string) => (keyOf(one) === key) !== others;
+      if (!removes(link)) return keep(open.filter((one) => !removes(one)));
+      leavesWithStep([link, ...open.filter(removes)]);
+      const next = all.find((tab) => tab.key === (others ? key : neighbour(keys, key)));
       return next ? closeInto(next.link) : closePanel();
     },
   };
@@ -105,15 +108,18 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
       const on = phase && checksAt(phase, of[2]);
       return { name: "Checks", more: phase?.name, whole: `Checks${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(List), ...on };
     }
+    case "brief":
     case "design": {
-      const { publication, edit } = task?.design ?? {};
-      return { name: "Brief", more: task?.title, whole: `Brief${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
+      const text = task && textAt(task, kind);
+      const name = (text?.word ?? kind) === "design" ? "Design" : "Brief";
+      const asks = kind === "brief" ? "accept_brief" : "approve_design";
+      return { name, more: task?.title, whole: `${name}${whose}`, icon: plainIcon(Page), ...(text && SIGNS[needs((item) => item.kind === asks && item.taskId === task.id) ? "needs" : text.yes && text.yes.revision === text.newest?.number ? "done" : "waiting"]) };
     }
     case "artifact": {
       const [, id] = readOf(of.join("."));
       const one = task?.artifacts.find(({ artifact }) => artifact.id === id)?.artifact;
       if (!one) return { name: "Artifact", whole: "Artifact", icon: <KindIcon icon={undefined} /> };
-      const is = needs((item) => item.artifactId === id) ? "needs" : one.steps.length > 0 && one.steps.every(({ reached }) => reached) ? "done" : undefined;
+      const is = needs((item) => item.artifactId === id && (item.kind !== "news" || item.taskId === task?.id)) ? "needs" : one.steps.length > 0 && one.steps.every(({ reached }) => reached) ? "done" : undefined;
       return {
         name: (one.icon === "pull_request" ? numberOf(one.link) : undefined) ?? thingWord(one), more: one.title, whole: [whatItIs(one), one.title].filter(Boolean).join(" ") + whose, icon: <KindIcon icon={one.icon} />,
         ...(one.state === "gone" ? { sign: <Glyph state="dropped" />, says: "it is gone" } : is && SIGNS[is]),
@@ -145,13 +151,8 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     case "thread": {
       const thread = work.threads?.find(({ id }) => id === of.join("."));
       if (!thread) return { name: "Thread", whole: "Thread", icon: toolOf(undefined) };
-      const group = threadGroup(thread, work.inbox?.threads);
-      const says = thread.waits || work.inbox?.threads.includes(thread.id) ? "needs you"
-        : group === "working" ? "working"
-        : group === "waiting" ? "waiting"
-        : thread.unread ? "new answer"
-        : thread.back ? "back from a snooze" : undefined;
-      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), ...(says && { sign: <ThreadGlyph thread={thread} needs={work.inbox?.threads} />, says }) };
+      const { sign, word } = threadSign(thread, work.inbox?.threads);
+      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), sign, says: word.toLowerCase() };
     }
     default: return { name: "Panel", whole: "Panel", icon: plainIcon(Thing) };
   }

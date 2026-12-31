@@ -257,6 +257,10 @@ impl Adapter for Antigravity {
         Kind::Antigravity
     }
 
+    fn why_deaf(&self) -> Option<&'static str> {
+        Some("Antigravity takes no words before it has finished")
+    }
+
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
             return Availability {
@@ -294,6 +298,10 @@ impl Adapter for Antigravity {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
+        // It has no switch for its own tools, and none that keeps a conversation out of its folder.
+        if assignment.only_orchard {
+            return refused("Antigravity cannot work without its own tools");
+        }
         // Something may have been added or removed since `available`.
         if let Some(why) = self.in_the_way() {
             return refused(if why.passing {
@@ -367,6 +375,7 @@ impl Adapter for Antigravity {
             env: environment(assignment, &[]),
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", format!("{message}\n").as_bytes())?),
+            talks: false,
         })
     }
 

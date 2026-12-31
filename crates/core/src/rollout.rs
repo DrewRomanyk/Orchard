@@ -16,6 +16,7 @@ const MOST_STEPS: usize = 10;
 const SMALLEST: f64 = 0.01;
 const MOST_WATCHED: usize = 5;
 const LONGEST_STEP: i64 = 60 * 24 * HOUR;
+const LONGEST_WAIT: i64 = 7 * 24 * HOUR;
 /// How far a number may be behind. Older than that, nobody knows how it is now.
 pub const FRESH: i64 = 15 * 60_000;
 /// Clocks are corrected a little all the time. More than this backwards, and nobody knows how long a
@@ -23,6 +24,9 @@ pub const FRESH: i64 = 15 * 60_000;
 const CORRECTED: i64 = 60_000;
 /// How long a source may go on showing the share from before.
 const SHOWS: i64 = 5 * 60_000;
+/// How long a word that the logs are clear lets a flag go up. What came after it nobody read.
+pub const LOGS_COUNT: i64 = HOUR;
+const MOST_READS: i64 = 50;
 /// How often going up is tried before the owner has to look.
 pub const MOST_TRIES: i64 = 3;
 
@@ -47,6 +51,8 @@ pub struct Schedule {
     pub steps: Vec<Step>,
     /// Empty if the owner decides after each step.
     pub watch: Vec<Watch>,
+    /// What an agent reads before each step after the first.
+    pub logs: Option<ReadsLogs>,
     /// What else has to happen, if turning it off is not enough.
     pub not_enough: Option<String>,
     pub clean_up: CleanUp,
@@ -57,6 +63,17 @@ pub struct Step {
     pub share: f64,
     /// In milliseconds.
     pub lasts: i64,
+}
+
+/// The log that an agent reads before each step after the first. An agent wrote the design, so it never
+/// says who reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadsLogs {
+    pub of: String,
+    /// How often an agent may start for it, over all steps.
+    pub most: i64,
+    /// How long nobody may know what the log says until the owner is asked, in milliseconds.
+    pub asks_after: i64,
 }
 
 /// One number, and what it has to be.
@@ -149,11 +166,12 @@ const NEEDS: &str = "needs";
 const RUNS_IN: &str = "runs in";
 const STEPS: &str = "steps";
 const WATCH: &str = "watch";
+const LOGS: &str = "logs";
 const IF_BAD: &str = "if a number turns bad";
 const ENOUGH: &str = "off is enough";
 const CLEAN_UP: &str = "clean up";
-const LINES: [&str; 9] = [
-    FLAG, WITH, NEEDS, RUNS_IN, STEPS, WATCH, IF_BAD, ENOUGH, CLEAN_UP,
+const LINES: [&str; 10] = [
+    FLAG, WITH, NEEDS, RUNS_IN, STEPS, WATCH, LOGS, IF_BAD, ENOUGH, CLEAN_UP,
 ];
 
 impl Schedule {
@@ -223,6 +241,10 @@ impl Schedule {
                 "it can watch {MOST_WATCHED} different numbers at most."
             )));
         }
+        let logs = match all(LOGS).first() {
+            Some(line) => Some(reads_logs(line, steps.len()).map_err(wrong)?),
+            None => None,
+        };
         if one(IF_BAD)? != "turn it off" {
             return Err(wrong(format!("“{IF_BAD}” can only be “turn it off”.")));
         }
@@ -249,6 +271,7 @@ impl Schedule {
             runs_in: runs_in.map(Into::into),
             steps,
             watch,
+            logs,
             not_enough,
             clean_up,
         })
@@ -395,6 +418,40 @@ fn watched(text: &str) -> Result<Watch, String> {
     Ok(watch)
 }
 
+fn reads_logs(text: &str, steps: usize) -> Result<ReadsLogs, String> {
+    let wrong = || {
+        format!(
+            "“{text}” does not say a log and who hears of it, such as “…, at most 6 reads, ask me \
+             after 2 hours”."
+        )
+    };
+    let (rest, after) = text.rsplit_once(", ask me after ").ok_or_else(wrong)?;
+    let (of, most) = rest.rsplit_once(", at most ").ok_or_else(wrong)?;
+    let most = most.strip_suffix(" reads").ok_or_else(wrong)?;
+    let logs = ReadsLogs {
+        of: of.trim().into(),
+        most: most.parse().map_err(|_| wrong())?,
+        asks_after: time(after.trim()).ok_or_else(wrong)?,
+    };
+    if logs.of.is_empty() {
+        return Err(wrong());
+    }
+    if !(HOUR..=LONGEST_WAIT).contains(&logs.asks_after) {
+        return Err("it asks you 1 hour to 7 days after nobody could read the logs.".into());
+    }
+    let least = i64::try_from(steps).unwrap_or(i64::MAX) - 1;
+    if least == 0 {
+        return Err("nobody reads logs, because no step comes after the first.".into());
+    }
+    if !(least..=MOST_READS).contains(&logs.most) {
+        return Err(format!(
+            "it reads logs {least} to {MOST_READS} times, once at least before each step after the \
+             first."
+        ));
+    }
+    Ok(logs)
+}
+
 fn clean_up(text: &str) -> Result<CleanUp, String> {
     let days = text.strip_suffix(" after everyone has it");
     let days = days.and_then(|days| days.split_once(' '));
@@ -526,6 +583,9 @@ pub enum Hold {
     /// Another version of the kind can do something else with the same words.
     KindChanged,
     LinkEnded,
+    /// The owner said that a person always opens flags here. So it does not stand still: it goes on
+    /// looking, and asks them before each step.
+    NeedsPerson,
 }
 
 /// The last move, until a reading says what came of it.
@@ -548,6 +608,42 @@ pub enum Ended {
     Unsure,
 }
 
+/// What is known of the logs of this step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Logs {
+    /// An agent found something at this share, and the owner did not answer yet. It holds the flag also if
+    /// the time of the step begins again or another design names no log any more.
+    pub found: bool,
+    /// Only one for this share and this time, because any other says nothing about them.
+    pub last: Option<Read>,
+    /// Since when only the logs keep it from going up. `None` if that begins now.
+    pub waits_since: Option<i64>,
+    /// How often an agent may still start for them.
+    pub left: i64,
+}
+
+/// One try to hear what the logs say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub says: Says,
+    /// Up to when the logs were read.
+    pub until: i64,
+    /// Since when it stands like this.
+    pub at: i64,
+    /// How many said nothing one after the other, with this one.
+    pub tries: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Says {
+    /// An agent reads them now.
+    Reads,
+    Clear,
+    Found,
+    /// Also if no agent could start, it gave no answer, or a part of the logs is missing.
+    CannotTell,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Now<'a> {
     pub now: i64,
@@ -563,6 +659,8 @@ pub struct Now<'a> {
     pub hold: Option<Hold>,
     pub tried: Option<Tried>,
     pub off: Off,
+    /// Counts only for a design that names a log.
+    pub logs: Logs,
 }
 
 /// Whether Orchard may turn the flag off by itself.
@@ -581,6 +679,8 @@ pub enum Next {
     Stands(Why),
     /// Only the owner can say how it goes on.
     Asks(Ask),
+    /// An agent reads the logs first, and then it can go to this step.
+    Reads(f64),
     /// The next step, and nothing else.
     Up(f64),
     /// With what crossed its limit, if that is why.
@@ -622,14 +722,24 @@ pub enum Why {
         has: f64,
     },
     ClockWentBack,
+    /// Orchard gets the logs for the agent that reads them.
+    LogsAreFetched,
+    /// An agent reads the logs right now.
+    LogsAreRead,
+    /// Nobody knows yet what the logs say. The owner is asked at this time.
+    LogsUnknown(i64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     /// Whether this merged change runs where it has to.
     IsLive(String),
-    /// The time of the step is over, and the design names no number.
+    /// The time of the step is over, and the design names no number or a person has to open it.
     NextStep(f64),
+    /// An agent found something in the logs, and this would be the next step.
+    LogsFound(f64),
+    /// Nobody could say for too long what the logs say, and this would be the next step.
+    LogsUnknown(f64),
     /// It is off, and going up again begins with this step.
     Again(f64),
     /// Somebody moved it. This is its share now.
@@ -665,13 +775,17 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     let mut at = given.at;
     let went_back = given.at.asked_at - now > CORRECTED;
     at.asked_at = now;
+    // A yes in spite of the logs is about those that the owner heard of, and not about new ones.
+    let next_again = |at: At| at.next && schedule.logs.is_none();
     if went_back {
         at.since = now;
         at.read_to = at.read_to.min(now);
+        at.next = next_again(at);
     }
     let begins_again = |at: At| At {
         since: now,
         read_to: read_to(schedule, given, at),
+        next: next_again(at),
         ..at
     };
     if tried.is_some_and(|tried| tried.ended == Ended::Running) {
@@ -736,11 +850,17 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
             }
         }
     }
+    let asks_first = given.hold == Some(Hold::NeedsPerson);
+    let needs_tap = asks_first || (at.share > SAME && schedule.watch.is_empty());
+    let up = |at: At, share| match needs_tap && !at.next {
+        true => (at, Next::Asks(Ask::NextStep(share))),
+        false => (at, Next::Up(share)),
+    };
     // What stands still has no time that counts. A crossed limit was looked at above.
     let ask = match () {
         () if at.off || !is(share, at.share) => Some(Next::Asks(Ask::MovedByHand(share))),
         () if !given.as_agreed && share > SAME => Some(Next::Asks(Ask::ChangedByHand)),
-        () => given.hold.map(|hold| Next::Stands(Why::Hold(hold))),
+        () => (given.hold.filter(|_| !asks_first)).map(|hold| Next::Stands(Why::Hold(hold))),
     };
     let ask = ask.or_else(|| match given.live {
         Live::Yes => None,
@@ -754,14 +874,18 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     }
     if at.share <= SAME {
         let first = schedule.steps.first().map_or(0.0, |step| step.share);
-        return (at, Next::Up(first));
+        return up(at, first);
     }
     if went_back {
         return (at, Next::Stands(Why::ClockWentBack));
     }
     let (at, over) = match time_over(schedule, given, at) {
         Ok(found) => found,
-        Err((at, why)) => return (at, Next::Stands(why)),
+        Err((mut at, why)) => {
+            // A yes was for how it was then.
+            at.next &= !(asks_first && matches!(why, Why::NotGood(_) | Why::Gap(_)));
+            return (at, Next::Stands(why));
+        }
     };
     let of = schedule.lasts(at.share);
     if over < of {
@@ -775,13 +899,47 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     if let Some(few) = few.next() {
         return (at, Next::Stands(few));
     }
-    match schedule.after(at.share) {
-        None => (at, Next::Done),
-        Some(step) if schedule.watch.is_empty() && !at.next => {
-            (at, Next::Asks(Ask::NextStep(step.share)))
-        }
-        Some(step) => (at, Next::Up(step.share)),
+    let step = schedule.after(at.share);
+    if let Some(step) = step.filter(|_| given.logs.found && !at.next) {
+        return (at, Next::Asks(Ask::LogsFound(step.share)));
     }
+    if let (Some(step), Some(logs)) = (step, &schedule.logs)
+        && !at.next
+        && let Some(said) = unread(logs, given, step.share, needs_tap)
+    {
+        return (at, said);
+    }
+    match step {
+        None => (at, Next::Done),
+        Some(step) => up(at, step.share),
+    }
+}
+
+/// What has to happen before it can go up, as far as the logs say. Only a clear word is none of that.
+fn unread(logs: &ReadsLogs, given: &Now<'_>, to: f64, needs_tap: bool) -> Option<Next> {
+    let (now, last) = (given.now, given.logs.last);
+    match last {
+        Some(read) if read.says == Says::Reads => return Some(Next::Stands(Why::LogsAreRead)),
+        Some(read) if read.says == Says::Found => return Some(Next::Asks(Ask::LogsFound(to))),
+        // Waiting for a tap must not spend another read. Only an automatic step needs a fresh one.
+        Some(read)
+            if read.says == Says::Clear
+                && (needs_tap || (0..=LOGS_COUNT).contains(&(now - read.until))) =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    let asks_at = given.logs.waits_since.unwrap_or(now) + logs.asks_after;
+    if now >= asks_at {
+        return Some(Next::Asks(Ask::LogsUnknown(to)));
+    }
+    let failed = last.filter(|read| read.says == Says::CannotTell);
+    let again_at = failed.map_or(now, |read| read.at + pause(read.tries));
+    Some(match given.logs.left > 0 && now >= again_at {
+        true => Next::Reads(to),
+        false => Next::Stands(Why::LogsUnknown(asks_at)),
+    })
 }
 
 /// How much of the time was good, or why it begins again.
@@ -811,6 +969,7 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
             let at = At {
                 since: now,
                 read_to: read_to(schedule, given, at),
+                next: at.next && schedule.logs.is_none(),
                 ..at
             };
             return Err((at, Why::NotGood(Crossed { watch, value })));
@@ -833,6 +992,7 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
     let at = At {
         since,
         read_to: since,
+        next: at.next && schedule.logs.is_none(),
         ..at
     };
     // Many sources only know their first value a little later. The numbers are about the time before
@@ -885,13 +1045,16 @@ fn turn_off(given: &Now<'_>, crossed: Option<Crossed>) -> Next {
 const LONGEST_PAUSE: i64 = HOUR;
 
 fn tries_at(tried: &Tried) -> i64 {
-    let pause = match tried.tries {
+    tried.at + pause(tried.tries)
+}
+
+fn pause(tries: i64) -> i64 {
+    match tries {
         ..=1 => 60_000,
         2 => 5 * 60_000,
         3 => 15 * 60_000,
         _ => LONGEST_PAUSE,
-    };
-    tried.at + pause
+    }
 }
 
 #[cfg(test)]

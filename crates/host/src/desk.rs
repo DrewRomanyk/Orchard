@@ -15,6 +15,7 @@ impl Refusal {
             error,
             message: message.into(),
             archived_project: None,
+            archive_blocked: None,
         }
     }
 }
@@ -91,6 +92,9 @@ desk! {
         look_again(owner: &str, artifact: &str, look: LookAgain) -> Artifact;
         /// What is different at its new place counts from then on.
         confirm_place(owner: &str, artifact: &str, confirm: ConfirmPlace) -> Artifact;
+        /// It was a draft, and the owner did not end that themselves, or it is another version since.
+        /// Their rules act at exactly this one from then on.
+        yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;
@@ -99,6 +103,8 @@ desk! {
         settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
         /// Orchard moves the flags of the approved design from now on.
         let_move(owner: &str, task: &str, new: LetMove) -> Task;
+        /// Whether the provider of an account gets the words of a log of this task, in its whole project.
+        let_logs_go(owner: &str, task: &str, new: LetLogsGo) -> Task;
         /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the owner wants with a flag that everyone has. Deleting it answers once its program has
@@ -155,6 +161,13 @@ desk! {
         allowing(account: &str) -> Allowing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
+        /// What always needs a person, for every project.
+        needs_person_in_space() -> Vec<NeedsPerson>;
+        /// The same for one project, with what the space keeps already.
+        needs_person_in_project(project: &str) -> Vec<NeedsPerson>;
+        needs_person_in_initiative(initiative: &str) -> Vec<NeedsPerson>;
+        /// What would go on by itself once this setting ends, by its number.
+        would_go_on(number: &str) -> Vec<WouldGoOn>;
         /// Those that the owner can bring back, the newest first.
         archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
@@ -164,16 +177,11 @@ desk! {
         favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
         what_is_left(account: &str) -> WhatIsLeft;
-        /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
-        /// if the owner takes back their yes.
-        at_work_on_account(account: &str) -> Vec<RunsNow>;
         packs() -> Vec<Pack>;
         skill_text(pack: &str, skill: &str) -> SkillText;
         bundles() -> Bundles;
-        /// Programs that start agents, with the accounts that they offer.
-        plugins() -> Plugins;
-        /// The same for all accounts of a plugin.
-        at_work_on_plugin(plugin: &str) -> Vec<RunsNow>;
+        /// Those whose agent a plugin started, and which wait until the owner looked for it.
+        left_runs() -> Vec<LeftRun>;
         /// The connected tools, which may read now, oldest first.
         readers() -> Vec<Reader>;
         /// Those that belong to no project. The one with the newest message comes first.
@@ -199,11 +207,18 @@ desk! {
         rules(project: &str) -> Rules;
         /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
         may_create(project: &str) -> MayCreate;
+        /// What the owner can allow with the approval of its design: a draft without a tap. This asks GitHub.
+        may_draft(task: &str) -> MayDraft;
+        /// The same for each task of a list.
+        may_draft_list(project: &str) -> MayDraft;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
+        /// What takes room on the disk, as it was measured last. An old answer is measured again.
+        storage() -> Storage;
 
+        create_folder(owner: &str, new: CreateFolder) -> Project;
         add_project(owner: &str, new: NewProject) -> Project;
         /// The first words to the Lead of a project that has none, or that this makes.
         begin_with_lead(owner: &str, new: BeginWithLead) -> Begun;
@@ -221,6 +236,14 @@ desk! {
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// Orchard never does this by itself there from now on. It only takes away.
+        keep_in_space(owner: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_project(owner: &str, project: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_initiative(owner: &str, initiative: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        /// Ends one of them. Only what the owner chose goes on.
+        end_keep_in_space(owner: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_project(owner: &str, project: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_initiative(owner: &str, initiative: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
         /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
         archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
         /// It comes back paused.
@@ -238,6 +261,8 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        /// Removes what can be made again, and only what was on screen. It answers before that is done.
+        clear_storage(owner: &str, clear: ClearStorage) -> Storage;
         /// Its new key counts from now on, and the old one goes on finding its tasks.
         set_identity(owner: &str, project: &str, set: SetIdentity) -> Project;
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
@@ -248,15 +273,20 @@ desk! {
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         /// What the owner wrote and no agent got yet gets another wording, or is taken back.
         change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
+        /// Like the next two of this name, it ends the agent at work, which goes on once with these words.
+        interrupt_lead(owner: &str, project: &str, with: InterruptWith) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
         /// Only for the pull request that was looked at last.
         start_review(owner: &str, project: &str, new: StartReview) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
+        accept_brief(owner: &str, task: &str, accept: AcceptBrief) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
+        /// Nothing more goes to its place without a tap. What is there stays.
+        end_drafts(owner: &str, task: &str, end: EndDrafts) -> Task;
         /// What the owner chose for the limit of an account does not count for this run.
         ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
@@ -264,6 +294,7 @@ desk! {
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
         change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
+        interrupt_phase(owner: &str, phase: &str, with: InterruptWithNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -282,23 +313,16 @@ desk! {
         set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
         /// How much of its limit the owner keeps, so that nothing new starts by itself below it.
         set_keeps(owner: &str, account: &str, set: SetKeeps) -> Account;
-        /// Whether a run on it may give its place away without a proof that all of it has ended.
-        accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
-        /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.
-        accept_lost(owner: &str, account: &str, accept: AcceptLost) -> Account;
-        /// From then on Orchard may run this plugin's program, with what was on screen.
-        agree_to_plugin(owner: &str, plugin: &str, agree: AgreeToPlugin) -> Plugin;
-        /// From then on Orchard can use this account of the plugin, on the owner's tap only.
-        confirm_account(owner: &str, plugin: &str, confirm: ConfirmAccount) -> Plugin;
-        /// From then on nothing starts there. What is at work ends, which can take a while.
-        take_back_plugin(owner: &str, plugin: &str, take: TakeBackYes) -> Plugin;
-        take_back_account(owner: &str, account: &str, take: TakeBackYes) -> Account;
+        /// The owner looked for the agent of one run that a plugin started, and it does not work any more.
+        /// The next one may start.
+        looked(owner: &str, phase: &str, looked: Looked) -> Vec<LeftRun>;
         /// Makes a credential that only reads until [`let_draft`](Self::let_draft), in a file that only the owner can open.
         allow_reader(owner: &str, allow: AllowReader) -> Vec<Reader>;
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
         change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
+        interrupt_thread(owner: &str, thread: &str, with: InterruptWith) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
@@ -314,6 +338,8 @@ desk! {
         /// Drops the tasks that are open and stops their workers.
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
+        /// For the tasks of one that was opened again, all with one tap.
+        let_rules_act_for_all(owner: &str, initiative: &str, rests: LetRulesAct) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
         set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
         set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
@@ -322,6 +348,7 @@ desk! {
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
         take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
+        let_rules_act(owner: &str, task: &str, rests: LetRulesAct) -> Task;
         leave_out(owner: &str, task: &str, leave: LeaveOut) -> Task;
         bring_back(owner: &str, task: &str, bring: BringBack) -> Task;
         /// This one and the next are the only calls that send work out of this computer.
@@ -347,9 +374,15 @@ pub struct Worker {
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Worker,
+    /// It designs with the owner. What it may do is listed for it, and everything else is refused.
+    Designer,
+    /// It reviews a design, with the same rights but without writing one.
+    DesignReviewer,
     Lead,
     /// The agent of a thread, which belongs to no project.
     Thread,
+    /// Reads the logs of a flag before its next step.
+    Logs,
 }
 
 desk! {
@@ -387,6 +420,9 @@ desk! {
 
         /// Saves and ends the run in the same step.
         request_help(worker: &Worker, call: &str, help: RequestHelp) -> Asked;
+        /// Keeps the next version of a design. The same text again is the same version, so it needs no
+        /// `call`.
+        write_design(worker: &Worker, design: WriteDesign) -> DesignKept;
         attach_evidence(worker: &Worker, call: &str, evidence: AttachEvidence) -> Attached;
         /// Saves, proposes the result and ends the run in the same step.
         finish_phase(worker: &Worker, call: &str, finish: FinishPhase) -> Proposed;
@@ -412,6 +448,8 @@ desk! {
         create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
+        /// The one answer of an agent that read logs, which ends its run in the same step.
+        answer_logs(worker: &Worker, answer: AnswerLogs) -> LogsAnswered;
     }
 }
 
@@ -518,6 +556,9 @@ told! {
         review: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,
+        /// Only for an agent that designs or reviews a design. Then there is no `design` yet.
+        #[serde(flatten, skip_serializing_if = "Option::is_none")]
+        designing: Option<ToDesign>,
         #[serde(skip_serializing_if = "Option::is_none")]
         last_save: Option<Save>,
         /// Where the work on this phase started. Its difference to the files is what was done.
@@ -548,7 +589,23 @@ told! {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         artifacts: Vec<LinkedOutside>,
         skills: Vec<SkillToRead>,
+        /// Only for an agent that reads logs.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        logs: Option<LogsToRead>,
     }
+
+    /// What a log has of the time since a flag is where it is. Programs and strangers wrote `text`.
+    struct LogsToRead {
+        flag: String,
+        /// Who has it now, such as "10%", and who would get it next.
+        share: String,
+        next: String,
+        from: String,
+        until: String,
+        text: String,
+    }
+
+    struct LogsAnswered { says: LogsSay, }
 
     struct ToldBefore { phase: String, said: Message, }
 
@@ -788,9 +845,22 @@ told! {
         /// What Orchard's own checks said about that commit.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Checked>,
+        /// What the owner said to its agents under the present approval, oldest first. It is information, and
+        /// gives whoever reads it no right.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        told: Vec<ToldThere>,
         /// Set if not everything fits here.
         #[serde(skip_serializing_if = "Option::is_none")]
         left_out: Option<String>,
+    }
+
+    /// Without an ID, because only the agents of that phase could handle it.
+    struct ToldThere {
+        kind: MessageKind,
+        /// The approval that it is about, as in the design.
+        subject_revision: String,
+        text: String,
+        at: String,
     }
 
     /// Two accounts can use the same model, so it says when Orchard does not know which.
@@ -827,6 +897,72 @@ told! {
         /// The acceptance cases again, so they are not missed in a long text.
         acceptance: Vec<String>,
     }
+
+    struct ToDesign {
+        brief: AcceptedBrief,
+        /// The newest version for a designer, and the one to review for a reviewer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design_so_far: Option<DesignSoFar>,
+        /// What a designer names in `after` of write_design.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        newest: Option<i64>,
+        /// Markdown that a new design starts from.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design_template: Option<String>,
+        /// A design says yes or no to each. The owner switches them on.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<OfferedOptional>,
+    }
+
+    /// What the owner said yes to, so that agents can design.
+    struct AcceptedBrief {
+        title: String,
+        subject_revision: String,
+        revision: i64,
+        text: String,
+    }
+
+    /// Nobody approved it.
+    struct DesignSoFar {
+        /// Counted among the designs of the task, as the owner sees it.
+        version: usize,
+        revision: i64,
+        by_owner: bool,
+        /// It was written for a brief that the owner replaced since.
+        #[serde(skip_serializing_if = "is_false")]
+        for_an_older_brief: bool,
+        text: String,
+        /// For who designs, the newest review of a version for this brief.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        review: Option<ReviewToAnswer>,
+    }
+
+    struct ReviewToAnswer {
+        id: Id,
+        /// The version that it is about.
+        of_version: usize,
+        summary: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        could_not_check: Vec<String>,
+        findings: Vec<FindingToAnswer>,
+    }
+
+    struct FindingToAnswer {
+        number: usize,
+        weight: Weight,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        place: Option<FoundAt>,
+        text: String,
+        evidence: String,
+        /// What was said about it with an earlier version.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        became: Option<FindingBecame>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct DesignKept { revision: i64, newest: i64, }
 
     /// Programs with their versions, or with the reason.
     struct Commands {
@@ -960,6 +1096,10 @@ told! {
         /// The approval the question is about. Absent if an earlier question of the same task has it.
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,
+        /// The same for a question from before there was a design. The owner said yes to this and to
+        /// nothing that follows from it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        brief: Option<AcceptedBrief>,
         /// As in the brief of a worker there.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
@@ -1173,6 +1313,10 @@ told! {
         description: String,
         /// Markdown that a new design starts from.
         design_template: String,
+        /// Markdown that a new brief starts from. Only if an agent designs there. Then a task needs a brief
+        /// and no design.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        brief_template: Option<String>,
         phases: Vec<OfferedPhase>,
         /// What the owner has to switch on for a task. A design says yes or no to each.
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1322,6 +1466,17 @@ taken! {
         how_to_try: Option<HowToTry>,
     }
 
+    struct WriteDesign {
+        text: String,
+        after: i64,
+        #[serde(default)]
+        advice: Vec<ProposedOptional>,
+        #[serde(default)]
+        answered: Vec<AnsweredFinding>,
+    }
+
+    struct AnsweredFinding { review: Id, finding: i64, became: FindingBecame, why: String, }
+
     struct AnswerQuestion {
         request_id: Id,
         version: i64,
@@ -1376,6 +1531,8 @@ taken! {
 
     struct ReadResult { result_id: Id, #[serde(default = "first_part")] part: usize, }
 
+    struct AnswerLogs { says: LogsSay, words: String, }
+
     struct AnswerResult {
         result_id: Id,
         answer: LeadWord,
@@ -1398,7 +1555,9 @@ taken! {
         thread: Option<Id>,
         priority: Option<Priority>,
         waits: Vec<ProposedWait>,
-        design: ProposedDesign,
+        /// Exactly one of these two is there.
+        design: Option<ProposedDesign>,
+        brief: Option<ProposedBrief>,
         starts: Option<ProposedStarts>,
     }
 
@@ -1421,6 +1580,9 @@ taken! {
         #[serde(default)]
         optional: Vec<ProposedOptional>,
     }
+
+    /// It has either `text` or `draft`.
+    struct ProposedBrief { text: Option<String>, draft: Option<i64>, accept: bool, }
 
     struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
@@ -1458,6 +1620,15 @@ pub enum About {
     Steered,
     WorkerSays,
     WorkerEvidence,
+}
+
+/// What an agent says of the logs that it read. None of it moves a flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogsSay {
+    Clear,
+    Found,
+    CannotTell,
 }
 
 /// What a Lead can say about a result. There is no word for accepting despite a check.

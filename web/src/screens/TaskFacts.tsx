@@ -8,12 +8,16 @@ import { Facts, More, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
+import { calledOf, nameOf } from "../ui/design.ts";
 import { placeIn } from "../ui/way.ts";
 import { accountName, afterInterrupt, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
 import { InWords } from "./Asks.tsx";
 import { leftOut } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { MayStillDraft } from "./OpensDraft.tsx";
+import { Paid } from "./Paid.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { OWN_LOGINS } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { OthersWait, useOthers, WaitList } from "./Waits.tsx";
@@ -52,29 +56,33 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
       <p><Inert text={task.outcome} /></p>
       <Facts rows={[
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
-        ...row(project, "Project", () => <a href={href(["projects", project!.id])}><ProjectName of={project!} /></a>),
-        ...row(initiative, "Initiative", () => <a href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></a>),
-        ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
+        ...row(project, "Project", () => <RowLink of={project} href={href(["projects", project!.id])}><ProjectName of={project!} /></RowLink>),
+        ...row(initiative, "Initiative", () => <RowLink of={initiative} href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></RowLink>),
+        ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => {
+          const other = others?.find((one) => one.id === on);
+          return <li key={on}><RowLink of={other} href={href(["tasks", on])}><Inert text={other?.title ?? "Another task"} /></RowLink></li>;
+        })}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
         ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
         ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),
         ...row(task.cameFrom, "Thread", () => <FromThread from={task.cameFrom!} />),
         ...row(task.draftedBy, "First written by", () => <><Inert text={task.draftedBy!} />, a connected tool</>),
       ]} />
+      {task.drafts && <MayStillDraft task={task} of={task.drafts} />}
       {phase && <Details phase={phase} view={{ task, project, accounts }} open />}
     </>
   );
 }
 
-const Agent = ({ run, accounts }: { run: Run; accounts: Account[] | undefined }) => (
-  <><Inert text={accountName(accounts, run.accountId)} />{modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}</>
-);
+function Agent({ run, accounts }: { run: Run; accounts: Account[] | undefined }) {
+  const account = accounts?.find((one) => one.id === run.accountId);
+  return <><Inert text={accountName(accounts, run.accountId)} />{modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}{(account?.billed === "by_use" || account?.billed === "unknown") && <Paid account={account} />}</>;
+}
 
 /** Everything behind the work of a phase that decides nothing by itself. It is closed, and says what is in it. */
 export function Details({ phase, view: { task, project, accounts }, open = false }: { phase: Phase; view: Pick<TaskView, "task" | "project" | "accounts">; open?: boolean }) {
   const { run, result, save, baseCommit, branch } = phase;
-  const account = accounts?.find((one) => one.id === run?.accountId);
-  const { publication } = task.design;
+  const yes = phase.designs ? task.designing?.accepted : task.design.publication;
   const commit = result?.commit ?? save?.commit;
   const body = () => (
     <>
@@ -84,24 +92,22 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
         ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
-        ["Brief", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
+        [task.designing && !phase.designs ? "Design" : "Brief", yes ? <>{nameOf(task, result?.revision ?? run?.revision ?? yes.revision)}{(result?.publication ?? run?.publication ?? yes.number) !== yes.number && ", an earlier one"}, {phase.designs ? "sent" : "approved"} by you, <When at={yes.at} /></> : phase.designs ? "Nothing sent yet" : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
-        ...row(account, "Who pays", () => <Inert text={account!.pays} />),
-        ...row(account, "Can reach", () => <Inert text={account!.reach} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),
         ...row(task.leftOut, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
         ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],
         ["Done when", <Inert text={phase.proof} />],
       ]} />
       {result?.steered && result.steered.word !== "yes" && <p className="text-sm text-muted-foreground"><Inert text={steeredSays(result.steered)} /></p>}
-      <Runs phase={phase} accounts={accounts} />
+      <Runs phase={phase} task={task} accounts={accounts} />
     </>
   );
   return <More title="Details" open={open}>{body}</More>;
 }
 
-function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefined }) {
+function Runs({ phase, task, accounts }: { phase: Phase; task: Pick<Task, "design" | "designing">; accounts: Account[] | undefined }) {
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   if (runs.length === 0) return null;
   return (
@@ -110,7 +116,7 @@ function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefin
       <ol className="grid list-none gap-2">
         {runs.map((run) => (
           <li key={run.generation}>
-            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from brief r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from {calledOf(task, run.revision)}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
             {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
             {run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
             {run.ownLogins && ` ${OWN_LOGINS}`}

@@ -50,7 +50,7 @@ test("all work lists every task by what it is at, and says what each one needs o
   await expect(rows(page)).toHaveCount(10);
   await expect(row(page, "Keep unfinished edits")).toContainText("Question: How long should set-aside edits be kept?");
   await expect(row(page, "Refuse late saves")).toContainText("Result: Late saves are refused");
-  await expect(row(page, "Write the first-run guide")).toContainText("Brief to approve");
+  await expect(row(page, "Write the first-run guide")).toContainText("Ready to approve");
   await expect(row(page, "Say when a council is worth it")).toContainText("Engineering pack");
   // The Lead looks at that one, so it needs nothing from the owner.
   await expect(group(page, "Working")).toContainText("The Lead looks at its question");
@@ -904,4 +904,27 @@ test("a row that only changes its text keeps the focus without taking it again",
   await expect(link).toBeFocused();
   await page.waitForTimeout(150);
   expect(await taken()).toBe(0);
+});
+
+test("a worker that waits for room on the disk says so with numbers, and asks nobody", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const phase = mock.task("t-pays").phaseDetails.find(({ name }) => name === "Review")!;
+  const waiting = mock.inbox().filter(({ section }) => section === "needs_you").length;
+  const why = "Waits for room on the disk: 3.1 GB are free, and this needs 5.4 GB. It begins by itself once there is room.";
+  mock.noRoom.set(phase.id, why);
+  await orchard.open("work");
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays" });
+  await expect(row).toContainText(why);
+  expect(mock.inbox().filter(({ section }) => section === "needs_you")).toHaveLength(waiting);
+
+  await page.goto(`${orchard.url}#/tasks/${phase.taskId}?phase=${phase.id}`);
+  const worker = page.getByRole("region", { name: /^Claude Code at work on Review since/ });
+  await expect(worker).toContainText(why);
+  await expect(worker.getByRole("button", { name: "Stop" })).toBeEnabled();
+  await audit(page);
+
+  mock.noRoom.delete(phase.id);
+  mock.changed();
+  await expect(worker).toBeVisible();
+  await expect(worker).not.toContainText("room on the disk");
 });

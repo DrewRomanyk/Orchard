@@ -18,6 +18,6 @@ export default defineConfig({
     { name: "chrome", use: { channel: base.use?.channel ?? "chromium", viewport: { width: 1000, height: 700 } } },
     { name: "webkit", use: { ...devices["Desktop Safari"], viewport: { width: 1000, height: 700 } } },
     // The page around a panel, where Safari differs: whose tap it was, and who has the keyboard.
-    { name: "webkit page", testDir: "tests/browser", testMatch: "artifacts.spec.ts", use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 800 } } },
+    { name: "webkit page", testDir: "tests/browser", testMatch: ["artifacts.spec.ts", "folds.spec.ts"], use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 800 } } },
   ],
 });

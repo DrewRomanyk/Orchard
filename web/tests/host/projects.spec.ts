@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { newTask, pick } from "../browser/orchard.ts";
+import { useRepository, newTask, pick } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 // A project against the real Host, from its folder to its end: chosen, archived, brought back, and deleted.
@@ -11,6 +11,7 @@ test("a repository is chosen from its folder and brings its checks, comes back f
   writeFileSync(join(orchard.repo, "Cargo.toml"), "[package]\n");
   mkdirSync(join(orchard.dir, "notes"));
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(`${orchard.dir}/`);
   const folders = page.getByRole("region", { name: "Folders" });
   // Repositories stand first.
@@ -46,7 +47,9 @@ test("a repository is chosen from its folder and brings its checks, comes back f
   expect(execFileSync("git", ["log", "--format=%s"], { cwd: orchard.repo, encoding: "utf8" })).toBe("Bells\n");
   // Its folder can be added again, as if it had never been there.
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false");
   // The folder around it is no repository, which the page asked while it was in the field. And the page of the project can
   // look at it once more between the archive and the way home.
@@ -56,12 +59,13 @@ test("a repository is chosen from its folder and brings its checks, comes back f
 
 test("a project gets an emoji and another key, and the old name of its task still opens it", async ({ page, orchard, wrong }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
   const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
-  await newTask(page, id, { title: "Quiet hours", outcome: "Nothing rings at night", workflow: "Build a change" });
+  await newTask(page, id, { title: "Quiet hours", outcome: "Nothing rings at night", workflow: "Small change" });
   await expect(page.locator("#main [data-task-name]").first()).toHaveText("BEL-1");
 
   await page.goto(`${orchard.url}#/projects/${id}/settings`);
@@ -86,6 +90,7 @@ test("a project gets an emoji and another key, and the old name of its task stil
 test("the settings offer the branches of the folder, and a project without a Lead says only that", async ({ page, orchard, wrong }) => {
   execFileSync("git", ["-C", orchard.repo, "branch", "export/faster"]);
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   const field = page.getByLabel("Branch new work starts from");

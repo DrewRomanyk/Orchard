@@ -9,7 +9,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
+import { href, usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { checkWord, isRunning, list, short } from "../ui/words.ts";
@@ -17,7 +17,7 @@ import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Conversation, type Line } from "../talk/Conversation.tsx";
 import type { Rewords } from "../talk/Own.tsx";
-import { approved } from "./facts.ts";
+import { yesFor } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 import { TalkOf } from "./TaskWork.tsx";
 
@@ -36,6 +36,7 @@ const NAMES: Record<Made, string> = { talk: "Thread", changes: "Changes", checks
 
 /** `of` is "t12.p34", or "t12.p34.a41f09c2be70" for one exact commit. */
 export function MadePanel({ what, of }: { what: Made; of: string }) {
+  const { path } = usePlace();
   const [taskId = "", phaseId, ...rest] = of.split(".");
   const [commit, since] = rest.join(".").split("..").reverse();
   const loaded = useRead(paths.read.task(taskId));
@@ -48,7 +49,7 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
           const phase = task.phaseDetails.find(({ id }) => id === phaseId);
           return (
             <div className="@container flex min-h-full flex-col [--gutter:1rem]">
-              <PanelTitle name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} /></span>}</PanelTitle>
+              <PanelTitle inTab={what === "talk" && !!phase && path[0] === "tasks" && path[1] === task.id} name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} /></span>}</PanelTitle>
               <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />
@@ -279,12 +280,11 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
 /** What an agent with the owner's own logins did outside of Orchard stands in no log. */
 export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
 
-/** `named`: the field below says already who its last worker is. */
 /** Where the owner changes a note to this phase. */
-export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, shows: paths.read.task(task.id), over: phase.status === "done", design: approved(task) });
+export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, interrupts: `${paths.phase(phase.id)}/notes/interrupt`, shows: paths.read.task(task.id), over: phase.status === "done", design: yesFor(task, phase) });
 
 /** The owner's notes to this phase, as their messages in its conversation. */
-const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]
+export const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]
   .flatMap(({ id, first, text, at, fate, outdated }): Line[] => (fate ? [{ n: 0, id, ...(first !== undefined && { first }), ...(outdated && { outdated }), from: "owner", by: "", at, text, fate, state: fate.state === "read" ? "answered" : fate.state === "got" ? "with_lead" : "waits" }] : []))
   .sort((a, b) => a.at.localeCompare(b.at));
 
@@ -296,12 +296,13 @@ function afterwards({ status, tries }: Phase, { stage }: Task): string | undefin
   return next ? `${next.says}${next.is === "owner" ? " It is yours to decide." : ""}` : "It goes on once you tap Continue, and the next agent gets what was not read.";
 }
 
-export function PhaseLog({ phase, task, named }: { phase: Phase; task: Task; named: boolean }): ReactNode {
+/** `named`: the field below says already who its last worker is. `trayed`: the notes that wait stand there too. */
+export function PhaseLog({ phase, task, named, trayed }: { phase: Phase; task: Task; named: boolean; trayed: boolean }): ReactNode {
   const notes = useMemo(() => notesTo(phase), [phase]);
   return (
     <>
       {phase.run?.ownLogins && <p className="text-sm text-muted-foreground">{OWN_LOGINS}</p>}
-      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined, rewords: notesOf(phase, task), next: afterwards(phase, task) }} talk={notes} accounts={useAccounts().value} fromTop />
+      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined, rewords: notesOf(phase, task), trayed, next: afterwards(phase, task) }} talk={notes} accounts={useAccounts().value} fromTop />
     </>
   );
 }

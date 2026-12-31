@@ -56,6 +56,7 @@ pub struct Desk {
     pub lead: Mutex<Option<Lead>>,
     /// What a real Host keeps in its folder, so it survives a restart as this desk does.
     pub key: HostKey,
+    pub demo: bool,
 }
 
 #[derive(Default)]
@@ -277,8 +278,9 @@ impl OwnerDesk for Desk {
         show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show left_runs() -> Vec<LeftRun> = vec![samples::left_run()];
         show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
-        show plugins() -> Plugins = samples::plugins();
+        show needs_person_in_space() -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show drafts() -> Vec<Draft> = vec![samples::draft()];
@@ -286,7 +288,11 @@ impl OwnerDesk for Desk {
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
         show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
+        show storage() -> Storage = samples::storage();
 
+        read needs_person_in_project(project: &str) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        read needs_person_in_initiative(initiative: &str) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        read would_go_on(number: &str) -> Vec<WouldGoOn> = vec![samples::would_go_on()];
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
         read draft(draft: &str) -> Draft = samples::draft();
@@ -314,14 +320,14 @@ impl OwnerDesk for Desk {
         read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         read rules(project: &str) -> Rules = samples::rules();
         read may_create(project: &str) -> MayCreate = samples::may_create();
+        read may_draft(task: &str) -> MayDraft = samples::may_draft();
+        read may_draft_list(project: &str) -> MayDraft = samples::may_draft();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
         read allowing(account: &str) -> Allowing = samples::allowing();
         read archiving(project: &str) -> Archiving = samples::archiving();
-        read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
-        read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
@@ -330,6 +336,7 @@ impl OwnerDesk for Desk {
         tap set_override(SetOverride) -> Kinds = samples::kinds();
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
+        tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
         tap see_news(SeeNews) -> Artifact = samples::artifact();
         tap look_again(LookAgain) -> Artifact = samples::artifact();
@@ -343,18 +350,14 @@ impl OwnerDesk for Desk {
         tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
         tap set_keeps(SetKeeps) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
-        tap accept_risk(AcceptRisk) -> Account = samples::an_account();
-        tap accept_lost(AcceptLost) -> Account = samples::an_account();
-        tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
+        tap looked(Looked) -> Vec<LeftRun> = vec![samples::left_run()];
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap let_draft(LetDraft) -> Vec<Reader> = vec![samples::reader()];
         tap opened_draft(OpenedDraft) -> Vec<Draft> = vec![samples::draft()];
         tap throw_away_draft(ThrowAwayDraft) -> Vec<Draft> = vec![samples::draft()];
-        tap confirm_account(ConfirmAccount) -> Plugin = samples::plugin();
-        tap take_back_plugin(TakeBackYes) -> Plugin = samples::plugin();
-        tap take_back_account(TakeBackYes) -> Account = samples::an_account();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap change_words_in_thread(ChangeWords) -> Thread = samples::thread(LeadStatus::Idle);
+        tap interrupt_thread(InterruptWith) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap put_away(PutAway) -> Thread = samples::thread(LeadStatus::Idle);
@@ -362,10 +365,12 @@ impl OwnerDesk for Desk {
         tap refresh_lead(RefreshLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_words_to_lead(ChangeWords) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap interrupt_lead(InterruptWith) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap let_move(LetMove) -> Task = samples::full_task();
+        tap let_logs_go(LetLogsGo) -> Task = samples::full_task();
         tap move_rollout(MoveRollout) -> Task = samples::full_task();
         tap end_flag(EndFlag) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
@@ -378,6 +383,10 @@ impl OwnerDesk for Desk {
         tap end_rules(EndRules) -> Rules = samples::rules();
         tap set_may_create(SetMayCreate) -> MayCreate = samples::may_create();
         tap take_result(TakeResult) -> Task = samples::full_task();
+        tap keep_in_project(AlwaysNeedsPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        tap keep_in_initiative(AlwaysNeedsPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        tap end_keep_in_project(NeedsNoPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        tap end_keep_in_initiative(NeedsNoPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
         tap archive_project(ArchiveProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
@@ -393,15 +402,18 @@ impl OwnerDesk for Desk {
         tap add_task(NewTask) -> Task = samples::full_task();
         tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
+        tap accept_brief(AcceptBrief) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();
         tap resume(Continue) -> Task = samples::full_task();
         tap start_by_itself(StartByItself) -> Task = samples::full_task();
         tap ask_first(AskFirst) -> Task = samples::full_task();
+        tap end_drafts(EndDrafts) -> Task = samples::full_task();
         tap ask_at_limit(AskAtLimit) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
         tap change_note(ChangeNote) -> Task = samples::full_task();
+        tap interrupt_phase(InterruptWithNote) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();
@@ -414,6 +426,7 @@ impl OwnerDesk for Desk {
         tap change_initiative(ChangeInitiative) -> Initiative = samples::initiative();
         tap complete(Complete) -> Initiative = samples::initiative();
         tap open_initiative(OpenInitiative) -> Initiative = samples::initiative();
+        tap let_rules_act_for_all(LetRulesAct) -> Initiative = samples::initiative();
         tap move_task(MoveTask) -> Task = samples::full_task();
         tap set_project_priority(SetPriority) -> Project = samples::project(None);
         tap set_initiative_priority(SetPriority) -> Initiative = samples::initiative();
@@ -422,6 +435,7 @@ impl OwnerDesk for Desk {
         tap say_point(SayPoint) -> Task = samples::full_task();
         tap drop_task(DropTask) -> Task = samples::full_task();
         tap take_up(TakeUpTask) -> Task = samples::full_task();
+        tap let_rules_act(LetRulesAct) -> Task = samples::full_task();
         tap leave_out(LeaveOut) -> Task = samples::full_task();
         tap bring_back(BringBack) -> Task = samples::full_task();
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
@@ -430,6 +444,22 @@ impl OwnerDesk for Desk {
         tap decline_wish(DeclineWish) -> Task = samples::full_task();
         tap put_wish_away(PutWishAway) -> Task = samples::full_task();
         tap let_rule_count(LetRuleCount) -> Task = samples::full_task();
+    }
+
+    async fn keep_in_space(&self, owner: &str, keep: AlwaysNeedsPerson) -> Reply<Vec<NeedsPerson>> {
+        self.note(format!(
+            "{owner} keep_in_space {}",
+            keep.request_id.as_str()
+        ));
+        Ok(vec![samples::needs_person(KeptAction::Start)])
+    }
+
+    async fn end_keep_in_space(&self, owner: &str, no: NeedsNoPerson) -> Reply<Vec<NeedsPerson>> {
+        self.note(format!(
+            "{owner} end_keep_in_space {}",
+            no.request_id.as_str()
+        ));
+        Ok(vec![samples::needs_person(KeptAction::Start)])
     }
 
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
@@ -442,6 +472,11 @@ impl OwnerDesk for Desk {
         let (tap, all) = (looked.request_id.as_str(), looked.questions.join(" "));
         self.note(format!("{owner} look_at_answers {all} {tap}"));
         Ok(samples::empty_inbox())
+    }
+
+    async fn create_folder(&self, owner: &str, new: CreateFolder) -> Reply<Project> {
+        self.note(format!("{owner} create_folder {}", new.request_id.as_str()));
+        Ok(samples::project(None))
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
@@ -463,6 +498,13 @@ impl OwnerDesk for Desk {
             start.request_id.as_str()
         ));
         Ok(samples::thread(LeadStatus::Idle))
+    }
+
+    async fn clear_storage(&self, owner: &str, clear: ClearStorage) -> Reply<Storage> {
+        let (tap, all) = (clear.request_id.as_str(), clear.of.iter());
+        let all: Vec<_> = all.map(|one| format!("{:?} {}", one.is, one.id)).collect();
+        self.note(format!("{owner} clear_storage {} {tap}", all.join(" ")));
+        Ok(samples::storage())
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
@@ -608,6 +650,7 @@ impl WorkerDesk for Desk {
             read_only: false,
             review: None,
             design: None,
+            designing: None,
             last_save: None,
             base_commit: None,
             newer_base: None,
@@ -618,6 +661,7 @@ impl WorkerDesk for Desk {
             project_files: None,
             skills: vec![],
             artifacts: vec![],
+            logs: None,
         })
     }
 
@@ -834,6 +878,14 @@ impl WorkerDesk for Desk {
             .await
     }
 
+    async fn write_design(&self, _: &Worker, design: WriteDesign) -> Reply<DesignKept> {
+        self.note(format!("write_design {}", design.after));
+        Ok(DesignKept {
+            revision: design.after + 1,
+            newest: design.after + 1,
+        })
+    }
+
     async fn create_artifact(
         &self,
         _: &Worker,
@@ -858,6 +910,11 @@ impl WorkerDesk for Desk {
             Ok(Waits { commit, left_out })
         };
         self.change(by, call, Tool::WaitFor, work).await
+    }
+
+    async fn answer_logs(&self, _: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {
+        self.note(format!("answer_logs {}", answer.words));
+        Ok(LogsAnswered { says: answer.says })
     }
 
     async fn finish(&self, by: &Worker, call: &str, finish: Finish) -> Reply<Saved> {
@@ -933,7 +990,7 @@ impl Running {
                 files: Files::read(&web).unwrap(),
                 limits: limits.clone(),
                 key: behind.key.clone(),
-                demo: false,
+                demo: behind.demo,
             };
             // A Host that was just stopped may hold its port a moment longer.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

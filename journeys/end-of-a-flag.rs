@@ -217,6 +217,7 @@ impl Shop {
                 flag: &self.flags[name].id,
                 place: Some(place),
                 numbers: std::slice::from_ref(&self.errors),
+                logs: None,
                 says: "Orchard moves it by itself.",
                 digest: DIGEST,
                 name: Some(name),
@@ -232,6 +233,9 @@ impl Shop {
         let shown = Approve {
             revision,
             newest: revision,
+            accepted: 0,
+            drafts: None,
+            review: None,
             publication,
             plan: self.desk.plan(&self.task).await?.version,
             closes: &[],
@@ -351,6 +355,7 @@ impl Shop {
         let look = store.begin_look("home", id, self.now).await?.unwrap();
         match (store.keep_look("home", id, look, kind, seen, self.now)).await? {
             Kept::Kept { .. } => Ok(look),
+            Kept::Older => panic!("no older reading"),
             Kept::Late => panic!("nobody else looked"),
         }
     }
@@ -448,6 +453,7 @@ impl Shop {
             flag: Some(flag),
             place,
             measured: Some(&numbers),
+            logs: orchard_store::LogsHere::NotYet,
             way: Some(Way {
                 share: &share,
                 with: &with,
@@ -786,6 +792,7 @@ fn look(
         link: None,
         acts_as: None,
         reading: Reading {
+            source_at: None,
             version,
             fields: fields.map(|(name, value)| (name.into(), value)).collect(),
             entries: vec![],
@@ -797,6 +804,7 @@ fn look(
         contains,
         place: None,
         measured: None,
+        logs: None,
     }
 }
 
@@ -824,6 +832,7 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         proof: "",
         read_only: false,
         review: false,
+        designs: false,
         part_of: None,
         shares_agent: false,
         skills: &[],
@@ -1675,7 +1684,7 @@ async fn the_wrong_variant_lets_nobody_go_on_while_it_opens() -> Result<()> {
     };
     let rollout = shop.flags["menu"].rollout.clone();
     let store = &shop.desk.store;
-    let saw = store.saw_flag("home", &rollout, Some(look), Some(way));
+    let saw = store.saw_flag("home", &rollout, (Some(look), Some(way)), shop.now);
     assert!(!saw.await?, "it is the same share");
     assert!(!is_met(&shop).await?, "that look says it by itself");
 
@@ -1716,7 +1725,14 @@ async fn a_deleted_project_leaves_nothing_of_the_end_of_a_flag() -> Result<()> {
     shop.archive().await?;
     assert_eq!(store.open_flag_ends("home").await?, []);
     let away = store.archived_projects("home").await?.remove(0);
-    let gone = store.delete_project(tap(), project, away.pause, &away.name, away.only_here, &[]);
+    let gone = store.delete_project(
+        tap(),
+        project,
+        away.pause,
+        &away.name,
+        away.only_here(&BTreeSet::new()),
+        Default::default(),
+    );
     done(gone.await?);
     let left: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM flag_ends)+(SELECT count(*) FROM flag_deletes)

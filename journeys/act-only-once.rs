@@ -14,13 +14,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
-    artifact::{Asker, Choice, Condition, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
-    effective::{Place, Where},
+    Budget,
+    artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
+    effective::{Later, Place, Where},
+    needs_person::{Action, Level},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing,
-    Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal,
-    RulePlace, Saving, Seen, Tapped, ToActFor, Waiting, WaitsFor, Wanted, WantedAction, Worker,
+    About, ActionEnd, ActionState, ActionView, ActionWords, Aim, Allowed, ByRule, CameBack,
+    ChosenOver, ComesLater, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt,
+    NewAction, NewRule, NewWish, NotNow, OfKind, Refusal, RestsAt, RulePlace, Running, Saving,
+    Seen, Store, Tapped, ToActFor, ToContinue, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
+    Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -74,6 +78,8 @@ fn signed(draft: i64) -> Letter {
 struct Post {
     desk: Desk,
     kind: OfKind,
+    /// The action of its rule.
+    does: &'static str,
     task: String,
     ids: LinkIds,
 }
@@ -86,6 +92,7 @@ impl Post {
         let post = Self {
             desk,
             kind: outside::letters("files"),
+            does: SEND,
             task,
             ids,
         };
@@ -104,17 +111,33 @@ impl Post {
     }
 
     async fn let_act(&self, who: Who) -> Result<()> {
-        let project = &self.desk.project;
-        let rules = self.desk.store.rules("home", project).await?;
+        self.set_rule(Some(&if_signed(who)), "If it is signed")
+            .await
+    }
+
+    async fn set_rule(&self, choice: Option<&Choice>, says: &str) -> Result<()> {
+        let rules = self.desk.store.rules("home", &self.desk.project).await?;
+        let was = rules.first().map_or(0, |rule| rule.number);
+        self.set_rule_at((RulePlace::Project, was), choice, says)
+            .await
+    }
+
+    async fn set_rule_at(
+        &self,
+        (place, was): (RulePlace<'_>, i64),
+        choice: Option<&Choice>,
+        says: &str,
+    ) -> Result<()> {
         let new = NewRule {
             kind: "letter",
-            action: SEND,
-            place: RulePlace::Project,
-            choice: Some(&if_signed(who)),
-            says: "If it is signed",
+            action: self.does,
+            place,
+            choice,
+            says,
             digest: &self.kind.digest,
-            was: rules.first().map_or(0, |rule| rule.number),
+            was,
         };
+        let project = &self.desk.project;
         done(self.desk.store.set_rule(tap(), project, new, 1).await?);
         Ok(())
     }
@@ -145,6 +168,8 @@ impl Post {
             operation: &outside::request(),
             proposal: draft,
             again_of: None,
+            names: &[],
+            tasks: &[],
             retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 1).await
@@ -168,6 +193,7 @@ impl Post {
             artifact: &self.ids.artifact,
             action: SEND,
             input: &pages(1),
+            kind: &self.kind,
             reading: self.reading().await?,
             digest: &self.kind.digest,
             words: &words(),
@@ -200,11 +226,21 @@ impl Post {
         draft: Option<Draft<'_>>,
         now: i64,
     ) -> Result<Allowed> {
+        self.act_after(self.does, look, draft, now).await
+    }
+
+    async fn act_after(
+        &self,
+        action: &str,
+        look: i64,
+        draft: Option<Draft<'_>>,
+        now: i64,
+    ) -> Result<Allowed> {
         let wanted = ByRule {
             look,
             what: ToActFor {
                 artifact: &self.ids.artifact,
-                action: SEND,
+                action,
                 task: &self.task,
                 draft,
             },
@@ -213,6 +249,24 @@ impl Post {
             words: &|given, _| Ok((given.clone(), words())),
         };
         self.desk.store.begin_by_rule("home", wanted, now).await
+    }
+
+    /// The questions of rules here for this task that nobody answered.
+    async fn asked_by_rules(&self, task: &str) -> Result<Vec<(String, Option<i64>)>> {
+        let asked = self
+            .desk
+            .store
+            .asked_by_rules("home", &self.ids.artifact)
+            .await?;
+        let of_it = asked.into_iter().filter(|one| one.of.0 == task);
+        Ok(of_it.map(|one| one.question).collect())
+    }
+
+    /// What waits for the owner here.
+    async fn question(&self) -> Result<Option<ActionView>> {
+        let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
+        let mut asks = there.unwrap().actions.into_iter();
+        Ok(asks.find(|one| one.state == ActionState::Asks))
     }
 
     async fn lead(&self) -> Result<Worker> {
@@ -243,6 +297,345 @@ fn began(allowed: Allowed) -> String {
         Allowed::Now { id, .. } => id,
         other => panic!("not allowed: {other:?}"),
     }
+}
+
+impl Post {
+    /// The drafts of the owner's rules, each with its ID, state and why it waits.
+    async fn drafts(&self) -> Result<Vec<(String, String, String)>> {
+        sqlx::query_as("SELECT id, state, why FROM artifact_actions WHERE by='rule' ORDER BY rowid")
+            .fetch_all(&self.desk.raw)
+            .await
+    }
+
+    async fn wants_no_more(&self) -> Result<bool> {
+        let asked = self.asked_by_rules(&self.task).await?;
+        self.desk.store.ask_no_more("home", &asked, 2).await
+    }
+}
+
+/// The owner keeps for a person what their rule would do. It would happen now, so exactly that waits for
+/// their tap, once, and it stays theirs also when they loosen the setting.
+#[tokio::test]
+async fn what_a_rule_would_do_is_given_to_the_owner_where_it_needs_a_person() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    post.let_act(Who::ByItself).await?;
+    // Nobody is asked for something that would not happen.
+    let here = NeedsAt::Project(&post.desk.project);
+    let kept = store.always_needs_person(tap(), here, Action::Outside);
+    let number = done(kept.await?);
+    let unsigned = Letter {
+        signed: false,
+        ..signed(1)
+    };
+    post.see(&unsigned).await?;
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::Rule(_))
+    ));
+    assert_eq!(post.drafts().await?, []);
+
+    post.see(&signed(2)).await?;
+    let Allowed::No(NotNow::NeedsPerson(by)) = post.by_rule(None, 1).await? else {
+        panic!("it is kept for a person")
+    };
+    assert_eq!((by.level, by.number), (Level::Project, number));
+    let drafts = post.drafts().await?;
+    let says = "Changing this always needs a person in “Orchard”.";
+    let [(id, state, why)] = &drafts[..] else {
+        panic!("{drafts:?}")
+    };
+    assert_eq!((&**state, &**why), ("asks", says));
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 1).await?, asked, "once");
+    assert_eq!(post.drafts().await?.len(), 1);
+
+    // The owner loosens it. What waits for them goes on waiting, and nothing goes out.
+    let ended = store.needs_no_person(tap(), here, number, (&[], &[]));
+    done(ended.await?);
+    assert_eq!(post.by_rule(None, 1).await?, asked);
+    let sent = done(post.taps(post.reading().await?, Some(id)).await?);
+    assert_eq!(&sent, id);
+    post.ends(&sent, ActionState::Did).await?;
+
+    // Signed once more, it is a new reason, and there the rule is free.
+    let unsigned = Letter {
+        signed: false,
+        ..signed(3)
+    };
+    post.see(&unsigned).await?;
+    post.see(&signed(4)).await?;
+    began(post.by_rule(None, 1).await?);
+    Ok(())
+}
+
+/// The same artifact is linked twice. While the owner reads the question, lifting the
+/// setting is not a yes for the other task to do that very thing.
+#[tokio::test]
+async fn a_second_task_cannot_send_what_a_person_still_has_to_decide() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let other = post.desk.ready("Read the letter").await?;
+    let store = &post.desk.store;
+    link(store, "home", outside::letter("one", &other)).await?;
+    let here = NeedsAt::Project(&post.desk.project);
+    let number = done(
+        store
+            .always_needs_person(tap(), here, Action::Outside)
+            .await?,
+    );
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
+    let question = post.drafts().await?;
+    assert_eq!(question.len(), 1);
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&[], &[]))
+            .await?,
+    );
+    post.task = other;
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    assert_eq!(post.drafts().await?, question);
+    done(store.decline_action(tap(), &question[0].0, 3).await?);
+    assert_eq!(
+        post.by_rule(None, 4).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    post.see(&signed(2)).await?;
+    began(post.by_rule(None, 5).await?);
+    Ok(())
+}
+
+/// A revised reading of the same version can change the words of a rule. The old
+/// question is no permission for either set of words.
+#[tokio::test]
+async fn a_new_reading_does_not_answer_the_owner_question_after_the_setting_ends() -> Result<()> {
+    let post = Post::open().await?;
+    let mut more = if_signed(Who::ByItself);
+    more.input.insert(
+        "pages".into(),
+        Limit::Step {
+            from: "pages".into(),
+            step: 1.0,
+            at_least: None,
+            at_most: None,
+        },
+    );
+    post.see(&Letter {
+        pages: 2,
+        ..signed(1)
+    })
+    .await?;
+    post.set_rule(Some(&more), "One page more").await?;
+    let store = &post.desk.store;
+    let here = NeedsAt::Project(&post.desk.project);
+    let number = done(
+        store
+            .always_needs_person(tap(), here, Action::Outside)
+            .await?,
+    );
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
+    assert_eq!(post.question().await?.unwrap().input, pages(3));
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&[], &[]))
+            .await?,
+    );
+    post.see(&Letter {
+        pages: 5,
+        ..signed(1)
+    })
+    .await?;
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    assert_eq!(post.question().await?.unwrap().input, pages(6));
+    Ok(())
+}
+
+/// When both protections apply to an action, another task still cannot do it while
+/// the owner reads the question.
+#[tokio::test]
+async fn a_rule_that_rests_for_two_reasons_keeps_both() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let other = post.desk.ready("Read the letter").await?;
+    let store = &post.desk.store;
+    link(store, "home", outside::letter("one", &other)).await?;
+    post.desk.drop(&post.task).await?;
+    post.desk.take_up(&post.task).await?;
+    let here = NeedsAt::Project(&post.desk.project);
+    let number = done(
+        store
+            .always_needs_person(tap(), here, Action::Outside)
+            .await?,
+    );
+    assert_eq!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::CameBack(CameBack::TakenUp))
+    );
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&[], &[]))
+            .await?,
+    );
+    post.task = other;
+    assert_eq!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    Ok(())
+}
+
+/// A no counts for this version. And a draft that no rule wants any more goes away by itself.
+#[tokio::test]
+async fn a_no_to_a_rule_that_asked_stays_and_what_it_wants_no_more_goes() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    post.let_act(Who::ByItself).await?;
+    done(
+        store
+            .always_needs_person(tap(), NeedsAt::Space, Action::Outside)
+            .await?,
+    );
+    post.by_rule(None, 1).await?;
+    let id = post.drafts().await?.remove(0).0;
+    done(store.decline_action(tap(), &id, 1).await?);
+    assert_eq!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::AskedOwner)
+    );
+    assert!(!post.wants_no_more().await?, "it is answered");
+
+    post.see(&signed(2)).await?;
+    post.by_rule(None, 1).await?;
+    let asks = store.asked_by_rules("home", &post.ids.artifact).await?;
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].of.1, SEND);
+    let other: Vec<_> = asks
+        .into_iter()
+        .filter(|one| one.of.1 != SEND)
+        .map(|one| one.question)
+        .collect();
+    let still = store.ask_no_more("home", &other, 2);
+    assert!(!still.await?);
+    assert!(post.wants_no_more().await?);
+    let states: Vec<_> = post.drafts().await?.into_iter().map(|one| one.1).collect();
+    assert_eq!(states, ["declined", "outdated"]);
+    // It can be right once more, and then the owner is asked again.
+    post.by_rule(None, 1).await?;
+    assert_eq!(post.drafts().await?.len(), 3);
+    Ok(())
+}
+
+/// What an agent asks for under a rule waits for the owner too, with the words of the agent.
+#[tokio::test]
+async fn what_an_agent_asks_for_waits_where_it_needs_a_person() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    post.let_act(Who::Worker).await?;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Outside);
+    let number = done(kept.await?);
+    let ask = || Some(of(&draft, &worker));
+    let no = post.by_rule(ask(), 1).await?;
+    assert!(matches!(no, Allowed::No(NotNow::NeedsPerson(_))), "{no:?}");
+    assert_eq!(post.drafts().await?, [], "it is there already");
+    done(post.taps(post.reading().await?, Some(&draft)).await?);
+    // Another action is not what the owner said.
+    done(
+        store
+            .needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]))
+            .await?,
+    );
+    Ok(())
+}
+
+/// A letter of two tasks is one letter. What holds one of them holds it.
+#[tokio::test]
+async fn an_artifact_of_two_tasks_follows_the_strictest_of_both() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    post.let_act(Who::ByItself).await?;
+    let aim = Aim {
+        name: "Careful",
+        goal: "",
+        reached_when: "",
+        wanted_by: None,
+    };
+    let initiative = store.create_initiative(tap(), &post.desk.project, aim);
+    let initiative = done(initiative.await?);
+    let other = post.desk.ready("Write to the other baker").await?;
+    link(store, "home", outside::letter("one", &other)).await?;
+    done(
+        store
+            .move_task(tap(), &other, None, Some(&initiative))
+            .await?,
+    );
+    let at = NeedsAt::Initiative(&initiative);
+    done(
+        store
+            .always_needs_person(tap(), at, Action::Outside)
+            .await?,
+    );
+    let no = post.by_rule(None, 1).await?;
+    let Allowed::No(NotNow::NeedsPerson(by)) = no else {
+        panic!("{no:?}")
+    };
+    assert_eq!(by.level, Level::Initiative);
+    Ok(())
+}
+
+/// The owner lets something else stand in for the merge, or says that a request is over once it is merged.
+#[tokio::test]
+async fn what_merges_by_another_way_needs_a_person_too() -> Result<()> {
+    for stands_in in [true, false] {
+        let mut post = Post::open().await?;
+        let mut act = post.kind.acts[SEND].clone();
+        if stands_in {
+            post.does = "merge";
+        } else {
+            let merged = Condition {
+                of: Of::Field("state".into()),
+                test: Test::Is(Value::Text("merged".into())),
+            };
+            let later = Later {
+                part: None,
+                also: vec![],
+                happened: vec![merged],
+                instead: vec![],
+                failed: vec![],
+                minutes: 60,
+                flaky: vec![],
+                real: vec![],
+            };
+            act.later = Some(ComesLater {
+                later,
+                holds: false,
+            });
+        }
+        post.kind.acts.insert(post.does.into(), act);
+        post.let_act(Who::ByItself).await?;
+        let store = &post.desk.store;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
+        done(kept.await?);
+        let no = post.by_rule(None, 1).await?;
+        let Allowed::No(NotNow::NeedsPerson(by)) = no else {
+            panic!("{no:?}")
+        };
+        assert_eq!(by.action, Action::Merge);
+    }
+    Ok(())
 }
 
 /// The page of an artifact can be older than the archive. What another project still has goes on.
@@ -711,6 +1104,1046 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
     Ok(())
 }
 
+/// How work comes back that was put aside or finished.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Returns {
+    TakenUp,
+    /// Its initiative was complete, and the owner opened that again.
+    OpenedAgain,
+}
+
+async fn rests_after(way: Returns) -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let store = &desk.store;
+    post.let_act(Who::ByItself).await?;
+    match way {
+        Returns::TakenUp => {
+            desk.drop(task).await?;
+            desk.take_up(task).await?;
+        }
+        Returns::OpenedAgain => {
+            desk.accept_all(task).await?;
+            desk.merged(task, true).await?;
+            let (it, version) = desk.completes(task).await?;
+            done(store.open_initiative(tap(), &it, version).await?);
+        }
+    }
+    let because = match way {
+        Returns::TakenUp => CameBack::TakenUp,
+        Returns::OpenedAgain => CameBack::OpenedAgain,
+    };
+    // Nothing would happen yet, so nobody has to know.
+    let at = RestsAt::Task(task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!((rest.because, rest.then.len()), (because, 0));
+    let before = as_shown(rest);
+
+    // It asks once, with the exact words, and does nothing by itself.
+    let rests = Allowed::No(NotNow::CameBack(because));
+    assert_eq!(post.by_rule(None, 2).await?, rests, "nobody tapped");
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 2).await?, asked, "asked once");
+    let question = post.question().await?.expect("a question");
+    assert_eq!(question.why.as_deref(), Some(because.says()));
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    let would = Would::Act {
+        title: words().title,
+        changes: words().changes,
+        artifact: post.ids.artifact.clone(),
+        on: "A letter".into(),
+        still_asks: false,
+    };
+    assert_eq!(rest.then, [(question.id.clone(), would)]);
+
+    // Only the tap for what is on screen now lets the rule act, and once.
+    let shown = [as_shown(rest)];
+    let said = store.let_rules_act(tap(), at, &[before]).await?;
+    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(post.by_rule(None, 3).await?, asked);
+    done(store.let_rules_act(tap(), at, &shown).await?);
+    assert_eq!(post.question().await?, None, "nobody has to answer it");
+    let id = began(post.by_rule(None, 3).await?);
+    post.ends(&id, ActionState::Did).await?;
+    assert!(matches!(post.by_rule(None, 4).await?, Allowed::No(_)));
+    assert_eq!(store.resting_rules("home", at).await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_rests_for_a_task_that_is_taken_up_again() -> Result<()> {
+    rests_after(Returns::TakenUp).await
+}
+
+#[tokio::test]
+async fn a_rule_rests_for_the_tasks_of_an_initiative_that_is_opened_again() -> Result<()> {
+    rests_after(Returns::OpenedAgain).await
+}
+
+/// One yes is about one thing. The rules still ask before the next one.
+#[tokio::test]
+async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let question = post.question().await?.expect("a question");
+    let yes = done(post.taps(post.reading().await?, Some(&question.id)).await?);
+    post.ends(&yes, ActionState::Did).await?;
+    let unsigned = |draft| Letter {
+        signed: false,
+        ..signed(draft)
+    };
+    post.see(&unsigned(2)).await?;
+    post.see(&signed(3)).await?;
+    assert_eq!(post.by_rule(None, 3).await?, rests, "it asks again");
+    let question = post.question().await?.expect("about the newer one");
+
+    // A no holds for this version, and the owner can still let the rules act.
+    let no = desk.store.decline_action(tap(), &question.id, 4).await?;
+    done(no);
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 4).await?, asked);
+    post.see(&signed(4)).await?;
+    assert_eq!(post.by_rule(None, 5).await?, rests);
+    // What it waited for goes and comes back. Whoever saw it gone and says so late ends no question that is wanted again.
+    let late = post.asked_by_rules(task).await?;
+    post.see(&unsigned(4)).await?;
+    post.see(&signed(4)).await?;
+    assert_eq!(post.by_rule(None, 5).await?, asked);
+    assert!(!desk.store.ask_no_more("home", &late, 5).await?);
+    assert!(post.question().await?.is_some());
+    // It is gone from the same draft, so the question goes too.
+    post.see(&unsigned(4)).await?;
+    let asked = post.asked_by_rules(task).await?;
+    assert!(desk.store.ask_no_more("home", &asked, 6).await?);
+    assert!(!desk.store.ask_no_more("home", &asked, 6).await?);
+    assert_eq!(post.question().await?, None);
+    Ok(())
+}
+
+/// A page can show the words of a rule that counts no more. No yes to those does what another one wants.
+#[tokio::test]
+async fn a_question_belongs_to_the_rule_that_asked_it() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let sends = |pages: f64| {
+        let mut choice = if_signed(Who::ByItself);
+        let input = Limit::Is(Value::Number(pages));
+        choice.input.insert("pages".into(), input);
+        choice
+    };
+    post.set_rule(Some(&sends(1.0)), "One page").await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    let old = [as_shown(rest)];
+
+    post.set_rule(Some(&sends(7.0)), "Seven pages").await?;
+    assert_eq!(post.question().await?, None, "gone with its rule");
+    let late = desk.store.let_rules_act(tap(), at, &old).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(post.by_rule(None, 3).await?, rests, "it asks anew");
+    let question = post.question().await?.expect("a question");
+    assert_eq!(question.input, pages(7));
+
+    // A no is one to these words only.
+    done(desk.store.decline_action(tap(), &question.id, 4).await?);
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 4).await?, asked);
+    post.set_rule(Some(&sends(3.0)), "Three pages").await?;
+    assert_eq!(post.by_rule(None, 5).await?, rests);
+    assert_eq!(post.question().await?.expect("a question").input, pages(3));
+
+    // One for this place alone counts first, and the wider one goes on beside it.
+    let here = (RulePlace::Artifact(&post.ids.artifact), 0);
+    let four = sends(4.0);
+    post.set_rule_at(here, Some(&four), "Four pages").await?;
+    assert_eq!(post.question().await?, None, "another rule counts here");
+    assert_eq!(post.by_rule(None, 6).await?, rests);
+    assert_eq!(post.question().await?.expect("a question").input, pages(4));
+    Ok(())
+}
+
+/// The owner takes back their yes to the kind, or wants something else of it.
+#[tokio::test]
+async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()> {
+    let mut post = Post::open().await?;
+    let agreed = BTreeMap::new();
+    done(
+        (post
+            .desk
+            .store
+            .agree_to_kind(tap(), "letter", "files", &agreed))
+        .await?,
+    );
+    post.let_act(Who::ByItself).await?;
+    post.desk.drop(&post.task).await?;
+    post.desk.take_up(&post.task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let yes = post.desk.store.kind_yeses("home").await?.remove(0).at;
+    done(post.desk.store.take_back_kind(tap(), "letter", yes).await?);
+    assert_eq!(post.question().await?, None);
+
+    let given = "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+        VALUES ('home','letter',1,'{}','files','owner',1)";
+    let ended = "UPDATE kind_overrides SET ended_by='owner', ended_at=2";
+    for (sql, over) in [(given, 1), (ended, 0)] {
+        assert_eq!(post.by_rule(None, 3).await?, rests, "it asks anew");
+        sqlx::query(sql).execute(&post.desk.raw).await?;
+        assert_eq!(post.question().await?, None, "{sql}");
+        post.kind.over = over;
+    }
+    let there = (post.desk.store.artifact("home", &post.ids.artifact).await?).unwrap();
+    assert_eq!(there.actions.len(), 3, "each stays in the history");
+    Ok(())
+}
+
+/// One change that ends the question of both tasks stands in the history once. Two reasons are two.
+#[tokio::test]
+async fn a_question_that_ended_for_all_tasks_stands_in_the_history_once() -> Result<()> {
+    for one_reason in [true, false] {
+        let mut post = Post::open().await?;
+        post.let_act(Who::ByItself).await?;
+        let first = post.task.clone();
+        let other = post.desk.ready("Write to the other baker").await?;
+        link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+        for task in [&first, &other] {
+            post.desk.drop(task).await?;
+            post.desk.take_up(task).await?;
+            post.task = task.clone();
+            let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+            assert_eq!(post.by_rule(None, 2).await?, rests);
+        }
+        let (store, id) = (&post.desk.store, &post.ids.artifact);
+        if !one_reason {
+            let asked = post.asked_by_rules(&first).await?;
+            assert!(store.ask_no_more("home", &asked, 3).await?);
+        }
+        post.set_rule(None, "").await?;
+        let there = (store.artifact("home", id).await?).unwrap();
+        let states: Vec<_> = there.actions.iter().map(|one| one.state).collect();
+        let once = [ActionState::Outdated; 2];
+        assert_eq!(states, once[usize::from(one_reason)..]);
+    }
+    Ok(())
+}
+
+/// Only a question can be the same as another one. What was stopped right before it left says why, each for itself.
+#[tokio::test]
+async fn each_try_that_was_stopped_says_why() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    post.let_act(Who::ByItself).await?;
+    let other = post.desk.ready("Write to the other baker").await?;
+    link(store, "home", outside::letter("one", &other)).await?;
+    let mut says = vec![];
+    for task in [&post.task, &post.task, &other] {
+        let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?");
+        let look = look.bind(&post.ids.artifact);
+        let wanted = ByRule {
+            look: look.fetch_one(&post.desk.raw).await?,
+            what: ToActFor {
+                artifact: &post.ids.artifact,
+                action: SEND,
+                task,
+                draft: None,
+            },
+            kind: &post.kind,
+            operation: &outside::request(),
+            words: &|given, _| Ok((given.clone(), words())),
+        };
+        let plan = store.prepare_action("home", wanted, 2).await?.unwrap();
+        let pause = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'owner')";
+        if says.is_empty() {
+            let pause = sqlx::query(pause).bind(&post.desk.project);
+            pause.execute(&post.desk.raw).await?;
+        } else {
+            post.desk.drop(task).await?;
+        }
+        says.push(store.send_prepared("home", &plan, 2).await?.unwrap_err());
+        let goes_on = sqlx::query("DELETE FROM pauses");
+        goes_on.execute(&post.desk.raw).await?;
+        if says.len() == 2 {
+            post.desk.take_up(task).await?;
+        }
+    }
+    assert_eq!(says[0], "The project is paused.");
+    assert_eq!(says[1..], ["The task or its initiative ended."; 2]);
+    let there = (store.artifact("home", &post.ids.artifact).await?).unwrap();
+    assert_eq!(there.actions.len(), 3);
+    Ok(())
+}
+
+/// Their no counts for both tasks of the project, so once the rule wants that again, the newer question is over at both. A
+/// task of another project has another rule, and nobody said no there.
+#[tokio::test]
+async fn what_the_rule_wants_no_more_is_over_for_all_tasks_of_the_project() -> Result<()> {
+    for is_elsewhere in [false, true] {
+        println!("{is_elsewhere}");
+        let mut post = Post::open().await?;
+        let mut one_more = if_signed(Who::ByItself);
+        let step = Limit::Step {
+            from: "pages".into(),
+            step: 1.0,
+            at_least: None,
+            at_most: None,
+        };
+        one_more.input.insert("pages".into(), step);
+        let long = |pages| Letter { pages, ..signed(1) };
+        post.see(&long(6)).await?;
+        post.set_rule(Some(&one_more), "One page more").await?;
+        let first = post.task.clone();
+        if is_elsewhere {
+            post.desk.project = new_project(&post.desk.store).await?;
+            post.set_rule(Some(&one_more), "One page more").await?;
+        }
+        let other = post.desk.ready("Write to the other baker").await?;
+        link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+        for task in [&first, &other] {
+            post.desk.drop(task).await?;
+            post.desk.take_up(task).await?;
+        }
+        let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        let asked = Allowed::No(NotNow::AskedOwner);
+        assert_eq!(post.by_rule(None, 2).await?, rests);
+        let seven = post.question().await?.expect("a question");
+        done(post.desk.store.decline_action(tap(), &seven.id, 3).await?);
+        post.see(&long(8)).await?;
+        for task in [&first, &other] {
+            post.task = task.clone();
+            assert_eq!(post.by_rule(None, 4).await?, rests);
+        }
+        // Something was read that makes no difference, and each still has its own question.
+        post.see(&long(8).remark("r1", "Kim", "Nice.")).await?;
+        for task in [&first, &other] {
+            post.task = task.clone();
+            assert_eq!(post.by_rule(None, 5).await?, asked);
+        }
+        post.see(&long(6)).await?;
+        post.task = first.clone();
+        assert_eq!(post.by_rule(None, 6).await?, asked);
+        assert_eq!(post.question().await?.is_some(), is_elsewhere);
+        let at = RestsAt::Artifact(&post.ids.artifact);
+        for rest in post.desk.store.resting_rules("home", at).await? {
+            let asks = is_elsewhere && rest.task == other;
+            assert_eq!(rest.then.len(), usize::from(asks), "{}", rest.task);
+        }
+        post.task = other.clone();
+        let says = if is_elsewhere { rests } else { asked };
+        assert_eq!(post.by_rule(None, 7).await?, says);
+        let there = post.question().await?.map(|one| one.input);
+        assert_eq!(there, is_elsewhere.then(|| pages(7)));
+    }
+    Ok(())
+}
+
+/// The owner says no to what the rule wants now, while the other task still has its question from before.
+#[tokio::test]
+async fn a_no_for_one_task_ends_the_older_question_of_the_other() -> Result<()> {
+    let mut post = Post::open().await?;
+    let mut one_more = if_signed(Who::ByItself);
+    let step = Limit::Step {
+        from: "pages".into(),
+        step: 1.0,
+        at_least: None,
+        at_most: None,
+    };
+    one_more.input.insert("pages".into(), step);
+    let long = |pages| Letter { pages, ..signed(1) };
+    post.see(&long(8)).await?;
+    post.set_rule(Some(&one_more), "One page more").await?;
+    let first = post.task.clone();
+    let other = post.desk.ready("Write to the other baker").await?;
+    link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    for task in [&first, &other] {
+        post.desk.drop(task).await?;
+        post.desk.take_up(task).await?;
+        post.task = task.clone();
+        assert_eq!(post.by_rule(None, 2).await?, rests);
+    }
+    post.see(&long(6)).await?;
+    post.task = first;
+    assert_eq!(post.by_rule(None, 3).await?, rests);
+    let seven = post.question().await?.expect("a question");
+    assert_eq!(seven.input, pages(7));
+    done(post.desk.store.decline_action(tap(), &seven.id, 4).await?);
+    post.task = other;
+    let looks = async || {
+        let store = &post.desk.store;
+        let all = store
+            .rules_here("home", &post.ids.artifact, &post.kind, 5)
+            .await?;
+        let one = all.into_iter().find(|one| one.task == post.task);
+        Ok::<_, sqlx::Error>(one.expect("its rule").asks_anew)
+    };
+    assert!(looks().await?, "nine is still there");
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 5).await?, asked);
+    assert_eq!(post.question().await?, None);
+    assert!(!looks().await?, "that is all");
+    Ok(())
+}
+
+/// Both of them would send the same letter, so the owner sees one question and answers it once. Each task still says that
+/// it would, because each can be let alone.
+#[tokio::test]
+async fn one_answer_is_enough_for_all_tasks_that_came_back() -> Result<()> {
+    for says_no in [true, false] {
+        let mut post = Post::open().await?;
+        post.let_act(Who::ByItself).await?;
+        let first = post.task.clone();
+        let other = post.desk.ready("Write to the other baker").await?;
+        link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+        for task in [&first, &other] {
+            post.desk.drop(task).await?;
+            post.desk.take_up(task).await?;
+            post.task = task.clone();
+            let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+            assert_eq!(post.by_rule(None, 2).await?, rests);
+        }
+        let there = (post.desk.store.artifact("home", &post.ids.artifact).await?).unwrap();
+        assert_eq!((there.actions.len(), there.artifact.asks), (1, 1));
+        assert_eq!(post.desk.store.open_actions("home").await?.len(), 1);
+        let question = post.question().await?.expect("a question");
+        let at = RestsAt::Artifact(&post.ids.artifact);
+        let rests = post.desk.store.resting_rules("home", at).await?;
+        assert_eq!(rests.len(), 2);
+        for rest in &rests {
+            assert_eq!((rest.then.len(), &rest.then[0].0), (1, &question.id));
+        }
+        if says_no {
+            done((post.desk.store.decline_action(tap(), &question.id, 3)).await?);
+        } else {
+            done(post.taps(post.reading().await?, Some(&question.id)).await?);
+            post.ends(&question.id, ActionState::Did).await?;
+        }
+        assert_eq!(post.question().await?, None);
+        let there = (post.desk.store.artifact("home", &post.ids.artifact).await?).unwrap();
+        assert_eq!(there.actions.len(), 1, "it was one question");
+        if says_no {
+            // What they said no to does not happen for the other task either, and for none that joins later.
+            post.desk.lets_rules_act(&first).await?;
+            let later = post.desk.ready("Write to a third baker").await?;
+            link(&post.desk.store, "home", outside::letter("one", &later)).await?;
+            for task in [first, other, later] {
+                post.task = task;
+                let no = Allowed::No(NotNow::AskedOwner);
+                assert_eq!(post.by_rule(None, 3).await?, no);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A rule for something else, or one that a narrower one comes before, changes nothing about a question.
+#[tokio::test]
+async fn a_question_stays_whatever_rule_comes_that_is_not_for_it() -> Result<()> {
+    for is_wide in [false, true] {
+        let post = Post::open().await?;
+        let Post { desk, task, .. } = &post;
+        let other = desk.ready("Write to the other baker").await?;
+        let elsewhere = link(&desk.store, "home", outside::letter("two", task)).await?;
+        let here = match is_wide {
+            true => RulePlace::Project,
+            false => RulePlace::Artifact(&post.ids.artifact),
+        };
+        let choice = if_signed(Who::ByItself);
+        post.set_rule_at((here, 0), Some(&choice), "Here").await?;
+        desk.drop(task).await?;
+        desk.take_up(task).await?;
+        let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        assert_eq!(post.by_rule(None, 2).await?, rests);
+        let question = post.question().await?.expect("a question").id;
+        let never = if_signed(Who::Owner);
+        let mut others = vec![
+            RulePlace::Task(&other),
+            RulePlace::Artifact(&elsewhere.artifact),
+        ];
+        if !is_wide {
+            others.push(RulePlace::Project);
+        }
+        for place in others {
+            post.set_rule_at((place, 0), Some(&never), "Never").await?;
+            let rules = desk.store.rules("home", &desk.project).await?;
+            let mut theirs = rules.iter().filter(|one| one.says == "Never");
+            let number = theirs.next().unwrap().number;
+            let there = post.question().await?.map(|one| one.id);
+            assert_eq!(there.as_ref(), Some(&question), "{place:?} came");
+            post.set_rule_at((place, number), None, "").await?;
+            let there = post.question().await?.map(|one| one.id);
+            assert_eq!(there.as_ref(), Some(&question), "{place:?} ended");
+        }
+        let rules = desk.store.rules("home", &desk.project).await?;
+        post.set_rule_at((here, rules[0].number), None, "").await?;
+        assert_eq!(post.question().await?, None, "its own one ended");
+    }
+    Ok(())
+}
+
+/// Rules ask nothing new in a pause, so nobody can say what would happen after it, and the tap has to wait.
+#[tokio::test]
+async fn nobody_lets_rules_act_in_a_pause() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let before = desk.store.resting_rules("home", at).await?.remove(0);
+    assert!(!before.paused);
+    let shown = [as_shown(before)];
+    sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'owner')")
+        .bind(&desk.project)
+        .execute(&desk.raw)
+        .await?;
+    assert!(desk.store.resting_rules("home", at).await?.remove(0).paused);
+    let late = desk.store.let_rules_act(tap(), at, &shown).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    assert!(post.question().await?.is_some(), "a yes to this one works");
+    sqlx::query("DELETE FROM pauses").execute(&desk.raw).await?;
+    done(desk.store.let_rules_act(tap(), at, &shown).await?);
+    Ok(())
+}
+
+/// Two tasks have the same letter, and only one of them was put aside. The other one never stopped.
+#[tokio::test]
+async fn a_rule_goes_on_for_a_task_that_was_never_dropped() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let back = post.task.clone();
+    let always = post.desk.ready("Write to the other baker").await?;
+    link(&post.desk.store, "home", outside::letter("one", &always)).await?;
+    post.desk.drop(&back).await?;
+    post.desk.take_up(&back).await?;
+    let here = (post.desk.store)
+        .rules_here("home", &post.ids.artifact, &post.kind, 2)
+        .await?;
+    let rests: BTreeMap<_, _> = (here.iter().filter(|one| one.rule.action == SEND))
+        .map(|one| (one.task.clone(), one.came_back))
+        .collect();
+    let expected = [
+        (back.clone(), Some(CameBack::TakenUp)),
+        (always.clone(), None),
+    ];
+    assert_eq!(rests, expected.into());
+    let no = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, no);
+    post.task = always;
+    let id = began(post.by_rule(None, 2).await?);
+    post.ends(&id, ActionState::Did).await?;
+    // Nobody asks for what was done.
+    let at = RestsAt::Artifact(&post.ids.artifact);
+    post.see(&signed(2)).await?;
+    let rest = post.desk.store.resting_rules("home", at).await?;
+    assert_eq!((rest.len(), rest[0].then.len()), (1, 0));
+    Ok(())
+}
+
+/// What an agent wants in a task that came back stays a draft, although a rule allows it otherwise.
+#[tokio::test]
+async fn an_agent_also_waits_for_the_owner_in_a_task_that_came_back() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(Some(of(&draft, &worker)), 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    let [(id, Would::Act { still_asks, .. })] = &rest.then[..] else {
+        panic!("{:?}", rest.then)
+    };
+    assert_eq!((id, still_asks), (&draft, &true));
+    desk.lets_rules_act(task).await?;
+    // This one is with the owner already, also if the agent says the same again or the rule is a new one.
+    for new_rule in [false, true] {
+        if new_rule {
+            post.let_act(Who::Worker).await?;
+        }
+        assert_eq!(post.wants(&worker).await?, draft);
+        let left = Allowed::No(NotNow::AskedOwner);
+        let again = post.by_rule(Some(of(&draft, &worker)), 3).await?;
+        assert_eq!(again, left, "{new_rule}");
+        let question = post.question().await?.expect("still a draft");
+        assert_eq!(question.id, draft);
+    }
+    // The next one goes.
+    post.see(&signed(2)).await?;
+    let next = post.wants(&worker).await?;
+    assert_ne!(next, draft);
+    began(post.by_rule(Some(of(&next, &worker)), 4).await?);
+    Ok(())
+}
+
+/// An agent proposed it, and the look before its rule is asked takes a while. Meanwhile the owner lets their rules act for
+/// what the page lists, and this is not on that list.
+#[tokio::test]
+async fn what_an_agent_proposed_right_before_the_tap_waits_for_the_owner() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let rest = desk
+        .store
+        .resting_rules("home", RestsAt::Task(task))
+        .await?;
+    assert_eq!(rest[0].then, [], "its rule was not asked yet");
+    desk.lets_rules_act(task).await?;
+    let left = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(Some(of(&draft, &worker)), 2).await?, left);
+    // The next one goes.
+    post.see(&signed(2)).await?;
+    let next = post.wants(&worker).await?;
+    began(post.by_rule(Some(of(&next, &worker)), 3).await?);
+    Ok(())
+}
+
+/// The rule could do it when the owner let their rules act, and the list did not say so, for whatever reason. So it asks
+/// for itself. What nobody could have done then goes by the rules.
+#[tokio::test]
+async fn what_a_rule_could_do_at_the_tap_and_was_not_listed_still_asks() -> Result<()> {
+    let unread = "UPDATE artifacts SET why='Nobody answers.', why_since=1";
+    for (case, asks) in [
+        ("nothing changed", true),
+        ("another version", false),
+        ("a new rule", false),
+        ("the version of then, unread at the tap", true),
+        ("the version of then twice, unread at the tap", true),
+        ("another version, unread at the tap", true),
+        ("the version of then, never read before", true),
+        (
+            "another version than the first one that was read, unread at the tap",
+            false,
+        ),
+        ("another version after it asked", true),
+        ("a new rule after it asked", false),
+        (
+            "the version of then, once Orchard did something there",
+            true,
+        ),
+    ] {
+        println!("{case}");
+        let post = Post::open().await?;
+        let Post { desk, task, .. } = &post;
+        post.let_act(Who::ByItself).await?;
+        desk.drop(task).await?;
+        desk.take_up(task).await?;
+        if case.contains("unread") {
+            sqlx::query(unread).execute(&desk.raw).await?;
+        }
+        if case.contains("never") {
+            let never = "UPDATE artifacts SET read_at=NULL";
+            sqlx::query(never).execute(&desk.raw).await?;
+        }
+        let at = RestsAt::Task(task);
+        let before = desk.store.resting_rules("home", at).await?;
+        assert_eq!(before[0].then, [], "nobody asked");
+        desk.lets_rules_act_as_listed(task).await?;
+        assert_eq!(desk.store.resting_rules("home", at).await?, []);
+
+        if case.contains("unread") {
+            let here = (desk.store).rules_here("home", &post.ids.artifact, &post.kind, 2);
+            assert_eq!(here.await?[0].came_back, Some(CameBack::TakenUp));
+        }
+        let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        if case.contains("first one") {
+            post.see(&signed(1)).await?;
+        }
+        if case.contains("after it asked") {
+            assert_eq!(post.by_rule(None, 2).await?, rests);
+        }
+        if case.contains("another version") {
+            post.see(&signed(2)).await?;
+        } else if case.contains("the version of then") {
+            post.see(&signed(1)).await?;
+        }
+        if case.contains("twice") {
+            post.see(&signed(1)).await?;
+        }
+        if case.contains("a new rule") {
+            post.let_act(Who::ByItself).await?;
+        }
+        if case.contains("did something") {
+            // As when a request of the owner ends in the look that sees it.
+            let own = "UPDATE artifacts SET reading=reading+1";
+            sqlx::query(own).execute(&desk.raw).await?;
+        }
+        if asks {
+            assert_eq!(post.by_rule(None, 3).await?, rests);
+            let rest = desk.store.resting_rules("home", at).await?.remove(0);
+            let question = post.question().await?.expect("a question");
+            assert_eq!(rest.then.len(), 1);
+            assert_eq!(
+                (&rest.then[0].0, rest.since),
+                (&question.id, before[0].since)
+            );
+            desk.lets_rules_act_as_listed(task).await?;
+        }
+        began(post.by_rule(None, 4).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_answer_and_the_return_from_it_let_no_unlisted_rule_act() -> Result<()> {
+    for unread in [false, true] {
+        let post = Post::open().await?;
+        let Post {
+            desk, task, ids, ..
+        } = &post;
+        let read = async |now, draft, at| {
+            let letter = Letter {
+                at: Some(at),
+                ..signed(draft)
+            };
+            see(&desk.store, "home", &ids.artifact, now, &letter).await
+        };
+        read(1, 1, 20).await?;
+        post.comes_back_with_two_rules().await?;
+        if unread {
+            sqlx::query("UPDATE artifacts SET why='Nobody answers.', why_since=1")
+                .execute(&desk.raw)
+                .await?;
+        }
+        desk.lets_rules_act_as_listed(task).await?;
+        read(2, 2, 10).await?;
+        let hour = 3_600_002;
+        read(hour, 2, 10).await?;
+        let there = desk.store.artifact("home", &ids.artifact).await?.unwrap();
+        assert_eq!(there.artifact.version, "draft-2");
+        assert_eq!(there.artifact.why, None);
+        assert!(post.question().await?.is_none());
+        for (now, draft, at) in [(hour, 2, 10), (hour + 1, 1, 20)] {
+            read(now, draft, at).await?;
+            let rules = desk
+                .store
+                .rules_here("home", &ids.artifact, &post.kind, now)
+                .await?;
+            assert_eq!(rules.len(), 2);
+            assert!(rules.iter().all(|r| r.came_back == Some(CameBack::TakenUp)));
+        }
+        let held = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        assert_eq!(post.by_rule(None, hour + 2).await?, held);
+        assert!(post.question().await?.is_some());
+        desk.lets_rules_act_as_listed(task).await?;
+        let id = began(post.by_rule(None, hour + 3).await?);
+        post.ends(&id, ActionState::Did).await?;
+        assert_eq!(
+            post.asks_first(&ids.artifact).await?,
+            asks_first(true, false)
+        );
+        let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?")
+            .bind(&ids.artifact)
+            .fetch_one(&desk.raw)
+            .await?;
+        assert_eq!(post.act_after("print", look, None, hour + 4).await?, held);
+        desk.lets_rules_act_as_listed(task).await?;
+        read(hour + 5, 3, 30).await?;
+        assert_eq!(
+            post.asks_first(&ids.artifact).await?,
+            asks_first(false, false)
+        );
+    }
+    Ok(())
+}
+
+/// Nobody could know at the tap what an agent proposes later, so its rule counts for that, also at the same version.
+#[tokio::test]
+async fn what_an_agent_proposes_after_the_tap_goes_by_the_rules() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    desk.lets_rules_act_as_listed(task).await?;
+    let here = (desk.store).rules_here("home", &post.ids.artifact, &post.kind, 2);
+    assert_eq!(here.await?[0].came_back, None);
+    let draft = post.wants(&worker).await?;
+    began(post.by_rule(Some(of(&draft, &worker)), 2).await?);
+    Ok(())
+}
+
+impl Post {
+    /// For which actions here a rule of this task asks first.
+    async fn asks_first(&self, artifact: &str) -> Result<BTreeMap<String, bool>> {
+        let here = self.desk.store.rules_here("home", artifact, &self.kind, 3);
+        let here = here.await?.into_iter().filter(|one| one.task == self.task);
+        let here = here.map(|one| (one.rule.action, one.came_back.is_some()));
+        Ok(here.collect())
+    }
+
+    /// Two rules of the project act by themselves, and the task comes back.
+    async fn comes_back_with_two_rules(&self) -> Result<()> {
+        self.let_act(Who::ByItself).await?;
+        let prints = NewRule {
+            kind: "letter",
+            action: "print",
+            place: RulePlace::Project,
+            choice: Some(&if_signed(Who::ByItself)),
+            says: "Print it",
+            digest: &self.kind.digest,
+            was: 0,
+        };
+        let set = self
+            .desk
+            .store
+            .set_rule(tap(), &self.desk.project, prints, 1);
+        done(set.await?);
+        self.desk.drop(&self.task).await?;
+        self.desk.take_up(&self.task).await
+    }
+}
+
+fn asks_first(print: bool, send: bool) -> BTreeMap<String, bool> {
+    [("print".to_owned(), print), (SEND.to_owned(), send)].into()
+}
+
+/// The list named one of them. That is no yes to the other one, nor to another action at the same artifact, also once the
+/// first one is done.
+#[tokio::test]
+async fn the_tap_is_only_for_what_the_list_named() -> Result<()> {
+    let mut post = Post::open().await?;
+    let (first, task) = (post.ids.artifact.clone(), post.task.clone());
+    let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
+    see(&post.desk.store, "home", &other.artifact, 1, &signed(1)).await?;
+    post.comes_back_with_two_rules().await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    post.desk.lets_rules_act_as_listed(&task).await?;
+    assert_eq!(post.asks_first(&first).await?, asks_first(true, false));
+    assert_eq!(
+        post.asks_first(&other.artifact).await?,
+        asks_first(true, true)
+    );
+    let looks = post.desk.store.artifacts_that_rest("home").await?;
+    assert_eq!(looks.len(), 2, "other rules ask there at once");
+    let id = began(post.by_rule(None, 3).await?);
+    post.ends(&id, ActionState::Did).await?;
+    assert_eq!(post.asks_first(&first).await?, asks_first(true, false));
+    post.ids.artifact = other.artifact;
+    assert_eq!(post.by_rule(None, 3).await?, rests, "nobody saw this one");
+    // It waits for its answer. That holds nothing else back.
+    post.see(&signed(2)).await?;
+    assert_eq!(
+        post.asks_first(&post.ids.artifact).await?,
+        asks_first(false, true)
+    );
+    Ok(())
+}
+
+/// The rules act again, and only one artifact still asks. An agent asks for a pull request then and proposes something at
+/// another artifact, and both go by the rules: to answer that question does not say that the agent asked while they rested.
+#[tokio::test]
+async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
+    let mut post = Post::open().await?;
+    let task = post.task.clone();
+    let other = link(&post.desk.store, "home", outside::letter("two", &task)).await?;
+    see(&post.desk.store, "home", &other.artifact, 1, &signed(1)).await?;
+    post.let_act(Who::ByItself).await?;
+    post.desk.drop(&task).await?;
+    post.desk.take_up(&task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    post.desk.lets_rules_act_as_listed(&task).await?;
+    let worker = done(post.desk.start(&task, 0).await?).worker;
+    let new = NewWish {
+        call: "one",
+        task: &task,
+        input: &Values::new(),
+        why: "It is done.",
+        how: "gh",
+    };
+    post.desk.store.wish_to_create(&worker, new, 3).await?;
+    let third = link(&post.desk.store, "home", outside::letter("three", &task)).await?;
+    see(&post.desk.store, "home", &third.artifact, 1, &signed(1)).await?;
+    let here = (RulePlace::Artifact(&third.artifact), 0);
+    let worker_may = if_signed(Who::Worker);
+    post.set_rule_at(here, Some(&worker_may), "The agent may")
+        .await?;
+    post.ids.artifact = third.artifact.clone();
+    let draft = post.wants(&worker).await?;
+    post.ids.artifact = other.artifact;
+    assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
+    post.desk.lets_rules_act_as_listed(&task).await?;
+    began(post.by_rule(None, 5).await?);
+    let wish = post.desk.store.wish("home", &task).await?.expect("asked");
+    assert!(!wish.is_left, "{wish:?}");
+    post.ids.artifact = third.artifact;
+    began(post.by_rule(Some(of(&draft, &worker)), 6).await?);
+    Ok(())
+}
+
+/// The same version of the letter can say something else by now, and then its rule wants something else. The list shows
+/// that before the tap counts for it, and a no was one to what the owner saw.
+#[tokio::test]
+async fn a_question_follows_what_its_rule_wants_now() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let mut one_more = if_signed(Who::ByItself);
+    let step = Limit::Step {
+        from: "pages".into(),
+        step: 1.0,
+        at_least: None,
+        at_most: None,
+    };
+    one_more.input.insert("pages".into(), step);
+    let long = |pages| Letter { pages, ..signed(1) };
+    post.see(&long(1)).await?;
+    post.set_rule(Some(&one_more), "One page more").await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let first = post.question().await?.expect("a question");
+    assert_eq!(first.input, pages(2));
+
+    // Something else was read that makes no difference to it.
+    post.see(&long(1).remark("r1", "Kim", "Nice.")).await?;
+    assert_eq!(post.by_rule(None, 3).await?, asked);
+    assert_eq!(post.question().await?.expect("the same").id, first.id);
+
+    post.see(&long(4)).await?;
+    // Its rule was not asked since, so the tap is no yes to what it wants now.
+    let at = RestsAt::Task(task);
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then[0].0, first.id);
+    let old = as_shown(rest);
+    assert_eq!(post.by_rule(None, 4).await?, rests);
+    let second = post.question().await?.expect("another one");
+    assert_eq!(second.input, pages(5));
+    let there = desk.store.artifact("home", &post.ids.artifact).await?;
+    let mut asks = there.expect("there").actions;
+    asks.retain(|one| one.state == ActionState::Asks);
+    assert_eq!(asks.len(), 1, "one question at a time");
+    let late = desk.store.let_rules_act(tap(), at, &[old]).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    post.see(&long(6)).await?;
+    desk.lets_rules_act_as_listed(task).await?;
+    assert_eq!(post.by_rule(None, 5).await?, rests, "the list said five");
+    let third = post.question().await?.expect("a third one");
+    assert_eq!(third.input, pages(7));
+
+    done(desk.store.decline_action(tap(), &third.id, 6).await?);
+    post.see(&long(6).remark("r2", "Kim", "Well.")).await?;
+    assert_eq!(post.by_rule(None, 7).await?, asked, "they said no to that");
+    post.see(&long(8)).await?;
+    assert_eq!(post.by_rule(None, 8).await?, rests, "and not to this");
+    let nine = post.question().await?.expect("a fourth one");
+    assert_eq!(nine.input, pages(9));
+    // Then it wants again what they said no to, and the list keeps nothing that no rule wants.
+    post.see(&long(6)).await?;
+    assert_eq!(post.by_rule(None, 8).await?, asked);
+    assert_eq!(post.question().await?, None);
+    assert_eq!(desk.store.resting_rules("home", at).await?, []);
+    post.see(&long(8)).await?;
+    assert_eq!(post.by_rule(None, 8).await?, rests, "it asks once more");
+    desk.lets_rules_act_as_listed(task).await?;
+    began(post.by_rule(None, 9).await?);
+    Ok(())
+}
+
+/// Orchard could not read it any more when the owner tapped, so what its rule asked can be about something else, and the
+/// list does not promise it.
+#[tokio::test]
+async fn what_cannot_be_read_at_the_tap_is_not_listed_and_asks_again() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    sqlx::query("UPDATE artifacts SET why='Nobody answers.', why_since=1")
+        .execute(&desk.raw)
+        .await?;
+    let rest = desk
+        .store
+        .resting_rules("home", RestsAt::Task(task))
+        .await?;
+    assert_eq!(rest[0].then, []);
+    desk.lets_rules_act_as_listed(task).await?;
+    // Nobody answered it, so also something newer does not let it go.
+    post.see(&signed(1)).await?;
+    post.see(&signed(2)).await?;
+    assert_eq!(post.by_rule(None, 3).await?, rests);
+    Ok(())
+}
+
+/// The draft stays, but no rule would send it any more, so nothing is left to let act.
+#[tokio::test]
+async fn a_draft_waits_for_no_rule_that_is_over() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(Some(of(&draft, &worker)), 2).await?, rests);
+    post.set_rule(None, "").await?;
+    let rest = desk.store.resting_rules("home", RestsAt::Task(task));
+    assert_eq!(rest.await?.remove(0).then, []);
+    assert_eq!(post.question().await?.expect("still a draft").id, draft);
+    Ok(())
+}
+
+/// Data from before this has no such row, so whatever was taken up long ago goes on as before.
+#[tokio::test]
+async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    for table in ["resting_rules", "still_resting"] {
+        sqlx::query(&format!("DROP TABLE {table}"))
+            .execute(&desk.raw)
+            .await?;
+    }
+    for trigger in [
+        "asked_by_other_rule",
+        "asked_by_ended_rule",
+        "asked_before_other_yes",
+        "asked_before_override",
+        "asked_before_ended_override",
+    ] {
+        sqlx::query(&format!("DROP TRIGGER {trigger}"))
+            .execute(&desk.raw)
+            .await?;
+    }
+    sqlx::query("ALTER TABLE artifact_actions DROP COLUMN rests")
+        .execute(&desk.raw)
+        .await?;
+    sqlx::query("PRAGMA user_version=73")
+        .execute(&desk.raw)
+        .await?;
+    let store = Store::open(&desk.file).await?;
+    assert_eq!(store.resting_rules("home", RestsAt::Task(task)).await?, []);
+    began(post.by_rule(None, 2).await?);
+    Ok(())
+}
+
 /// A small fixed generator (xorshift), so a seed always gives the same order.
 struct Pick(u64);
 
@@ -844,6 +2277,8 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         operation: &operation,
                         proposal: None,
                         again_of,
+                        names: &[],
+                        tasks: &[],
                         retry_of: None,
                     };
                     store.begin_action(named(&request), new, 1)
@@ -964,6 +2399,8 @@ async fn owner_does(
         operation: &outside::request(),
         proposal: None,
         again_of: None,
+        names: &[],
+        tasks: &[],
         retry_of: None,
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
@@ -1260,6 +2697,8 @@ async fn what_was_sent_stays_known_whatever_the_owner_changes_meanwhile() -> Res
         operation: &outside::request(),
         proposal: None,
         again_of: None,
+        names: &[],
+        tasks: &[],
         retry_of: None,
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
@@ -1311,6 +2750,513 @@ async fn a_new_place_waits_for_the_owner() -> Result<()> {
     done(confirm("shop/mail").await?);
     assert_eq!(place().await?.counts(), Place::At("shop/mail"));
     assert_eq!(confirm("shop/mail").await?, outdated);
+    Ok(())
+}
+
+/// One look that could not read it takes the question away. Once it can be read again, the owner is asked
+/// again, also if it needs no person any more.
+#[tokio::test]
+async fn a_question_that_went_away_for_a_moment_comes_back_to_the_owner() -> Result<()> {
+    // What an agent proposes meanwhile is no answer to it.
+    for proposes in [false, true] {
+        let post = Post::open().await?;
+        let store = &post.desk.store;
+        post.let_act(Who::ByItself).await?;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Outside);
+        let number = done(kept.await?);
+        let held = |now: &Allowed| matches!(now, Allowed::No(NotNow::NeedsPerson(_)));
+        assert!(held(&post.by_rule(None, 1).await?));
+        let asks = async || -> Result<usize> {
+            let all = post.drafts().await?.into_iter();
+            Ok(all.filter(|(_, state, _)| state == "asks").count())
+        };
+        assert_eq!(asks().await?, 1);
+
+        let id = &post.ids.artifact;
+        let look = store.begin_look("home", id, 2).await?.unwrap();
+        let away = Seen::Unknown("Nobody answers.", None);
+        store
+            .keep_look("home", id, look, &post.kind, away, 2)
+            .await?;
+        assert!(post.wants_no_more().await?);
+        assert_eq!(asks().await?, 0);
+        let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
+        done(ended.await?);
+
+        post.see(&signed(1)).await?;
+        if proposes {
+            let worker = done(post.desk.start(&post.task, 0).await?).worker;
+            post.wants(&worker).await?;
+        }
+        for now in [3, 4] {
+            let again = post.by_rule(None, now).await?;
+            assert_eq!(again, Allowed::No(NotNow::AskedOwner));
+            assert_eq!(asks().await?, 1, "once, and an agent proposes: {proposes}");
+        }
+        // The next version has nothing to do with that.
+        post.see(&signed(2)).await?;
+        let next = post.by_rule(None, 5).await?;
+        assert!(matches!(next, Allowed::Now { .. }), "{next:?}");
+    }
+    Ok(())
+}
+
+/// What an agent proposed is with the owner, and the same call once more does not take it from them.
+#[tokio::test]
+async fn a_draft_that_waits_for_the_owner_stays_with_them() -> Result<()> {
+    for is_paused in [false, true] {
+        let post = Post::open().await?;
+        let store = &post.desk.store;
+        post.let_act(Who::Worker).await?;
+        let worker = done(post.desk.start(&post.task, 0).await?).worker;
+        let draft = post.wants(&worker).await?;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Outside);
+        let number = done(kept.await?);
+        let project = &post.desk.project;
+        // Whatever else is in its way at that moment.
+        if is_paused {
+            done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+        }
+        let no = post.by_rule(Some(of(&draft, &worker)), 1).await?;
+        assert!(matches!(no, Allowed::No(_)), "{no:?}");
+        if is_paused {
+            let paused = post.desk.sees(&post.task).await?.number;
+            done(store.go_on(tap(), project, paused, &[]).await?);
+        }
+        let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
+        done(ended.await?);
+        let again = post.wants(&worker).await?;
+        assert_eq!(again, draft);
+        let now = post.by_rule(Some(of(&again, &worker)), 2).await?;
+        assert_eq!(now, Allowed::No(NotNow::AskedOwner), "paused: {is_paused}");
+    }
+    Ok(())
+}
+
+/// Nobody could look when the agent asked, so its draft went to the owner without another word. It stays
+/// there too once they end the setting.
+#[tokio::test]
+async fn a_draft_that_nobody_could_look_for_stays_with_the_owner() -> Result<()> {
+    for (held, merge_too) in [(false, false), (false, true), (true, false)] {
+        let post = Post::open().await?;
+        let store = &post.desk.store;
+        post.let_act(Who::Worker).await?;
+        let worker = done(post.desk.start(&post.task, 0).await?).worker;
+        // Another action has nothing to do with it.
+        let action = if held { Action::Outside } else { Action::Start };
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, action);
+        let number = done(kept.await?);
+        if merge_too {
+            let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
+            done(kept.await?);
+        }
+        let draft = post.wants(&worker).await?;
+        let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
+        done(ended.await?);
+        let again = post.wants(&worker).await?;
+        assert_eq!(again, draft);
+        let now = post.by_rule(Some(of(&again, &worker)), 2).await?;
+        if held {
+            assert_eq!(now, Allowed::No(NotNow::AskedOwner));
+        } else {
+            assert!(matches!(now, Allowed::Now { .. }), "{now:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A phase whose news came and which rests, because a start needs a person in the whole space.
+struct NewsRests {
+    task: String,
+    phase: String,
+    link: LinkIds,
+    /// Of the setting.
+    number: i64,
+}
+
+impl NewsRests {
+    /// Without `of_phase` its link is for whichever phase has its turn.
+    async fn begin(post: &Post, of_phase: bool) -> Result<Self> {
+        let (desk, store) = (&post.desk, &post.desk.store);
+        done(store.set_balanced(tap(), "codex", true, false).await?);
+        let task = desk.ready("Answer the baker").await?;
+        desk.accept(&task, 0).await?;
+        let phase = desk.phases(&task).await?[1].0.clone();
+        let mut new = outside::letter("two", &task);
+        new.about.phase = of_phase.then_some(&*phase);
+        let link = link(store, "home", new).await?;
+        let first = Letter {
+            draft: 1,
+            ..Letter::default()
+        };
+        see(store, "home", &link.artifact, 1, &first).await?;
+        let worker = done(desk.start(&task, 1).await?).worker;
+        let on = [WaitsFor {
+            artifact: link.artifact.clone(),
+            reading: 1,
+            events: vec!["signed".into()],
+        }];
+        let saving = Saving {
+            after: 0,
+            files: "waits",
+            note: "",
+            handled: &[],
+        };
+        let waits = store.wait_for(&worker, saving, &on, 7, 0).await?;
+        assert_eq!(waits, Waiting::Began);
+        store.confirm_stopped(&worker).await?;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Start);
+        let number = done(kept.await?);
+        see(store, "home", &link.artifact, 1, &signed(1)).await?;
+        let usable = BTreeSet::from(["letter".into()]);
+        let ended = store.end_waits("home", &usable, &|| 60_000).await?;
+        assert_eq!(ended, [&*phase]);
+        assert!(store.to_continue("home").await?[0].needs.is_some());
+        Ok(Self {
+            task,
+            phase,
+            link,
+            number,
+        })
+    }
+
+    /// An earlier Orchard reopened the phase before this one without cancelling its wait.
+    /// Exercise those records too, after checking that reopening today does cancel it.
+    async fn turn_goes_away(&self, desk: &Desk) -> Result<()> {
+        let came: bool = sqlx::query_scalar("SELECT by_news FROM news_waits WHERE phase=?")
+            .bind(&self.phase)
+            .fetch_one(&desk.raw)
+            .await?;
+        self.reopen(desk).await?;
+        if came {
+            let old =
+                sqlx::query("UPDATE news_waits SET by_news=1, why=NULL WHERE phase=? AND why=?")
+                    .bind(&self.phase)
+                    .bind("You opened earlier work again meanwhile.")
+                    .execute(&desk.raw)
+                    .await?;
+            assert_eq!(old.rows_affected(), 1);
+        }
+        assert_eq!(desk.store.to_continue("home").await?, []);
+        Ok(())
+    }
+
+    async fn reopen(&self, desk: &Desk) -> Result<()> {
+        let result = desk.phases(&self.task).await?[0].3.clone().unwrap();
+        let undoes = Undoes {
+            publication: 1,
+            saves: &[(self.phase.clone(), 1)],
+            ..Undoes::default()
+        };
+        done(desk.store.reopen(tap(), &result, undoes, "Again").await?);
+        assert_eq!(desk.store.to_continue("home").await?, []);
+        Ok(())
+    }
+
+    /// The owner says that nobody needs its news.
+    async fn puts_away(&self, store: &Store) -> Result<()> {
+        let all = store.news_of_task("home", &self.task).await?;
+        let one = all.iter().find(|one| one.link.id == self.link.link);
+        let one = one.unwrap();
+        let news = one.waiting.iter().chain(&one.held).map(|one| one.id);
+        let news: Vec<i64> = news.collect();
+        let put_away = store.handle_news(tap(), &self.link.link, &news, false);
+        done(put_away.await?);
+        Ok(())
+    }
+
+    /// The owner ends the setting and lets all or nothing of what the page names go on.
+    async fn setting_ends(&self, desk: &Desk, all: bool) -> Result<Vec<ToContinue>> {
+        let then = desk.store.goes_on_then("home", self.number).await?.unwrap();
+        let shown = then.shown();
+        let lets = if all { &shown[..] } else { &[] };
+        let at = NeedsAt::Space;
+        let ended = (desk.store).needs_no_person(tap(), at, self.number, (&shown, lets));
+        done(ended.await?);
+        Ok(then.continues)
+    }
+}
+
+#[tokio::test]
+async fn reopening_today_ends_the_wait_even_when_a_setting_also_holds_it() -> Result<()> {
+    let post = Post::open().await?;
+    let desk = &post.desk;
+    let rests = NewsRests::begin(&post, true).await?;
+    rests.reopen(desk).await?;
+    assert_eq!(rests.setting_ends(desk, true).await?, []);
+    desk.accept(&rests.task, 0).await?;
+    assert_eq!(desk.store.to_continue("home").await?, []);
+    Ok(())
+}
+
+/// The news came and its phase rested. Then its turn went away, and comes again after the owner ended the
+/// setting. The page named it, and it goes on only if they chose it.
+#[tokio::test]
+async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
+    for (away, chosen) in [(false, false), (true, false), (true, true)] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        let named = rests.setting_ends(desk, chosen).await?;
+        assert_eq!(named.len(), 1, "away: {away}");
+        assert_eq!(named[0].away, away);
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        let goes = store.to_continue("home").await?.len();
+        assert_eq!(goes, usize::from(chosen), "away: {away}");
+    }
+    Ok(())
+}
+
+/// Whoever takes a dropped task up again, or brings a phase back that they went on without, starts nothing with
+/// it. So the page does not name its news, and ending the setting changes nothing about that.
+#[tokio::test]
+async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
+    for (dropped, ends_before) in [(true, true), (true, false), (false, true), (false, false)] {
+        let how = format!("dropped {dropped}, the setting ends first {ends_before}");
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&rests.task).execute(&desk.raw).await?;
+        if dropped {
+            desk.drop(&rests.task).await?;
+        } else {
+            let task = store.task("home", &rests.task).await?.unwrap();
+            let rest = task.rest.expect("the rest only reads");
+            done(store.leave_out(tap(), &rests.task, &rest).await?);
+        }
+        if ends_before {
+            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+        }
+        if dropped {
+            desk.take_up(&rests.task).await?;
+        } else {
+            let task = store.task("home", &rests.task).await?.unwrap();
+            let left_out = task.left_out.unwrap().id;
+            done(store.bring_back(tap(), &rests.task, &left_out).await?);
+        }
+        if !ends_before {
+            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+        }
+        assert_eq!(store.to_continue("home").await?, [], "{how}");
+    }
+    Ok(())
+}
+
+/// Its account may spend nothing either. Allowing that does not let it go on, so that page does not name it
+/// before the setting ends. The end of the setting does, also if its turn went away: nobody would name it then.
+#[tokio::test]
+async fn news_that_rested_is_named_also_if_its_account_may_spend_nothing() -> Result<()> {
+    for (away, chosen) in [(false, false), (false, true), (true, false), (true, true)] {
+        let how = format!("away {away}, chosen {chosen}");
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+        done(none.await?);
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        let allowed = async || store.continues_when_allowed("home", "codex", &|| 1).await;
+        assert_eq!(allowed().await?.unwrap(), [], "{how}");
+        assert_eq!(rests.setting_ends(desk, chosen).await?.len(), 1, "{how}");
+        let then = allowed().await?.unwrap();
+        assert_eq!(then.len(), usize::from(chosen && !away), "{how}");
+        let named: Vec<_> = then
+            .into_iter()
+            .map(|one| (one.phase, one.generation))
+            .collect();
+        let allows = orchard_store::Allows {
+            starts: &[],
+            goes_on: &named,
+            later: true,
+        };
+        done(
+            store
+                .allow(tap(), "codex", Budget::NotSet, allows, &|| 1)
+                .await?,
+        );
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        let goes = store.to_continue("home").await?.len();
+        // The later budget tap names nothing whose turn is away, so that agent asks again.
+        assert_eq!(goes, usize::from(chosen && !away), "{how}");
+    }
+    Ok(())
+}
+
+/// The page promises nothing about news that the owner put away.
+#[tokio::test]
+async fn news_that_nobody_needs_is_not_named() -> Result<()> {
+    for away in [false, true] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        rests.puts_away(store).await?;
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        assert_eq!(rests.setting_ends(desk, false).await?, [], "away: {away}");
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        assert_eq!(store.to_continue("home").await?, []);
+    }
+    Ok(())
+}
+
+/// A worker of the phase before can have it at that moment, and give it back.
+#[tokio::test]
+async fn news_that_another_worker_has_now_is_named() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, false).await?;
+    rests.turn_goes_away(desk).await?;
+    let worker = done(desk.start(&rests.task, 0).await?).worker;
+    store.lease(&worker, order().policy).await?;
+    let news = store.news_of_task("home", &rests.task).await?;
+    let news = news.iter().map(|one| (one.waiting.len(), one.given.len()));
+    assert_eq!(news.collect::<Vec<_>>(), [(0, 1)]);
+    assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
+    Ok(())
+}
+
+/// Once the owner gives the link to a later phase, nobody waits for its news any more, also if it comes back.
+#[tokio::test]
+async fn news_that_the_owner_gives_to_a_later_phase_starts_nobody() -> Result<()> {
+    for away in [false, true] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        let later = desk.phases(&rests.task).await?[2].0.clone();
+        let of = |phase| About {
+            role: "What this task writes",
+            wants: &[],
+            phase: Some(phase),
+        };
+        let link = &rests.link.link;
+        done(store.change_link(tap(), link, 1, of(&later)).await?);
+        assert_eq!(rests.setting_ends(desk, false).await?, []);
+        done(store.change_link(tap(), link, 2, of(&rests.phase)).await?);
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        assert_eq!(store.to_continue("home").await?, [], "away: {away}");
+        let waits = store.news_waits("home", Some(&rests.task)).await?;
+        let why = "The news came. You gave it to another phase.";
+        assert_eq!(waits[0].why.as_deref(), Some(why));
+    }
+    Ok(())
+}
+
+/// What is left belongs to a later phase, so this one never gets it.
+#[tokio::test]
+async fn news_of_a_later_phase_names_nobody_else() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    rests.puts_away(store).await?;
+    let later = desk.phases(&rests.task).await?[2].0.clone();
+    let wants = [("signed".to_owned(), How::Wake)];
+    let mut new = outside::letter("three", &rests.task);
+    new.about.phase = Some(&later);
+    new.about.wants = &wants;
+    let other = link(store, "home", new).await?;
+    let first = Letter {
+        draft: 1,
+        ..Letter::default()
+    };
+    see(store, "home", &other.artifact, 1, &first).await?;
+    see(store, "home", &other.artifact, 1, &signed(1)).await?;
+    let all = store.news_of_task("home", &rests.task).await?;
+    let one = all.iter().find(|one| one.link.id == other.link).unwrap();
+    assert!(!one.waiting.is_empty(), "it has news");
+    rests.turn_goes_away(desk).await?;
+    assert_eq!(rests.setting_ends(desk, true).await?, []);
+    Ok(())
+}
+
+/// An archived project comes back, and nobody would name it then if its turn is away.
+#[tokio::test]
+async fn news_in_an_archived_project_is_named() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    desk.goes_to_the_archive().await?;
+    let named = rests.setting_ends(desk, false).await?;
+    let [one] = &named[..] else {
+        panic!("{named:?}")
+    };
+    assert!(one.paused && !one.away);
+    desk.comes_back().await?;
+    rests.turn_goes_away(desk).await?;
+    let pause = desk.sees(&rests.task).await?.number;
+    done(store.go_on(tap(), &desk.project, pause, &[]).await?);
+    desk.accept(&rests.task, 0).await?;
+    assert_eq!(store.to_continue("home").await?, []);
+    Ok(())
+}
+
+/// Ending the setting must name even a later start. Ending a pause names only what can go on then.
+#[tokio::test]
+async fn news_at_a_limit_is_named_for_the_setting_but_waits_on_resume() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let other = desk.ready("Other").await?;
+    let worker = done(desk.start(&other, 0).await?).worker;
+    let rests = NewsRests::begin(&post, true).await?;
+    let soon = sqlx::query_scalar("SELECT unixepoch()+1800")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        store
+            .end_run(&worker, Ending::Failed, "Usage limit reached.", Some(soon))
+            .await?
+    );
+    store.confirm_stopped(&worker).await?;
+    done(
+        store
+            .pause(tap(), &desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+
+    let shown = rests.setting_ends(desk, true).await?;
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].limited && shown[0].paused);
+    let resume = async || store.continues_when_it_goes_on("home", &desk.project).await;
+    assert_eq!(resume().await?, []);
+    sqlx::query("UPDATE runs SET limited_until=unixepoch()-1 WHERE phase=?")
+        .bind(&worker.phase)
+        .execute(&desk.raw)
+        .await?;
+    let ready = resume().await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].phase, rests.phase);
+    Ok(())
+}
+
+/// Nothing can happen in the archive, so no page says that it goes on from there, although the owner let it.
+#[tokio::test]
+async fn news_in_an_archived_project_goes_on_only_once_that_is_back() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    assert_eq!(rests.setting_ends(desk, true).await?.len(), 1);
+    desk.goes_to_the_archive().await?;
+    let then = store.continues_when_it_goes_on("home", &desk.project);
+    assert_eq!(then.await?, []);
+    desk.comes_back().await?;
+    let then = store.continues_when_it_goes_on("home", &desk.project);
+    assert_eq!(then.await?.len(), 1);
     Ok(())
 }
 

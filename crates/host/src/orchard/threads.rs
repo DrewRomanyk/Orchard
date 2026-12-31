@@ -15,6 +15,7 @@ use super::{
     runner,
     runs::{Why, now},
     show,
+    steering::steers,
 };
 use crate::{
     desk::{Digest, LogPart, ThreadLine, ThreadToRead},
@@ -38,11 +39,21 @@ fn about_a_thread(refusal: Refusal) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
 
+/// The number of the owner's message by its name on the page.
+fn number_of(of: OwnWords<'_>, message: &str) -> Reply<i64> {
+    let named = match of {
+        OwnWords::Note { .. } => message.strip_prefix('m'),
+        _ => Some(message),
+    };
+    let number = named.and_then(|named| named.parse().ok());
+    number.ok_or_else(|| super::nothing_here("message"))
+}
+
 impl Orchard {
     pub(super) async fn all_threads(&self) -> Reply<Vec<Thread>> {
         let threads = self.store.threads(SPACE).await?;
         let now = now();
-        Ok(threads.iter().map(|view| shown(view, now)).collect())
+        Ok((threads.iter()).map(|view| self.shown(view, now)).collect())
     }
 
     pub(super) async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
@@ -51,7 +62,15 @@ impl Orchard {
     }
 
     pub(super) async fn show_thread(&self, thread: &str) -> Reply<Thread> {
-        Ok(shown(&self.thread_view(thread).await?, now()))
+        Ok(self.shown(&self.thread_view(thread).await?, now()))
+    }
+
+    fn shown(&self, view: &ThreadView, now: i64) -> Thread {
+        let mut shown = shown(view, now);
+        if shown.run.ending.is_none() {
+            shown.run.hears = self.live.hears(&view.phase, shown.run.generation);
+        }
+        shown
     }
 
     pub(super) async fn talk_in(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
@@ -131,10 +150,15 @@ impl Orchard {
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         }
         let view = self.thread_view(thread).await?;
+        let has_words = write.text.is_some();
+        let steered = steers(write.steer, write.interrupt, write.working, has_words)?;
         if write.interrupt == Some(true) {
             return self.interrupt_there(owner, &view, write).await;
         }
         let tap = tap(owner, &write.request_id);
+        if steered {
+            self.can_steer(tap, &view.phase, write.generation).await?;
+        }
         let asks = asks::asked(write.asks.as_ref());
         let mut reads = None;
         // An agent at work gets the message whatever its tool says now. Nothing starts.
@@ -176,7 +200,11 @@ impl Orchard {
             reads: reads.as_ref(),
         };
         let wrote = (self.store).write_in_thread(tap, thread, text, shown, finds, order);
-        if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_a_thread)? {
+        let wrote = did(wrote.await?).map_err(about_a_thread)?;
+        if let (true, Did::Now(None)) = (steered, &wrote) {
+            self.tell_agent(tap, &view.phase, write.generation);
+        }
+        if let Did::Now(Some(handed)) = wrote {
             fault::point("thread started");
             self.launch(handed.worker, account.id, write.signed_in);
         }
@@ -237,13 +265,7 @@ impl Orchard {
                 fits("The message", text.trim(), LONGEST_MESSAGE)?;
             }
         }
-        let named = match of {
-            OwnWords::Note { .. } => change.message.strip_prefix('m'),
-            _ => Some(&*change.message),
-        };
-        let Some(message) = named.and_then(|named| named.parse().ok()) else {
-            return Err(super::nothing_here("message"));
-        };
+        let message = number_of(of, &change.message)?;
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &change.request_id);
         let change = store::NewWords {
@@ -253,6 +275,44 @@ impl Orchard {
             says: change.text.as_deref(),
         };
         did(self.store.change_words(tap, change).await?)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// The agent at work there ends and goes on with words that wait for it already.
+    pub(super) async fn interrupt_with(
+        &self,
+        owner: &str,
+        of: OwnWords<'_>,
+        with: &InterruptWith,
+    ) -> Reply<()> {
+        let message = number_of(of, &with.message)?;
+        let tap = tap(owner, &with.request_id);
+        // One that was made gets its answer, also if its Lead or its account is gone since.
+        let phase = match self.store.was_made(tap).await? {
+            true => None,
+            false => Some(match of {
+                OwnWords::Lead(project) => self.lead_phase(project).await?,
+                OwnWords::Thread(thread) => self.thread_view(thread).await?.phase,
+                OwnWords::Note { phase, .. } => phase.to_owned(),
+            }),
+        };
+        if let Some(phase) = &phase {
+            self.can_interrupt(tap, phase).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let pays = match &phase {
+            Some(phase) => self.pays_now(phase).await?,
+            None => interrupts::Pays::nobody(),
+        };
+        let words = store::WaitingWords {
+            of,
+            message,
+            was: &with.was,
+            generation: with.generation,
+        };
+        let done = (self.store).interrupt_with_waiting(tap, words, pays.now());
+        self.end_interrupted(did(done.await?)?).await?;
         self.changed();
         Ok(())
     }
@@ -345,7 +405,7 @@ impl Orchard {
     }
 
     /// The commit that every run in a thread begins with.
-    async fn no_files(&self) -> Reply<String> {
+    pub(super) async fn no_files(&self) -> Reply<String> {
         let place = self.empty_place().await?;
         let empty = runner(move || place.empty_base()).await?;
         Ok(empty.as_str().into())

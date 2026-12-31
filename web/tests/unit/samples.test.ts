@@ -42,7 +42,7 @@ const allowing = (sample("accounts") as Account[]).map(({ id }) => paths.read.al
 
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
-  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.workflowUses]: sample("host/WorkflowUse"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
+  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.workflowUses]: sample("host/WorkflowUse"), [paths.read.leftRuns]: sample("host/LeftRun"), [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
   [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
   ...Object.fromEntries(allowing.map((path) => [path, sample("host/Allowing")[0]])),
 };
@@ -77,7 +77,7 @@ for (const [file, name, path, section] of [
   ["Settings", "SettingsPage", paths.read.accounts, "accounts"], ["Settings", "SettingsPage", paths.read.packs, "packs"], ["Work", "WorkPage", paths.read.allTasks, undefined],
 ] as const) {
   test(`${name} ${section ?? ""} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...allowing, ...rows], common);
+    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.leftRuns, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...allowing, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
     if (section === "accounts") assert.match(html, /as soon as you tap/, "what allowing one would let start");
@@ -107,4 +107,11 @@ test("a question is said to be the worker's own only while the Lead changed no w
   };
   assert.equal(await says([{ ...asked!, original }]), "The Lead asks");
   assert.equal(await says([asked!]), "The worker asks");
+});
+
+test("a step that is over without an agent is none that can start by itself", async () => {
+  const { canStart, unstarted } = (await vite.ssrLoadModule("/src/screens/ByItself.tsx")) as typeof import("../../src/screens/ByItself.tsx");
+  const steps = [{ id: "d", name: "Draft the design", status: "done" }, { id: "b", name: "Implement", status: "ready" }, { id: "r", name: "Look again", status: "left_out" }];
+  assert.deepEqual(unstarted({ phaseDetails: steps } as Task).map(({ id }) => id), ["b"]);
+  assert.equal(canStart({ stage: "open", phaseDetails: [steps[0], steps[2]] } as Task), false);
 });

@@ -2,20 +2,24 @@
 
 use std::collections::BTreeSet;
 
-use orchard_core::{Pace, lead::Skip};
+use orchard_core::{Pace, lead::Skip, needs_person::Action};
 use serde::Serialize;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, ToStart, Worker,
-    beforehand::ready,
+    beforehand::{note_rests, ready},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
-    runs::{AtWork, Of, at_work, cut_off, end_waiting},
+    needs_person::{About, held_since},
+    runs::{AtWork, Of, at_work, cut_off, end_unbegun, end_waiting},
     tasks::project_of,
     values::json,
 };
+
+/// What the owner reads of a run that a pause ended.
+pub const ENDED_BY_PAUSE: &str = "Stopped because you paused its project.";
 
 /// How a project stands with its pauses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,7 +62,12 @@ pub enum Running<'a> {
     MayFinish,
     /// The same, but these did not begin, each phase with its generation. What did not begin is no
     /// worker that finishes, so the pause ends it.
-    MayFinishBut(&'a [(String, i64)]),
+    MayFinishBut {
+        /// Those the Host still sees waiting, across projects.
+        waits: &'a [(String, i64)],
+        /// Those the page promised would end.
+        shown: &'a [(String, i64)],
+    },
     /// The ones on screen, each phase with its generation. Nobody stops one that they did not see.
     Stop(&'a [(String, i64)]),
 }
@@ -89,10 +98,13 @@ impl Store {
     ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
         let shown: Option<BTreeSet<_>> = match running {
-            Running::MayFinish | Running::MayFinishBut(_) => None,
+            Running::MayFinish | Running::MayFinishBut { .. } => None,
             Running::Stop(shown) => Some(shown.iter().map(|(id, g)| (&**id, *g)).collect()),
         };
-        let what = json(&("pause", project, newest, &shown));
+        let mut what = json(&("pause", project, newest, &shown));
+        if let Running::MayFinishBut { shown, .. } = running {
+            with_waits(&mut what, shown);
+        }
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Project(project))
@@ -130,9 +142,14 @@ impl Store {
             }
             hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
         }
-        if let Running::MayFinishBut(waits) = running {
-            stopped = end_waiting(&mut tx, space, Of::Project(project), waits).await?;
+        if let Running::MayFinishBut { waits, shown } = running {
+            let ended = end_waiting(&mut tx, space, Of::Project(project), waits, shown).await?;
+            let Some(ended) = ended else {
+                return Ok(Refusal::Outdated.into());
+            };
+            stopped = ended;
         }
+        mark_pause(&mut tx, space, project, None).await?;
         hand_up_held(&mut tx, space, project).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
@@ -148,7 +165,7 @@ impl Store {
     /// What starts as soon as the project goes on, because the owner approved it beforehand and it
     /// got ready meanwhile. The page shows it before the tap.
     pub async fn starts_when_it_goes_on(&self, space: &str, project: &str) -> Result<Vec<ToStart>> {
-        ready(&mut *self.0.begin().await?, space, Some(project)).await
+        only_paused(&mut *self.0.begin().await?, space, project).await
     }
 
     /// End the pause with this number. `starts` is what [`Store::starts_when_it_goes_on`] gave, each
@@ -172,7 +189,7 @@ impl Store {
         {
             return Ok(earlier.into());
         }
-        let now = ready(&mut tx, space, Some(project)).await?;
+        let now = only_paused(&mut tx, space, project).await?;
         let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
         if now != shown {
             return Ok(Refusal::Outdated.into());
@@ -192,6 +209,7 @@ impl Store {
         if ended.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        note_rests(&mut tx, space).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -216,6 +234,7 @@ impl Store {
         if shown.number == 0 || !goes_on(&mut tx, tap.space, &project, task, shown).await? {
             return Ok(Refusal::Outdated.into());
         }
+        note_rests(&mut tx, tap.space).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -229,9 +248,11 @@ impl Store {
         task: &str,
         shown: PauseShown,
         waits: &[(String, i64)],
+        on_screen: &[(String, i64)],
     ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
-        let what = json(&("hold", task, shown));
+        let mut what = json(&("hold", task, shown));
+        with_waits(&mut what, on_screen);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
@@ -245,7 +266,11 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         say(&mut tx, space, task, open, false).await?;
-        let ended = end_waiting(&mut tx, space, Of::Task(task), waits).await?;
+        let ended = end_waiting(&mut tx, space, Of::Task(task), waits, on_screen).await?;
+        let Some(ended) = ended else {
+            return Ok(Refusal::Outdated.into());
+        };
+        mark_pause(&mut tx, space, &project, Some(task)).await?;
         hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
@@ -253,44 +278,94 @@ impl Store {
     }
 }
 
-/// The only place that says whether a pause counts for something. Read in the transaction that acts
-/// on it, so that no tap of the owner lands in between.
-pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>) -> Result<Pace> {
-    let (held, id) = match start {
+/// What only the pause of this project holds.
+async fn only_paused(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Vec<ToStart>> {
+    let mut all = ready(tx, space, Some(project)).await?;
+    all.retain(|one| one.needs.is_none());
+    Ok(all)
+}
+
+/// The only place that says whether something may start with a pause, or where the owner keeps every
+/// start for a person. Read in the transaction that acts on it, so that no tap of the owner lands in
+/// between. `tapped` is when they tapped for exactly this start, if they did.
+pub(crate) async fn pace(
+    tx: &mut SqliteConnection,
+    space: &str,
+    start: For<'_>,
+    tapped: Option<i64>,
+) -> Result<Pace> {
+    let (held, id, about) = match start {
         For::Thread | For::Nothing => return Ok(Pace::Runs),
         For::Phase(id) => (
-            "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phases p USING(space,task)
-                WHERE p.space=? AND p.id=?)",
+            "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phase_owners p USING(space,task)
+                WHERE p.space=? AND p.phase=?)",
             id,
+            About::Phase(id),
         ),
         For::Lead(id) => (
             "SELECT EXISTS (SELECT 1 FROM pauses
                 WHERE space=? AND project=? AND ended_at IS NULL)",
             id,
+            About::Project(id),
         ),
     };
     let held = sqlx::query_scalar(held).bind(space).bind(id);
-    Ok(match held.fetch_one(tx).await? {
-        true => Pace::Paused,
-        false => Pace::Runs,
+    if held.fetch_one(&mut *tx).await? {
+        return Ok(Pace::Paused);
+    }
+    let needs = held_since(tx, space, Action::Start, about, tapped).await?;
+    Ok(match needs {
+        Some(_) => Pace::NeedsPerson,
+        None => Pace::Runs,
     })
 }
 
+/// Preserve receipts from before a page could name waiters. A retry compares only what the
+/// owner sent, even when the first request has already ended those waits.
+fn with_waits(what: &mut String, shown: &[(String, i64)]) {
+    if !shown.is_empty() {
+        *what = json(&(&*what, shown.iter().collect::<BTreeSet<_>>()));
+    }
+}
+
+/// A disk wait can become known only after Resume. Transaction order also distinguishes a Lead
+/// started by the owner in this pause from one started in the same millisecond just before it.
+async fn mark_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    task: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE workers SET paused_since_start=1
+        WHERE space=?1 AND state='active' AND paused_since_start=0 AND phase IN (
+            SELECT id FROM phases WHERE space=?1 AND project=?2 AND (?3 IS NULL OR task=?3))",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(task)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Ends this worker, of which nothing began yet, if a pause came after the tap that started it. The pause
-/// itself ends only those of which the Host knew by then that they wait. True if it did.
+/// itself ends only those of which the Host knew by then that they wait. True if it did. Its end is
+/// recorded at once, so that nobody ever reads that it stopped without reading why, also after a crash.
 pub(crate) async fn end_if_paused_since(
     tx: &mut SqliteConnection,
     worker: &Worker,
 ) -> Result<bool> {
-    // A tap in the pause lets its task go on. Nothing says that of a Lead, so there the time counts.
     let project: Option<String> = sqlx::query_scalar(
         "SELECT p.project FROM workers w JOIN runs r USING(space,phase,generation)
+            JOIN ran_on o USING(space,phase,generation)
             JOIN phases p ON p.space=w.space AND p.id=w.phase
-        WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active' AND r.ending IS NULL
-        AND CASE WHEN p.task IS NULL
-            THEN EXISTS (SELECT 1 FROM pauses x WHERE x.space=p.space AND x.project=p.project
-                AND x.ended_at IS NULL AND unixepoch(r.started_at,'subsec')*1000 < x.at)
-            ELSE EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=p.space AND h.task=p.task) END",
+        WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active'
+            AND r.ending IS NULL AND o.let_go=0 AND w.paused_since_start=1",
     )
     .bind(&worker.space)
     .bind(&worker.phase)
@@ -303,6 +378,7 @@ pub(crate) async fn end_if_paused_since(
     cut_off(tx, &worker.space, Of::Phase(&worker.phase)).await?;
     // The pause left what the owner gave this Lead, because it was at work.
     hand_up_held(tx, &worker.space, &project).await?;
+    end_unbegun(tx, worker, ENDED_BY_PAUSE).await?;
     Ok(true)
 }
 

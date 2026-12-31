@@ -6,6 +6,7 @@ import { Act, More, Quote, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
+import { Why } from "./NeedsPerson.tsx";
 
 const WHO: Record<Exclude<WishBy, "rule">, string> = { agent: "The worker", lead: "The Lead" };
 /** What stands there whatever becomes of a wish. */
@@ -25,7 +26,7 @@ export function Asked({ task, wish: { id, by, state, why, problem, allowed, at }
   const decline = <div><Decline task={task} wish={id} /></div>;
   return (
     <div role="group" aria-label="Requested pull request" className={PART}>
-      {problem && <p className="note"><b>{old ? "Out of date." : "Waiting for you."}</b> <Inert text={problem} /></p>}
+      {problem && <p className="note"><b>{old ? "Out of date." : "Waiting for you."}</b> <Why text={problem} kept={task.kept} /></p>}
       {state !== "waits" ? (
         <>
           <p>{says}</p>
@@ -40,7 +41,7 @@ export function Asked({ task, wish: { id, by, state, why, problem, allowed, at }
             {reason}
             {!problem && (
               <p className="text-sm text-muted-foreground">
-                {allowed ? "Opens automatically once the task is accepted." : "Waits for your tap once the task is accepted."}
+                {allowed ? "Opens automatically once the task is accepted, unless you choose “Only accept”." : "Waits for your tap once the task is accepted."}
               </p>
             )}
             {decline}
@@ -89,7 +90,7 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
   if (by === "rule") {
     return (
       <div className="note grid justify-items-start gap-2" role="group" aria-label="Requested pull request">
-        <p><b>{problem ? "Project rule waiting for you:" : "Your rule would open a pull request."}</b> {problem && <Inert text={problem} />}</p>
+        <p><b>{problem ? "Project rule waiting for you:" : "Your rule would open a pull request."}</b> {problem && <Why text={problem} kept={task.kept} />}</p>
         {decline}
       </div>
     );
@@ -102,7 +103,7 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
         {gave.includes("draft") && " Draft setting is its own."}
       </p>
       {!folded && why && <p className="text-sm"><Quote text={why} /></p>}
-      {!folded && problem && <p className="text-sm"><b>Project rule waiting for you:</b> <Inert text={problem} /></p>}
+      {!folded && problem && <p className="text-sm"><b>Project rule waiting for you:</b> <Why text={problem} kept={task.kept} /></p>}
       <div className="flex flex-wrap items-center gap-2">
         {gave.length > 0 && <Button variant="outline" size="sm" aria-disabled={busy} onClick={() => { if (!busy) own(); }}>Use Orchard’s wording</Button>}
         {decline}

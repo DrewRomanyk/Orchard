@@ -8,6 +8,7 @@ use orchard_core::{
     delivery::RESULT,
     document::Mentions,
     lead::MINUTES,
+    needs_person::Action,
     phase::Status,
     review::Word,
     touched::Touched,
@@ -21,6 +22,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::{Lead, may_act, withdraw_refused},
+    needs_person::{About, held},
     results::{Decided, Proposal},
     reviews::is_of_pull_request,
     tries::goes_back,
@@ -87,6 +89,7 @@ pub(crate) enum Which<'a> {
     /// With a Lead that works on this account, in any project.
     OnAccount(&'a str),
     OfTask(&'a str),
+    OfPhase(&'a str),
     /// With this Lead or with any, and due by this second.
     Due(Option<&'a str>, i64),
     One(&'a str),
@@ -119,6 +122,7 @@ pub(crate) async fn to_owner(
             Some(id),
             i64::MAX,
         ),
+        Which::OfPhase(id) => ("asks=?3 AND taken=0", Some(id), i64::MAX),
         Which::Due(id, until) => ("lead=coalesce(?3,lead)", id, until),
         Which::One(id) => ("result=?3", Some(id), i64::MAX),
     };
@@ -408,6 +412,7 @@ impl Store {
             by: &account,
             note: "",
             despite_checks: false,
+            only_accept: false,
             role: "lead",
             permission: "setting",
             setting: Some(seen.setting.number),
@@ -637,6 +642,10 @@ async fn why_owner(
     offered: &Offered,
     account: &str,
 ) -> Result<Option<String>> {
+    // Whatever the setting allows and however good it is.
+    if let Some(held) = held(tx, space, Action::Accept, About::Phase(&found.phase)).await? {
+        return Ok(Some(held.says()));
+    }
     let same_checks = ran(tx, space, &found.phase, &found.files).await? == offered.checks;
     let checks = required_checks(tx, space, &found.phase, &found.files).await?;
     let checks = match &checks[..] {
@@ -644,11 +653,12 @@ async fn why_owner(
         all if all.iter().all(|(_, state, _)| *state == CheckState::Pass) => Checks::Passed,
         _ => Checks::NotPassed,
     };
-    // A review that said no about this commit counts also after somebody asked for another one.
+    // A review that said no about this commit counts also after somebody asked for another one. The
+    // review of a design counts its yes in another table, so its number can be the same by chance.
     let reviews: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back'
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE r.space=? AND p.task=? AND r.files=? AND r.publication=?
+        WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
         AND r.review IS NOT NULL ORDER BY r.rowid",
     )
     .bind(space)

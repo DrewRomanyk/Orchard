@@ -1,12 +1,13 @@
 // Guards nothing
 import { fileURLToPath } from "node:url";
-import { newTask } from "../browser/orchard.ts";
+import { useRepository, newTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
 
 test("the owner’s own workflow has a page, which says how many of their tasks use it", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByRole("button", { name: "Add project" }).click();

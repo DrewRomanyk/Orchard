@@ -73,6 +73,9 @@ test("what rules let happen by itself is one sentence, however many there are", 
   assert.equal(actsThen(acts("Merge")), "Merge can then happen by itself, by your rule, also right away.");
   assert.equal(actsThen(acts("Close", "Merge")), "Close and Merge can then happen by themselves, by your rules, also right away.");
   assert.equal(actsThen(acts("Merge", "Merge")), "Merge can then happen by itself, by your rule, also right away.");
+  const [merge, close, comment] = acts("Merge", "Close", "Comment") as [ActsThen, ActsThen, ActsThen];
+  assert.equal(actsThen([merge, { ...close, who: "lead" }, { ...comment, who: "lead" }, { ...close, who: "worker" }]),
+    "Merge can then happen by itself, by your rule, also right away. The Lead can then do this without asking you: Close and Comment. The worker can then do this without asking you: Close.");
 });
 
 test("only more that can happen by itself is news, or the same action if it does something else", () => {
@@ -82,6 +85,8 @@ test("only more that can happen by itself is news, or the same action if it does
   assert.equal(actsMore([merge], [close, merge]), true);
   assert.equal(actsMore([merge], [close]), true);
   assert.equal(actsMore([merge], [{ ...merge, shown: "k2" }]), true);
+  assert.equal(actsMore([{ ...merge, who: "lead" }], [merge]), true);
+  assert.equal(actsMore([{ ...merge, who: "lead" }], [{ ...merge, who: "lead" }]), false);
 });
 
 test("an action has the color of work until it ends, and that of a failure only if it did not happen", () => {

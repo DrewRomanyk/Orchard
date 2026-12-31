@@ -1,6 +1,6 @@
 // Guards tap, leaves: words of others never pass for what Orchard says, and a menu archives nothing that was not asked for
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, presses, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, reads, sidebar, tapRow, tapsBeside, test, type Orchard } from "./orchard.ts";
 
 // A thing that Orchard knows is one chip everywhere, and one menu belongs to it, to a task, a thread and a project.
 
@@ -203,6 +203,23 @@ test("a finger that went down on the button of another row opens no menu", async
   await noMenu(page);
   await page.touchscreen.tap(at.x, at.y);
   await expect(menu(page)).toBeVisible();
+  // Before it has the keyboard, that would close the drawer too.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[role=menu]") !== null)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  // Right beside it is near enough, but not on something else that takes a tap. At its left the row itself is as near.
+  const near = (takes: boolean) => more.first().evaluate((el, takes) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    for (let x = right + 6; x >= left - 6; x--) for (let y = (top + bottom) / 2; y <= bottom + 6; y++) {
+      const there = document.elementFromPoint(x, y);
+      if (there && !el.contains(there) && (there.closest("a, button, input, summary") !== null) === takes) return { x, y };
+    }
+    throw new Error("nothing like that is beside it");
+  }, takes);
+  await tapsBeside(page, await near(true), more.first());
+  await noMenu(page);
+  await tapsBeside(page, await near(false), more.first());
+  await expect(menu(page)).toBeVisible();
 });
 
 test("the keys for a menu open it, and Escape gives the focus back", async ({ page, orchard }) => {
@@ -388,4 +405,19 @@ test("a project archives with the same question as on its page", async ({ page, 
   await openMenu(page, await row("prj-pack"));
   await tapRow(entry(page, "Archive"));
   await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-pack/archive"]);
+});
+
+test("a blocked archive in the project menu offers the same flag and Cancel", async ({ page, orchard }) => {
+  orchard.mock.rolls(orchard.mock.task("t-council"));
+  await orchard.open("settings");
+  await openMenu(page, (await sidebar(page)).locator('[data-project="prj-pack"]'));
+  await tapRow(entry(page, "Archive"));
+  const asks = page.getByRole("dialog").filter({ hasText: "Archive Engineering pack?" }).last();
+  await expect(asks.getByRole("link", { name: "who-pays" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-t-council");
+  await expect(asks.getByRole("button", { name: "Turn off for everyone" })).toBeEnabled();
+  await expect(asks.getByRole("button", { name: "Move it myself" })).toBeEnabled();
+  await audit(page);
+  await asks.getByRole("button", { name: "Cancel" }).click();
+  await expect(asks).toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
 });

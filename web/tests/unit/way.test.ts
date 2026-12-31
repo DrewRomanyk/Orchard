@@ -44,6 +44,14 @@ test("the way has the task's own phases and only what follows them", () => {
   assert.deepEqual(nextIn(wayOf(half, github)).map(({ word }) => word), ["Pull request", "Checks and reviewers", "Merged"]);
 });
 
+test("a review of a design is left out only once the owner says so", () => {
+  const steps = [phase("draft", "stopped"), phase("read", "blocked")].map((one) => ({ ...one, designs: true }));
+  const own = (needsReview?: string) => task(steps, { design: { latest: { number: 2 } }, designing: { accepted: { number: 1, revision: 1 }, versions: [{ revision: 2, forBrief: true, reviews: [] }], needsReview } });
+  const words = (of: Task) => wayOf(of, undefined).slice(0, 4).map(({ word, is }) => `${word} ${is}`);
+  assert.deepEqual(words(own("read")), ["Brief past", "Draft left", "Read later", "Design now"]);
+  assert.deepEqual(words(own()), ["Brief past", "Draft left", "Read left", "Design now"]);
+});
+
 test("every address that a task ever had leads to its place", () => {
   const of = task([phase("build", "done"), phase("review", "result")], { requests: [{ id: "q", phaseId: "build" }] });
   for (const [address, leads] of [
@@ -59,12 +67,12 @@ test("every address that a task ever had leads to its place", () => {
 test("only the design that waits or that the owner edits takes the bar, whatever the address says", () => {
   const edit = { design: { latest: { number: 2 }, publication: { revision: 1 }, edit: {} } };
   const asks = [phase("build", "asks"), phase("review", "blocked")];
-  const place = (of: Task, address: string, edits = false) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
+  const place = (of: Task, address: string, edits: ("brief" | "design")[] = []) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
   assert.deepEqual(place(task(asks), "show=design"), ["phase-build", "design"], "an approved one is only there to read");
-  assert.deepEqual(place(task(asks), "show=design", true), ["design", undefined]);
+  assert.deepEqual(place(task(asks), "show=design", ["design"]), ["design", undefined]);
   assert.deepEqual(place(task(asks, edit), "show=design"), ["design", undefined]);
   assert.deepEqual(place(task(asks, edit), "show=design&rev=1"), ["design", "design"], "an older one is not what is asked");
-  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", true), ["phase-build", "design"]);
+  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", ["design"]), ["phase-build", "design"]);
 });
 
 test("a newer revision of the design comes first, unless the worker needs the owner", () => {

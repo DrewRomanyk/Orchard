@@ -7,6 +7,11 @@
       "model": "big"
     },
     "generation": 2,
+    "hears": {
+      "notTold": "The agent takes no more messages in this run.",
+      "notToldAt": "2026-12-21T22:20:00Z",
+      "toldAt": "2026-12-21T22:20:00Z"
+    },
     "lastSign": "2026-12-21T22:20:00Z",
     "ownLogins": true,
     "publication": 3,

@@ -2,22 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
+import { staysThere } from "../ui/focus.ts";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
+import { madeFrom, nameOf, newerIn, textAt, textWith, type TextAt } from "../ui/design.ts";
 import { namedBy } from "../talk/models.ts";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
 import { cameBack, closePanel, go, href, openPanel, withPanel, type Params } from "../ui/route.ts";
 import { artifactPanel, readOf } from "../ui/tabs.ts";
-import { focusOn, useAnswered, useDraft, useRead, useStatus } from "../ui/use.ts";
-import { placeIn } from "../ui/way.ts";
+import { focusOn, useAnswered, useRead, useStatus } from "../ui/use.ts";
+import { isText, placeIn } from "../ui/way.ts";
 import { ArtifactsPart, type Opens } from "./Artifacts.tsx";
 import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { canChooseAgain } from "../ui/optional.ts";
+import { same } from "../ui/shown.ts";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
 import { useSwitched } from "./Approve.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { flagHeading } from "./MovedFlag.tsx";
 import { arriveAt, leadTo, Part } from "./Part.tsx";
 import { PausedTask } from "./Pause.tsx";
 import { Rollout, ROLLOUT } from "./Rollout.tsx";
@@ -25,6 +29,7 @@ import { useNoneOver } from "./said.ts";
 import { panelOf } from "./Shown.tsx";
 import { TaskBar } from "./TaskBar.tsx";
 import { Head } from "./TaskHead.tsx";
+import { useTextDraft } from "./textDraft.ts";
 import { Timeline } from "./Timeline.tsx";
 
 export interface TaskView {
@@ -33,8 +38,8 @@ export interface TaskView {
   /** Orchard answered, but without the project. */
   projectUnread: boolean;
   accounts: Account[] | undefined;
-  /** Shows the design, or an older revision of it. */
-  design: (more?: { rev?: number; read?: "exact" }) => void;
+  /** Shows the brief or the design, or an older revision of one. Without a word which, the one that waits for the owner. */
+  design: (more?: { at?: TextAt; rev?: number; read?: "exact" }) => void;
   /** Goes to what the task is at now. */
   open: () => void;
   /** It stands beside another page, which stays there after a decision. */
@@ -94,18 +99,23 @@ function useWhole(id: string): boolean {
   return whole;
 }
 
-const DESIGN = "design";
 
 /** One task on one page: where it stands, what is asked of the owner, and then all that it has. Only what has a bar of its own opens beside it. */
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const [draft] = useDraft(`design ${task.id}`);
+  const [brief] = useTextDraft(task, "brief");
+  const [draft] = useTextDraft(task, "design");
   const { switched } = useSwitched(task);
+  const newest = { brief: task.designing?.brief.number, design: textAt(task, "design").newest?.number };
+  // Keep each open text at the revision the owner read, also while the other one changes.
+  const [seen, read] = useState(newest);
   const rev = Number(params.get("rev")) || undefined;
-  // What was switched before stays, but where nothing can be switched, the page must not say that somebody does.
-  const switches = switched !== undefined && canChooseAgain(task) && (rev ?? task.design.latest.number) === task.design.latest.number;
-  const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined || switches);
+  const which = rev === undefined ? undefined : textWith(task, rev).at;
+  const shown = (part: TextAt) => which === part ? rev : seen[part];
+  const canSwitch = newest.design !== undefined && shown("design") === newest.design && !draft && canChooseAgain(task);
+  const switches = canSwitch && switched !== undefined;
+  const { at, phase, named, leads, made } = placeIn(task, project, params, [...(brief && !task.design.publication ? ["brief"] as const : []), ...(draft || switches ? ["design"] as const : [])]);
   const question = useNamed(task, params.get("question"), params.has("correct"));
   useNoneOver(task);
   const panel = params.get("panel") ?? undefined;
@@ -113,26 +123,39 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const exact = params.get("read") === "exact";
 
   // It is open while it needs the owner or they came for it. What they are reading never folds by itself.
-  const wanted = !dropped && at === "design" || leads === "design";
-  const [design, setDesign] = useState({ wanted, open: wanted });
-  if (design.wanted !== wanted) setDesign({ wanted, open: wanted || design.open });
-  const unfold = (open: boolean) => setDesign((now) => ({ ...now, open }));
+  // They can come for the brief while the design needs them, and then both are open.
+  const came = leads === "brief" || leads === "design" ? leads : undefined;
+  const wanted = !dropped && isText(at) ? at : came;
+  const both = [wanted, came].filter((one) => one !== undefined);
+  const [texts, setTexts] = useState<{ wanted: TextAt[]; open: TextAt[] }>({ wanted: both, open: both });
+  if (!same(texts.wanted, both)) setTexts({ wanted: both, open: [...texts.open, ...both.filter((one) => !texts.wanted.includes(one))] });
+  for (const part of textsOf(task)) {
+    if ((!texts.open.includes(part) || seen[part] === undefined) && seen[part] !== newest[part]) read((was) => ({ ...was, [part]: newest[part] }));
+  }
+  const unfold = (one: TextAt, open: boolean) => setTexts((now) => ({ ...now, open: [...now.open.filter((other) => other !== one), ...(open ? [one] : [])] }));
 
   /** `next` over what is open now. Whatever only belongs to another place goes. */
   const address = (next: Params = {}) => {
     const all: Params = { ...Object.fromEntries(params), beside: undefined, view: undefined, ...next };
-    if (all.show !== "design") { delete all.rev; delete all.read; }
+    if (all.show !== ROLLOUT) delete all.flag;
+    if (all.show !== "design" && all.show !== "brief") { delete all.rev; delete all.read; }
     return href(["tasks", task.id], all);
   };
-  const toDesign = () => { unfold(true); setTimeout(() => leadTo(DESIGN)); };
+  const lead = (one: TextAt) => { unfold(one, true); setTimeout(() => leadTo(one)); };
+  const { designing } = task;
+  /** The text that the timeline leads to: the one that is to be read next. */
+  const newestText: TextAt = isText(at) ? at : designing && !designing.design && !designing.accepted ? "brief" : "design";
+  /** The one that the address is about, also where the bar belongs to the other. */
+  const reading = came ?? wanted ?? newestText;
   const view: TaskView = {
     task, project, projectUnread, accounts,
-    design: (more = {}) => {
-      go(address({ show: "design", rev: undefined, read: undefined, ...more }), params.get("show") === "design" ? { replace: true } : { opened: true });
-      toDesign();
+    design: ({ at: part, rev, read } = {}) => {
+      const show = part ?? (rev !== undefined ? textWith(task, rev).at : newerIn(task) ?? newestText);
+      go(address({ show, rev, read }), params.get("show") === show ? { replace: true } : { opened: true });
+      lead(show);
     },
     open: () => {
-      unfold(false);
+      setTexts((now) => ({ ...now, open: [] }));
       go(href(["tasks", task.id], { panel }));
       focusOn("title");
     },
@@ -140,6 +163,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
 
   const beside = panel?.startsWith("artifact.") ? readOf(panel.slice("artifact.".length)) : undefined;
   const artifacts: Opens = {
+    taskId: task.id,
     chosen: beside?.[0] === task.id ? beside[1] : undefined,
     open: (one) => openPanel(artifactPanel(task.id, one)),
     to: (one) => address({ panel: artifactPanel(task.id, one), full: undefined }),
@@ -151,24 +175,29 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, since: undefined }), { replace: true });
   }, [moved]);
   // An address leads to its part, also from a link on this page. Back has a place of its own.
-  const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);
-  const first = useRef(true);
+  const flag = leads === ROLLOUT && params.get("flag");
+  const place = JSON.stringify([leads, flag, named?.id, params.get("rev"), params.get("read")]);
+  const last = useRef(place);
   useEffect(() => {
-    const begins = first.current;
-    first.current = false;
+    // One that a panel had hidden comes back at the same place, and its title takes the focus by itself.
+    const isNew = last.current !== place;
+    last.current = place;
     if (cameBack() || moved) return;
     if (leads === "changes" && named) arriveAt(`r-${named.id}`, CHANGES);
+    else if (flag) arriveAt(flagHeading(flag), ROLLOUT);
     else if (leads) arriveAt(leads);
-    else if (!begins && !params.has("question")) focusOn("title");
+    // This also runs when the page comes back from behind a panel, and then the owner can be writing in that.
+    else if (isNew && !params.has("question") && !staysThere()) focusOn("title");
   }, [place]);
 
-  const asks = at !== "design" && hasBar(question, task);
+  const asks = !isText(at) && hasBar(question, task);
   const waits = typeof at === "string" ? at === "ok" : phase?.status === "result";
   const bar = !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
+  // Nothing else has the bar at the bottom.
+  const free = !bar && !asks && !isText(at);
   const covers = coversIn(panel, task, bar);
-  const { latest, publication, edit } = task.design;
   const parts = {
-    design: { to: address({ show: "design" }), lead: toDesign },
+    design: { to: address({ show: newestText }), lead: () => lead(newestText) },
     build: { to: address({ show: "build" }), lead: () => leadTo(CHANGES) },
     rollout: { to: address({ show: "rollout" }), lead: () => leadTo(ROLLOUT) },
   };
@@ -176,7 +205,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     <div className="grid grow grid-cols-[minmax(0,1fr)] bg-background font-sans text-base">
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
-          <TaskBar task={task} view={view} phase={named ?? phase} design={{ exact, turn: () => view.design({ ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
+          <TaskBar task={task} view={view} phase={named ?? phase} edits={(reading === "brief" ? brief : draft) !== undefined} design={{ word: textAt(task, reading).word, written: textAt(task, reading).newest !== undefined, exact, turn: () => view.design({ at: reading, ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
           <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-5 px-(--gutter) pt-4 pb-10 @2xl:pt-7">
             <Head task={task} accounts={accounts} />
             <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
@@ -184,15 +213,19 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} accounts={accounts} />
-              <AsksThere task={task} free={!bar && !asks && at !== "design"} artifacts={artifacts} />
+              <AsksThere task={task} free={free} artifacts={artifacts} />
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
-              {!task.review && (
-                <Part id={DESIGN} title="Brief" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
-                  <DesignView view={view} revision={rev} exact={exact} bar={at === "design"} />
-                </Part>
-              )}
-              <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} named={named} asked={typeof at === "string" && at !== "design" && at !== "ok" ? undefined : phase} />
-              {hasRollout(task) && <Rollout task={task} project={project} artifacts={artifacts} />}
+              {!task.review && textsOf(task).map((one) => {
+                const isShown = rev === undefined ? one === reading : one === which;
+                const text = { revision: isShown ? rev : undefined, shown: shown(one), canSwitch: one === "design" && canSwitch, read: (n: number) => read((was) => ({ ...was, [one]: n })) };
+                return (
+                  <Part key={one} id={one} title={textAt(task, one).word === "design" ? "Design" : "Brief"} folds={{ open: texts.open.includes(one), set: (open) => unfold(one, open) }} says={saysOf(task, one)}>
+                    <DesignView view={view} at={one} reading={text} exact={isShown && exact} bar={at === one} />
+                  </Part>
+                );
+              })}
+              <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} free={free} named={named} asked={typeof at === "string" && !isText(at) && at !== "ok" ? undefined : phase} />
+              {hasRollout(task) && <Rollout task={task} accounts={view.accounts} artifacts={artifacts} />}
               <ArtifactsPart task={task} {...artifacts} />
             </Covered>
           </div>
@@ -201,6 +234,20 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
       </div>
     </div>
   );
+}
+
+/** The texts that the task has. A design comes from the brief that the owner sent on, also before anybody wrote one. */
+const textsOf = ({ designing }: Task): TextAt[] => (!designing ? ["design"] : designing.accepted || designing.design ? ["brief", "design"] : ["brief"]);
+
+/** How a text stands, in the line that opens it. */
+function saysOf(task: Task, at: TextAt) {
+  const { newest, yes } = textAt(task, at);
+  const done = at === "brief" ? "sent" : "approved";
+  if (!newest) return "Nobody wrote it yet";
+  const built = task.design.publication;
+  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never sent ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${madeFrom(task, built.revision)}`;
+  const [last, has] = [newest.number, yes?.revision].map((n) => n !== undefined && nameOf(task, n));
+  return !yes ? `${last}, not ${done} yet` : yes.revision !== newest.number ? `${last} waits for your yes, ${has} counts` : <>{has}, {done} by you <When at={yes.at} /></>;
 }
 
 /**

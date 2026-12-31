@@ -4,19 +4,23 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
 
 use desk::*;
 use orchard_core::{
     AccountKind, Budget,
     handoff::{Asker, Blocked},
     limit::{Asks as Rule, Over, Step},
+    needs_person::Action,
     phase::Status,
     same_agent::Agent,
 };
 use orchard_store::{
-    Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView, NO_RESET,
-    Named, NewLimitChoice, NextAfterLimit, Now, Order, Reach, ReachedLimit, Receiver, Refusal,
-    Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until, WhyAsks, Worker,
+    Aim, Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView,
+    NO_RESET, Named, NeedsAt, NewLimitChoice, NextAfterLimit, Now, Order, Over as After, Reach,
+    ReachedLimit, Receiver, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn,
+    Until, WhyAsks, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 use std::time::Duration;
@@ -92,6 +96,7 @@ trait Limits {
     async fn chosen(&self) -> Result<Option<LimitChoiceView>>;
     async fn choose(&self, new: Option<NewLimitChoice<'_>>) -> Result<Tapped<()>>;
     async fn hits(&self, worker: &Worker, until: i64) -> Result<()>;
+    async fn before_default(&self, task: &str, who: &str) -> Result<Worker>;
     async fn starts_as(&self, task: &str, who: &str) -> Result<Worker>;
     async fn time_goes_by(&self) -> Result<()>;
     async fn minutes_go_by(&self, minutes: i64) -> Result<()>;
@@ -145,6 +150,12 @@ impl Limits for Desk {
     }
 
     async fn starts_as(&self, task: &str, who: &str) -> Result<Worker> {
+        let worker = self.before_default(task, who).await?;
+        large(self, &worker).await?;
+        Ok(worker)
+    }
+
+    async fn before_default(&self, task: &str, who: &str) -> Result<Worker> {
         let worker = done(self.start(task, 0).await?).worker;
         self.store.runs_for(&worker, who).await?;
         Ok(worker)
@@ -587,7 +598,7 @@ async fn a_guessed_moment_is_told_from_a_named_one() -> Result<()> {
         };
         assert!(!after().await?.1);
         desk.minutes_go_by(40).await?;
-        let second = desk.starts_as(&two, "drew").await?;
+        let second = desk.before_default(&two, BOTH.own.unwrap()).await?;
         let named = Named {
             model: SMALL.into(),
             answered: false,
@@ -631,13 +642,117 @@ async fn a_guess_counts_if_the_named_limit_was_over_early() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_late_default_does_not_retry_the_same_model() -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Default").await?;
+    let worker = desk.before_default(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let named = Named {
+        model: SMALL.into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(&worker, &named).await?);
+    let before = desk.next(&task).await?;
+    // An earlier Host could already have promised to go on before it learned the default.
+    assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks, asks, 0));
+    Ok(())
+}
+
+/// A default different from the chosen lighter model was confirmed before the decision.
+async fn large(desk: &Desk, worker: &Worker) -> Result<()> {
+    let named = Named {
+        model: "large".into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(worker, &named).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_agent_cannot_borrow_the_failed_resumes_default() -> Result<()> {
+    after_a_failed_resume(false).await?;
+    after_a_failed_resume(true).await
+}
+
+async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
+    use orchard_core::same_agent::Why;
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Lost conversation").await?;
+    let who = BOTH.own.unwrap();
+    let now = Now {
+        keeps: true,
+        person: Some(who),
+        had: Some("large"),
+    };
+    let first = desk.starts_as(&task, who).await?;
+    let store = &desk.store;
+    store.decide_agent(&first, now, || false).await?.unwrap();
+    store.name_conversation(&first, "previous").await?;
+    store.read_its_brief(&first).await?;
+    store.brief_arrived(&first).await?;
+    assert!(store.end_run(&first, Ending::Stopped, "", None).await?);
+    assert!(store.confirm_stopped(&first).await?);
+    store.set_aside(&first, None).await?;
+
+    let next = desk.before_default(&task, who).await?;
+    let same = store.decide_agent(&next, now, || false).await?.unwrap();
+    assert_eq!(same.agent, Agent::Same);
+    large(&desk, &next).await?;
+    let fresh = Now { had: None, ..now };
+    let new = store.begin_anew(&next, Why::Stuck, fresh, || false).await?;
+    assert_eq!(new.unwrap().conversation.unwrap().model, None);
+    if confirmed {
+        store.conversation_asks_for(&next, "large").await?;
+    }
+    desk.hits(&next, desk.soon().await?).await?;
+    if confirmed {
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        assert_eq!(desk.go_on().await?.len(), 1);
+        return Ok(());
+    }
+    // The new lookup failed. Only the previous conversation named a default.
+    let before = desk.next(&task).await?;
+    assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks, asks, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_default_asks_even_if_a_different_model_is_named_later() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Unknown default").await?;
+    let worker = desk.before_default(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
+    large(&desk, &worker).await?;
+    desk.time_goes_by().await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
+    assert!(desk.go_on().await?.is_empty());
+    Ok(())
+}
+
 /// Without a named model the tool takes one by itself, and that can be the lighter one already.
 #[tokio::test]
 async fn the_lighter_model_is_not_the_one_at_its_limit() -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
-    let first = desk.starts_as(&one, "drew").await?;
+    let first = desk.before_default(&one, BOTH.own.unwrap()).await?;
     let second = desk.starts_as(&two, "drew").await?;
     let named = Named {
         model: SMALL.into(),
@@ -679,6 +794,7 @@ async fn the_lighter_model_goes_on_and_the_first_one_waits_for_the_reset() -> Re
     let task = desk.ready("One").await?;
     done(desk.by_itself(&task, &[0, 1]).await?);
     let first = desk.start_approved().await?.remove(0).1.worker;
+    large(&desk, &first).await?;
     desk.store.runs_for(&first, "drew").await?;
     desk.hits(&first, desk.soon().await?).await?;
     assert_eq!(desk.next(&task).await?, Some(NOW));
@@ -729,6 +845,18 @@ async fn it_steps_aside_only_once() -> Result<()> {
 
 /// The owner interrupts this agent, and the same one goes on with their words.
 async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
+    let same = talks(desk, agent, who).await? == Agent::Same;
+    // The first one at the backup is new there. After that it is always the same.
+    assert_eq!(same, agent.generation > 2);
+    assert_eq!(done(told(desk, agent, who).await?), *agent);
+    (desk.store.end_run(agent, Ending::Stopped, "", None)).await?;
+    let handed = goes_on_after_words(desk, agent, who).await?.unwrap();
+    desk.store.runs_for(&handed.worker, who).await?;
+    Ok(handed)
+}
+
+/// It has read its brief, so it can go on in the same conversation.
+async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
     let store = &desk.store;
     let same = Now {
         keeps: true,
@@ -736,10 +864,13 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         had: Some("best"),
     };
     let decided = store.decide_agent(agent, same, || false).await?.unwrap();
-    // The first one at the backup is new there. After that it is always the same.
-    assert_eq!(decided.agent == Agent::Same, agent.generation > 2);
-    store.name_conversation(agent, "a talk").await?;
+    let talk = format!("the talk of {}", agent.phase);
+    store.name_conversation(agent, &talk).await?;
     store.read_its_brief(agent).await?;
+    Ok(decided.agent)
+}
+
+async fn told(desk: &Desk, agent: &Worker, who: &str) -> Result<Tapped<Worker>> {
     let at_work = Receiver {
         generation: agent.generation,
         working: true,
@@ -750,9 +881,18 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         signed_in: Some(who),
     };
     let words = "Stop, use the cache.";
+    let store = &desk.store;
     let told = store.interrupt_with_note(tap(), &agent.phase, words, 1, at_work, now);
-    assert_eq!(done(told.await?), *agent);
-    store.end_run(agent, Ending::Stopped, "", None).await?;
+    told.await
+}
+
+/// Its run has ended, and nothing of it is left.
+async fn goes_on_after_words(
+    desk: &Desk,
+    agent: &Worker,
+    who: &str,
+) -> Result<std::result::Result<Handed, After>> {
+    let store = &desk.store;
     store.confirm_stopped(agent).await?;
     store.set_aside(agent, None).await?;
     let now = Interrupted {
@@ -762,9 +902,192 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         edits: None,
         until: Until::after(Duration::from_secs(60)),
     };
-    let handed = store.start_interrupted(agent, now).await?.unwrap();
-    store.runs_for(&handed.worker, who).await?;
-    Ok(handed)
+    store.start_interrupted(agent, now).await
+}
+
+/// Its run ends at the limit of the account for half an hour, and it goes on with the lighter model.
+async fn light(desk: &Desk, name: &str) -> Result<(String, Handed)> {
+    let task = desk.ready(name).await?;
+    let first = desk.starts_as(&task, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    Ok((task, desk.go_on().await?.remove(0)))
+}
+
+async fn is_limited(desk: &Desk) -> Result<bool> {
+    let all = desk.store.accounts("home").await?;
+    let own = all.into_iter().find(|one| one.id == "codex").unwrap();
+    Ok(own.limit.is_some())
+}
+
+/// The owner ends this run, and nothing of it is left.
+async fn stops(desk: &Desk, agent: &Worker) -> Result<()> {
+    (desk.store.end_run(agent, Ending::Stopped, "", None)).await?;
+    desk.store.confirm_stopped(agent).await?;
+    desk.store.set_aside(agent, None).await?;
+    Ok(())
+}
+
+/// The limit of the account is why it works there, so only the one of its own model is in its way.
+#[tokio::test]
+async fn on_the_lighter_model_an_interrupt_goes_by_the_limit_of_that_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (task, mut handed) = light(&desk, "One").await?;
+    for generation in [3, 4] {
+        assert!(is_limited(&desk).await?);
+        handed = interrupted(&desk, &handed.worker, "drew").await?;
+        assert_eq!(handed.worker.generation, generation);
+        let view = desk.store.task("home", &task).await?.unwrap().summary;
+        let run = view.phases[0].run.as_ref().unwrap();
+        assert_eq!((&*run.account, &run.asks), ("codex", &model(SMALL)));
+    }
+    desk.finish(&handed).await?;
+    assert!(
+        is_limited(&desk).await?,
+        "it says nothing about the first model"
+    );
+
+    // On any other model of the account it would meet the limit at once.
+    let (task, there) = light(&desk, "Two").await?;
+    stops(&desk, &there.worker).await?;
+    let own = model("gpt-6-sol");
+    let heavy = done(desk.start_on(&task, 0, "codex", &own).await?);
+    desk.store.runs_for(&heavy.worker, "drew").await?;
+    talks(&desk, &heavy.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &heavy.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    desk.finish(&heavy).await?;
+    assert!(!is_limited(&desk).await?, "the first model works again");
+
+    // It finds the limit of its model with its last words, and nobody tries that again.
+    let ((_, itself), (_, later), (_, other)) = (
+        light(&desk, "Three").await?,
+        light(&desk, "Four").await?,
+        light(&desk, "Five").await?,
+    );
+    for one in [&itself, &later] {
+        talks(&desk, &one.worker, "drew").await?;
+        done(told(&desk, &one.worker, "drew").await?);
+    }
+    let soon = Some(desk.soon().await?);
+    (desk.store.end_run(&itself.worker, Ending::Failed, "", soon)).await?;
+    (desk.store.end_run(&later.worker, Ending::Stopped, "", None)).await?;
+    for one in [&itself, &later] {
+        let tried = goes_on_after_words(&desk, &one.worker, "drew").await?;
+        assert_eq!(tried, Err(After::Limit));
+    }
+    talks(&desk, &other.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &other.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    Ok(())
+}
+
+/// The limit of the lighter model is only a guess here, and the page does not show it any more.
+#[tokio::test]
+async fn without_a_limit_of_the_account_nothing_is_in_the_way_of_an_interrupt() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (_, one) = light(&desk, "One").await?;
+    let (_, two) = light(&desk, "Two").await?;
+    desk.hits(&one.worker, NO_RESET).await?;
+    talks(&desk, &two.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &two.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    desk.minutes_go_by(40).await?;
+    assert!(!is_limited(&desk).await?);
+    done(told(&desk, &two.worker, "drew").await?);
+    (desk.store.end_run(&two.worker, Ending::Stopped, "", None)).await?;
+    let went_on = goes_on_after_words(&desk, &two.worker, "drew").await?;
+    assert_eq!(went_on.unwrap().worker.generation, 3);
+    Ok(())
+}
+
+/// It is still the agent that stepped aside once, whatever the owner chose meanwhile.
+#[tokio::test]
+async fn an_interrupt_does_not_let_it_step_aside_again() -> Result<()> {
+    for interrupts in 0..3 {
+        let desk = desk().await?;
+        done(desk.choose(Some(lighter())).await?);
+        let (task, mut handed) = light(&desk, "One").await?;
+        for _ in 0..interrupts {
+            handed = interrupted(&desk, &handed.worker, "drew").await?;
+        }
+        done(desk.choose(Some(backup("google"))).await?);
+        desk.hits(&handed.worker, desk.soon().await?).await?;
+        let next = desk.next(&task).await?;
+        assert_eq!(next, rule(Rule::Stepped), "after {interrupts} interrupts");
+        assert_eq!(desk.go_on().await?, []);
+
+        // A start by the owner's own hand is a new beginning.
+        let small = model(SMALL);
+        let again = done(desk.start_on(&task, 0, "codex", &small).await?).worker;
+        desk.store.runs_for(&again, "drew").await?;
+        desk.hits(&again, desk.soon().await?).await?;
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_lighter_model_that_works_ends_its_own_limit_only() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (task, there) = light(&desk, "One").await?;
+    let (_, other) = light(&desk, "Two").await?;
+    desk.hits(&there.worker, desk.soon().await? + 7200).await?;
+    let small = model(SMALL);
+    let again = done(desk.start_on(&task, 0, "codex", &small).await?);
+    desk.store.runs_for(&again.worker, "drew").await?;
+    desk.finish(&again).await?;
+    assert!(is_limited(&desk).await?, "the first model is at its limit");
+    interrupted(&desk, &other.worker, "drew").await?;
+    light(&desk, "Three").await?;
+    desk.minutes_go_by(40).await?;
+    assert!(!is_limited(&desk).await?, "and the lighter one works");
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_model_that_works_says_nothing_about_the_lighter_one() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (one, there) = light(&desk, "One").await?;
+    desk.hits(&there.worker, desk.soon().await?).await?;
+    let own = model("gpt-6-sol");
+    let heavy = done(desk.start_on(&one, 0, "codex", &own).await?);
+    desk.store.runs_for(&heavy.worker, "drew").await?;
+    desk.finish(&heavy).await?;
+    assert!(!is_limited(&desk).await?);
+    let two = desk.ready("Two").await?;
+    let first = desk.starts_as(&two, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    assert_eq!(desk.next(&two).await?, rule(Rule::NextIsLimited));
+    Ok(())
+}
+
+/// The choice says nothing about a model of the same name there.
+#[tokio::test]
+async fn on_another_account_the_limit_there_counts() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (one, there) = light(&desk, "One").await?;
+    stops(&desk, &there.worker).await?;
+    let two = desk.ready("Two").await?;
+    let other = done(desk.start_on(&two, 0, "google", &Asks::NOTHING).await?).worker;
+    desk.store.runs_for(&other, "drew").await?;
+    desk.hits(&other, desk.soon().await?).await?;
+    let small = model(SMALL);
+    let moved = done(desk.start_on(&one, 0, "google", &small).await?).worker;
+    desk.store.runs_for(&moved, "drew").await?;
+    talks(&desk, &moved, "drew").await?;
+    assert_eq!(told(&desk, &moved, "drew").await?, Refusal::AtLimit.into());
+    Ok(())
 }
 
 #[tokio::test]
@@ -824,6 +1147,8 @@ async fn a_claude_plan_as_the_backup_waits_for_a_tap() -> Result<()> {
         known: KnownAs::default(),
         at: 0,
         waits: false,
+        paused: false,
+        away: false,
     };
     let refused = desk.go_on_as(&wrong, BOTH).await?;
     assert_eq!(refused, Err(Refusal::Outdated));
@@ -1185,6 +1510,11 @@ async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Resu
         asks(WhyAsks::Changed),
         "it asks the owner"
     );
+    // So the page of a setting that keeps starts for a person does not name it either.
+    let kept = (desk.store).always_needs_person(tap(), NeedsAt::Space, Action::Start);
+    let number = done(kept.await?);
+    let then = desk.store.goes_on_then("home", number).await?.unwrap();
+    assert_eq!(then.shown(), []);
     Ok(())
 }
 
@@ -1242,6 +1572,146 @@ async fn a_paused_project_waits_and_names_what_goes_on_then() -> Result<()> {
     done(desk.store.go_on(tap(), &desk.project, number, &[]).await?);
     assert_eq!(desk.go_on().await?.len(), 1);
     assert_eq!(desk.phases(&task).await?[0].1, Status::Working);
+    Ok(())
+}
+
+/// The owner keeps every start for a person. What else is in the way does not matter, because it can pass
+/// after that ended, and then nobody would name this.
+#[tokio::test]
+async fn where_a_start_needs_a_person_it_rests_and_is_named() -> Result<()> {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Too {
+        Nothing,
+        Reset,
+        Pause,
+        Archive,
+    }
+    for (too, chosen) in [
+        (Too::Nothing, false),
+        (Too::Nothing, true),
+        (Too::Reset, false),
+        (Too::Reset, true),
+        (Too::Pause, false),
+        (Too::Pause, true),
+        (Too::Archive, false),
+        (Too::Archive, true),
+    ] {
+        let how = format!("{too:?}, chosen {chosen}");
+        let desk = desk().await?;
+        let new = if too == Too::Reset {
+            reset()
+        } else {
+            lighter()
+        };
+        done(desk.choose(Some(new)).await?);
+        let task = desk.ready("One").await?;
+        let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+        desk.hits(&worker, desk.soon().await?).await?;
+        let found = desk.store.to_go_on("home").await?;
+        let kept = (desk.store).always_needs_person(tap(), NeedsAt::Space, Action::Start);
+        let number = done(kept.await?);
+        assert_eq!(desk.next(&task).await?, Some(NextAfterLimit::Taps), "{how}");
+        assert_eq!(desk.go_on().await?, []);
+        // One that looked a moment ago.
+        for one in &found {
+            let refused = desk.go_on_as(one, BOTH).await?;
+            assert_eq!(refused, Err(Refusal::Handoff(Blocked::NeedsPerson)));
+        }
+        match too {
+            Too::Nothing | Too::Reset => {}
+            Too::Pause => {
+                let paused = (desk.store).pause(tap(), &desk.project, 0, Running::MayFinish);
+                done(paused.await?);
+            }
+            Too::Archive => desk.goes_to_the_archive().await?,
+        }
+        let pauses = matches!(too, Too::Pause | Too::Archive);
+        if pauses {
+            let names = desk.store.goes_on_after_pause("home", &desk.project);
+            assert_eq!(names.await?, [], "that pause is not all");
+        }
+
+        let then = desk.store.goes_on_then("home", number).await?.unwrap();
+        let [one] = &then.limited[..] else {
+            panic!("{how}: {then:?}")
+        };
+        assert_eq!((one.paused, one.waits), (pauses, too == Too::Reset));
+        let shown = then.shown();
+        let lets = if chosen { &shown[..] } else { &[] };
+        let end = async |shown: &[_], lets: &[_]| {
+            (desk.store)
+                .needs_no_person(tap(), NeedsAt::Space, number, (shown, lets))
+                .await
+        };
+        assert_eq!(end(&[], &[]).await?, Tapped::Refused(Refusal::Outdated));
+        done(end(&shown, lets).await?);
+        if too == Too::Archive {
+            desk.comes_back().await?;
+        }
+        if pauses {
+            let pause = desk.sees(&task).await?.number;
+            done(desk.store.go_on(tap(), &desk.project, pause, &[]).await?);
+        }
+        if too == Too::Reset {
+            desk.time_goes_by().await?;
+        }
+        assert_eq!(desk.go_on().await?.len(), usize::from(chosen), "{how}");
+        if !chosen {
+            assert_eq!(desk.next(&task).await?, asks(WhyAsks::Wanted), "{how}");
+        }
+    }
+    Ok(())
+}
+
+/// It is no way around the list that names what would go on.
+#[tokio::test]
+async fn a_task_that_leaves_what_held_it_does_not_go_on_after_its_limit() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let aim = Aim {
+        name: "Install in one step",
+        goal: "One command.",
+        reached_when: "Somebody did that.",
+        wanted_by: None,
+    };
+    let made = desk.store.create_initiative(tap(), &desk.project, aim);
+    let strict = done(made.await?);
+    let at = NeedsAt::Initiative(&strict);
+    done((desk.store.always_needs_person(tap(), at, Action::Start)).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let to = async |was, to| desk.store.move_task(tap(), &task, was, to).await;
+    done(to(None, Some(&*strict)).await?);
+    assert_eq!(desk.go_on().await?, []);
+    done(to(Some(&*strict), None).await?);
+    assert_eq!(desk.next(&task).await?, asks(WhyAsks::Wanted));
+    assert_eq!(desk.go_on().await?, []);
+    Ok(())
+}
+
+/// Preparing it can take hours. What the owner tapped for begins all the same.
+#[tokio::test]
+async fn a_run_that_did_not_begin_yet_asks_again() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("One").await?;
+    let tapped = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    let keeps = async || {
+        (desk.store)
+            .always_needs_person(tap(), NeedsAt::Space, Action::Start)
+            .await
+    };
+    let first = done(keeps().await?);
+    assert_eq!(desk.store.start_is_kept(&tapped).await?, None);
+    let ended = (desk.store).needs_no_person(tap(), NeedsAt::Space, first, (&[], &[]));
+    done(ended.await?);
+    desk.hits(&tapped, desk.soon().await?).await?;
+    let by_itself = desk.go_on().await?.remove(0).worker;
+    assert_eq!(desk.store.start_is_kept(&by_itself).await?, None);
+    let second = done(keeps().await?);
+    let kept = desk.store.start_is_kept(&by_itself).await?;
+    assert_eq!(kept.map(|one| one.number), Some(second));
     Ok(())
 }
 
@@ -1328,5 +1798,250 @@ async fn an_account_from_before_keeps_nothing() -> Result<()> {
     assert_eq!(known(&desk).await?, before);
     done(desk.store.set_keeps(tap(), "codex", Some(30), None).await?);
     assert_eq!(known(&desk).await?.keeps, Some(30));
+    Ok(())
+}
+
+async fn news_arrives(desk: &Desk, worker: &Worker) -> Result<()> {
+    use orchard_store::{Waiting, WaitsFor};
+    use outside::Letter;
+    let store = &desk.store;
+    let letter = outside::followed(store, "home", &worker.phase, &Letter::default()).await?;
+    let on = [WaitsFor {
+        artifact: letter.artifact.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: 0,
+        files: "base",
+        note: "",
+        handled: &[],
+    };
+    assert_eq!(
+        store.wait_for(worker, saving, &on, 7, 1).await?,
+        Waiting::Began
+    );
+    assert!(store.confirm_stopped(worker).await?);
+    let signed = Letter {
+        signed: true,
+        ..Letter::default()
+    };
+    assert_eq!(
+        outside::see(store, "home", &letter.artifact, 2, &signed).await?,
+        1
+    );
+    store
+        .end_waits("home", &["letter".into()].into(), &|| 60_000)
+        .await?;
+    Ok(())
+}
+
+async fn owner_answers(desk: &Desk, worker: &Worker, order: Order<'_>) -> Result<()> {
+    use orchard_store::{Choice, GoesOn, PauseShown};
+    let question = desk.asks(worker).await?;
+    let choice = Choice {
+        request: &question,
+        version: 1,
+        publication: 1,
+        wording: 1,
+        response: None,
+        note: "There.",
+    };
+    let on = GoesOn {
+        account: order.account,
+        asks: order.asks,
+        plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
+        starts_from: &desk.starts_from().await?,
+    };
+    let receiver = Receiver {
+        generation: worker.generation,
+        ..Receiver::default()
+    };
+    done(
+        desk.store
+            .answer_and_go_on(tap(), &[choice], receiver, on)
+            .await?,
+    );
+    Ok(())
+}
+
+async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(backup("google"))).await?);
+    done(
+        desk.store
+            .choose_at_limit(
+                tap(),
+                "google",
+                StartsShown::default(),
+                Some(backup("codex")),
+            )
+            .await?,
+    );
+    let task = desk.ready("One").await?;
+    let first = desk.starts_as(&task, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    let second = desk.go_on().await?.remove(0).worker;
+    let mut there = Order {
+        account: "google",
+        ..order()
+    };
+    there.policy.route = AccountKind::Antigravity.route();
+    if news {
+        news_arrives(&desk, &second).await?;
+    } else {
+        owner_answers(&desk, &second, there).await?;
+    }
+    let next = if manual {
+        done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?)
+    } else if news {
+        desk.store.continue_awaited(&second, there).await?.unwrap()
+    } else {
+        desk.store
+            .start_approved("home", &second.phase, "base", there, Some("drew"))
+            .await?
+            .unwrap()
+    };
+    desk.store.runs_for(&next.worker, "drew").await?;
+    desk.time_goes_by().await?;
+    desk.hits(&next.worker, desk.soon().await?).await?;
+    if manual {
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        sqlx::raw_sql("ALTER TABLE after_limits DROP COLUMN continued; PRAGMA user_version=75;")
+            .execute(&desk.raw)
+            .await?;
+        desk.restart().await?;
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        return Ok(());
+    }
+    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
+    assert_eq!(desk.go_on().await?, []);
+    // An older Host left the return to the first account ready to start.
+    // The first builds with person settings and log readers also predated the switch history.
+    for version in [75, 77, 78, 79, 80, 81, 82] {
+        sqlx::raw_sql(&format!(
+            "UPDATE after_limits SET asks=NULL,
+            choice=(SELECT number FROM limit_choices WHERE account='google') WHERE generation=3;
+            ALTER TABLE after_limits DROP COLUMN continued;
+            DROP TABLE plan_limits;
+            PRAGMA user_version={version};"
+        ))
+        .execute(&desk.raw)
+        .await?;
+        desk.restart().await?;
+        assert_eq!(
+            desk.next(&task).await?,
+            rule(Rule::Stepped),
+            "data {version}"
+        );
+        assert_eq!(desk.go_on().await?, []);
+    }
+
+    let again = done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?).worker;
+    desk.store.runs_for(&again, "drew").await?;
+    desk.hits(&again, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, Some(NOW));
+    Ok(())
+}
+
+#[tokio::test]
+async fn news_does_not_let_it_step_aside_again() -> Result<()> {
+    at_the_backup(true, false).await
+}
+
+#[tokio::test]
+async fn an_answer_does_not_let_it_step_aside_again() -> Result<()> {
+    at_the_backup(false, false).await
+}
+
+#[tokio::test]
+async fn a_manual_start_before_news_or_an_answer_can_start_work_is_a_new_beginning() -> Result<()> {
+    for news in [true, false] {
+        at_the_backup(news, true).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
+    use orchard_store::{Approve, ByItself};
+    for account in ["codex", "google"] {
+        let mut desk = desk().await?;
+        done(desk.choose(Some(backup("google"))).await?);
+        done(
+            desk.store
+                .choose_at_limit(
+                    tap(),
+                    "google",
+                    StartsShown::default(),
+                    Some(backup("codex")),
+                )
+                .await?,
+        );
+        let task = desk.ready("One").await?;
+        let first = desk.starts_as(&task, "drew").await?;
+        desk.hits(&first, desk.soon().await?).await?;
+        let second = desk.go_on().await?.remove(0).worker;
+        news_arrives(&desk, &second).await?;
+        desk.time_goes_by().await?;
+        let from = desk.starts_from().await?;
+        let mut start = Order {
+            account,
+            publication: 2,
+            ..order()
+        };
+        if account == "google" {
+            start.policy.route = AccountKind::Antigravity.route();
+        }
+        let starts = ByItself {
+            account,
+            phases: &[(second.phase.clone(), second.generation)],
+            policy: start.policy,
+            signed_in: Some("drew"),
+            before: StartsShown::default(),
+            asks: &Asks::NOTHING,
+            pause: desk.sees(&task).await?,
+            keep: false,
+            starts_from: &from,
+            tries: 0,
+        };
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication: 1,
+            accepted: 0,
+            plan: desk.plan(&task).await?.version,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+            left_out: None,
+            review: None,
+            starts: Some(starts),
+            drafts: None,
+            optional: &[],
+            rollouts: &[],
+        };
+        done(desk.store.approve(tap(), &task, shown).await?);
+        let next = desk
+            .store
+            .start_approved("home", &second.phase, "base", start, Some("drew"))
+            .await?
+            .unwrap();
+        desk.store.runs_for(&next.worker, "drew").await?;
+        desk.hits(&next.worker, desk.soon().await?).await?;
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        if account == "codex" {
+            sqlx::raw_sql(
+                "ALTER TABLE after_limits DROP COLUMN continued; PRAGMA user_version=75;",
+            )
+            .execute(&desk.raw)
+            .await?;
+            desk.restart().await?;
+            assert_eq!(desk.next(&task).await?, Some(NOW));
+        }
+    }
     Ok(())
 }

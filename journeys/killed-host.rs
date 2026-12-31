@@ -2,15 +2,15 @@
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.
-#![cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 
 mod program;
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -50,6 +50,14 @@ enum Kind {
     Routine,
 }
 
+/// What a git held that ended with its Host.
+enum Held {
+    /// The name for what the first worker had not saved.
+    Aside,
+    /// The settings of the project's copy, which every start of the Host writes.
+    Settings,
+}
+
 /// One owner with one task, over as many lives of the Host as it takes.
 struct Story {
     place: Place,
@@ -59,6 +67,8 @@ struct Story {
     stops: bool,
     /// Git refuses to set the first worker's edits aside.
     locked: bool,
+    /// A git of the first Host was at work when that died.
+    held: Option<Held>,
     /// The Host dies while its first worker is "before" or "after" the writing of its open edit.
     cut: Option<&'static str>,
     task: String,
@@ -82,7 +92,7 @@ impl Story {
         }
         let task = json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         });
         let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
@@ -97,6 +107,7 @@ impl Story {
             kind,
             stops: false,
             locked: false,
+            held: None,
             cut: None,
             task: text(&task["id"]).into(),
             lives: 1,
@@ -130,6 +141,9 @@ impl Story {
     /// itself. A question that waited may start its Lead.
     fn restart(&mut self) {
         self.host.take().unwrap().died();
+        if let Some(at) = self.held.take() {
+            self.leave_a_lock(at);
+        }
         let before = self.place.processes(&[]);
         let host = Self::start(&self.place);
         self.lives += 1;
@@ -507,12 +521,41 @@ impl Story {
         copies.next().unwrap().unwrap().path()
     }
 
-    /// Git cannot set the first worker's edits aside, so its folder has to be kept.
+    /// Git cannot set the first worker's edits aside, so its folder has to be kept. A folder has the name
+    /// that git needs for its lock. No git leaves that, so it is there after every death.
     fn lock_aside(&self, implement: &Value) {
         let aside = self.copy().join("refs/orchard/aside");
         let aside = aside.join(text(&implement["id"]));
-        fs::create_dir_all(&aside).unwrap();
-        fs::write(aside.join("1.lock"), "").unwrap();
+        fs::create_dir_all(aside.join("1.lock")).unwrap();
+    }
+
+    /// As the guard ends a git by force once its Host is gone.
+    fn leave_a_lock(&self, at: Held) {
+        let copy = self.copy();
+        let phase = self.place.rows("SELECT DISTINCT phase FROM runs").remove(0);
+        let name = format!("refs/orchard/aside/{phase}/1");
+        match at {
+            Held::Aside => {
+                let commit = git(&copy, &["rev-list", "--all", "--max-count=1"]);
+                let mut cut = Command::new("git")
+                    .args(["update-ref", "--stdin"])
+                    .current_dir(&copy)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let steps = format!("start\ncreate {name} {commit}\nprepare\n");
+                let mut asks = cut.stdin.take().unwrap();
+                asks.write_all(steps.as_bytes()).unwrap();
+                let mut says = BufReader::new(cut.stdout.take().unwrap()).lines();
+                assert!(says.any(|line| line.unwrap() == "prepare: ok"));
+                cut.kill().unwrap();
+                cut.wait().unwrap();
+                assert!(copy.join(name + ".lock").is_file());
+            }
+            // Git holds this one too shortly to be stopped there.
+            Held::Settings => fs::write(copy.join("config.lock"), "[core]\n").unwrap(),
+        }
     }
 
     fn until_tidy(&mut self) {
@@ -596,13 +639,17 @@ fn pid(line: &str) -> String {
     line.split_whitespace().next().unwrap().into()
 }
 
+fn dies_once(kind: Kind, stops: bool, point: &str) {
+    let mut story = Story::new(kind, Some(point));
+    story.stops = stops;
+    assert_eq!(story.play(), 2, "it dies once, at {point}");
+}
+
 macro_rules! dies_once {
     ($($name:ident: $kind:ident $stops:literal $point:literal,)*) => {$(
         #[test]
         fn $name() {
-            let mut story = Story::new(Kind::$kind, Some($point));
-            story.stops = $stops;
-            assert_eq!(story.play(), 2, "it dies once, at {}", $point);
+            dies_once(Kind::$kind, $stops, $point);
         }
     )*};
 }
@@ -611,19 +658,14 @@ dies_once! {
     approved: Decision false "approve recorded",
     start_recorded: Decision false "start recorded",
     copied: Decision false "copied",
-    guard_waits: Decision false "guard waits",
-    process_recorded: Decision false "process recorded",
-    agent_runs: Decision false "agent runs",
     save_written: Decision false "save written",
     save_recorded: Decision false "save recorded",
     branch_moved: Decision false "branch moved",
     question_written: Decision false "save written:2",
     question_recorded: Decision false "asked",
     run_ended: Decision false "run ended",
-    run_stopped: Decision false "run stopped",
     aside_kept: Decision false "aside kept",
     aside_recorded: Decision false "aside recorded",
-    check_started: Decision false "check started",
     check_ended: Decision false "check ended",
     second_run_starts: Decision false "agent runs:2",
     message_handled: Decision false "save recorded:3",
@@ -632,7 +674,6 @@ dies_once! {
     result_run_ended: Decision false "run ended:2",
     accept_recorded: Decision false "accept recorded",
     accept_given: Decision false "accept given",
-    owner_stops: Decision true "stop recorded",
     stopped_run_is_gone: Decision true "run stopped",
     stopped_edits_kept: Decision true "aside kept",
     lead_not_woken: Routine false "asked",
@@ -642,6 +683,42 @@ dies_once! {
     lead_answered: Routine false "lead answered",
     lead_run_ended: Routine false "run ended:2",
     lead_notes_kept: Routine false "aside kept:2",
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn guard_waits() {
+    dies_once(Kind::Decision, false, "guard waits");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn process_recorded() {
+    dies_once(Kind::Decision, false, "process recorded");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn agent_runs() {
+    dies_once(Kind::Decision, false, "agent runs");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn run_stopped() {
+    dies_once(Kind::Decision, false, "run stopped");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
+#[test]
+fn check_started() {
+    dies_once(Kind::Decision, false, "check started");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn owner_stops() {
+    dies_once(Kind::Decision, true, "stop recorded");
 }
 
 /// The first worker's edits stay in its folder, which is moved. Each of these is one step of that.
@@ -657,6 +734,29 @@ fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
         story.locked = true;
         assert_eq!(story.play(), 1 + usize::from(point.is_some()), "{point:?}");
     }
+}
+
+/// Nobody else would ever take the lock away, and the edits would stay in a folder that the owner has to
+/// look for.
+#[test]
+fn edits_that_a_git_was_setting_aside_when_the_host_died_are_set_aside() {
+    goes_on_after(Held::Aside);
+}
+
+/// No phase of the project could go on.
+#[test]
+fn settings_that_a_git_was_writing_when_the_host_died_stop_no_project() {
+    goes_on_after(Held::Settings);
+}
+
+fn goes_on_after(held: Held) {
+    let mut story = Story::new(Kind::Decision, Some("run stopped"));
+    story.held = Some(held);
+    // The owner's own git can be at work in their repository, so these stay, as all that is there.
+    for theirs in ["config.lock", "refs/heads/theirs.lock"] {
+        fs::write(story.place.repo().join(".git").join(theirs), "").unwrap();
+    }
+    assert_eq!(story.play(), 2);
 }
 
 /// The agent dies with its Host in the middle of an edit. What it wrote is kept, though it could not
@@ -690,7 +790,7 @@ fn a_try_is_neither_lost_nor_doubled() {
         &format!("/api/projects/{project}/tasks"),
         &json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         }),
     );
@@ -727,6 +827,7 @@ fn a_try_is_neither_lost_nor_doubled() {
 
 /// Moments that nobody chose, counted in what the Host did. A time would let it get further on a
 /// faster computer. The seed only makes a failure repeatable.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn it_dies_again_and_again_at_any_moment() {
     let mut story = Story::new(Kind::Routine, None);
@@ -746,6 +847,7 @@ fn it_dies_again_and_again_at_any_moment() {
 }
 
 /// A question that waited too long while no Host ran is handed up, and starts no Lead.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let mut story = Story::new(Kind::Routine, None);
@@ -786,6 +888,7 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
 }
 
 /// A check can take longer than its Host or its commit lives.
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_slow_check_never_outlives_what_it_is_for() {
     let place = Place::new();
@@ -959,6 +1062,7 @@ fn a_branch_name_that_the_owner_chose_outlives_its_host() {
 
 /// The confirmation is stored before anything is stopped. So the next Host stops what is left, and
 /// only then the initiative is complete.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn what_the_owner_ended_is_ended_by_the_next_host() {
     for (point, whole) in [("complete recorded", true), ("drop recorded", false)] {
@@ -1155,6 +1259,59 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// The worker fails to keep its edits and leaves the live list between the folder check and deletion.
+#[test]
+fn a_run_that_leaves_during_deletion_does_not_hide_a_failed_save() {
+    let place = Place::new();
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let (at, hold) = Hold::at(&place, "run stopped|deletion checked edits|run released");
+    let fail = place.path("fail");
+    let failing = format!("edits kept={}", fail.display());
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(
+        &program,
+        &place,
+        &[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &failing)],
+    );
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    until("its edit", || !folders_of(&place, "quiet.txt").is_empty());
+    fs::write(&fail, "").unwrap();
+    hold.on();
+    let archived = archive(&host, &project);
+    hold.until_there();
+    let waiting = || {
+        fs::read_dir(place.path("hold.here"))
+            .unwrap()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let worker = waiting()[0].path();
+    let path = format!("/api/projects/{project}/delete");
+    let (status, why) = std::thread::scope(|scope| {
+        hold.on();
+        let tap = scope.spawn(|| host.refused(&path, &deleting(&archived)));
+        until("deletion left the edits to the worker", || {
+            waiting().len() == 2
+        });
+        hold.on();
+        fs::remove_file(worker).unwrap();
+        until("the worker left", || waiting().len() == 2);
+        assert!(!fail.exists());
+        hold.go_on();
+        tap.join().unwrap()
+    });
+    assert_eq!(status, 503, "{why}");
+    assert!(why.contains("is still stopping"), "{why}");
+    fs::write(&fail, "").unwrap();
+    let (status, why) = delete(&host, &archived).unwrap();
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("A test wants this to fail."), "{why}");
+    assert_eq!(delete(&host, &archived).unwrap().0, 409);
+    assert_eq!(host.get("/api/archived-projects")[0]["onlyHere"], 1);
+}
+
 /// Orchard tries it again by itself, and the owner reads why no new worker can start, but not each time.
 #[test]
 fn what_orchard_itself_cannot_finish_is_in_the_log_once() {
@@ -1319,6 +1476,7 @@ fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 /// The agent hands in a save, and the owner ends it by force before that is through.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn work_is_kept_if_its_agent_is_ended_by_force_during_a_save() {
     let place = Place::new();
@@ -1475,6 +1633,55 @@ fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
     assert!(host.stop().success());
 }
 
+/// On a Mac Claude Code gets a short way to a run's temporary files, which lies beside Orchard's data.
+#[cfg_attr(on_a_mac_too, doc = "Linux needs no short way")]
+#[test]
+fn a_short_way_to_a_runs_files_goes_with_them() {
+    let place = Place::lasting();
+    let given = claude_that_waits(&place);
+    let (host, fail) = Orchard::start_and_fail_at(&place, "folders gone");
+    host.tap("/api/accounts/claude/ask", &json!({}));
+    let project = host.add_project_with(&place, &json!([]));
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + LONG;
+        while !is() {
+            assert!(Instant::now() < deadline, "never: {what}");
+            sleep(SOON);
+        }
+    };
+    // A run that works, and the way that it was given.
+    let begun = || {
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        host.choose(&mut body, "claude");
+        host.tap(&path, &body);
+        until("it began", &|| given.exists());
+        let way = PathBuf::from(fs::read_to_string(&given).unwrap().trim());
+        fs::remove_file(&given).unwrap();
+        let folder = way.canonicalize().unwrap();
+        assert!(folder.starts_with(place.data().canonicalize().unwrap().join("scratch")));
+        (task, way)
+    };
+    let is_gone = |way: &Path| fs::symlink_metadata(way).is_err();
+
+    let (task, way) = begun();
+    let working = host.task(&task);
+    let run = phase(&working, "Implement");
+    let stop = json!({ "generation": run["run"]["generation"] });
+    host.tap(&format!("/api/phases/{}/stop", text(&run["id"])), &stop);
+    until("it goes with the run", &|| is_gone(&way));
+
+    // The end of the run leaves it, so the deletion is what removes it.
+    let (_, way) = begun();
+    fs::write(&fail, "").unwrap();
+    let archived = archive(&host, &project);
+    until("it failed once", &|| !fail.exists());
+    assert!(!is_gone(&way));
+    assert_eq!(delete(&host, &archived), None);
+    until("it goes with the project", &|| is_gone(&way));
+    assert!(host.stop().success());
+}
+
 fn until_gone(place: &Place, project: &str) {
     let deadline = Instant::now() + LONG;
     while !folders_of(place, project).is_empty() {
@@ -1542,6 +1749,7 @@ fn dies_while_deleting(at: &str) {
 
 /// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
 /// already, so no new tap can end them. The same one again does, and says the same reason.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let place = Place::new();
@@ -1616,7 +1824,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let shown = host.tap(&format!("/api/tasks/{task}/design"), &new);
     let path = format!("/api/tasks/{task}/approve");
     breaks_off(&path, &approval(&shown), Some(&other));
-    ended(&task, "Stopped because a new brief was approved.");
+    ended(&task, "Stopped because you approved another version.");
 
     let (task, shown) = begin("Dropped");
     let path = format!("/api/tasks/{task}/drop");
@@ -1668,14 +1876,21 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
 /// Linux has a guard that nothing gets away from, so only a Mac needs this. Each program writes down
 /// its own number and ends by itself.
 #[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     let place = Place::new();
+    let is_open = protection::is_off();
     let hide = |name: &str, folder: &str, program: &str| {
         let file = place.path(name).display().to_string();
+        let bare = if is_open && program.starts_with("\"/bin/") {
+            "%ENV = ();"
+        } else {
+            ""
+        };
         format!(
             "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"{file}.new\"; \
-             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; \
+             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; {bare} \
              exec {program}' >/dev/null 2>&1 </dev/null\n"
         )
     };
@@ -1713,7 +1928,7 @@ fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     };
     assert!(lives(&marked) && lives(&near));
     let host = Orchard::start(&place);
-    let named = format!("left from this run: sleep ({near}). They began after it started");
+    let named = format!("left from this run: sleep ({near}). They began when it did or later");
     loop {
         let log = host.log_text(phase(&host.task(&task), "Implement"));
         if log.contains(&named) {
@@ -1726,4 +1941,206 @@ fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     Command::new("/bin/kill").arg(&near).status().unwrap();
     assert_eq!(alive, (false, true));
     host.stop();
+}
+
+/// A Host sees a program that may be the run's while others of the run still come. Then that one hides, and
+/// the Host closes before all has ended. No later Host can see it, so this one names it.
+#[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn what_only_one_host_saw_is_named_before_it_closes() {
+    let place = Place::new();
+    let at = |name: &str| place.path(name).display().to_string();
+    let hide = |name: &str, env: &str| {
+        let (file, program) = (at(name), at(&format!("{name}.js")));
+        format!(
+            "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"{file}.new\"; \
+             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"/\"; {env}; \
+             exec \"node\", \"{program}\"' >/dev/null 2>&1 </dev/null\n"
+        )
+    };
+    let changes = format!(
+        r#"const {{ existsSync }} = require("node:fs");
+        setInterval(() => existsSync("{}") && process.execve("/bin/sleep", ["sleep", "60"], {{}}), 5);
+        setTimeout(() => process.exit(), 60000);"#,
+        at("flip")
+    );
+    let starts = format!(
+        r#"const {{ existsSync }} = require("node:fs");
+        const {{ ITS, ...env }} = process.env;
+        setInterval(() => {{
+            if (existsSync("{}")) process.exit();
+            require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {{}}, 30000)"],
+                {{ detached: true, stdio: "ignore", env: {{ ...env, TMPDIR: ITS }} }});
+        }}, 60);
+        setTimeout(() => process.exit(), 60000);"#,
+        at("enough")
+    );
+    fs::write(place.path("changes.js"), changes).unwrap();
+    fs::write(place.path("starts.js"), starts).unwrap();
+    // The system has a name like this for its own, and what comes behind is not read.
+    let unsure = "$its = delete $ENV{TMPDIR}; $ENV{main_stack} = 1; $ENV{TMPDIR} = $its";
+    let script = hide("changes", unsure) + &hide("starts", "$ENV{ITS} = delete $ENV{TMPDIR}");
+    fs::write(place.path("hide.sh"), script).unwrap();
+    place.script(
+        "implement",
+        &format!("call get_brief {{}}\nrun sh {}\nhang\n", at("hide.sh")),
+    );
+
+    let host = Orchard::start(&place);
+    let task = host.add_task(&host.add_project(&place), "Quiet hours");
+    host.start_phase(&task, "Implement");
+    let deadline = Instant::now() + LONG;
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            sleep(SOON);
+        }
+    };
+    let is = |id: &str, name: &str| {
+        let output = Command::new("/bin/ps")
+            .args(["-p", id, "-o", "comm="])
+            .output();
+        let said = String::from_utf8(output.unwrap().stdout).unwrap();
+        Path::new(said.trim()).ends_with(name)
+    };
+    let [changes, starts] = ["changes", "starts"].map(|name| {
+        until("it never hid", &|| place.path(name).exists());
+        let id = fs::read_to_string(place.path(name)).unwrap();
+        until("it is no program yet", &|| is(&id, "node"));
+        id
+    });
+    host.signal("-KILL");
+    host.died();
+    let log = |host: &Orchard| host.log_text(phase(&host.task(&task), "Implement"));
+    let host = Orchard::start(&place);
+    until("it ended all", &|| {
+        log(&host).contains("Something of this agent is still running")
+    });
+    fs::write(place.path("flip"), "").unwrap();
+    until("it does not change", &|| is(&changes, "sleep"));
+    // Time for one more try, which no longer sees it.
+    sleep(Duration::from_secs(5));
+    host.stop();
+    fs::write(place.path("enough"), "").unwrap();
+    until("new ones still come", &|| !is(&starts, "node"));
+    let host = Orchard::start(&place);
+    let said = log(&host);
+    let is_there = is(&changes, "sleep");
+    Command::new("/bin/kill").arg(&changes).status().unwrap();
+    assert!(is_there);
+    let named = format!("left from this run: sleep ({changes}). They began");
+    assert!(said.contains(&named), "{said}");
+    host.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
+    host.stop();
+}
+
+#[test]
+fn deleting_checks_that_delivered_work_is_still_on_a_local_branch() {
+    let place = Place::new();
+    git(
+        place.repo().parent().unwrap(),
+        &["clone", "--no-local", "repo", "fresh"],
+    );
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", false);
+    let view = host.until(&task, "Implement", |p| {
+        p["delivery"]["state"] == "delivered"
+    });
+    let branch = text(&phase(&view, "Implement")["branch"]);
+    assert_eq!(
+        place.git(&["show", &format!("{branch}:quiet.txt")]),
+        "Hush."
+    );
+    let shown = archive(&host, &project);
+    assert_eq!(shown["onlyHere"], 0);
+    place.git(&["branch", "-m", branch, "renamed"]);
+    let read = || host.get("/api/archived-projects")[0].clone();
+    assert_eq!(read()["onlyHere"], 0);
+
+    fs::rename(place.repo(), place.path("away")).unwrap();
+    let missing = read();
+    assert_eq!(missing["onlyHere"], 1);
+    fs::rename(place.path("away"), place.repo()).unwrap();
+    assert_eq!(delete(&host, &missing).unwrap().0, 409);
+    assert_eq!(read()["onlyHere"], 0);
+
+    fs::remove_dir_all(place.repo()).unwrap();
+    fs::rename(place.path("fresh"), place.repo()).unwrap();
+    let now = read();
+    let stale = delete(&host, &shown).map(|(status, _)| status);
+    assert_eq!((&now["onlyHere"], stale), (&json!(1), Some(409)));
+    assert_eq!(delete(&host, &now), None);
+}
+
+#[test]
+fn looking_at_a_slow_archive_leaves_other_owner_taps_free() {
+    let place = Place::new();
+    let other = Place::new();
+    let active = Place::new();
+    let asked = place.path("asked");
+    let slow = place.path("slow");
+    place.before_git(&format!(
+        r#"case "$*" in "init --quiet --bare"*)
+            if [ -f '{}' ]; then
+                touch '{}'
+                sleep 15
+            fi;;
+        esac"#,
+        slow.display(),
+        asked.display()
+    ));
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let first = host.add_project_with(&place, &json!([]));
+    let second = host.add_project_with(&other, &json!([]));
+    let third = host.add_project_with(&active, &json!([]));
+    let task = host.add_task(&first, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", false);
+    host.until(&task, "Implement", |p| {
+        p["delivery"]["state"] == "delivered"
+    });
+    assert_eq!(archive(&host, &first)["onlyHere"], 0);
+
+    let path = format!("/api/projects/{second}/archive");
+    let card = host.get(&path);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    let pause = format!("/api/projects/{third}/pause");
+    let newest = host.get(&pause)["newest"].clone();
+    fs::write(&slow, "").unwrap();
+    std::thread::scope(|scope| {
+        let listing = scope.spawn(|| host.tap(&path, &seen));
+        until("the first project's repository is being read", || {
+            asked.exists()
+        });
+        host.tap(&pause, &json!({ "newest": newest }));
+        assert!(
+            !listing.is_finished(),
+            "the pause waited for an unrelated repository"
+        );
+        let listed = listing.join().unwrap();
+        assert_eq!(listed[1]["id"], first);
+        assert_eq!(
+            listed[1]["onlyHere"], 1,
+            "a timeout leaves the warning in place"
+        );
+    });
+    fs::remove_file(slow).unwrap();
+    assert_eq!(host.get("/api/archived-projects")[1]["onlyHere"], 0);
 }

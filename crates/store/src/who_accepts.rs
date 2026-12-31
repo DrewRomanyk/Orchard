@@ -25,6 +25,7 @@ pub struct Accepts {
 pub struct SetPhase {
     pub read_only: bool,
     pub is_review: bool,
+    pub designs: bool,
     pub accepts: Accepts,
 }
 
@@ -168,6 +169,7 @@ impl Store {
             .map(|one| Phase {
                 read_only: one.read_only,
                 is_review: one.is_review,
+                designs: one.designs,
                 who: one.accepts.who,
                 needs: &one.accepts.needs,
             })
@@ -261,6 +263,19 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         rows.iter().map(WhoAcceptsView::from).collect()
+    }
+
+    /// Whether the Lead may do anything without a tap besides accepting, such as open a pull request.
+    /// `end_with_lead` ends that too.
+    pub async fn lead_acts(&self, space: &str, project: &str) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM action_rules
+            WHERE space=? AND project=? AND lead_account IS NOT NULL AND ended_at IS NULL)",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_one(&self.0)
+        .await
     }
 
     /// The setting for this phase, if its task keeps exactly the workflow that the owner saw.

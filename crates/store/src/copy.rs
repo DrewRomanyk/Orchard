@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 18] = [
+const ALLOWED: [Allowed; 22] = [
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
@@ -212,12 +212,20 @@ const ALLOWED: [Allowed; 18] = [
         ends: "UPDATE action_rules SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
     },
-    // What was moved since is only in the newer data.
+    // What was moved since is only in the newer data. No look from before may count as one after the end,
+    // also if the clock was set back since that look. The same for one that ended like that before.
     Allowed {
         table: "rollouts",
         columns: &["ended", "ended_by", "ended_at"],
         ends: "UPDATE rollouts SET ended='over', ended_by='Orchard',
-            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
+            ended_at=max(CAST(unixepoch('subsec')*1000 AS INTEGER),asked_at)
+            WHERE ended IS NULL OR (ended='over' AND ended_by='Orchard')",
+    },
+    Allowed {
+        table: "logs_go_to",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE logs_go_to SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
     },
     // It can have a rule in it, and that would count again with the next yes to the kind.
     Allowed {
@@ -289,6 +297,25 @@ const ALLOWED: [Allowed; 18] = [
         columns: &["allowed_by", "rule_ended"],
         ends: "UPDATE sendings SET rule_ended=1 WHERE allowed_by IS NOT NULL
             AND state IN ('half','sending')",
+    },
+    // A draft before the yes to the work. It can be open already, and this copy knows nothing of it.
+    Allowed {
+        table: "draft_rights",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE draft_rights SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "sendings",
+        columns: &["by_design", "rule_ended"],
+        ends: "UPDATE sendings SET rule_ended=1 WHERE by_design IS NOT NULL
+            AND state IN ('half','sending')",
+    },
+    // Something else can be there since, and this copy never read it.
+    Allowed {
+        table: "draft_yeses",
+        columns: &["ended"],
+        ends: "UPDATE draft_yeses SET ended='older_copy' WHERE ended IS NULL",
     },
     // Later runs of the newer data went on in them, and nobody can take that out again.
     Allowed {
@@ -469,7 +496,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 17] = [
+    const COUNTS: [(&str, &str); 21] = [
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)
@@ -496,6 +523,11 @@ mod tests {
                 digest,set_by,set_at,share,since,read_to,asked_at)
             VALUES ('s','o','t',1,1,'f','[]','','','','Drew',1,10,1,1,1)",
             "SELECT count(*) FROM rollouts WHERE ended IS NULL",
+        ),
+        (
+            "INSERT INTO logs_go_to(space,project,artifact,provider,at,by)
+            VALUES ('s','p','l','codex',1,'owner')",
+            "SELECT count(*) FROM logs_go_to WHERE ended_at IS NULL",
         ),
         (
             "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
@@ -552,7 +584,24 @@ mod tests {
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,allowed_by)
             VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
-            "SELECT count(*) FROM sendings WHERE rule_ended=0",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0 AND allowed_by IS NOT NULL",
+        ),
+        (
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,by_design)
+            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0 AND by_design IS NOT NULL",
+        ),
+        (
+            "INSERT INTO draft_rights(space,task,publication,revision,pause,kind,digest,binds,says,
+                set_by,set_at)
+            VALUES ('s','t',1,1,0,'k','','{}','','Drew',1)",
+            "SELECT count(*) FROM draft_rights WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,at)
+            VALUES ('s','a','v',0,'owner','Drew','[]',1)",
+            "SELECT count(*) FROM draft_yeses WHERE ended IS NULL",
         ),
     ];
 
@@ -572,7 +621,9 @@ mod tests {
         Store::open(&file).await.unwrap().0.close().await;
         // Each row stands for itself here.
         let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
-        for (one, _) in COUNTS {
+        let yes =
+            "INSERT INTO publications(space,task,number,revision,by) VALUES ('s','t',1,1,'Drew')";
+        for one in [yes].into_iter().chain(COUNTS.map(|(one, _)| one)) {
             sqlx::query(one).execute(&mut data).await.unwrap();
         }
         // A budget that is used up is no yes.
@@ -597,6 +648,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(budgets, ["not_set", "not_set", "spent"]);
+    }
+
+    /// A look since the first time counts as none after the second one.
+    #[tokio::test]
+    async fn going_back_once_more_moves_the_end_of_a_right_after_every_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().0.close().await;
+        let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
+        for (id, ended, by) in [("a", "over", "Orchard"), ("b", "left", "Drew")] {
+            let right =
+                "INSERT INTO rollouts(space,id,task,publication,newest,artifact,numbers,schedule,
+                    says,digest,set_by,set_at,share,since,read_to,asked_at,ended,ended_by,ended_at)
+                VALUES ('s',?1,'t',1,1,'f','[]','','','','Drew',1,10,1,1,3,?2,?3,2)";
+            let right = sqlx::query(right).bind(id).bind(ended).bind(by);
+            right.execute(&mut data).await.unwrap();
+        }
+        end_what_was_allowed(&file, &dir.path().join("none"))
+            .await
+            .unwrap();
+        let looked = "SELECT id FROM rollouts WHERE asked_at>ended_at";
+        let looked: Vec<String> = sqlx::query_scalar(looked)
+            .fetch_all(&mut data)
+            .await
+            .unwrap();
+        assert_eq!(looked, ["b"]);
     }
 
     const PHASES: &str = "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
@@ -672,7 +749,7 @@ mod tests {
                 Store::open(file).await.unwrap().0.close().await;
                 let mut data = there(file).foreign_keys(false).connect().await.unwrap();
                 // Each row stands for itself here too.
-                let rule = "DROP TRIGGER a_question_is_about_an_approval";
+                let rule = "DROP TRIGGER a_question_is_about_a_yes";
                 sqlx::query(rule).execute(&mut data).await.unwrap();
                 for sql in ACCEPTED.iter().chain(&before).chain(more) {
                     sqlx::query(sql).execute(&mut data).await.unwrap();

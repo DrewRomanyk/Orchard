@@ -1,6 +1,5 @@
 // Guards room, leaves, rights, data: hostile repositories, what is sent and as whom, and copies that must stay
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
-#![cfg_attr(on_a_mac_too, doc = "One name in two spellings, and its own git")]
 
 mod common;
 
@@ -16,7 +15,7 @@ use common::{Desk, branch, fingerprint, git, phase, written_program::write_progr
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, begin_repository, park, read_file, remove, take_back_repository,
+    Upstream, author, begin_repository, park, read_file, remove, sweep_locks, take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -64,6 +63,7 @@ fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
 }
 
 /// Git leaves out what it cannot read of the copy, and still says that all went well.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_copy_that_git_cannot_read_whole_stays() {
     let damage = |file: &Path, at: usize| {
@@ -154,6 +154,7 @@ fn a_copy_stays_if_only_a_branch_of_a_server_has_its_commit() {
 }
 
 /// Git names a folder that it cannot open in a line of its own, and this name has a line break.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_closed_folder_with_an_odd_name_is_not_lost() {
     for name in ["odd\nname", "odd': name"] {
@@ -203,6 +204,7 @@ fn a_full_disk_is_told_from_edits_that_cannot_be_saved() {
 }
 
 /// What was built can have all the room that the edits need, so it goes first. Everything else stays.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
     let desk = Desk::with(|owner| {
@@ -300,6 +302,7 @@ fn a_gitignore_that_ignores_itself_still_holds_after_the_ignored_files_went() {
 }
 
 /// Not even the smallest file finds room beside Orchard's copy.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn what_is_ignored_goes_without_any_room() {
     let desk = Desk::new();
@@ -426,6 +429,7 @@ fn a_save_never_takes_what_a_sandbox_puts_in_the_place_of_a_file() {
 
 /// On Linux a worker can make `.CLAUDE`. On the owner's Mac it would be `.claude`, which steers
 /// their own Claude Code.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_save_takes_no_settings_of_claude_code_in_another_spelling() {
     let desk = Desk::with(|owner| {
@@ -495,6 +499,7 @@ fn a_save_moves_no_branch_until_told_and_a_lagging_branch_is_repaired() {
     assert_eq!(project.branch(&branch()).unwrap(), Some(saved));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn unfinished_edits_survive_every_crash_between_the_steps() {
     let desk = Desk::new();
@@ -1125,6 +1130,7 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
 }
 
 /// Git takes the first for no repository and lists nothing of it, and leaves out the others by their name.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_damaged_repository_or_another_git_folder_is_named_and_kept() {
     let damaged = |folder: &Path| {
@@ -1217,6 +1223,7 @@ fn booby_trap(git_dir: &Path, marker: &Path) {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn nothing_a_worker_leaves_in_its_git_folder_runs() {
     let desk = Desk::new();
@@ -1410,6 +1417,7 @@ fn a_place_is_a_line_of_a_file_in_that_commit() {
     assert_eq!(wrong, Some((0, Misplaced::NoFile)));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[test]
 fn links_are_stored_as_links_and_never_followed() {
     let desk = Desk::with(|owner| {
@@ -1481,6 +1489,7 @@ fn what_is_only_there_to_be_looked_at_is_never_saved() {
     assert_eq!(desk.files(&save("First").commit), desk.files(&commit));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[test]
 fn only_a_plain_file_below_the_folder_is_read() {
     let desk = Desk::new();
@@ -1547,6 +1556,7 @@ fn a_second_name_that_goes_at_once_opens_nothing() {
     });
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn unusual_names_are_saved_and_shown() {
     let names = [
@@ -1585,6 +1595,7 @@ fn unusual_names_are_saved_and_shown() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn what_cannot_be_saved_is_named() {
     let desk = Desk::with(|owner| fs::write(owner.join("pipe"), "was a file").unwrap());
@@ -1747,6 +1758,46 @@ fn looking_for_a_branch_tells_its_commit_and_never_guesses() {
     refused(holds(&saved));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
+#[test]
+fn only_local_branches_count_even_after_a_rename_and_another_commit() {
+    let desk = Desk::new();
+    let owner = &desk.owner;
+    desk.write("b.txt", "b");
+    let saved = desk.save();
+    let commits = [
+        desk.base.clone(),
+        saved.clone(),
+        Commit::parse(&"1".repeat(40)).unwrap(),
+    ];
+    let lookup = || {
+        Repository::on_local_branches(
+            owner.into(),
+            &desk.root().join("lookup"),
+            &commits,
+            SHOWN_BY,
+        )
+        .unwrap()
+    };
+    assert_eq!(lookup(), [true, false, false]);
+    desk.project.accept(owner, &branch(), &saved, None).unwrap();
+    git(owner, &["branch", "-m", branch().as_str(), "renamed"]);
+    git(owner, &["checkout", "-q", "renamed"]);
+    git(owner, &["commit", "-qm", "later", "--allow-empty"]);
+    git(owner, &["pack-refs", "--all"]);
+    let before = fingerprint(owner);
+    assert_eq!(lookup(), [true, true, false]);
+    assert_eq!(fingerprint(owner), before);
+    git(owner, &["checkout", "-q", "main"]);
+    git(owner, &["tag", "kept", "renamed"]);
+    git(
+        owner,
+        &["update-ref", "refs/remotes/origin/renamed", "renamed"],
+    );
+    git(owner, &["branch", "-D", "renamed"]);
+    assert_eq!(lookup(), [true, false, false]);
+}
+
 #[test]
 fn the_owners_repository_is_only_read_until_accept_and_then_gains_one_branch() {
     let desk = Desk::new();
@@ -1832,6 +1883,7 @@ fn a_branch_the_owner_has_checked_out_is_left_alone() {
 }
 
 /// On most Macs both names are the same file, so moving one moves the other.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_branch_checked_out_in_other_letters_is_left_alone() {
     for beside in [false, true] {
@@ -1946,6 +1998,7 @@ fn a_repository_without_a_commit_says_what_to_do() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_folder_nobody_can_read_can_still_be_moved_away() {
     let desk = Desk::new();
@@ -2051,6 +2104,7 @@ fn commits_that_a_tool_keeps_for_itself_never_leave_the_folder() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_submodule_that_was_replaced_or_closed_is_not_lost() {
     let desk = Desk::with(|owner| {
@@ -2147,6 +2201,7 @@ fn a_repository_in_any_folder_above_is_named_once_and_kept() {
     git(&keep.join("src"), &["log", "-1", "--oneline"]);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_change_of_letter_case_is_a_change() {
     let desk = Desk::with(|owner| {
@@ -2188,6 +2243,7 @@ fn a_change_of_letter_case_is_a_change() {
 }
 
 /// A project from another system can hold two names that this disk takes for one.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn names_that_this_disk_cannot_tell_apart_are_kept_and_named() {
     let desk = Desk::with(|owner| {
@@ -2242,6 +2298,7 @@ fn names_that_this_disk_cannot_tell_apart_are_kept_and_named() {
     assert!(named.contains(&("same.txt", Reason::SameName)), "{named:?}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whether a process still runs")]
 #[test]
 fn two_hosts_do_not_remove_each_others_copies() {
     let desk = Desk::new();
@@ -2249,14 +2306,22 @@ fn two_hosts_do_not_remove_each_others_copies() {
     let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let theirs = work.join(format!(".phase.{}-0.new", other.id()));
     let removed = work.join(".phase.99999999-0.old");
-    let strange = work.join(".phase.notes.new");
-    for path in [&theirs, &removed, &strange] {
+    let strange = [
+        "notes.new",
+        "099999999-0.old",
+        "+99999999-+3.new",
+        "99999999-00.old",
+    ]
+    .map(|end| work.join(format!(".phase.{end}")));
+    for path in [&theirs, &removed].into_iter().chain(&strange) {
         fs::create_dir(path).unwrap();
     }
     fs::remove_dir_all(&desk.folder).unwrap();
     desk.project.copy(&desk.base, &desk.folder).unwrap();
     assert!(theirs.exists(), "The other Host was still filling this");
-    assert!(strange.exists(), "Orchard did not make this");
+    for path in strange {
+        assert!(path.exists(), "Orchard did not make {}", path.display());
+    }
     assert!(!removed.exists());
     other.kill().unwrap();
     other.wait().unwrap();
@@ -2336,6 +2401,7 @@ fn a_history_that_is_cut_off_says_nothing_about_what_is_missing() {
 
 /// A name that is not text cannot be switched off by name. Nothing the owner's repository has in
 /// its settings may matter, known or not.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn no_setting_of_the_owners_repository_is_ever_read() {
     use std::io::Write;
@@ -2482,6 +2548,7 @@ fn a_folder_that_belongs_to_another_repository_needs_the_owners_word() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
 #[test]
 fn a_real_worktree_works_once_it_is_confirmed() {
     let desk = Desk::new();
@@ -2716,6 +2783,7 @@ fn a_save_has_limits_that_grow_with_the_project() {
     assert!(why.contains("files"), "{why}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn whatever_is_at_a_path_can_be_removed_without_following_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -2769,6 +2837,7 @@ fn whatever_is_at_a_path_can_be_removed_without_following_it() {
 }
 
 /// A folder that goes to another one needs more rights than one that only gets another name.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_locked_folder_can_be_moved_elsewhere_as_it_is() {
     for mode in [0o000, 0o500] {
@@ -2895,6 +2964,7 @@ fn linked_objects_and_branches_that_name_others_are_refused() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[test]
 fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
     let desk = Desk::new();
@@ -2945,6 +3015,7 @@ fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
     desk.project.fetch_base(&desk.owner, "main").unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_file_that_git_leaves_out_is_named() {
     let desk = Desk::new();
@@ -2993,6 +3064,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     assert!(said.contains("1 passed"), "{said}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whether a process still runs")]
 #[test]
 fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     let desk = Desk::new();
@@ -3006,6 +3078,53 @@ fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     assert!(theirs.exists() && !dead.iter().any(|dead| dead.exists()));
     other.kill().unwrap();
     other.wait().unwrap();
+}
+
+/// Such a lock says that a git is at work, and nobody else takes it away.
+#[test]
+fn what_a_killed_git_held_is_let_go_and_nothing_else() {
+    let desk = Desk::new();
+    let bare = desk.root().join("private/project.git");
+    desk.write("b.txt", "not saved\n");
+    let (phase, run) = (Name::new("p4").unwrap(), 1);
+    let set_aside = || {
+        desk.project
+            .set_aside(&desk.folder, &desk.base, &phase, run)
+    };
+
+    let held = [
+        "refs/orchard/aside/p4/1.lock",
+        "config.lock",
+        "packed-refs.lock",
+        "shallow.lock",
+    ];
+    fs::create_dir_all(bare.join("refs/orchard/aside/p4")).unwrap();
+    for lock in held {
+        fs::write(bare.join(lock), "half").unwrap();
+    }
+    // Neither is what a git leaves. What is behind the link is not in this copy.
+    let other = desk.root().join("other");
+    fs::create_dir_all(bare.join("refs/orchard/folder.lock")).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("1.lock"), "").unwrap();
+    symlink(&other, bare.join("refs/orchard/linked")).unwrap();
+    symlink(other.join("1.lock"), bare.join("linked.lock")).unwrap();
+    let refs = git(&bare, &["for-each-ref"]);
+
+    assert!(set_aside().is_err() && Project::open(&bare).is_err());
+    assert_eq!(sweep_locks(&bare), held.len());
+    for stays in ["refs/orchard/folder.lock", "refs/orchard/linked/1.lock"] {
+        assert!(bare.join(stays).exists(), "{stays}");
+    }
+    assert!(bare.join("linked.lock").is_symlink());
+    assert_eq!(git(&bare, &["for-each-ref"]), refs);
+    Project::open(&bare).unwrap();
+    let kept = set_aside().unwrap().kept.unwrap();
+    assert_eq!(desk.text(&kept.commit, "b.txt"), "not saved\n");
+
+    fs::write(bare.join("config.lock"), "").unwrap();
+    symlink(&bare, desk.root().join("linked.git")).unwrap();
+    assert_eq!(sweep_locks(&desk.root().join("linked.git")), 0);
 }
 
 #[test]
@@ -3034,6 +3153,7 @@ const LONG: Duration = Duration::from_secs(60);
 
 /// What an agent wrote says how to merge, and a program of that name is set up as well. Neither
 /// counts, and nothing that git writes for the answer stays.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
     let desk = Desk::with(|owner| {
@@ -3115,6 +3235,7 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
 
 /// The next worker gets both sides of what does not fit. Only marks that Orchard made hold a result
 /// back, and not other lines that look the same.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     let looks = "<<<<<<< mine\n=======\n>>>>>>> 1234567\n";
@@ -3345,6 +3466,7 @@ fn an_earlier_save_that_was_merged_conflicts_with_a_later_one() {
     assert_eq!(conflicts.unwrap(), ["b.txt"]);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_program_that_is_gone_is_not_one_that_can_run() {
     let desk = Desk::new();
@@ -3365,6 +3487,7 @@ fn a_program_that_is_gone_is_not_one_that_can_run() {
     assert_eq!(programs(&with_old, &with_new), (new, old));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn an_author_is_only_who_the_owner_says() {
     let desk = Desk::new();
@@ -3538,6 +3661,7 @@ fn one_commit(desk: &Desk) -> OneCommit {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn one_commit_one_branch_and_one_pull_request_however_often_it_is_asked_for() {
     let there = There::new();
@@ -3811,6 +3935,7 @@ fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
     assert_eq!(there.posts(), 1);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_push_that_ends_without_a_clear_no_can_still_arrive() {
     let there = There::new();
@@ -4243,7 +4368,15 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
     assert!(half.why.contains("is for other now"), "{half:?}");
     assert_eq!(half.got, Got::NOTHING);
     assert_eq!(has().trim(), first.as_str());
-    fs::write(there.path("form"), form).unwrap();
+
+    // Nobody accepted this commit yet, and somebody made the pull request ready.
+    fs::write(there.path("form"), &form).unwrap();
+    there.one.draft = true;
+    let half = there.send().unwrap_err();
+    assert!(half.why.contains("is no draft any more"), "{half:?}");
+    assert_eq!(half.got, Got::NOTHING);
+    assert_eq!(has().trim(), first.as_str());
+    there.one.draft = false;
 
     // It is closed between the look and the push. Nobody knows at once whether it has the commit.
     fs::write(there.path("head"), first.as_str()).unwrap();
@@ -4444,6 +4577,7 @@ fn a_new_folder_never_takes_the_place_of_anything() {
 }
 
 /// Both look before either is there, so only the last step can tell them apart.
+#[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
 #[test]
 fn of_two_that_make_the_same_folder_one_gets_it() {
     let desk = Desk::new();
@@ -4458,5 +4592,55 @@ fn of_two_that_make_the_same_folder_one_gets_it() {
                 .collect()
         });
         assert_eq!(made.iter().filter(|made| **made).count(), 1);
+    }
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Apple Git and its checks on linked refs")]
+#[test]
+fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
+    for what in ["HEAD^:a.txt", "HEAD~1^{tree}"] {
+        let desk = Desk::new();
+        git(&desk.owner, &["rm", "-q", "a.txt"]);
+        git(&desk.owner, &["commit", "-qm", "Remove a file"]);
+        desk.project.fetch_base(&desk.owner, "main").unwrap();
+        let id = git(&desk.owner, &["rev-parse", what]);
+        let id = id.trim();
+        let object = desk
+            .owner
+            .join(".git/objects")
+            .join(&id[..2])
+            .join(&id[2..]);
+        let away = desk.root().join("missing");
+        let can_go = || desk.project.is_all_in(&*desk.owner);
+        assert!(can_go().unwrap());
+        git(&desk.owner, &["pack-refs", "--all"]);
+        git(
+            &desk.owner,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/gone",
+            ],
+        );
+        assert!(
+            can_go().unwrap(),
+            "a stale remote HEAD does not damage the objects"
+        );
+        fs::rename(&object, &away).unwrap();
+        assert!(!matches!(can_go(), Ok(true)), "missing {what}");
+        if what == "HEAD^:a.txt" {
+            // A valid blob under the wrong name still passes a check of its type and size.
+            let other = git(&desk.owner, &["rev-parse", "HEAD:.gitignore"]);
+            let other = other.trim();
+            let source = desk
+                .owner
+                .join(".git/objects")
+                .join(&other[..2])
+                .join(&other[2..]);
+            fs::copy(source, &object).unwrap();
+            assert!(!matches!(can_go(), Ok(true)), "damaged contents");
+        }
+        fs::rename(away, object).unwrap();
+        assert!(can_go().unwrap());
     }
 }

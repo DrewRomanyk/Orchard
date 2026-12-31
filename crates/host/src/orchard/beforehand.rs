@@ -21,7 +21,7 @@ use super::{
     fault,
     first::StartedBy,
     lock,
-    owner::{outdated, refused},
+    owner::{outdated, pause_shown, refused, starts_shown},
     runs::now,
     show,
 };
@@ -158,6 +158,9 @@ impl Orchard {
     }
 
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
+        if let Some(needs) = &one.needs {
+            return Err(Refusal::new(Problem::Blocked, needs.says()));
+        }
         let account = self.account(&one.account).await?;
         may_use(one, &account)?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
@@ -165,7 +168,6 @@ impl Orchard {
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
-        self.may_go_on(&view, &one.account)?;
         let room = self.disk_for_start(&view.summary.project).await?;
         if one.follows > 0 {
             return self.follow_one(one, &account, room).await;
@@ -189,7 +191,7 @@ impl Orchard {
             return Ok(());
         }
         let order = Order {
-            publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
+            publication: ready.view.yes_for(ready.position),
             ..self.order(
                 &ready.account,
                 0,
@@ -218,7 +220,7 @@ impl Orchard {
     /// The same for a phase that had a worker. It goes on from its save, on what the owner chose.
     async fn follow_one(&self, one: &ToStart, account: &AccountView, room: Taken) -> Reply<()> {
         self.is_known_to_have(account, &one.asks).await?;
-        if let Some(why) = self.just_said_no(&one.account) {
+        if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         if !one.answers {
@@ -253,7 +255,7 @@ impl Orchard {
         if !goes_on {
             return Ok(());
         }
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        let publication = view.yes_for(position);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         self.hand_to(one, "", order, room).await
     }
@@ -274,7 +276,7 @@ impl Orchard {
     /// Call this under the owner's turn. `base` is for the first worker of a task.
     async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>, room: Taken) -> Reply<()> {
         let account = order.account.to_owned();
-        let who = self.mark_of(&account);
+        let who = self.tools.who(&account);
         if one.again {
             fault::point("try is due");
         }
@@ -288,10 +290,13 @@ impl Orchard {
             {
                 return Ok(());
             }
-            // The owner paused the project since this was found, or a worker ended a moment ago. It
-            // waits, and the next look says if that takes long.
+            // The owner paused the project since this was found or keeps every start for a person now, or
+            // a worker ended a moment ago. It waits, and the next look says why.
             Err(store::Refusal::Handoff(
-                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+                Blocked::Paused
+                | Blocked::NeedsPerson
+                | Blocked::NotStopped
+                | Blocked::EditsNotKept,
             )) => return Ok(()),
             Err(why) => return Err(refused(why)),
         };
@@ -305,6 +310,9 @@ impl Orchard {
     /// The news came that the agent of a phase waited for. Its account goes on, if work may start by
     /// itself there.
     async fn continue_one(&self, one: &ToContinue) -> Reply<()> {
+        if let Some(needs) = &one.needs {
+            return Err(Refusal::new(Problem::Blocked, needs.says()));
+        }
         let account = self.usable(&one.account).await?;
         may_spend(&account)?;
         let project = self.task_view(&one.task).await?.summary.project;
@@ -322,7 +330,8 @@ impl Orchard {
         if self.is_closing() || !self.still_leaves_the_rest(&account, looked)? {
             return Ok(());
         }
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        // Whoever designs waits for nothing outside, because `wait_for` is refused there.
+        let publication = view.summary.yes(false);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         let old = store::Worker {
             space: SPACE.into(),
@@ -335,7 +344,10 @@ impl Orchard {
             // It goes on once these are over, or somebody else was faster. Nothing is wrong.
             Err(store::Refusal::Outdated)
             | Err(store::Refusal::Handoff(
-                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+                Blocked::Paused
+                | Blocked::NeedsPerson
+                | Blocked::NotStopped
+                | Blocked::EditsNotKept,
             )) => return Ok(()),
             Err(store::Refusal::Handoff(Blocked::AskOwner)) => {
                 let why = format!("Nothing starts by itself on {}.", account.name);
@@ -374,7 +386,7 @@ impl Orchard {
         counts: bool,
     ) -> Reply<Option<String>> {
         let why = match self.is_known_to_have(account, asks).await {
-            Ok(()) => self.why_not_start(&account.id),
+            Ok(()) => self.tools.why_not_start(&account.id),
             Err(why) => Some(why.message),
         };
         match why {
@@ -390,7 +402,7 @@ impl Orchard {
         one: &ToStart,
         account: &AccountView,
     ) -> Option<String> {
-        let now = self.mark_of(&account.id);
+        let now = self.tools.who(&account.id);
         if one.signed_in == now {
             return None;
         }
@@ -411,17 +423,10 @@ impl Orchard {
 
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
     /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
-    /// screen. For an account of a plugin it is about the confirmation that was on screen, because that
-    /// names who is signed in there.
+    /// screen.
     pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
-        if self.mark_of(account) == *shown {
+        if self.tools.who(account) == *shown {
             return Ok(());
-        }
-        if let Some(known) = self.of_plugin(account) {
-            return Err(outdated(match known.holds {
-                true => "You confirmed this account again since this page showed it.",
-                false => "You took back your yes to this account since this page showed it.",
-            }));
         }
         if shown.is_some() {
             return Err(outdated("Another person is signed in to this account now."));
@@ -429,6 +434,29 @@ impl Orchard {
         // A page from before an update never says whom it knew.
         let why = "This page does not know who is signed in to this account. Load it again.";
         Err(Refusal::new(Problem::Outdated, why))
+    }
+
+    /// What starts by itself with the owner's yes to a brief or a design, as it was on screen.
+    pub(super) async fn with_the_yes<'a>(
+        &self,
+        tap: Tap<'_>,
+        starts: Option<&'a crate::types::ByItself>,
+        phases: &'a [(String, i64)],
+        asks: &'a store::Asks,
+    ) -> Reply<Option<ByItself<'a>>> {
+        let Some(starts) = starts else {
+            return Ok(None);
+        };
+        let (account, who) = (&starts.account_id, &starts.signed_in);
+        Ok(Some(ByItself {
+            phases,
+            before: starts_shown(&starts.before),
+            pause: pause_shown(starts.pause, starts.pace),
+            keep: starts.keep == Some(true),
+            starts_from: &starts.starts_from,
+            tries: starts.tries.unwrap_or(0),
+            ..self.by_itself(tap, account, who, asks).await?
+        }))
     }
 
     /// Who pays for what the owner's tap lets start by itself. The caller adds the rest that was on
@@ -448,7 +476,7 @@ impl Orchard {
         Ok(ByItself {
             account,
             phases: &[],
-            policy: self.policy(&view),
+            policy: self.tools.policy(&view),
             signed_in: signed_in.as_deref(),
             before: store::StartsShown::default(),
             asks,

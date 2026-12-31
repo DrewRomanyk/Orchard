@@ -1207,13 +1207,13 @@ impl Store {
                 )
                 .bind(now)
                 .bind(tap.owner)
-                .bind(was.unwrap_or(work.result))
+                .bind(was.as_ref().unwrap_or(&work.result))
                 .bind(space)
                 .bind(rollout)
                 .execute(&mut *tx)
                 .await?;
                 work.found
-                    .take_back(&mut tx, tap, &work.later, note)
+                    .take_back(&mut tx, tap, &work.later, (note, &work.result))
                     .await?;
             }
             EndTap::Keep(_) => {

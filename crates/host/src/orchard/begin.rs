@@ -1,6 +1,5 @@
 //! What the owner wants from a project that has no Lead yet, or that is not there yet. One tap makes
 //! what is missing and starts the Lead with their words.
-#![cfg_attr(on_a_mac_too, doc = "A name that is not text makes no folder there")]
 
 use std::{
     env,
@@ -18,12 +17,14 @@ use super::{
     fault,
     owner::{Did, did, fits, needs_words, outdated, pause_shown, tap},
     plans,
-    projects::{check_new, real_folder, repository_of},
-    runner,
+    projects::{check_how_to_try, check_new, real_folder, repository_of, same_repository},
+    runner, show,
 };
 use crate::{
     desk::Reply,
-    types::{BeginWithLead, Begun, FreshProject, LONGEST_MESSAGE, NewFolder, Problem, Refusal},
+    types::{
+        BeginWithLead, Begun, Checkout, CreateFolder, LONGEST_MESSAGE, NewFolder, Problem, Refusal,
+    },
 };
 
 /// The branch that `begin_repository` makes.
@@ -97,7 +98,118 @@ fn to_be_made(path: &str) -> Reply<PathBuf> {
     }
 }
 
+pub(super) struct Ready {
+    path: String,
+    git: String,
+    base: String,
+    checks: Vec<store::ProjectCheck>,
+    how: Option<store::HowToTry>,
+}
+
+impl Ready {
+    fn empty((path, git): (String, String)) -> Self {
+        Self {
+            path,
+            git,
+            base: BASE.into(),
+            checks: vec![],
+            how: None,
+        }
+    }
+
+    pub(super) fn project<'a>(&'a self, name: &'a str) -> store::NewProject<'a> {
+        store::NewProject {
+            name: name.trim(),
+            repo: &self.path,
+            git: &self.git,
+            base: &self.base,
+            checks: &self.checks,
+            how_to_try: self.how.as_ref(),
+        }
+    }
+}
+
 impl Orchard {
+    pub(super) async fn prepare_checkout(
+        &self,
+        tap: store::Tap<'_>,
+        name: &str,
+        folder: &str,
+        checkout: Checkout,
+    ) -> Reply<Ready> {
+        check_new(name, &checkout.checks)?;
+        let how = checkout.how_to_try.map(show::stored_how_to_try);
+        if let Some(how) = &how {
+            check_how_to_try(how)?;
+        }
+        let made = self.store.was_made(tap).await?;
+        let repo = match real_folder(folder) {
+            Err(_) if made => Path::new(folder).components().collect(),
+            found => found?,
+        };
+        self.not_in_a_demo(&repo)?;
+        let path = repo.to_string_lossy().into_owned();
+        let base = checkout.base.trim().to_owned();
+        if !made {
+            let found = same_repository(&repo, &checkout.git).await?;
+            self.not_connected_yet(&checkout.git, &base).await?;
+            // Copying the history can take long, so no other tap waits for it.
+            self.try_repository(repo, found.git, base.clone()).await?;
+        }
+        Ok(Ready {
+            path,
+            git: checkout.git,
+            base,
+            checks: show::stored_checks(checkout.checks),
+            how,
+        })
+    }
+
+    pub(super) async fn confirm_checkout(&self, folder: &str, ready: &Ready) -> Reply<()> {
+        let repo = real_folder(folder)?;
+        if repo != Path::new(&ready.path) {
+            return Err(outdated("The folder has changed."));
+        }
+        same_repository(&repo, &ready.git).await?;
+        self.not_connected_yet(&ready.git, &ready.base).await
+    }
+
+    pub(super) async fn empty_project(&self, owner: &str, new: CreateFolder) -> Reply<String> {
+        check_new(&new.name, &[])?;
+        let tap = tap(owner, &new.request_id);
+        let _turn = self.owner_turn.lock().await;
+        let ready = self.new_place(&new.folder, tap).await?;
+        let result = self
+            .store
+            .create_empty_project(tap, ready.project(&new.name), &new.folder)
+            .await;
+        match result.map_err(Refusal::from).and_then(did) {
+            Ok(Did::Now(id) | Did::Before(id)) => {
+                self.changed();
+                Ok(id)
+            }
+            Err(why) => {
+                self.undo_new(ready, tap).await;
+                Err(why)
+            }
+        }
+    }
+
+    async fn new_place(&self, folder: &str, tap: store::Tap<'_>) -> Reply<Ready> {
+        if self.store.was_made(tap).await? {
+            return Ok(Ready::empty(Default::default()));
+        }
+        self.make_folder(folder, tap.request)
+            .await
+            .map(Ready::empty)
+    }
+
+    async fn undo_new(&self, ready: Ready, tap: store::Tap<'_>) {
+        if !ready.path.is_empty() && matches!(self.store.was_made(tap).await, Ok(false)) {
+            self.take_back_folder(ready.path.into(), tap.request).await;
+        }
+    }
+
     /// Where the owner's projects are: beside the one that was added last, or in their home folder.
     pub(super) async fn beside_projects(&self) -> Reply<PathBuf> {
         let known = self.store.projects(SPACE).await?;
@@ -136,11 +248,16 @@ impl Orchard {
         })
     }
 
-    pub(super) async fn begin_with_lead(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+    pub(super) async fn begin_with_lead(
+        &self,
+        owner: &str,
+        mut new: BeginWithLead,
+    ) -> Reply<Begun> {
         let says = with_draft(new.text.as_deref(), new.draft);
         let says = says.ok_or_else(|| invalid("Say what you want."))?;
         needs_words("The message", says)?;
         fits("The message", says.trim(), LONGEST_MESSAGE)?;
+        let checkout = new.project.as_mut().and_then(|fresh| fresh.checkout.take());
         let (known, fresh) = match (&new.project_id, &new.project) {
             (Some(id), None) => (Some(id), None),
             (None, Some(fresh)) => (None, Some(fresh)),
@@ -161,6 +278,13 @@ impl Orchard {
             let account = self.account(&new.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;
         }
+        let checkout = match (fresh, checkout) {
+            (Some(fresh), Some(checkout)) => Some(
+                self.prepare_checkout(tap, &fresh.name, &fresh.folder, checkout)
+                    .await?,
+            ),
+            _ => None,
+        };
         let _turn = self.owner_turn.lock().await;
         let made = self.store.was_made(tap).await?;
         let account = if made {
@@ -178,24 +302,25 @@ impl Orchard {
         };
         let empty = self.empty_place().await?;
         let base = runner(move || empty.empty_base()).await?;
-        // The same tap again only shows what it did, whatever became of the folder.
-        let there = match fresh.filter(|_| !made) {
-            Some(fresh) => self.make_folder(fresh, tap.request).await?,
-            None => <(String, String)>::default(),
-        };
-        let place = match fresh {
-            Some(fresh) => In::New {
-                project: store::NewProject {
-                    name: fresh.name.trim(),
-                    repo: &there.0,
-                    git: &there.1,
-                    base: BASE,
-                    checks: &[],
-                    how_to_try: None,
-                },
-                folder: &fresh.folder,
-            },
-            None => In::Project(known.map_or("", |id| id)),
+        let mut empty = None;
+        let place = match (fresh, &checkout) {
+            (Some(fresh), Some(ready)) => {
+                if !made {
+                    self.confirm_checkout(&fresh.folder, ready).await?;
+                }
+                In::Checkout {
+                    project: ready.project(&fresh.name),
+                    folder: &fresh.folder,
+                }
+            }
+            (Some(fresh), None) => {
+                let ready = empty.insert(self.new_place(&fresh.folder, tap).await?);
+                In::New {
+                    project: ready.project(&fresh.name),
+                    folder: &fresh.folder,
+                }
+            }
+            _ => In::Project(known.map_or("", |id| id)),
         };
         let begin = Begin {
             place,
@@ -234,8 +359,8 @@ impl Orchard {
             }
             Err(why) => {
                 // Without a project nobody would find the folder, and the next tap could not take it.
-                if !there.0.is_empty() && matches!(self.store.was_made(tap).await, Ok(false)) {
-                    self.take_back_folder(there.0.into(), tap.request).await;
+                if let Some(empty) = empty {
+                    self.undo_new(empty, tap).await;
                 }
                 return Err(why);
             }
@@ -252,8 +377,8 @@ impl Orchard {
     }
 
     /// The new folder and where its branches are, both as real paths.
-    async fn make_folder(&self, fresh: &FreshProject, tap: &str) -> Reply<(String, String)> {
-        let asked = fresh.folder.clone();
+    async fn make_folder(&self, path: &str, tap: &str) -> Reply<(String, String)> {
+        let asked = path.to_owned();
         let folder = blocking(move || to_be_made(&asked)).await??;
         self.not_in_a_demo(&folder)?;
         // Also for the same tap after a crash: somebody can have added the folder as a project since.
@@ -334,6 +459,7 @@ mod tests {
         assert_eq!(next, dir.path().join("garden-5"));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
     #[test]
     fn a_new_folder_has_a_full_path_in_one_that_is_there() {
         let dir = tempfile::tempdir().unwrap();

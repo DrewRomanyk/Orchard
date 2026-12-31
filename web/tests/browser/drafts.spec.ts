@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard, SEND, sendAs } from "./orchard.ts";
 
 // What a connected tool wrote goes to a Lead as something attached, once the owner sends it.
 
@@ -20,7 +20,7 @@ function leave(mock: Mock, more: Partial<Draft> = {}): Draft {
 }
 
 const wish = (page: Page) => page.getByLabel("What should be done?");
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
 const chip = (page: Page) => page.locator("#wish-draft");
 const about = (page: Page) => page.getByRole("region", { name: "The draft" });
 const away = (page: Page) => page.getByRole("button", { name: "Throw the draft away" });
@@ -94,11 +94,7 @@ test("a draft without words can interrupt the Lead at work", async ({ page, orch
   leave(orchard.mock, { projectId: "prj-orchard" });
   await orchard.open("projects/prj-orchard/new?draft=1");
   await expect(chip(page)).toBeVisible();
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  orchard.mock.nextIn("prj-orchard");
-  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
-  await page.getByRole("button", { name: "Interrupt this one" }).click();
-  await send(page).click();
+  await sendAs(page, "Interrupt");
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
   const [sent, ...more] = sentTo(orchard, "/api/projects/prj-orchard/lead/messages");
   expect(more).toEqual([]);
@@ -106,71 +102,77 @@ test("a draft without words can interrupt the Lead at work", async ({ page, orch
   expect(sent).not.toHaveProperty("text");
 });
 
-test("what the owner chose for their words goes with them when they take the draft out", async ({ page, orchard }) => {
+test("words that leave their draft do not interrupt a run that began since", async ({ page, orchard }) => {
   leave(orchard.mock, { projectId: "prj-orchard" });
-  const chosen = (name: string) => expect(page.getByRole("radio", { name })).toBeChecked();
-  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((name) => name.endsWith(" way")).map((name) => name.replace(/^.*words\.1 /, "")));
+  const to = async (at: string) => { await page.goto(`${orchard.url}#/projects/prj-orchard/${at}`); };
   await orchard.open("projects/prj-orchard/new?draft=1");
+  await expect(chip(page)).toBeVisible();
   await wish(page).fill("Stop, this first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(wish(page)).toHaveCount(0);
+  orchard.mock.nextIn("prj-orchard");
+  // The empty field for a new task knows the run that is at work now.
+  await to("new");
+  await expect(wish(page)).toHaveValue("");
+  await expect(send(page)).toHaveText("Queue");
+  await to("new?draft=1");
+  await expect(wish(page)).toHaveValue("Stop, this first");
   await page.getByRole("button", { name: "Do not send the draft" }).click();
   await expect(chip(page)).toHaveCount(0);
   await expect(wish(page)).toHaveValue("Stop, this first");
-  await chosen("Interrupt");
-  expect(await kept()).toEqual(["new task way"]);
-  // Without words of theirs there is nothing that it could go with.
-  await wish(page).fill("");
-  await page.getByRole("radio", { name: "Queue" }).check();
+  await sendAs(page, "Interrupt");
+  await expect(page.getByText(/^This is another run than the one that was at work when you wrote this, so nothing was stopped\./)).toBeVisible();
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([]);
+});
+
+test("words that leave their draft stand below others, also if they are a piece of those", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Do not restart");
   await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
   await expect(chip(page)).toBeVisible();
-  await chosen("Queue");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await wish(page).fill("restart");
   await page.getByRole("button", { name: "Do not send the draft" }).click();
   await expect(chip(page)).toHaveCount(0);
-  await chosen("Queue");
-  expect(await kept()).toEqual([]);
+  await expect(wish(page)).toHaveValue("Do not restart\n\nrestart");
 });
 
-test("a choice does not outlive a draft that somebody else used", async ({ page, orchard }) => {
+test("words that never arrived stay, although another window sent the same draft", async ({ page, orchard }) => {
   const { mock } = orchard;
-  leave(mock, { projectId: "prj-orchard" });
-  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((name) => name.endsWith(" way")).length);
-  const used = () => { mock.world.drafts = []; mock.changed(); };
-  await orchard.open("projects/prj-orchard/new?draft=1");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  expect(await kept()).toBe(1);
-  used();
-  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
-  await expect.poll(kept).toBe(0);
-
-  leave(mock, { projectId: "prj-orchard", number: 2 });
-  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=2`);
-  await wish(page).fill("Stop, this first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  used();
-  await expect(chip(page)).toContainText("which is not here any more");
-  await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText("Home");
-  await page.goBack();
-  await page.getByRole("button", { name: "Throw it away" }).click();
-  await expect.poll(kept).toBe(0);
+  leave(mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new?draft=1");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new?draft=1`);
+  await expect(chip(other)).toBeVisible();
+  await wish(page).fill("Only for checks that must pass");
+  mock.leavesAtTap = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  mock.up = true;
+  await expect(send(other)).toBeEnabled();
+  await send(other).click();
+  await expect(other).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await expect(send(page)).toBeEnabled();
+  await send(page).click();
+  await expect(page.getByRole("alert")).toContainText("This draft is not here any more.");
+  await expect(page).toHaveURL(/new\?draft=1$/);
+  await expect(wish(page)).toHaveValue("Only for checks that must pass");
+  expect(mock.world.leadTalk.get("prj-pack")!.filter(({ draft }) => draft?.number === 1)).toHaveLength(1);
 });
 
-test("a choice that an earlier version kept is asked about, because nobody knows for which run it was", async ({ page, orchard }) => {
+test("a way that an earlier version kept for these words does nothing any more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/new");
   await wish(page).fill("Stop, this first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
   await page.evaluate(() => {
-    const name = Object.keys(localStorage).find((name) => name.endsWith(" way"))!;
-    localStorage.setItem(name, JSON.stringify({ ...JSON.parse(localStorage.getItem(name)!), value: "interrupt" }));
+    const name = Object.keys(localStorage).find((name) => name.endsWith("new task"))!;
+    localStorage.setItem(`${name} way`, JSON.stringify({ ...JSON.parse(localStorage.getItem(name)!), value: "interrupt" }));
   });
   await page.reload();
   await expect(wish(page)).toHaveValue("Stop, this first");
-  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
-  await page.getByRole("button", { name: "Interrupt this one" }).click();
+  await expect(send(page)).toHaveText("Queue");
   await send(page).click();
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
-  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Stop, this first", interrupt: true })]);
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.not.objectContaining({ interrupt: true })]);
 });
 
 test("the key that sends also sends a draft without words", async ({ page, orchard }) => {
@@ -263,8 +265,7 @@ test("a draft can begin a new project, or go to a project without a Lead", async
   await tapRow(page.getByRole("menuitem", { name: "New project…", exact: true }));
   await expect(page).toHaveURL(/#\/new\?draft=1$/);
   await expect(chip(page)).toBeVisible();
-  // It is named after the draft until the owner writes something.
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Say in the log why");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await page.getByLabel("Name", { exact: true }).fill("Logs");
   await takes(page, /^Codex/);
   await audit(page);
@@ -506,4 +507,48 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await tool.getByRole("button", { name: "Disconnect Claude Code" }).click();
   await expect(page.getByText("No tools connected.")).toBeVisible();
   await expect(page.getByRole("region", { name: /drafts for you/ })).toHaveCount(0);
+});
+
+test("taking a draft away keeps its context when New task already has a model", async ({ page, orchard }) => {
+  leave(orchard.mock);
+  await orchard.open("new");
+  await takes(page, /^Codex/);
+  await page.goto(`${orchard.url}#/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("Build a clock.");
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByLabel("Context for the Lead").fill("Keep the bell.");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Build a clock.\n\nKeep the bell.");
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Build a clock.\n\nKeep the bell.");
+  await page.getByLabel("Name", { exact: true }).fill("Clock");
+  await page.getByRole("button", { name: "Create and send" }).click();
+  await expect.poll(() => sentTo(orchard, "/api/beginnings")).toEqual([expect.objectContaining({ accountId: "acc-codex", text: "Build a clock.\n\nKeep the bell." })]);
+});
+
+for (const use of [false, true]) test(`when only context is left of a tool draft the owner can ${use ? "reuse it" : "discard it"}`, async ({ page, orchard }) => {
+  leave(orchard.mock);
+  await orchard.open("new?draft=1");
+  await page.getByText("More details", { exact: true }).click();
+  const context = page.getByLabel("Context for the Lead");
+  await context.fill("Keep the bell.");
+  orchard.mock.world.drafts = [];
+  orchard.mock.changed();
+  await expect(chip(page)).toContainText("which is not here any more");
+  await expect(context).toHaveValue("Keep the bell.");
+  await expect(page.getByRole("button", { name: "Create and send" })).toBeDisabled();
+  await page.reload();
+  const kept = page.getByRole("region", { name: "What you wrote beside it" });
+  await expect(kept).toContainText("Keep the bell.");
+  await kept.getByRole("button", { name: use ? "Use it for a new task" : "Throw it away" }).click();
+  if (use) {
+    await expect(context).toHaveValue("Keep the bell.");
+    await page.goto(`${orchard.url}#/new?draft=1`);
+  }
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
+  await expect(kept).toHaveCount(0);
+  expect(sentTo(orchard, "/api/beginnings")).toEqual([]);
 });

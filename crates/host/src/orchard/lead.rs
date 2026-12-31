@@ -28,7 +28,7 @@ impl Orchard {
     /// What the Host allows the account of a project's Lead.
     pub(super) async fn lead_policy(&self, project: &str) -> Reply<RoutePolicy> {
         match self.project_view(project).await?.lead {
-            Some(lead) => Ok(self.policy(&self.account(&lead.account).await?)),
+            Some(lead) => Ok(self.tools.policy(&self.account(&lead.account).await?)),
             None => Ok(allows_nothing()),
         }
     }
@@ -128,8 +128,8 @@ impl Orchard {
             self.store.start_no_lead(SPACE, project).await?;
             return Ok(());
         };
-        let (mut policy, reach) = (self.policy(&account), self.reach(&account));
-        policy.provider_allowed &= ready && self.why_not_start(&account.id).is_none();
+        let (mut policy, reach) = (self.tools.policy(&account), self.tools.reach(&account));
+        policy.provider_allowed &= ready && self.tools.why_not_start(&account.id).is_none();
         let who = self.tools.who(&account.id);
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
@@ -245,6 +245,7 @@ impl Orchard {
                     let is_for = self.standing(&worker).await.map(|found| found.is_for);
                     let why = match is_for {
                         Ok(RunFor::Thread) => Why::ThreadTooLate,
+                        Ok(RunFor::Logs { .. }) => Why::LogsOver,
                         _ => Why::TooLate,
                     };
                     self.halt(&worker, why);
@@ -254,13 +255,16 @@ impl Orchard {
         }
     }
 
-    /// A Lead that ended may have questions that arrived meanwhile.
+    /// A Lead that ended may have questions that arrived meanwhile, and a flag waits for whoever reads its
+    /// logs.
     pub(super) async fn after_run(&self, worker: &Worker) {
         let Ok(standing) = self.standing(worker).await else {
             return;
         };
-        if let RunFor::Lead { project } = standing.is_for {
-            self.wake_lead(&project).await;
+        match standing.is_for {
+            RunFor::Lead { project } => self.wake_lead(&project).await,
+            RunFor::Logs { rollout } => self.move_and_say(&rollout).await,
+            RunFor::Task { .. } | RunFor::Thread => {}
         }
     }
 }

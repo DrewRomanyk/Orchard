@@ -14,7 +14,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView},
+    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView, note_rests},
     flag_ends,
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
@@ -235,6 +235,8 @@ pub(crate) struct Phase {
     /// A worker was here. Of a phase that is the task's step now, this is what
     /// [`orchard_core::phase::went_ahead`] asks.
     begun: bool,
+    /// An agent designs in it. It is over once a design is approved, also without a result of its own.
+    designs: bool,
 }
 
 /// What was said about a task, see the table `plans`.
@@ -282,6 +284,8 @@ pub(crate) struct Known {
     pub dropped: Option<Dropped>,
     /// Those that are on, in order.
     phases: Vec<Phase>,
+    /// The numbers of the steps that design, once the owner accepted a brief.
+    designing: BTreeSet<u32>,
     pub version: i64,
     pub flag: Option<String>,
     pub flag_by_owner: bool,
@@ -304,7 +308,8 @@ pub(crate) struct Known {
 
 impl Known {
     pub fn result(&self) -> Option<&str> {
-        let done = self.phases.iter().take_while(|phase| !phase.left_out);
+        let builds = self.phases.iter().filter(|phase| !phase.designs);
+        let done = builds.take_while(|phase| !phase.left_out);
         let results: Option<Vec<_>> = done.map(|phase| phase.accepted.as_deref()).collect();
         results?.pop()
     }
@@ -341,6 +346,10 @@ impl Known {
             clean_up: self.ends.clean_up,
             words,
         }
+    }
+
+    fn is_over(&self, phase: &Phase) -> bool {
+        phase.accepted.is_some() || phase.designs && self.approved()
     }
 
     pub fn approved(&self) -> bool {
@@ -496,6 +505,7 @@ impl Board {
                     None => None,
                 },
                 phases: Vec::new(),
+                designing: BTreeSet::new(),
                 version: row.try_get("version")?,
                 flag: row.try_get("flag")?,
                 flag_by_owner: row.try_get("flag_by_owner")?,
@@ -530,7 +540,27 @@ impl Board {
                 accepted,
                 left_out,
                 begun,
+                designs: false,
             });
+        }
+
+        let designing: Vec<(String, u32, bool)> = sqlx::query_as(
+            "SELECT p.task, p.position,
+            EXISTS (SELECT 1 FROM brief_yes y WHERE y.space=p.space AND y.task=p.task)
+            FROM phases p WHERE p.space=? AND p.designs=1",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (task, number, may_begin) in designing {
+            let known = &mut tasks[place(&task)?];
+            let mut phases = known.phases.iter_mut();
+            if let Some(phase) = phases.find(|phase| phase.number == number) {
+                phase.designs = true;
+            }
+            if may_begin {
+                known.designing.insert(number);
+            }
         }
 
         let waits: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(
@@ -653,6 +683,12 @@ impl Board {
             .collect()
     }
 
+    /// How many of its first phases design.
+    pub fn designs(&self, task: &str) -> u32 {
+        let phases = self.find(task).into_iter().flat_map(|known| &known.phases);
+        phases.map(|phase| u32::from(phase.designs)).sum()
+    }
+
     /// The tasks that wait for this one, also those that are finished.
     fn waiting_for<'a>(&'a self, task: &str) -> impl Iterator<Item = &'a Known> + use<'a> {
         let places = self.waiting.get(task).into_iter().flatten();
@@ -697,9 +733,13 @@ impl<'a> Look<'a> {
     }
 
     pub fn step(&self, known: &Known) -> Option<Step> {
-        let next = known.phases.iter().find(|phase| phase.accepted.is_none());
+        let next = known.phases.iter().find(|phase| !known.is_over(phase));
         let next = next.map_or(1, |phase| phase.number);
-        Step::of(&self.find(&known.id)?, next)
+        match Step::of(&self.find(&known.id)?, next)? {
+            // Its agent works before there is a design to approve. Once that is done, the approval is next.
+            Step::Designing if known.designing.contains(&next) => Some(Step::Phase(next)),
+            step => Some(step),
+        }
     }
 
     /// Whether another task holds this phase back now.
@@ -825,7 +865,7 @@ impl<'a> Look<'a> {
                 let holding = holding(&list, Step::Phase(position), reads);
                 let mut before = known.phases.iter().rev();
                 let before = before.find(|phase| phase.number < position);
-                let before = before.filter(|phase| phase.accepted.is_none());
+                let before = before.filter(|phase| !known.is_over(phase));
                 let before = before.map(|phase| &*phase.name);
                 let phases = one.phases.iter();
                 let mut steps = phases.map(|at| known.name_of(Step::Phase(at.position)));
@@ -1088,7 +1128,8 @@ pub(crate) async fn settle(
         .execute(&mut *tx)
         .await?;
     }
-    Ok(())
+    // Any of these can bring a phase its turn.
+    note_rests(tx, space).await
 }
 
 /// Save one piece of news, with the tasks that it is about.

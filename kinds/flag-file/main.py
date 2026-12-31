@@ -251,17 +251,17 @@ def edit(fd, name, key, q):
 
 
 def did_it(q):
-    """The file keeps no log, so this compares the flag with what stood there before and with what was asked."""
+    """A reading can confirm the target. The file has no log to distinguish a restore from no write."""
     if q["action"] == "end":
         return did_end(q)
     now = look(q["artifact"]["id"]).get("reading")
     if q["action"] != "roll_out" or not now:
         return {"unsure": "Nobody can read this flag now."}
-    if now["version"] == q["artifact"]["version"]:
-        return {"did_not": "The flag is as it was before."}
     asked = dict(state="on", **q["input"])
     if all(now["fields"][name] == value for name, value in asked.items()):
         return {"did": {"says": "The flag has the requested setting.", "version": now["version"]}}
+    if now["version"] == q["artifact"]["version"]:
+        return {"unsure": "The flag is as it was before. Somebody may have restored it."}
     return {"unsure": "The flag changed, and it says something else."}
 
 

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route, type TestInfo } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -34,6 +34,21 @@ export const test = base.extend<{ orchard: Orchard }>({
   },
 });
 
+/** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
+export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  const handle = mock.handle.bind(mock);
+  mock.handle = async (req, res) => {
+    if (req.method === method && req.url === path) {
+      arrived.resolve();
+      await answer.promise;
+    }
+    return handle(req, res);
+  };
+  return { asked: arrived.promise, release: answer.resolve };
+}
+
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
   url: [async ({ page, reuseContext }, use) => {
@@ -46,6 +61,26 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
+/** The button beside the owner's words. While an agent works, it is named after what it does with them. */
+export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
+/** Sends what is written in another way than the usual one, out of the menu. */
+export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  // The menu closes with a tap that came too soon, so nobody could try the same one again.
+  await rested(part.getByRole("button", { name: SEND }));
+  await part.getByRole("button", { name: "Other ways to send" }).click();
+  const page = "mouse" in part ? part : part.page();
+  await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
+}
+
+/** What the owner chose in the settings, before the page is opened. */
+export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
+  page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
+
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+
+/** What it says if the page changed nothing, and nobody can tell what the owner meant. */
+export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
 export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
@@ -76,6 +111,23 @@ export async function presses(page: Page, { x, y }: { x: number; y: number }): P
 }
 
 /**
+ * A tap that goes down there, and that the browser gives to this one beside it. Safari says so only with the click, and tells the page that
+ * the finger went down on the box around both. Chrome gives this one the whole tap, so here the page is told what Safari tells it.
+ */
+export async function tapsBeside(page: Page, at: { x: number; y: number }, one: Locator, meanwhile: () => unknown = () => {}): Promise<void> {
+  const tells = (el: Element, kind: string, { x, y }: { x: number; y: number }) =>
+    el.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y, detail: kind === "click" ? 1 : 0 }));
+  await page.evaluate(`window.tells = ${tells}`);
+  const says = (kind: string) => page.evaluate(({ kind, x, y }) => {
+    (window as unknown as { tells: typeof tells }).tells(document.elementFromPoint(x, y)!, kind, { x, y });
+  }, { kind, ...at });
+  await says("pointerdown");
+  await meanwhile();
+  await says("pointerup");
+  await one.evaluate((el, at) => { (window as unknown as { tells: typeof tells }).tells(el, "click", at); }, at);
+}
+
+/**
  * A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late.
  * Every other one takes ten times as long, or the half second in which a button takes no tap could be over before a test taps.
  */
@@ -87,25 +139,136 @@ export async function slowly(page: Page): Promise<void> {
   });
 }
 
+const sample = () => new Promise<void>((done) => setTimeout(done, 500));
+
+/** Ask Chrome separately, because even counting elements stopped answering in #358. */
+async function chromeTime(page: Page): Promise<string> {
+  const session = await page.context().browser()!.newBrowserCDPSession();
+  try {
+    const read = async () => (await session.send("SystemInfo.getProcessInfo")).processInfo;
+    const before = await read(), start = performance.now();
+    await sample();
+    const after = await read();
+    const used = after.flatMap(({ id, type, cpuTime }) => {
+      const was = before.find((p) => p.id === id);
+      return was ? [`${type} ${Math.round(1000 * (cpuTime - was.cpuTime))}`] : [];
+    });
+    return `CPU ms over ${Math.round(performance.now() - start)} ms: ${used.join(", ")}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** Only positions in the built page. The profile can also hold addresses and words from outside. */
+async function busyScript(page: Page): Promise<string> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Profiler.enable");
+    await session.send("Profiler.start");
+    await sample();
+    const { profile: { nodes, samples } } = await session.send("Profiler.stop");
+    const hot = nodes.filter(({ hitCount, callFrame }) => hitCount && /\/assets\/index-[\w-]+\.js$/.test(callFrame.url))
+      .sort((a, b) => b.hitCount! - a.hitCount!).slice(0, 3);
+    const places = hot.map(({ hitCount, callFrame: { lineNumber, columnNumber } }) => `${hitCount} at ${lineNumber + 1}:${columnNumber + 1}`);
+    return `${samples?.length} samples, busiest in the build: ${places.join(", ") || "none"}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** The test can end in cleanup, so write what we know even if none of these calls ever returns. */
+function slowInput(page: Page, at: string, { file, line, project, repeatEachIndex }: TestInfo): void {
+  const where = `${basename(file)}:${line} [${project.name}] repeat ${repeatEachIndex}`;
+  console.warn(`${where} still waiting after 5 s at ${at}`);
+  const late = new Promise<string>((done) => setTimeout(() => done("no reply"), 1500));
+  const ask = (answer: Promise<string>) => Promise.race([answer.catch(() => "failed"), late]);
+  void Promise.all([
+    ask(page.evaluate(() => {
+      const el = document.activeElement;
+      const focus = el instanceof HTMLIFrameElement ? "frame" : el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? "field" : "elsewhere";
+      return `${document.visibilityState}, focus: ${focus}, frames: ${document.querySelectorAll("iframe").length}`;
+    })),
+    ask(page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => done("drawn"))))),
+    ask(chromeTime(page)),
+    ask(busyScript(page)),
+  ]).then(([state, frame, chrome, script]) => console.warn(`${where} page: ${state}, frame: ${frame}, Chrome: ${chrome}, JS: ${script}`));
+}
+
+/** The log is public. Name only the operation, never the key or the text. */
+function watchKey<Owner, Args extends unknown[]>(name: string, send: (this: Owner, ...args: Args) => Promise<void>, page: (owner: Owner) => Page) {
+  return async function (this: Owner, ...args: Args) {
+    const info = test.info();
+    const watch = setTimeout(() => slowInput(page(this), name, info), 5000);
+    try {
+      await send.apply(this, args);
+    } finally {
+      clearTimeout(watch);
+    }
+  };
+}
+
+const watched = new WeakSet<Page>();
+function watchKeyboard(page: Page) {
+  if (watched.has(page)) return;
+  watched.add(page);
+  const { keyboard } = page;
+  const { press } = keyboard;
+  // The watch goes around it, because counting what the page says can hang as well.
+  keyboard.press = (key, options) => pressed(page, key, () => press.call(keyboard, key, options));
+  for (const kind of ["type", "press", "down", "up", "insertText"] as const)
+    keyboard[kind] = watchKey("keyboard." + kind, keyboard[kind], () => page);
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
- * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
+ * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not. Enter in the owner's
+ * words and a key on a button send by the same rule, so whoever reads that it came too soon presses it again as well.
  */
 export function tapsLikeAPerson(page: Page): void {
+  watchKeyboard(page);
+  page.context().on("page", watchKeyboard);
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
   if (its.again) return;
   its.again = true;
+  const { press } = its;
+  its.press = function (this: Locator, key, options) { return pressed(this.page(), key, () => press.call(this, key, options)); };
+  for (const kind of ["press", "pressSequentially"] as const)
+    its[kind] = watchKey("locator." + kind, its[kind], (locator: Locator) => locator.page());
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
       const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
-      const before = await told();
-      await tap.call(this, options);
-      while (await told() > before) {
-        await rested(this);
-        await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+      let at = "count before " + kind;
+      const info = test.info();
+      const watch = setTimeout(() => slowInput(this.page(), at, info), 5000);
+      try {
+        const before = await told();
+        at = kind;
+        await tap.call(this, options);
+        at = "count after " + kind;
+        while (await told() > before) {
+          at = "waiting for the button to stand still";
+          await rested(this);
+          at = "another " + kind;
+          await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+          at = "count after " + kind;
+        }
+      } finally {
+        clearTimeout(watch);
       }
     };
+  }
+}
+
+async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
+  // Another key can close the page or take it elsewhere, so nothing is asked after it.
+  if (!/(Enter|Space| )$/.test(key)) return press();
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
+  const before = await told.count();
+  await press();
+  while (await told.count() > before) {
+    await expect(page.locator("[data-slot=words], .act").filter({ has: told }).locator("[data-moved]")).toHaveCount(0);
+    await press();
   }
 }
 
@@ -305,6 +468,12 @@ export async function pickProject(page: Page, name: string): Promise<void> {
   await expect(projectChoice(page)).toHaveAccessibleName(`Project: ${name}`);
 }
 
+/** Open the local checkout picker on the new project form. */
+export async function useRepository(page: Page): Promise<void> {
+  await page.getByText("More details", { exact: true }).click();
+  await page.getByRole("button", { name: "Use a local Git repository" }).click();
+}
+
 /** The last row of that menu. The project is made only by the tap that sends the words for it. */
 export async function addProject(page: Page): Promise<void> {
   await projectChoice(page).click();
@@ -323,10 +492,10 @@ export async function newTask(page: Page, project: string, task: { title: string
       if (!answer.ok) throw new Error(`${path}: ${await answer.text()}`);
       return answer.json();
     };
-    const packs = await asked("/api/packs") as { workflows: { id: string; name: string; fingerprint: string; designTemplate: string }[] }[];
+    const packs = await asked("/api/packs") as { workflows: { id: string; name: string; fingerprint: string; designTemplate: string; briefTemplate?: string }[] }[];
     const flow = packs.flatMap(({ workflows }) => workflows).find(({ name }) => name === workflow);
     if (!flow) throw new Error(`There is no workflow ${workflow}`);
-    const design = flow.designTemplate.replace(/(^## Outcome[ \t]*\n)[\s\S]*?(?=^#{1,2}[ \t]|(?![\s\S]))/m, (_, heading) => `${heading}\n${task.outcome}\n\n`);
+    const design = (flow.briefTemplate ?? flow.designTemplate).replace(/(^## Outcome[ \t]*\n)[\s\S]*?(?=^#{1,2}[ \t]|(?![\s\S]))/m, (_, heading) => `${heading}\n${task.outcome}\n\n`);
     const { id } = await asked(`/api/projects/${project}/tasks`, { method: "POST", body: JSON.stringify({ requestId: crypto.randomUUID(), workflow: flow.id, fingerprint: flow.fingerprint, design, ...task }) }) as { id: string };
     return id;
   }, { project, task });
@@ -376,7 +545,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {

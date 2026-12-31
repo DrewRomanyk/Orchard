@@ -15,4 +15,4 @@ What may change. What stays as it is, even if it looks related.
 
 ## Approach
 
-How it should work, if that is already decided. Link the decision.
+Which parts change and how they work together. Which other way was left out, and why. Link a decision if there is one.

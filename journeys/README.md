@@ -2,7 +2,7 @@
 
 A journey is a user goal across actions and outcomes that one can see. Above each table stands what is real in it. **None of these proves what a live provider does.** Run one with `mise exec -- cargo test --locked --test <its name>`.
 
-**With the whole program:** the real `orchard`, git, checks in their sandbox and agents as processes that follow scripts. GitHub, gateways and plugins are stand-ins, unless a line says otherwise. They share [its driver](program/mod.rs).
+**With the whole program:** the real `orchard`, git, checks in their sandbox and agents as processes that follow scripts. GitHub and gateways are stand-ins, unless a line says otherwise. They share [its driver](program/mod.rs).
 
 | User need | Journey |
 |---|---|
@@ -17,9 +17,10 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Send my work, and follow it from then on | [`open-as-an-artifact`](open-as-an-artifact.rs), opened by a kind or by `gh`, with a stop at each point |
 | Have one change built, reviewed, repaired and merged while I am away | [`review-loop`](review-loop.rs), the whole story at [a made-up review service](review-service), with a killed Host. It says where Orchard still needs a tap. |
 | Know whether what I merged is live | [`merged-is-live`](merged-is-live.rs), with a small kind of its own. The deployments of GitHub have their own tests in [the kind](../kinds/deployment/README.md#tests) |
-| Let a new flag open step by step by itself, and go off when a number turns bad | [`open-a-flag`](open-a-flag.rs), with files as the flag and its number and a clock that the test turns. [`open-step-by-step`](open-step-by-step.rs) has everything that can go wrong with the time, a lost answer, a second Host or somebody's hand, without programs |
+| Let a new flag open step by step by itself, and go off when a number turns bad | [`open-a-flag`](open-a-flag.rs), with files as the flag, its number and its log, played agents that read the log, and a clock that the test turns. [`open-step-by-step`](open-step-by-step.rs) has everything that can go wrong with the time, a lost answer, a second Host or somebody's hand, without programs |
 | Have a flag that everyone has taken out of the code, and delete it once that runs everywhere | [`end-of-a-flag`](end-of-a-flag.rs), with everything that can change between the page and the tap, everybody who must not delete it, a lost answer, two flags of which one stays, and data from before |
 | Let an agent ask for a pull request, and decide which ones leave without my tap | [`ask-to-open`](ask-to-open.rs), with a stop at each point |
+| Approve a design and find its work as a draft, with every repair on it | [`draft-from-a-design`](draft-from-a-design.rs), with a stop at each point and everything that ends that yes |
 | Trust a check, whatever the one before it did | [`held-checks`](held-checks.rs) |
 | Correct a project after adding it, and try a command before it becomes a check | [`project-settings`](project-settings.rs) |
 | See pictures, tables and pages of what a worker made | [`show-proof`](show-proof.rs) |
@@ -39,10 +40,10 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
 | Keep my own way of working in a private folder | [`private-tools`](private-tools.rs) |
 | Ask for changes, and have them made by the same agent, which still knows what it did | [`same-agent`](same-agent.rs) |
+| Talk my idea through with an agent, have its design reviewed, and let another one build only the design that I approved | [`ask-then-design`](ask-then-design.rs), with a stop at each point where something is saved |
 | Let one agent do the steps of a phase, each with its own yes | [`one-agent-per-phase`](one-agent-per-phase.rs) |
 | Go back to the older Orchard after an upgrade | [`go-back`](go-back.rs) |
-| Let another product run my agents | [`run-through-a-plugin`](run-through-a-plugin.rs), and [`plugin-runs`](plugin-runs.rs) for what a dead Host left, with a run that the test makes itself |
-| Run an agent in a closed room and free its place again | [`run-in-a-room`](run-in-a-room.rs). Linux only. A variable of debug builds opens this, because no owner can use it yet. |
+| Update an Orchard whose plugin still has an agent at work, and say when that agent has ended | [`left-by-a-plugin`](left-by-a-plugin.rs), with a run that the test makes into one of a plugin |
 | Work on an account that is paid by use | [`paid-by-use`](paid-by-use.rs). With `-- --ignored` it takes the real Claude Code and Codex, in a network where every other address is a trap. That needs Linux, `claude`, `socat` and `codex`, and no account. |
 | Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), in units of your own systemd. Checks play it only on GitHub's computers, and by hand it takes `-- --ignored`. |
 
@@ -60,8 +61,9 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 |---|---|
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
-| Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
+| Let an agent design first, and let nobody build before I approved its design | [`approve-a-design`](approve-a-design.rs), with the data of an older Orchard |
 | Leave out a phase that this task does not need, and switch it on only by my approval | [`optional-phases`](optional-phases.rs) |
+| Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
 | Let one run at a time have a conversation, and only one that may go on with it | [`one-conversation`](one-conversation.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
@@ -77,6 +79,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
 | Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
+| Keep an action for a person, and choose what goes on once I end that | [`always-needs-a-person`](always-needs-a-person.rs), and [in a browser](../web/tests/host/needs-person.spec.ts) |
 | Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
 | Interrupt an agent at work, and have it go on once with my words first | [`interrupt-and-go-on`](interrupt-and-go-on.rs), with a Host that dies at each moment, and [`interrupt-an-agent`](interrupt-an-agent.rs) for each rule |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |

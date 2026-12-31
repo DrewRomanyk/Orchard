@@ -291,6 +291,7 @@ fn as_a_worker() {
             args: vec![],
             tools: vec![],
         },
+        only_orchard: false,
         conversation: None,
         token: None,
         model: None,

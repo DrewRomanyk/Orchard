@@ -1,7 +1,6 @@
 // Guards room, tap, data: a page that is tried has one port and ends, and opens only for a result that still counts
 //! The owner opens the page of a result before accepting it. All through the real program, with the
 //! sandbox and the leash of real checks and one port that leads there. Only the last case has Orchard's own page.
-#![cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
 
 mod program;
 
@@ -199,6 +198,115 @@ finish
         String::from_utf8_lossy(&said).into_owned()
     }
 
+    fn archive(shown: &Shown) -> (Value, Value) {
+        let project = text(&shown.task["projectId"]);
+        let path = format!("/api/projects/{project}/archive");
+        let card = shown.orchard.get(&path);
+        let seen = json!({ "requestId": new_id(), "newest": card["newest"], "openTasks": card["openTasks"],
+            "stops": [], "pullRequests": [], "waitedForBy": [] });
+        (shown.orchard.tap(&path, &seen)[0].clone(), seen)
+    }
+
+    #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
+    #[test]
+    fn archiving_a_stopped_preview_allows_a_fresh_try_elsewhere() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        let old = shown.tap();
+        shown.until("open", 30);
+        shown.stop();
+        assert_eq!(shown.why(), "You stopped it.");
+        archive(&shown);
+
+        let other = Place::new();
+        let project = shown.orchard.add_project_with(&other, &json!([]));
+        drop(shown.turn);
+        let next = Shown::of(shown.place, shown.orchard, &project, shown.how);
+        assert_eq!(next.orchard.get("/api/previews"), json!([]));
+        let (path, mut stale) = next.start();
+        stale["newest"] = old["id"].clone();
+        assert_eq!(next.orchard.refused(&path, &stale).0, 409);
+        assert_eq!(next.tap()["projectId"], project);
+        next.until("open", 30);
+        next.stop();
+        assert_eq!(next.why(), "You stopped it.");
+    }
+
+    #[test]
+    fn an_archived_preview_keeps_its_slot_until_cleanup_and_then_disappears() {
+        let (shown, hold) = Shown::held("preview over");
+        shown.tap();
+        let open = shown.until("open", 30);
+        let (_, port) = parts(&open);
+        hold.on();
+        let (gone, _) = archive(&shown);
+        hold.until_there();
+        let other = Place::new();
+        let project = shown.orchard.add_project_with(&other, &json!([]));
+        let next = Shown::of(shown.place, shown.orchard, &project, shown.how);
+        let orchard = &next.orchard;
+        let stop = json!({ "previewId": open["id"] });
+        assert_eq!(orchard.tap("/api/previews/stop", &stop), json!([]));
+        let (path, body) = next.start();
+        let (_, why) = orchard.refused(&path, &body);
+        assert!(why.contains("still stopping"), "{why}");
+        let delete = format!("/api/projects/{}/delete", text(&gone["id"]));
+        let confirm =
+            json!({ "pause": gone["pause"], "name": gone["name"], "onlyHere": gone["onlyHere"] });
+        assert!(
+            orchard
+                .refused(&delete, &confirm)
+                .1
+                .contains("still stopping")
+        );
+        hold.go_on();
+        let began = Instant::now();
+        loop {
+            let (status, said) = orchard.try_tap(&delete, &confirm).unwrap();
+            if status == 200 {
+                break;
+            }
+            assert!(
+                began.elapsed().as_secs() < 30 && text(&said["message"]).contains("still stopping"),
+                "{said}"
+            );
+            sleep(Duration::from_millis(50));
+        }
+        assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
+        assert_eq!(orchard.get("/api/previews"), json!([]));
+        assert_eq!(orchard.tap(&path, &body)[0]["projectId"], project);
+        next.until("open", 30);
+        next.stop();
+        assert_eq!(next.why(), "You stopped it.");
+    }
+
+    #[test]
+    fn restoring_a_project_does_not_replay_its_start_or_archive() {
+        let shown = Shown::new(serve(&["127.0.0.1"]));
+        let orchard = &shown.orchard;
+        let (path, start) = shown.start();
+        shown.turn.lock().unwrap();
+        orchard.tap(&path, &start);
+        shown.until("open", 30);
+        shown.stop();
+        shown.why();
+        let (gone, seen) = archive(&shown);
+        let project = text(&gone["id"]);
+        orchard.tap(
+            &format!("/api/projects/{project}/bring-back"),
+            &json!({ "pause": gone["pause"] }),
+        );
+        assert_eq!(orchard.refused(&path, &start).0, 409);
+        assert_eq!(orchard.get("/api/previews"), json!([]));
+        let (_, fresh) = shown.start();
+        orchard.tap(&path, &fresh);
+        let open = shown.until("open", 30);
+        orchard.tap(&format!("/api/projects/{project}/archive"), &seen);
+        assert_eq!(orchard.get("/api/previews")[0]["address"], open["address"]);
+        shown.stop();
+        assert_eq!(shown.why(), "You stopped it.");
+    }
+
+    #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
     #[test]
     fn the_owner_opens_the_page_of_a_result_and_stops_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
@@ -309,6 +417,7 @@ finish
         );
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]
     #[test]
     fn an_orchard_that_is_killed_leaves_nothing_of_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
@@ -375,6 +484,7 @@ finish
     }
 
     #[cfg(target_os = "macos")]
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
     #[test]
     fn another_program_on_its_port_ends_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));
@@ -418,7 +528,7 @@ finish
         let asks = format!("{FINISH}\n== run 2\n{ASK}");
         shown.place.script("implement", &asks);
         let id = text(&shown.task["id"]);
-        let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+        let edit = json!({ "text": DESIGN.replace("New cases live beside the code.", "Bells."), "after": 1 });
         orchard.tap(&shown.task_path("design"), &edit);
         let approve = approval(&orchard.task(id));
         orchard.tap(&shown.task_path("approve"), &approve);
@@ -507,6 +617,7 @@ finish
 
     /// The same where the program shares the network of the computer.
     #[cfg(target_os = "macos")]
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
     #[test]
     fn a_program_that_ignores_its_port_gets_no_link() {
         let own = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -533,6 +644,7 @@ finish
     }
 
     #[cfg(target_os = "macos")]
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
     #[test]
     fn a_program_for_the_whole_network_gets_no_link() {
         let shown = Shown::new(serve(&["0.0.0.0"]));

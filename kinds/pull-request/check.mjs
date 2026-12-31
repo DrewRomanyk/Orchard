@@ -135,6 +135,7 @@ const FAULTS = [
   ["test-merge.json", "look.mjs", " && !unsettled", ""],
   ["test-merge.json", "checks.mjs", " || (check.on !== where && meets(check, one))", ""],
   ["merge.json", "act.mjs", "if (unnamed.length) no(", "if (false) no("],
+  ["merge.json", "act.mjs", "if (seen !== version) no(", "if (false) no("],
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
@@ -163,6 +164,10 @@ const FAULTS = [
   ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
+  ["drafts.json", "look.mjs", "known(name, pr[name]?.filteredCount)", "pr[name]?.filteredCount ?? 0"],
+  ["drafts.json", "look.mjs", "if (![readied, again].every(", "if (![readied, again].some("],
+  ["drafts.json", "look.mjs", " || readied > 0", ""],
+  ["drafts.json", "look.mjs", "itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { filteredCount }", "itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { totalCount }"],
 ];
 
 async function withFault([name, file, right, wrong]) {

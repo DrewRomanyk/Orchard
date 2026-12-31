@@ -16,9 +16,9 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, Asks, Begins, ByItself, Choice, Ending, Handed, LeadShown, LeadStarted, Order,
-    PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store,
-    TalkShown, Tap, Tapped, ToStart, Word, Worker,
+    Answered, Asks, Begins, ByItself, Choice, ENDED_BY_PAUSE, Ending, First, Handed, LeadShown,
+    LeadStarted, Order, PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself,
+    StartsShown, Store, TalkShown, Tap, Tapped, ToStart, Word, Worker,
 };
 use sqlx::Result;
 use tokio::time::sleep;
@@ -134,7 +134,7 @@ impl Pauses for Desk {
 
     async fn hold(&self, task: &str) -> Result<Tapped<Vec<Worker>>> {
         let shown = self.sees(task).await?;
-        self.store.hold_task(tap(), task, shown, &[]).await
+        self.store.hold_task(tap(), task, shown, &[], &[]).await
     }
 
     async fn with(&self, question: &str) -> Result<(bool, Option<String>)> {
@@ -359,8 +359,11 @@ async fn what_did_not_begin_ends_with_the_pause_and_the_rest_finishes() -> Resul
     // One that ended by itself since, whose phase has another worker now.
     let older = (works.phase.clone(), works.generation + 1);
     let ended = done(
-        desk.pause(Running::MayFinishBut(&[shown(&waits), older]))
-            .await?,
+        desk.pause(Running::MayFinishBut {
+            waits: &[shown(&waits), older],
+            shown: &[shown(&waits)],
+        })
+        .await?,
     );
     assert_eq!(ended, std::slice::from_ref(&waits));
     assert_eq!(desk.store.lease(&waits, order().policy).await?, None);
@@ -375,7 +378,7 @@ async fn what_did_not_begin_ends_with_the_pause_and_the_rest_finishes() -> Resul
     done(desk.choose(&a).await?);
     let sees = desk.sees(&a).await?;
     let all = [shown(&works), shown(&waits)];
-    let held = desk.store.hold_task(tap(), &a, sees, &all).await?;
+    let held = desk.store.hold_task(tap(), &a, sees, &all, &all).await?;
     assert_eq!(done(held), [works]);
     Ok(())
 }
@@ -404,8 +407,19 @@ async fn what_waits_only_after_the_pause_does_not_begin_in_it() -> Result<()> {
     let end = async |worker: &Worker| -> Result<()> {
         assert_eq!(store.begins_now(worker).await?, Begins::Paused);
         assert!(!store.admit(worker, "token").await?);
+        // Nobody has to say anything more before the owner can read why.
+        let run: (String, String, bool) = sqlx::query_as(
+            "SELECT ending, detail, EXISTS (SELECT 1 FROM log_lines l WHERE l.phase=r.phase
+                AND l.generation=r.generation AND l.text=r.detail)
+            FROM runs r WHERE phase=? AND generation=?",
+        )
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&desk.raw)
+        .await?;
+        assert_eq!(run, ("stopped".into(), ENDED_BY_PAUSE.into(), true));
         assert_eq!(store.begins_now(worker).await?, Begins::No, "it is over");
-        store.end_run(worker, Ending::Stopped, "", None).await?;
+        assert!(!store.end_run(worker, Ending::Stopped, "", None).await?);
         store.confirm_stopped(worker).await?;
         Ok(())
     };
@@ -506,6 +520,7 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
             waiting: &[],
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order { pause, ..order() };
         store.resume(tap(), &run.phase, shown, order).await
@@ -527,7 +542,7 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
     assert_eq!(desk.stands().await?.now.unwrap().goes_on, [""; 0]);
     // The other way round.
     done(desk.choose(&a).await?);
-    let held = store.hold_task(tap(), &a, chosen, &[]).await?;
+    let held = store.hold_task(tap(), &a, chosen, &[], &[]).await?;
     assert_eq!(held, Tapped::Refused(Refusal::Outdated));
     assert_eq!(
         desk.stands().await?.now.unwrap().goes_on,
@@ -643,7 +658,16 @@ async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
             ..order()
         };
         let handed = match keep {
-            true => (store.start_and_keep(tap(), &phase, "base", &[], &[], order)).await?,
+            true => {
+                let first = First {
+                    base: "base",
+                    earlier: &[],
+                    waiting: &[],
+                    keep: true,
+                    design: None,
+                };
+                store.start_first(tap(), &phase, first, order).await?
+            }
             false => store.start(tap(), &phase, "base", &[], &[], order).await?,
         };
         let run = done(handed).worker;
@@ -658,6 +682,7 @@ async fn each_start_and_continue_of_the_owner_is_found_again() -> Result<()> {
             waiting: &[],
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order {
             pause: desk.sees(&task).await?,
@@ -1120,5 +1145,103 @@ async fn data_of_number_17_can_be_paused() -> Result<()> {
     assert_eq!(desk.store.to_start("home").await?.len(), 1);
     done(desk.pause(Running::MayFinish).await?);
     assert!(desk.store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wait_reported_after_resume_still_ended_at_the_pause() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Still waiting").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.pause(Running::MayFinish).await?);
+    done(desk.go_on().await?);
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hold_still_ends_a_wait_after_the_task_is_chosen_again() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Chosen").await?;
+    done(desk.pause(Running::MayFinish).await?);
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.hold(&task).await?);
+    done(desk.choose(&task).await?);
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    desk.store.confirm_stopped(&worker).await?;
+    let new = done(desk.start(&task, 0).await?).worker;
+    assert_eq!(desk.store.begins_now(&new).await?, Begins::Now);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_and_a_pause_in_the_same_millisecond_keep_their_order() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_lead(tap(), &desk.project, Some("codex"), false, None, None)
+            .await?,
+    );
+    let question = desk.ask(&desk.ready("Asks").await?).await?;
+    let lead = done(desk.give(&question, 0, 0).await?).unwrap().worker;
+    done(desk.pause(Running::MayFinish).await?);
+    sqlx::query(
+        "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ',
+        (SELECT max(at) FROM pauses)/1000.0,'unixepoch') WHERE phase=?",
+    )
+    .bind(&lead.phase)
+    .execute(&desk.raw)
+    .await?;
+    assert_eq!(store.begins_now(&lead).await?, Begins::Paused);
+    assert_eq!(desk.with(&question).await?, held_back());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_wait_cannot_prove_it_came_after_the_last_pause() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.ready("Waiting").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    done(desk.pause(Running::MayFinish).await?);
+    done(desk.go_on().await?);
+    sqlx::raw_sql("ALTER TABLE workers DROP COLUMN paused_since_start; PRAGMA user_version=72;")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    assert_eq!(desk.store.begins_now(&worker).await?, Begins::Paused);
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeating_a_pause_or_hold_compares_the_waiters_on_screen_only() -> Result<()> {
+    for hold in [false, true] {
+        let desk = Desk::open().await?;
+        let task = desk.ready("Waits").await?;
+        if hold {
+            done(desk.pause(Running::MayFinish).await?);
+        }
+        let worker = done(desk.start(&task, 0).await?).worker;
+        let seen = [(worker.phase.clone(), worker.generation)];
+        let shown = desk.sees(&task).await?;
+        let id = tap();
+        let send = async |waits: &[(String, i64)], on_screen: &[(String, i64)]| {
+            if hold {
+                desk.store
+                    .hold_task(id, &task, shown, waits, on_screen)
+                    .await
+            } else {
+                let running = Running::MayFinishBut {
+                    waits,
+                    shown: on_screen,
+                };
+                desk.store.pause(id, &desk.project, 0, running).await
+            }
+        };
+        assert_eq!(send(&[], &seen).await?, Tapped::Refused(Refusal::Outdated));
+        assert_eq!(done(send(&seen, &seen).await?), [worker]);
+        assert!(matches!(send(&[], &seen).await?, Tapped::Repeat(_)));
+        assert_eq!(send(&[], &[]).await?, Tapped::Refused(Refusal::Conflict));
+    }
     Ok(())
 }

@@ -20,6 +20,25 @@
       "t-4"
     ],
     "id": "t-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "initiative",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
@@ -39,11 +58,7 @@
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
-        "status": "working",
-        "unseen": {
-          "since": "2026-12-21T22:20:00Z",
-          "why": "The plugin t3-code cannot see this agent now."
-        }
+        "status": "working"
       },
       {
         "id": "p-1",
@@ -163,6 +178,7 @@
               ]
             }
           ],
+          "place": "shop/new",
           "readAt": "2026-12-21T22:20:00Z",
           "reading": 3,
           "state": "known",
@@ -173,6 +189,7 @@
               "title": "Tested"
             }
           ],
+          "theirs": "/home/kim/shop/new-menu.switch.json",
           "title": "New menu",
           "unseen": 2,
           "version": "9c1d",
@@ -305,12 +322,177 @@
         ]
       }
     },
+    "designing": {
+      "accepted": {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Drew",
+        "number": 1,
+        "revision": 1
+      },
+      "brief": {
+        "number": 1,
+        "text": "# Quiet hours"
+      },
+      "design": {
+        "number": 3,
+        "text": "# Quiet hours"
+      },
+      "needsReview": "p-0",
+      "reviewAgain": "p-0",
+      "template": "# Outcome",
+      "undoes": [
+        "p-1"
+      ],
+      "versions": [
+        {
+          "accepted": 1,
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Drew",
+          "forBrief": false,
+          "review": {
+            "accountId": "a-1",
+            "at": "2026-12-21T22:20:00Z",
+            "findings": [
+              {
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "repaired",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "not_followed",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              }
+            ],
+            "gaps": [
+              "Nobody can tell what a holiday is."
+            ],
+            "resultId": "r-2",
+            "summary": "It can be built, but not tried.",
+            "word": "findings"
+          },
+          "reviews": [
+            {
+              "generation": 1,
+              "phaseId": "p-0"
+            }
+          ],
+          "revision": 2
+        },
+        {
+          "accepted": 1,
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Drew",
+          "forBrief": true,
+          "review": {
+            "accountId": "a-1",
+            "at": "2026-12-21T22:20:00Z",
+            "findings": [
+              {
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "repaired",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "not_followed",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              }
+            ],
+            "gaps": [
+              "Nobody can tell what a holiday is."
+            ],
+            "resultId": "r-2",
+            "summary": "It can be built, but not tried.",
+            "word": "findings"
+          },
+          "reviews": [
+            {
+              "generation": 1,
+              "phaseId": "p-0"
+            }
+          ],
+          "revision": 3,
+          "wrote": {
+            "generation": 1,
+            "phaseId": "p-1"
+          }
+        }
+      ]
+    },
     "draftedBy": "Claude Code",
+    "drafts": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "number": 1,
+      "says": "As soon as the work of this task is handed in, Orchard opens it."
+    },
     "followed": [
       "t-4"
     ],
     "id": "t-1",
     "initiativeId": "i-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "initiative",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
@@ -363,7 +545,8 @@
         "takenUp": [],
         "taskId": "t-1",
         "waiting": [],
-        "wentAhead": false
+        "wentAhead": false,
+        "yes": 3
       },
       {
         "afterLimit": {
@@ -451,6 +634,7 @@
           "state": "failed",
           "why": "The folder is not there."
         },
+        "designs": true,
         "earlier": [],
         "evidence": [
           {
@@ -559,7 +743,7 @@
               "T3 Code",
               "Omnigent"
             ],
-            "word": "not_yet"
+            "word": "unknown"
           },
           "summary": "Done.",
           "testIt": {
@@ -577,6 +761,11 @@
             "model": "big"
           },
           "generation": 2,
+          "hears": {
+            "notTold": "The agent takes no more messages in this run.",
+            "notToldAt": "2026-12-21T22:20:00Z",
+            "toldAt": "2026-12-21T22:20:00Z"
+          },
           "lastSign": "2026-12-21T22:20:00Z",
           "ownLogins": true,
           "publication": 3,
@@ -717,7 +906,8 @@
           "since": "2026-12-21T22:20:00Z",
           "until": "2026-12-21T22:20:00Z"
         },
-        "wentAhead": false
+        "wentAhead": false,
+        "yes": 3
       }
     ],
     "phases": [
@@ -735,11 +925,7 @@
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
-        "status": "working",
-        "unseen": {
-          "since": "2026-12-21T22:20:00Z",
-          "why": "The plugin t3-code cannot see this agent now."
-        }
+        "status": "working"
       },
       {
         "id": "p-1",
@@ -984,6 +1170,7 @@
         "opens": false,
         "title": "Pull request"
       },
+      "beforeYes": false,
       "branch": "orchard/t1-alarms",
       "changed": false,
       "commit": "c2",
@@ -1008,7 +1195,8 @@
         "tries": 1
       },
       "state": "half",
-      "title": "Alarms"
+      "title": "Alarms",
+      "work": "c1"
     },
     "requests": [
       {
@@ -1072,9 +1260,21 @@
     "rolloutPlans": {
       "plans": [
         {
+          "again": "o-1",
           "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
           "cleanUp": "14 days after everyone has it",
           "flag": "menu",
+          "logs": {
+            "agents": [
+              {
+                "accountId": "claude",
+                "getsThem": false,
+                "whyNot": "It never starts without your tap."
+              }
+            ],
+            "artifactId": "a-4",
+            "title": "shop.log"
+          },
           "missing": [
             "Link the number to this task. The schedule calls it /home/kim/errors.jsonl."
           ],
@@ -1147,6 +1347,32 @@
         },
         "flag": "menu",
         "id": "o-1",
+        "kept": {
+          "action": "merge",
+          "id": "pr-1",
+          "level": "project",
+          "says": "Merging a pull request always needs a person in “Shop”."
+        },
+        "logs": {
+          "accountId": "codex",
+          "artifactId": "a-4",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "getsThem": true,
+          "most": 6,
+          "readings": [
+            {
+              "at": "2026-12-21T22:20:00Z",
+              "says": "found",
+              "share": "10%",
+              "words": "Many orders have no address."
+            }
+          ],
+          "title": "shop.log",
+          "used": 2
+        },
         "moves": [
           {
             "actionId": "x-1",
@@ -1156,6 +1382,7 @@
             "why": "errors.jsonl was 0.4"
           }
         ],
+        "nextAt": "2026-12-21T22:20:00Z",
         "notEnough": "orders that were made have to be sent again",
         "now": "It is off for everyone. Shall it begin again with 10%?",
         "numbers": [
@@ -1183,6 +1410,22 @@
         "was": "10%"
       }
     ],
+    "rulesRest": {
+      "because": "You took this task up again, so your rules ask you first.",
+      "since": 7,
+      "taskId": "t-1",
+      "then": [
+        {
+          "artifactId": "a-1",
+          "changes": "The pull request is merged.",
+          "id": "x-1",
+          "on": "Quiet hours",
+          "stillAsks": true,
+          "title": "Merge"
+        }
+      ],
+      "title": "Quiet hours"
+    },
     "saidNo": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",

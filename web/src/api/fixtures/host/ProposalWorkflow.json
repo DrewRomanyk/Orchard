@@ -13,6 +13,7 @@
             "independent_review"
           ]
         },
+        "designs": true,
         "name": "Build",
         "optional": true,
         "partOf": "Check",
@@ -39,6 +40,7 @@
             "independent_review"
           ]
         },
+        "designs": true,
         "name": "Build",
         "optional": true,
         "partOf": "Check",

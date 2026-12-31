@@ -14,7 +14,7 @@ use orchard_store::{
 
 use super::{brief, optional, owner::refused, plans, show};
 use crate::{
-    desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
+    desk::{ProposeTasks, ProposedOptional, ProposedTask, ProposedWait, Reply},
     types::{
         self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalDraft, ProposalLine,
         ProposalStarts, ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
@@ -38,6 +38,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
             shares_agent: step.shares_agent(),
+            designs: step.is_design(),
             name: step.name,
             part_of: step.phase,
             purpose: step.purpose,
@@ -79,7 +80,21 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         .waits
         .into_iter()
         .map(|one| wait(one, &title, workflow));
-    Ok(Line {
+    let (is_brief, text, draft, accept, optional) = match (task.design, task.brief) {
+        (Some(design), None) => (
+            false,
+            design.text,
+            design.draft,
+            design.accept,
+            design.optional,
+        ),
+        (None, Some(brief)) => (true, brief.text, brief.draft, brief.accept, vec![]),
+        _ => {
+            let why = format!("“{title}” needs either a `design` or a `brief`.");
+            return Err(nothing_kept(&why));
+        }
+    };
+    let line = Line {
         waits: waits.collect::<Reply<_>>()?,
         key: task.key,
         title,
@@ -92,22 +107,34 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
             .priority
             .map(|one| show::by_priority(one).name().into()),
         // The store fills in the text of a draft, which the Lead cannot change.
-        design: task.design.text.unwrap_or_default(),
-        draft: task.design.draft,
-        accept: task.design.accept,
-        optional: (task.design.optional.into_iter())
-            .map(|one| Advice {
-                part: optional::by_part(one.part),
-                name: one.name,
-                on: one.on,
-                why: visible(&one.why.split_whitespace().collect::<Vec<_>>().join(" ")),
-            })
-            .collect(),
+        design: text.unwrap_or_default(),
+        is_brief,
+        draft,
+        accept,
+        optional: advice(optional),
         starts: task.starts.map(|starts| Suggested {
             account: starts.account,
             phases: starts.phases,
         }),
-    })
+    };
+    check_plan(&line, workflows).map_err(|why| nothing_kept(&why))?;
+    Ok(line)
+}
+
+pub fn check_plan(line: &Line, workflows: &Workflows) -> Result<(), String> {
+    if !line.accept || line.is_brief || line.workflow != brief::SMALL_CHANGE {
+        return Ok(());
+    }
+    let snapshot = workflows
+        .get(&line.workflow)
+        .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
+        .ok_or("Orchard cannot read the workflow.")?;
+    brief::check_plan(
+        &snapshot.workflow.design_template,
+        &line.design,
+        line.draft.is_some(),
+    )
+    .map_err(|why| format!("“{}” — {why}", line.title))
 }
 
 fn wait(wait: ProposedWait, title: &str, workflow: &Workflow) -> Reply<LineWait> {
@@ -242,6 +269,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         skills: phase.skills.clone(),
         part_of: phase.part_of.clone(),
         shares_agent: phase.shares_agent.then_some(true),
+        designs: phase.designs.then_some(true),
         review: phase.review.then_some(true),
         optional: is_optional(phase).then_some(true),
         // A list keeps nothing of it.
@@ -349,20 +377,25 @@ impl<'a> Names<'a> {
             key: line.key.clone(),
             title: line.title.clone(),
             outcome: line.outcome.clone(),
-            optional: optional::of(
-                parts,
-                &workflow.phases,
-                &line.optional,
-                // While the list is open nobody has chosen anything.
-                became.map_or(&[], |_| &chosen),
-            ),
+            // The agent that designs recommends something first.
+            optional: match line.is_brief {
+                true => None,
+                false => optional::of(
+                    parts,
+                    &workflow.phases,
+                    &line.optional,
+                    // While the list is open nobody has chosen anything.
+                    became.map_or(&[], |_| &chosen),
+                ),
+            },
             workflow,
             untouched: (self.workflows.get(&line.workflow))
                 .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
-                .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design)),
+                .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design, false)),
             design: line.design.clone(),
             draft: line.draft,
             approves: line.accept,
+            is_brief: line.is_brief.then_some(true),
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
             priority: (line.priority.as_deref())
@@ -380,6 +413,17 @@ impl<'a> Names<'a> {
     }
 }
 
+/// What an agent recommends, as one line that the owner reads beside the switch.
+pub fn advice(says: Vec<ProposedOptional>) -> Vec<Advice> {
+    let says = says.into_iter().map(|one| Advice {
+        part: optional::by_part(one.part),
+        name: one.name,
+        on: one.on,
+        why: visible(&one.why.split_whitespace().collect::<Vec<_>>().join(" ")),
+    });
+    says.collect()
+}
+
 /// What does not fit, in a sentence.
 fn misfit(why: &Misfit, names: &Names) -> String {
     let own = On::New(why.line.clone());
@@ -387,6 +431,18 @@ fn misfit(why: &Misfit, names: &Names) -> String {
     match &why.why {
         Unfit::SameKey => format!("Two tasks of this list have the key {}.", why.line),
         Unfit::NoSuchWorkflow => format!("“{its}” names a workflow that Orchard does not have."),
+        Unfit::NeedsBrief => format!(
+            "An agent designs “{its}” with the owner. Send a `brief` with what is wanted and why, along \
+             `briefTemplate` of its workflow, and no `design`."
+        ),
+        Unfit::NeedsDesign => format!(
+            "Nobody designs “{its}” later. Send its whole `design`, or take a workflow with \
+             `briefTemplate`."
+        ),
+        Unfit::StartsLater(name) => format!(
+            "“{its}” cannot start {name} by itself, because that comes after the owner approved a \
+             design. Name only phases that design, or leave `starts` out."
+        ),
         Unfit::NoSuchPhase(name) => no_such_phase(its, name),
         Unfit::NoSuchOptional(part, name) => format!(
             "The brief of “{its}” says something about the optional {} {name}, which its workflow \
@@ -421,7 +477,7 @@ fn misfit(why: &Misfit, names: &Names) -> String {
              number of each in `drafts`."
         ),
         Unfit::DraftWithoutDesign(draft) => format!(
-            "“{its}” wants the design of draft {draft}, and that has none. Write one in `text`."
+            "“{its}” wants the text of draft {draft}, and that has none. Write one in `text`."
         ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
@@ -432,6 +488,11 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             "The brief of “{its}” cannot be approved with this list, because writing it still \
              waits for “{}”. It has to stay a draft.",
             names.title(on)
+        ),
+        Unfit::BeginsWithList => format!(
+            "The owner's yes to this list lets an agent design “{its}”, so nobody asks them a second time. \
+             Send its `brief` with `accept` true. It stays a draft only if it is one from the owner's \
+             tools, or if the task still waits for another one."
         ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {

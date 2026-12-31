@@ -1,7 +1,7 @@
 //! The tools Orchard can run work with, and what the owner is told about each.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -29,7 +29,7 @@ use crate::{
     data::temporary_around,
     secret::{Deadline, hash},
     types::{
-        Account, AccountKind, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
+        Account, AccountKind, Billed, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
         Refusal, Starts, UsageLimit,
     },
 };
@@ -73,6 +73,8 @@ pub struct Tools {
     holder: Option<Holder>,
     /// Why Orchard does not know which accounts are paid by use.
     pub unread: Option<String>,
+    /// What the agents ran in of each account whose plugin started them. Nothing starts there any more.
+    pub through: BTreeMap<String, String>,
     /// Nobody wants to know any more what is left.
     stop: AtomicBool,
 }
@@ -460,7 +462,7 @@ impl Tools {
                 name: "Antigravity".into(),
                 kind: Plan::Antigravity,
                 reach: ANTIGRAVITY.into(),
-                pays: "Your Google plan, within its limits. Extra credits stay off.".into(),
+                pays: "Extra credits stay off.".into(),
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
                 by_use: None,
                 named: vec![],
@@ -528,6 +530,7 @@ impl Tools {
             known,
             holder: OnlyGateway::EXISTS.then_some(holder),
             unread: None,
+            through: BTreeMap::new(),
             stop: AtomicBool::new(false),
         }
     }
@@ -680,7 +683,13 @@ impl Tools {
                         .into()
                 }
             }),
-            None => Some("This Orchard was started without it.".into()),
+            None => Some(match self.through.get(id) {
+                Some(product) => format!(
+                    "Orchard started agents here through {product}. Now it starts them only by itself, \
+                     so nothing starts on this account any more."
+                ),
+                None => "This Orchard was started without it.".into(),
+            }),
             // It is part of this program, so there is nothing to ask.
             Some(Tool {
                 how: How::Script { .. },
@@ -749,7 +758,6 @@ impl Tools {
         let unknown = |why: String| Models {
             models: vec![],
             why: Some(why),
-            cut_by: None,
         };
         if let Some(why) = self.why_not(id) {
             return unknown(why);
@@ -763,11 +771,7 @@ impl Tools {
             _ => Some(tool.named()),
         };
         match recorded.or_else(|| tool.models(counts)) {
-            Some(models) => Models {
-                models,
-                why: None,
-                cut_by: None,
-            },
+            Some(models) => Models { models, why: None },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
     }
@@ -966,12 +970,12 @@ impl Tools {
         Some(&self.find(id)?.by_use.as_ref()?.token)
     }
 
-    /// Whether Orchard starts the tool of this account itself. Not so for a plugin's.
+    /// Whether this Orchard has a tool for this account.
     pub fn knows(&self, id: &str) -> bool {
         self.find(id).is_some()
     }
 
-    /// The command with which the owner signs in to the tool of this account. Not for a plugin's.
+    /// The command with which the owner signs in to the tool of this account.
     pub fn sign_in(&self, id: &str) -> Option<&'static str> {
         match &self.find(id)?.how {
             How::Installed(adapter) => adapter.kind().sign_in(),
@@ -1058,7 +1062,9 @@ impl Tools {
             kind,
             available: why.is_none(),
             reach: tool.map_or("", |tool| &tool.reach).into(),
+            extra_access: tool.and_then(Tool::extra_access),
             pays: tool.map_or("", |tool| &tool.pays).into(),
+            billed: billed(&account.id, kind, tool.is_some_and(Tool::is_on_its_plan)),
             budget: show::budget(account.budget),
             starts: if account.balanced && (kind != AccountKind::Claude || by_use.is_some()) {
                 Starts::Balanced
@@ -1074,11 +1080,17 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
-            cannot: cannot(kind, tool.map(|tool| &tool.how)),
-            plugin: None,
-            confirmed_at: None,
-            risk: None,
-            lost: None,
+            cannot: if account.plugin.is_some() {
+                // Its kind says who paid. A run waiting for the owner has no tool to tell.
+                let why = "Orchard cannot send words to an agent that a plugin started.";
+                Cannot {
+                    steer: Some(why.into()),
+                    interrupt: Some(why.into()),
+                }
+            } else {
+                cannot(kind, tool.map(|tool| &tool.how))
+            },
+            plugin: account.plugin.clone(),
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
@@ -1094,16 +1106,23 @@ impl Tools {
     }
 }
 
-/// Every tool is started once with all that it gets, and nothing can be sent to it after that. What
-/// each of them could do instead stands in decision 008.
+/// An ID says for good that an account is paid by use, also when its settings cannot be read or are gone.
+fn billed(id: &str, kind: AccountKind, is_on_its_plan: bool) -> Billed {
+    match kind {
+        _ if id.starts_with(BY_USE) => Billed::ByUse,
+        AccountKind::StandIn => Billed::Nobody,
+        _ if is_on_its_plan => Billed::Plan,
+        _ => Billed::Unknown,
+    }
+}
+
+/// What holds for each run on such an account. Where the tool can hear, each run says it itself, see
+/// `Run.hears`.
 fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
-    let steer = match kind {
-        AccountKind::Codex => "The way Orchard runs Codex today, it takes no words while it works.",
-        AccountKind::Claude => {
-            "The way Orchard runs Claude Code today, it takes no words while it works."
-        }
-        AccountKind::Antigravity => "Antigravity takes no words before it has finished.",
-        AccountKind::StandIn => "A stand-in takes no words while it works.",
+    let steer = match how {
+        Some(How::Installed(adapter)) => adapter.why_deaf(),
+        // What cannot be used now has a reason of its own.
+        Some(How::Script { .. } | How::Missing { .. } | How::Refused(_)) | None => None,
     };
     let goes_on = match how {
         Some(How::Installed(adapter)) => adapter.goes_on(),
@@ -1114,7 +1133,7 @@ fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
     let interrupt = "Orchard cannot let this tool go on in the same thread yet. You can stop the \
                      agent and then write.";
     Cannot {
-        steer: steer.into(),
+        steer: steer.map(sentence),
         interrupt: (!goes_on).then(|| interrupt.into()),
     }
 }
@@ -1174,6 +1193,26 @@ impl Known {
 }
 
 impl Tool {
+    fn extra_access(&self) -> Option<String> {
+        // An unfit account keeps its route for identification only. Never show its settings.
+        if self.reach.is_empty() || matches!(self.how, How::Script { .. }) {
+            return None;
+        }
+        if self.kind == Plan::Antigravity {
+            return Some("Commands can use the shared temporary folder.".into());
+        }
+        let bill = self.by_use.as_ref()?;
+        if !OnlyGateway::EXISTS {
+            return Some("Orchard cannot limit connections to this gateway.".into());
+        }
+        match &bill.route {
+            Some(Route::Proxy { server, .. }) => Some(format!(
+                "Your proxy {server} decides where the gateway leads."
+            )),
+            _ => None,
+        }
+    }
+
     fn by_use(account: &ByUse, how: How) -> Self {
         let address = account.for_runs().address;
         let models = account.models.join(", ");
@@ -1268,6 +1307,14 @@ impl Tool {
             listed: Mutex::default(),
             left: Mutex::default(),
         }
+    }
+
+    /// Whether the last definite answer was that it can be used. Without `by_use` that means on the plan of whoever is
+    /// signed in: signed out, with a key or through a gateway it cannot be. A demo plays its plan.
+    fn is_on_its_plan(&self) -> bool {
+        let known = lock(&self.answer);
+        let said_yes = |known: &Definite| known.why_not.is_none();
+        matches!(self.how, How::Script { .. }) || known.definite.as_ref().is_some_and(said_yes)
     }
 
     /// `called` is when somebody wanted to know it now.
@@ -1489,8 +1536,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
     let (pays, limits, mut models) = match kind {
         Plan::Claude => (
-            "Your Claude Max plan, within its limits. It starts by itself only where you approved \
-             that beforehand.",
+            "Claude Max plan",
             vec![limit(None, "5 hours", 62, 3), limit(None, "Weekly", 48, 80)],
             vec![
                 model("opus", "Opus 5.6", Some("claude-opus-5-6"), EFFORTS),
@@ -1499,7 +1545,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Codex | Plan::StandIn => (
-            "Your ChatGPT Pro plan, within its limits.",
+            "ChatGPT Pro plan",
             vec![limit(None, "5 hours", 71, 2), limit(None, "Weekly", 6, 60)],
             vec![
                 model("gpt-6.2-sol", "GPT-6.2 Sol", None, EFFORTS),
@@ -1507,7 +1553,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Antigravity => (
-            "Your Google AI Pro plan, within its limits. Extra credits stay off.",
+            "Extra credits stay off.",
             vec![
                 limit(Some("Gemini Models"), "Five hours", 100, 5),
                 limit(Some("Gemini Models"), "Weekly", 83, 120),
@@ -1584,6 +1630,43 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_named_only_if_the_host_knows_that_it_pays() {
+        let work = format!("{BY_USE}0123456789ab");
+        for (id, kind, is_on_its_plan, is) in [
+            ("codex", AccountKind::Codex, true, Billed::Plan),
+            (&*work, AccountKind::Claude, true, Billed::ByUse),
+            // Its settings cannot be read, or it was taken away.
+            (&*work, AccountKind::Claude, false, Billed::ByUse),
+            ("else", AccountKind::Codex, false, Billed::Unknown),
+            (STAND_IN, AccountKind::StandIn, false, Billed::Nobody),
+        ] {
+            assert_eq!(billed(id, kind, is_on_its_plan), is, "{id}");
+        }
+
+        let (tools, tool) = told();
+        let on_a_plan = || tools.known[0].is_on_its_plan();
+        assert!(!on_a_plan(), "nobody asked it yet");
+        let answers = [
+            ("It is slow", true, false),
+            ("", false, true),
+            ("It is slow", true, true),
+            ("Codex is not signed in with ChatGPT", false, false),
+            ("It is slow", true, false),
+        ];
+        for (text, passing, is) in answers {
+            says(&tool, text, passing);
+            if text.is_empty() {
+                *lock(&tool.says) = None;
+            }
+            tools.ask("codex", Ask::Now, AT);
+            assert_eq!(on_a_plan(), is, "{text}");
+        }
+        // One that is not installed.
+        let plain = plain();
+        assert!(plain.known.iter().all(|tool| !tool.is_on_its_plan()));
+    }
+
+    #[test]
     fn the_stand_in_exists_only_when_asked_for() {
         let ids = |tools: &Tools| tools.all().map(|t| t.id.to_owned()).collect::<Vec<_>>();
         let plain = plain();
@@ -1631,6 +1714,11 @@ mod tests {
                 at_limit: None,
                 keeps: None,
             };
+            assert_eq!(demo.show(&account, &[]).extra_access, None);
+            assert_eq!(
+                real.show(&account, &[]).extra_access.is_some(),
+                tool.kind == Plan::Antigravity
+            );
             assert_eq!(demo.reach(&account), Reach::HostOnly);
             assert_eq!(real.reach(&account), Reach::OwnLogins);
             assert_eq!(demo.who(&tool.id), Some(tool.id.clone()));
@@ -2372,11 +2460,8 @@ mod tests {
         assert!(why.ends_with(NOT_HELD), "{why}");
     }
 
-    #[test]
-    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("codex"), "").unwrap();
-        let account = ByUse {
+    fn gateway() -> ByUse {
+        ByUse {
             name: "Work".into(),
             program: Program::Codex,
             address: Some("https://gateway.example/v1".into()),
@@ -2385,7 +2470,36 @@ mod tests {
             command: vec!["/bin/token".into()],
             place: Some(Where::Outside),
             proxy: None,
+        }
+    }
+
+    #[test]
+    fn only_a_usable_proxy_appears_in_the_warning_at_a_start() {
+        let mut account = ByUse {
+            place: None,
+            proxy: Some(Proxy {
+                server: "proxy.example:3128".into(),
+                place: Where::OwnNetwork,
+            }),
+            ..gateway()
         };
+        let tool = Tool::by_use(&account, How::Installed(Arc::new(Told::default())));
+        let warning = tool.extra_access().unwrap();
+        assert!(warning.contains(if OnlyGateway::EXISTS {
+            "proxy.example:3128"
+        } else {
+            "cannot limit connections"
+        }));
+        account.proxy.as_mut().unwrap().server = "invalid:example@proxy.example:3128".into();
+        let refused = Tool::unfit(&account, How::Refused("Invalid proxy".into()));
+        assert_eq!(refused.extra_access(), None);
+    }
+
+    #[test]
+    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("codex"), "").unwrap();
+        let account = gateway();
         let path = dir.path().to_str().unwrap();
         let mut tools = Tools::new(
             path,
@@ -2487,8 +2601,6 @@ mod tests {
             program: PathBuf::new(),
             packs: vec![],
             bundles: vec![],
-            runners: vec![],
-            room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             own_kinds: PathBuf::new(),
@@ -2506,7 +2618,6 @@ mod tests {
             key,
             feed: feed.clone(),
             tools: RoomTools::none(),
-            room_tools: RoomTools::none(),
         };
         assert!(parts.outside.set(outside).is_ok());
         (orchard, tool, feed, dir)

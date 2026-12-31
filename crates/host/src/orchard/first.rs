@@ -42,7 +42,7 @@ impl Orchard {
         // What is known already comes first, so that no tool is asked for nothing.
         told(&view, position)?;
         if let StartedBy::Itself = by
-            && let Some(why) = self.just_said_no(account)
+            && let Some(why) = self.tools.just_said_no(account)
         {
             // Or a tool that is signed out would be asked again after every change here.
             return Err(Refusal::new(Problem::Blocked, why));
@@ -113,8 +113,8 @@ impl Orchard {
         }
         let account = self.usable(account).await?;
         let base = view.phases[position].base.clone();
-        // Only a first phase starts at the base branch.
-        let base = match head.filter(|_| base.is_none() && position == 0) {
+        // Only a first phase starts at the base branch, and the first one after the design does too.
+        let base = match head.filter(|_| base.is_none() && view.begins(position)) {
             Some(head) => {
                 let project = self.project_view(&view.summary.project).await?;
                 if (&head.base, &head.upstream) != (&project.base, &project.upstream) {

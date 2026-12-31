@@ -65,10 +65,12 @@ async fn approves_with(
         newest: 1,
         publication: view.summary.publication.map_or(0, |one| one.number),
         plan: desk.plan(task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates,
         left_out: None,
+        review: None,
         starts: starts.map(|phases| ByItself {
             account: "codex",
             phases,
@@ -81,6 +83,7 @@ async fn approves_with(
             starts_from: &from,
             tries: 0,
         }),
+        drafts: None,
         optional: chosen,
         rollouts: &[],
     };
@@ -94,11 +97,14 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         newest: 1,
         publication: 0,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
+        drafts: None,
         optional: chosen,
         rollouts: &[],
     }
@@ -114,6 +120,7 @@ async fn task(desk: &Desk, title: &str) -> Result<String> {
         review: false,
         part_of: Some(part_of),
         shares_agent: false,
+        designs: false,
         skills: &[],
     };
     let parts = [ROLLOUT, LOGS];
@@ -316,6 +323,7 @@ async fn another_choice_closes_the_open_questions_that_were_on_screen() -> Resul
     let choice = chosen(true, false);
     let seen = Approve {
         publication: 1,
+        accepted: 0,
         closes: &[(question.clone(), 1)],
         ..first(&choice)
     };
@@ -505,6 +513,7 @@ async fn begins(desk: &Desk, task: &str, name: &str) -> Result<(Handed, String)>
                 waiting: &waiting,
                 newer: None,
                 joins: None,
+                design: None,
             };
             let handed = done(desk.store.resume(tap(), &phase.id, shown, order).await?);
             let from = handed.files.clone();
@@ -656,7 +665,7 @@ async fn a_step_that_is_on_again_starts_no_agent_and_loses_no_news() -> Result<(
                 Ok::<_, sqlx::Error>(())
             };
             let kinds = BTreeSet::from(["letter".to_owned()]);
-            let host_looks = async || store.end_waits("home", &kinds, 60_000).await;
+            let host_looks = async || store.end_waits("home", &kinds, &|| 60_000).await;
 
             if comes == "before" {
                 news_comes().await?;
@@ -725,7 +734,7 @@ async fn another_step_that_waits_goes_on_when_one_is_switched_on() -> Result<()>
     };
     outside::see(store, "home", &letter.artifact, 2, &signed).await?;
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    store.end_waits("home", &kinds, 60_000).await?;
+    store.end_waits("home", &kinds, &|| 60_000).await?;
     let ready = store.to_continue("home").await?;
     let ready: Vec<_> = ready.iter().map(|one| &one.phase).collect();
     assert_eq!(ready, [step]);
@@ -929,11 +938,14 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             newest: 1,
             publication: 1,
             plan: desk.plan(&task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
             left_out: view.left_out.as_ref().map(|one| &*one.id),
+            review: None,
             starts: None,
+            drafts: None,
             optional: &off,
             rollouts: &[],
         };
@@ -1011,6 +1023,7 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
         CREATE VIEW steps_off AS SELECT DISTINCT 1 AS space, 1 AS task, 1 AS phase;
         DROP VIEW phase_facts; {facts};
         DROP VIEW task_results; CREATE VIEW task_results AS SELECT 1 AS old;
+        DROP VIEW check_states; CREATE VIEW check_states AS SELECT 1 AS old;
         PRAGMA user_version = {};",
         orchard_store::VERSION - 1
     );

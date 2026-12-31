@@ -15,7 +15,10 @@ export const threads = "/api/threads";
 export const thread = (id: T.Id) => `${threads}/${segment(id)}`;
 export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
-export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
+export const leftRuns = "/api/left-runs";
+export const leftRun = (phase: T.Id) => `${leftRuns}/${segment(phase)}`;
+
+export const clearStorage = "/api/storage/clear";
 
 export const readers = "/api/readers";
 export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
@@ -47,11 +50,9 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
+  leftRuns: leftRuns as Read<T.LeftRun[]>,
   /** What allowing it without a limit would let start now. */
   allowing: (id: T.Id) => `${account(id)}/budget` as Read<T.Allowing>,
-  plugins: "/api/plugins" as Read<T.Plugins>,
-  /** Who works on an account of a plugin, or on any of its accounts. They end if the owner takes back their yes. */
-  atWork: (of: "plugin" | "account", id: T.Id) => `${of === "plugin" ? plugin(id) : account(id)}/at-work` as Read<T.RunsNow[]>,
   /** The connected tools, oldest first. */
   readers: readers as Read<T.Reader[]>,
   /** What they wrote down for the owner, oldest first. */
@@ -83,6 +84,8 @@ export const read = {
   downloads: (id: T.Id) => `${project(id)}/downloads` as Read<T.Downloads>,
   /** The result that the owner tries, or the last one. One at most, of any project. */
   previews: "/api/previews" as Read<T.Preview[]>,
+  /** What takes room on the disk. Reading it lets the Host measure again if that was some minutes ago. */
+  storage: "/api/storage" as Read<T.Storage>,
   /** The newest ones, oldest first. */
   news: "/api/news" as Read<T.NewsLine[]>,
   revision: (id: T.Id, n: number) => `${task(id)}/design/${n}` as Read<T.DesignRevision>,
@@ -110,6 +113,12 @@ export const read = {
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
+  /** What always needs a person, everywhere or at one place. */
+  needsPerson: "/api/needs-person" as Read<T.NeedsPerson[]>,
+  needsPersonInProject: (id: T.Id) => `${project(id)}/needs-person` as Read<T.NeedsPerson[]>,
+  needsPersonInInitiative: (id: T.Id) => `${initiative(id)}/needs-person` as Read<T.NeedsPerson[]>,
+  /** What would go on by itself without the setting with this number. */
+  goesOnWithout: (number: number) => `/api/needs-person/${encodeURIComponent(number)}/goes-on` as Read<T.WouldGoOn[]>,
   /** What archiving it would be about now. */
   archiving: (id: T.Id) => `${project(id)}/archive` as Read<T.Archiving>,
   /** Those that the owner can bring back, the newest first. */
@@ -125,5 +134,8 @@ export const read = {
   artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
   /** Who may trigger which action in a project. */
   mayCreate: (id: T.Id) => `${project(id)}/may-create` as Read<T.MayCreate>,
+  /** What the owner can allow with the approval of a design, or of all designs in a list. */
+  mayDraft: (id: T.Id) => `${task(id)}/may-draft` as Read<T.MayDraft>,
+  mayDraftList: (id: T.Id) => `${project(id)}/may-draft` as Read<T.MayDraft>,
   rules: (id: T.Id) => `${project(id)}/rules` as Read<T.Rules>,
 };

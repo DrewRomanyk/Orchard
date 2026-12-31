@@ -60,6 +60,9 @@ const ADDRESSES: Record<string, Address[]> = {
     // What was narrowed to a project is a page of its own now.
     ["#/work?state=waiting&project=prj-orchard", "Orchard", "Orchard"],
   ],
+  "from when one could see what takes room": [
+    ["#/settings/storage", "Storage", "Settings"],
+  ],
   "from when a tool could read": [
     ["#/connected-tools", "Connected tools", "Settings"],
   ],
@@ -103,7 +106,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/inbox", "Home", "Home"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
-    ["#/projects/new", "Which repository?", undefined],
+    ["#/projects/new", "New project", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/accounts", "Agents and plans", "Settings"],
     ["#/packs", "Workflows", "Settings"],

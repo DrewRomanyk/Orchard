@@ -547,6 +547,27 @@ impl Store {
         Ok(ended)
     }
 
+    /// A draft given to this project's Lead, even after it has left the comparison on the page.
+    pub async fn matches_given_draft(
+        &self,
+        space: &str,
+        project: &str,
+        text: &str,
+    ) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM drafts d JOIN given_drafts g ON g.draft=d.number
+             JOIN lead_messages m ON m.seq=g.message
+             WHERE d.space=?1 AND m.project=?2
+             AND trim(replace(d.design, char(13)||char(10), char(10)), char(9,10,13,32))
+               = trim(replace(?3, char(13)||char(10), char(10)), char(9,10,13,32)))",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(text)
+        .fetch_one(&self.0)
+        .await
+    }
+
     /// The tasks whose first text a connected tool wrote.
     pub async fn drafted_tasks(&self, space: &str) -> Result<Vec<String>> {
         sqlx::query_scalar(

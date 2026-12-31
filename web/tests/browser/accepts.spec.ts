@@ -261,10 +261,16 @@ test("where no result reaches the Lead by itself, that stands before every choic
   // It says so, and still lets the owner choose for later.
   await expect(flow(page, "Investigate").getByRole("button", { name: "Change" })).toBeEnabled();
   project.lead!.accountId = "acc-codex";
-  Object.assign(codex, { starts: "ask", byUse: { mark: "m", number: 1 } });
+  Object.assign(codex, { starts: "ask", billed: "by_use", byUse: { mark: "m", number: 1 } });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("You did not allow that work on Codex starts by itself");
   await expect(says.getByRole("link", { name: "Go to Agents and plans" })).toBeVisible();
+  // Neither a yes nor a budget can be given to one of a plugin.
+  codex.plugin = "t3-code";
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(says).toContainText("This Lead is on Codex, which ran through a plugin, and Orchard starts nothing there any more. Every result comes to you");
+  await expect(says.getByRole("link")).toHaveText(["Change the Lead"]);
+  delete codex.plugin;
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings/lead`);
   await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("None. Who accepts results");

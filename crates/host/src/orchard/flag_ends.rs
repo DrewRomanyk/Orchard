@@ -807,6 +807,10 @@ mod tests {
             },
             seen: Some(100.0),
             may_be_open: true,
+            unwatched: false,
+            needs: None,
+            logs: None,
+            found: None,
             paused: false,
             shown: String::new(),
             stands: None,
@@ -888,6 +892,7 @@ mod tests {
     #[test]
     fn only_the_places_of_tasks_that_take_it_out_are_read() {
         let at = |id: &str, task: &str| ArtifactView {
+            draft: orchard_core::artifact::DraftKept::default(),
             id: id.into(),
             kind: "acme/deployment".into(),
             theirs: id.into(),

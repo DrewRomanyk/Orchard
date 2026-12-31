@@ -12,10 +12,16 @@ use crate::{
 pub enum Role {
     /// It works on one phase of a task.
     Phase,
+    /// It designs with the owner, before anything is approved.
+    Design,
+    /// It reviews such a design.
+    DesignReview,
     /// It answers questions for one project.
     Lead,
     /// It answers the owner in a thread, which belongs to no project.
     Thread,
+    /// It reads the logs of a flag before a step, and has one answer to give.
+    Logs,
 }
 
 impl Store {
@@ -44,7 +50,8 @@ impl Store {
     /// The worker behind a token. `None` once that worker is fenced.
     pub async fn admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
         let found: Option<Admitted> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.project, p.task FROM worker_sessions s
+            "SELECT s.space, s.phase, s.generation, p.project, p.task, p.designs, p.review, p.rollout
+            FROM worker_sessions s
             JOIN workers w USING(space,phase,generation)
             JOIN phases p ON p.space=s.space AND p.id=s.phase
             WHERE s.hash=? AND w.state='active'",
@@ -56,20 +63,34 @@ impl Store {
     }
 }
 
-/// A run, and the project and the task it is for.
-pub(crate) type Admitted = (String, String, i64, Option<String>, Option<String>);
+/// A run, and whose it is as [`is_for`] takes it.
+pub(crate) type Admitted = (
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+);
 
 pub(crate) fn admitted(row: Admitted) -> (Worker, Role) {
-    let (space, phase, generation, project, task) = row;
+    let (space, phase, generation, project, task, designs, review, rollout) = row;
     let worker = Worker {
         space,
         phase,
         generation,
     };
-    let role = match is_for(project, task) {
-        RunFor::Task { .. } => Role::Phase,
+    let role = match is_for((project, task, rollout)) {
+        RunFor::Task { .. } => match (designs, review) {
+            (false, _) => Role::Phase,
+            (true, false) => Role::Design,
+            (true, true) => Role::DesignReview,
+        },
         RunFor::Lead { .. } => Role::Lead,
         RunFor::Thread => Role::Thread,
+        RunFor::Logs { .. } => Role::Logs,
     };
     (worker, role)
 }

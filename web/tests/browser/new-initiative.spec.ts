@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes the initiative and gives the words to its Lead, or does nothing, and nothing is made twice
 import type { Locator, Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, reads, takes, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, reads, sendAs, SEND, takes, test, type Orchard } from "./orchard.ts";
 
 // A new initiative is a prompt too. One tap makes it and gives the owner's words to the Lead, or does nothing.
 
@@ -10,7 +10,7 @@ const TAP = "/api/beginnings";
 const WORDS = "Nobody is woken up at night, because alarms wait for the morning";
 const wish = (page: Page) => page.getByLabel("What do you want to reach?");
 const name = (page: Page) => page.getByLabel("Name of the initiative");
-const send = (page: Page | Locator) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page | Locator) => page.getByRole("button", { name: SEND });
 const taps = (orchard: Orchard) => orchard.sent().map(({ path, body }) => ({ path, body }));
 const made = ({ mock }: Orchard, called: string) => mock.initiatives.filter((one) => one.name === called);
 /** The page of the initiative, with the thread of the Lead beside it, or in front of it on a phone. */
@@ -124,7 +124,7 @@ test("it can be for a new project, and the words go along when the owner picks a
   await expect(wish(page)).toHaveValue("Cook more at home");
   // What one wants to reach is often a whole sentence.
   await wish(page).fill("Nobody is woken up at night by something that can wait");
-  await expect(page.getByLabel("Name of the project")).toHaveValue(/^Nobody is woken up/);
+  await expect(page.getByLabel("Name of the project")).toHaveValue("");
   await wish(page).fill("Cook more at home");
   await page.getByLabel("Name of the project").fill("Kitchen");
   await expect(page.getByText("Name an initiative, if you like")).toHaveCount(0);
@@ -224,7 +224,7 @@ test("a message in the Lead's thread does not end a lost tap for an initiative",
   const thread = page.getByRole("complementary", { name: "The Lead" });
   await thread.getByRole("textbox", { name: "Write to the Lead" }).fill("Something else");
   await send(thread).click();
-  await expect(thread.getByRole("log").getByText("Something else")).toBeVisible();
+  await expect(thread.getByRole("region", { name: "Not read yet" }).getByText("Something else")).toBeVisible();
   await expect(unknown).toBeVisible();
   await send(prompt).click();
   await expect(page).toHaveURL(new RegExp(`#/initiatives/${own.initiative!.initiativeId}\\?panel=lead\\.`));
@@ -377,7 +377,7 @@ test("a tap that arrived leaves alone what another window began meanwhile", asyn
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
   });
   mock.loseAnswers = mock.loseNews = false;
   mock.changed([], ["prj-orchard"]);
@@ -399,7 +399,7 @@ for (const lead of ["the Lead", "a new Lead"]) test(`a tap to ${lead} that arriv
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
   });
   // Else the page could hear that it arrived and go on by itself, in the middle of being loaded again.
   await page.goto("about:blank");
@@ -481,8 +481,7 @@ test("the words for a new initiative can interrupt the Lead at work, and the sam
   expect(lead.status).toBe("working");
   await orchard.open("projects/prj-orchard/new-initiative");
   await wish(page).fill("Calm nights");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await send(page).click();
+  await sendAs(page, "Interrupt");
   await there(page, "Calm nights", "Calm nights");
   await expect(page.getByText("You interrupted it. It goes on with your words as soon as its end is confirmed.")).toBeVisible();
   expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ interrupt: true, text: "Calm nights", newInitiative: { name: "Calm nights", goal: "Calm nights", reachedWhen: "" } }) }]);

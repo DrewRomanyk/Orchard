@@ -398,6 +398,7 @@ fn it_goes_on_only_for_whoever_was_signed_in() {
 #[test]
 fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
     let taken_back = "What you chose for this limit ended, because you took that back.";
+    let kept = "Starting an agent always needs a person in “";
     for (who, why) in [
         (
             "ben",
@@ -408,6 +409,7 @@ fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
             "Stand-in does not say who is signed in there at the moment.",
         ),
         ("anna", taken_back),
+        ("anna", kept),
     ] {
         let place = Place::lasting();
         let (orchard, hold) = Orchard::start_and_hold_at(&place, "copied");
@@ -426,6 +428,9 @@ fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
             let back = json!({ "requestId": new_id(), "number": number, "holds": holds });
             orchard.tap(AT_LIMIT, &back);
         }
+        if why == kept {
+            needs_person(&orchard, &project);
+        }
         hold.go_on();
         let ended = until_settled(&orchard, &task, 2);
         let run = phase(&ended, "Implement")["run"].clone();
@@ -436,8 +441,58 @@ fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
         let began = log.matches("Connected. Tools:").count();
         assert_eq!(began, 1, "no second agent began: {log}");
         let holds = account(&orchard, STAND_IN)["atLimit"]["holds"].clone();
-        assert_eq!(holds, who.is_empty());
+        assert_eq!(holds, who.is_empty() || why == kept);
         stays_with(&orchard, &project, &task, 2);
+        orchard.stop();
+    }
+}
+
+/// The owner keeps every start in this project for a person. Gives the number of that.
+fn needs_person(orchard: &Orchard, project: &str) -> i64 {
+    let here = format!("/api/projects/{project}/needs-person");
+    let kept = orchard.tap(&here, &json!({ "action": "start" }));
+    kept[0]["here"]["number"].as_i64().unwrap()
+}
+
+/// The choice for the limit rests then, and the page says why. Once that ends it goes on only if they let it.
+#[test]
+fn where_a_start_needs_a_person_it_waits_for_a_tap() {
+    for lets in [false, true] {
+        let (place, orchard, project) = world();
+        choose(&orchard, "reset", STAND_IN, None);
+        let task = limited(&orchard, &project, "Alarms");
+        let number = needs_person(&orchard, &project);
+        let next = after(&orchard, &task);
+        assert_eq!(next["next"], "taps", "{next}");
+        assert_eq!(next.get("at"), None);
+        let says = orchard.task(&task)["kept"][0]["says"].clone();
+        assert_eq!(next["says"], says, "the way to the setting is found by it");
+        // Before the reset nothing can go on there, so nobody is asked yet either.
+        assert_eq!(row(&orchard, &task)["section"], "waiting");
+        two_hours_later(&place);
+        stays_with(&orchard, &project, &task, 1);
+        let asks = row(&orchard, &task);
+        assert_eq!(asks["section"], "needs_you", "{asks}");
+        assert!(text(&asks["detail"]).contains(text(&says)), "{asks}");
+
+        let then = orchard.get(&format!("/api/needs-person/{number}/goes-on"));
+        assert_eq!(then.as_array().unwrap().len(), 1, "{then}");
+        let words = text(&then[0]["says"]);
+        assert!(
+            words.contains("as you chose it for the limit of"),
+            "{words}"
+        );
+        let one = json!([{ "id": then[0]["id"], "about": then[0]["about"] }]);
+        let chosen = if lets { one.clone() } else { json!([]) };
+        let end = json!({ "number": number, "shown": one, "lets": chosen });
+        orchard.tap(&format!("/api/projects/{project}/needs-person/end"), &end);
+        if lets {
+            orchard.until_status(&task, "Implement", "result");
+            assert_eq!(ran(&orchard, &task), 2);
+        } else {
+            stays_with(&orchard, &project, &task, 1);
+            assert_eq!(after(&orchard, &task)["next"], "asks");
+        }
         orchard.stop();
     }
 }
@@ -467,6 +522,38 @@ fn a_lighter_model_goes_on_at_once() {
     orchard.until(&other, "Implement", |phase| phase["run"]["generation"] == 2);
     let first = implement(&orchard, &other)["history"][0].clone();
     assert_eq!(first.get("asks"), None);
+    orchard.stop();
+}
+
+/// The account is at its limit all the time, and the model is not.
+#[test]
+fn the_owner_can_interrupt_an_agent_on_the_lighter_model() {
+    let place = Place::lasting();
+    signs_in(&place, "kim");
+    let orchard = Orchard::start(&place);
+    let project = settle_in(&place, &orchard);
+    let works = "call get_brief {}\ncall take_messages {}\nsay I am in the middle of it.\nhang\n";
+    let (first, last) = LIMITED.split_once("== run 2\n").unwrap();
+    let script = format!("{first}== run 2\n{works}== run 3\n{last}");
+    place.script("implement", &script);
+    choose(&orchard, "lighter", STAND_IN, Some("gpt-6-luna"));
+    let task = new_task(&orchard, &project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["generation"] == 2 && orchard.log_text(phase).contains("in the middle of it")
+    });
+    assert!(account(&orchard, STAND_IN)["limit"].is_object());
+    let (path, mut words) = note(&shown, "Implement", "Leave the bells alone.");
+    words["interrupt"] = true.into();
+    orchard.tap(&path, &words);
+    let done = orchard.until_status(&task, "Implement", "result");
+    let part = phase(&done, "Implement");
+    assert_eq!(
+        (&part["run"]["generation"], &part["run"]["asks"]["model"]),
+        (&json!(3), &json!("gpt-6-luna"))
+    );
+    assert!(orchard.log_text(part).contains("Leave the bells alone."));
+    assert!(account(&orchard, STAND_IN)["limit"].is_object());
     orchard.stop();
 }
 
@@ -517,7 +604,7 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     assert_eq!(backup()["whyNot"], "Allow it without a limit first.");
     let (status, why) = orchard.refused(AT_LIMIT, &choice(&orchard, "backup", "codex", None));
     assert_eq!(status, 422, "{why}");
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     assert_eq!(backup().get("whyNot"), None);
     let (status, why) = orchard.refused(
@@ -668,7 +755,7 @@ fn a_choice_is_for_what_the_owner_saw() {
     // Taking back what the account may spend ends it for good.
     choose(&orchard, "reset", STAND_IN, None);
     let budget = |now: &str, was: &str| {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set)["atLimit"].clone()
     };
     let ended = budget("not_set", "no_limit");
@@ -705,7 +792,7 @@ fn codex_goes_on_at_the_time_that_its_meters_show() {
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.tap("/api/accounts/codex/ask", &json!({}));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let reset = || {
         let now = account(&orchard, "codex")["atLimit"].clone();
@@ -829,6 +916,15 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     let starts = json!([{ "phaseId": first["phaseId"], "approval": 1 }]);
     let on = format!("/api/projects/{project}/go-on");
     orchard.tap(&on, &json!({ "pause": 1, "starts": starts }));
+
+    // So does the one before the end of a setting that needs a person for each start.
+    let number = needs_person(&orchard, &project);
+    let then = orchard.get(&format!("/api/needs-person/{number}/goes-on"));
+    let words = text(&then[0]["says"]);
+    assert!(words.contains("starts once enough of its"), "{then}");
+    let all = json!([{ "id": then[0]["id"], "about": then[0]["about"] }]);
+    let end = json!({ "number": number, "shown": all, "lets": all });
+    orchard.tap(&format!("/api/projects/{project}/needs-person/end"), &end);
 
     // So does the list beside the tap that allows the account.
     place.sql("UPDATE accounts SET budget='spent'");
@@ -1260,8 +1356,64 @@ impl<'a> MadeUpCodex<'a> {
 
 fn may_use_codex(orchard: &Orchard) {
     orchard.tap("/api/accounts/codex/ask", &json!({}));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
+}
+
+#[test]
+fn a_limit_waits_for_the_codex_default_before_taking_a_lighter_model() {
+    for default in ["small", "large"] {
+        let place = Place::lasting();
+        let codex = MadeUpCodex::at(&place);
+        codex.uses(100);
+        let offered = |name: &str| json!({ "slug": name, "visibility": "list" });
+        let other = if default == "large" { "small" } else { "large" };
+        let models = json!({ "models": [offered(default), offered(other)] });
+        let limit = json!({"type":"turn.failed","error":{"message":"You have hit your usage limit. Try again at 3:00 PM."}});
+        (codex.says)(&format!(
+            "case $1 in debug) echo '{models}';; exec) echo '{limit}'; touch \"$(dirname \"$0\")/ended\"; exit 1;; {APP_SERVER} *) echo Logged in using ChatGPT;; esac"
+        ));
+        let (orchard, hold) = Orchard::start_and_hold_at(&place, "looking up the default");
+        let project = orchard.add_project_with(&place, &json!([]));
+        may_use_codex(&orchard);
+        let now = account(&orchard, "codex")["atLimit"].clone();
+        let who = orchard.signed_in("codex");
+        let then = json!({ "step": "lighter", "accountId": "codex", "signedIn": who,
+            "theirs": who, "asks": { "model": "small" } });
+        orchard.tap(
+            "/api/accounts/codex/at-limit",
+            &json!({
+                "number": now["number"], "holds": now["holds"], "then": then,
+            }),
+        );
+        let task = new_task(&orchard, &project, "Quiet hours");
+        let (path, mut body) = start(&orchard.task(&task), "Implement");
+        orchard.choose(&mut body, "codex");
+        hold.on();
+        orchard.tap(&path, &body);
+        hold.until_there();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !place.path("tools/ended").exists() {
+            assert!(Instant::now() < until, "the agent did not end");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(place.number("SELECT count(*) FROM after_limits"), Some(0));
+        hold.go_on();
+        if default == "large" {
+            let done = until_settled(&orchard, &task, 2);
+            assert_eq!(phase(&done, "Implement")["run"]["asks"]["model"], "small");
+        } else {
+            until_settled(&orchard, &task, 1);
+            let asked = after(&orchard, &task);
+            assert_eq!(asked["next"], "asks", "{asked}");
+            assert!(text(&asked["says"]).contains("lighter model"), "{asked}");
+            orchard.stop();
+            two_hours_later(&place);
+            let orchard = Orchard::start(&place);
+            assert_eq!(after(&orchard, &task), asked);
+            stays_with(&orchard, &project, &task, 1);
+        }
+    }
 }
 
 const CODEX_KEEPS: &str = "/api/accounts/codex/keeps";
@@ -1393,7 +1545,7 @@ fn an_answer_lends_its_way_to_no_newer_approval() {
     let (path, body) = answer_and_go_on(&orchard, &asks);
     orchard.tap(&path, &body);
     hold.until_there();
-    let new = json!({ "text": "Another design.", "after": 1 });
+    let new = json!({ "text": format!("{DESIGN}\nAnother design."), "after": 1 });
     let task = orchard.tap(&format!("/api/tasks/{id}/design"), &new);
     let mut body = approval(&task);
     body["requestId"] = new_id().into();

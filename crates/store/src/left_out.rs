@@ -16,6 +16,8 @@ use crate::{
 
 /// Why an agent of such a phase waits for nothing any more.
 pub(crate) const WENT_ON: &str = "You went on without this phase meanwhile.";
+pub(crate) const OPENED: &str = "You opened earlier work again meanwhile.";
+pub(crate) const APPROVED: &str = "You approved another brief meanwhile.";
 
 /// The last phases of a task, with the accepted result that is then the one of the whole task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +124,8 @@ impl Store {
 }
 
 /// What the owner can go on without now: every phase that is left, if each only reads and nobody
-/// works on one or waits for an answer about it. Then the accepted files are the same either way.
+/// works on one or waits for an answer about it. Then the accepted files are the same either way. Never
+/// on a design alone, because it has no files.
 pub(crate) async fn rest(
     tx: &mut SqliteConnection,
     space: &str,
@@ -133,7 +136,7 @@ pub(crate) async fn rest(
             AND r.phase=f.phase AND r.decision='accepted' AND r.superseded=0),
         p.read_only AND NOT (f.active OR f.proposed OR f.open_question OR f.left_out)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
-        WHERE f.space=?1 AND f.task=?2 AND NOT EXISTS (SELECT 1 FROM drops d
+        WHERE f.space=?1 AND f.task=?2 AND p.designs=0 AND NOT EXISTS (SELECT 1 FROM drops d
             WHERE d.space=?1 AND d.task=?2 AND d.taken_up IS NULL)
         ORDER BY f.position",
     )
@@ -211,20 +214,21 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now. For a tap that ends it by opening earlier work again. Then its
-/// phases come back, and that starts nothing either.
-pub(crate) async fn comes_back(
+/// Whether what the owner saw is what counts now, for a tap that brings back what they had left out. If it also
+/// goes back to earlier work, it says `why`. None of that starts anything, so no later phase goes on by itself with
+/// what it waited for.
+pub(crate) async fn back_to_earlier(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    shown: Option<&str>,
+    (shown, why): (Option<&str>, Option<&str>),
 ) -> Result<bool> {
     let now = left_out(tx, space, task).await?;
     if now.as_ref().map(|now| &*now.id) != shown {
         return Ok(false);
     }
-    if shown.is_some() {
-        ends_waits(tx, space, task, None, WENT_ON).await?;
+    if let Some(why) = shown.map(|_| WENT_ON).or(why) {
+        ends_waits(tx, space, task, None, why).await?;
     }
     Ok(true)
 }

@@ -1,10 +1,10 @@
 // Guards data: a project is added once
 import type { Page } from "@playwright/test";
-import { expect, more, test, type Orchard } from "./orchard.ts";
+import { useRepository, expect, more, SEND, test, type Orchard } from "./orchard.ts";
 
 // "Send it again to find out. It will not be created twice." That is a promise, whatever changed since the first tap.
 
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 
 /** Taps, and the answer gets lost. `meanwhile` happens before the page is back. */
 async function loses({ mock }: Orchard, page: Page, name: string, meanwhile: () => void): Promise<void> {
@@ -36,6 +36,7 @@ const FOLDERS = {
 for (const [what, change] of Object.entries(FOLDERS)) {
   test(`a project is added once, also if its folder ${what} before it is sent again`, async ({ page, orchard }) => {
     await orchard.open("projects/new");
+    await useRepository(page);
     await page.getByLabel("Repository folder").fill(REPO);
     await page.getByLabel("Name", { exact: true }).fill("Guide");
     await loses(orchard, page, "Add project", () => change(orchard));
@@ -52,7 +53,7 @@ const NOTE = "Look at the flag first", ELSEWHERE = "Look at the bell first";
 /** Another worker is there from now on. */
 const next = ({ mock }: Orchard) => { mock.phase("t-pays-review")[0].run!.generation += 1; mock.changed(["t-pays"]); };
 /** Sends the note where the page says nothing of it itself. Stop beside it also asks to read that this is another worker. */
-async function sends({ sent }: Orchard, page: Page, name: string): Promise<unknown> {
+async function sends({ sent }: Orchard, page: Page, name: string | RegExp): Promise<unknown> {
   await expect(button(page, name)).toHaveAttribute("aria-disabled", "false", { timeout: 8_000 });
   const before = sent().length;
   await button(page, name).click();
@@ -73,7 +74,7 @@ for (const beside of [true, false]) {
     await orchard.open(beside ? "tasks/t-pays?show=log&phase=t-pays-review" : "tasks/t-pays");
     const opens = async () => { if (!beside) await more(page, "Leave a note for the worker…"); };
     await opens();
-    const [field, name] = beside ? ["Tell the worker something", "Send"] as const : ["Note", "Leave this note"] as const;
+    const [field, name] = beside ? ["Tell the worker something", SEND] as const : ["Note", "Leave this note"] as const;
     const words = page.getByRole("textbox", { name: field, exact: true });
     await words.fill(NOTE);
     // A page that sees these words among the messages takes them as left, as in the tests below. Changed elsewhere, it cannot know.
@@ -102,16 +103,16 @@ test("a note that never arrived is left for another worker only once the owner h
   const words = page.getByRole("textbox", { name: "Tell the worker something" });
   await words.fill(NOTE);
   await page.route("**/notes", (route) => route.abort());
-  await button(page, "Send").click();
+  await button(page, SEND).click();
   await expect(page.getByRole("alert")).toContainText("will not happen twice");
   await page.unroute("**/notes");
   next(orchard);
-  expect(await sends(orchard, page, "Send")).toMatchObject({ generation: 1 });
-  await expect(button(page, "Send")).toHaveAttribute("aria-disabled", "true");
+  expect(await sends(orchard, page, SEND)).toMatchObject({ generation: 1 });
+  await expect(button(page, SEND)).toHaveAttribute("aria-disabled", "true");
   await expect(words).toHaveValue(NOTE);
   expect(phase.waiting).toEqual([]);
   await reads(page);
-  expect(await sends(orchard, page, "Send")).toMatchObject({ generation: 2 });
+  expect(await sends(orchard, page, SEND)).toMatchObject({ generation: 2 });
   await expect(words).toHaveValue("");
   expect(phase.waiting.map(({ text }) => text)).toEqual([NOTE]);
 });
@@ -174,8 +175,8 @@ for (const [what, meanwhile] of Object.entries({
     // Otherwise it never comes to the Host, and the page knows of neither.
     let first: { requestId: string } | undefined;
     await page.route("**/notes", (route) => { first ??= route.request().postDataJSON(); return arrives ? route.fallback() : route.abort(); });
-    await expect(button(page, "Send")).toHaveAttribute("aria-disabled", "false");
-    await button(page, "Send").click();
+    await expect(button(page, SEND)).toHaveAttribute("aria-disabled", "false");
+    await button(page, SEND).click();
     await expect(page.getByRole("alert")).toContainText("will not happen twice");
     await page.unroute("**/notes");
     expect(phase.waiting).toHaveLength(arrives ? 1 : 0);
@@ -183,7 +184,7 @@ for (const [what, meanwhile] of Object.entries({
     await meanwhile(page, orchard);
     await expect(page.getByText("will not happen twice")).toHaveCount(0);
     await reads(page);
-    const second = await sends(orchard, page, "Send") as { requestId: string };
+    const second = await sends(orchard, page, SEND) as { requestId: string };
     expect(second.requestId).not.toBe(first!.requestId);
     expect(second).toMatchObject({ text: NOTE, generation: phase.run!.generation, publication: mock.task("t-pays").design.publication!.number });
     await expect.poll(() => phase.waiting.length).toBe(arrives ? 2 : 1);

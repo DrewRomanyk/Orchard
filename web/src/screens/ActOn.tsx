@@ -13,10 +13,13 @@ import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, v
 import { Act, Facts, Field, More, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
+import { actsChanged, ActsThen } from "./ActsThen.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
+import { ThisTask } from "./RulesRest.tsx";
 import { Wrong } from "./Wrong.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 /** What Orchard asks before anything changes outside: one action, one input, one thing and its version. */
 export interface Question {
@@ -46,10 +49,13 @@ export function AskToAct({ artifact, kind, question, close, tell }: { artifact: 
   );
 }
 
+/** The tap that ends a draft is also the yes to what the owner's rules do there from then on. */
+const actsAfter = (action: KindAction, { afterDraft }: Artifact) => (action.onlyYou ? afterDraft?.byItself ?? [] : []);
+
 function useActGuard(artifact: Artifact, kind: Kind, action: KindAction, sent: InputValue[], draft: ArtifactAction | undefined, againOf?: string) {
   const about = sent.flatMap(({ name, value }) => entryOf(action.input.find((one) => one.name === name), value, artifact) ?? []).map(({ id, text }) => ({ id, text }));
   const shown = useShown(
-    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && (one.state === "did" || one.state === "asked")).map((one) => one.id), state: artifact.state, files: action.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
+    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && (one.state === "did" || one.state === "asked")).map((one) => one.id), state: artifact.state, files: action.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about, byItself: actsAfter(action, artifact) },
     {
       version: (_, is) => `there is a newer version, ${versionSaid(is)}`,
       done: "this was done or asked for meanwhile",
@@ -58,6 +64,7 @@ function useActGuard(artifact: Artifact, kind: Kind, action: KindAction, sent: I
       says: "somebody answered this draft already",
       // Another one is the owner's own choice.
       about: (was, is) => (is.some((one) => was.some(({ id, text }) => id === one.id && text !== one.text)) ? "somebody edited what this is about" : undefined),
+      byItself: actsChanged,
     },
   );
   // The page knows only the newest actions. So the Host gets the reading that the owner began with, and a later
@@ -103,7 +110,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           {from === "panel" ? "Suggested by the panel." : draft ? <>{whoProposed(draft)} drafted this.</> : action.says !== action.title ? <Inert text={action.says} /> : <Inert text={artifact.title} />}
         </QuestionText>
       </DialogHeader>
-      {draft?.why && <p className="border-l-3 border-input pl-3 text-sm"><Quote text={draft.why} /></p>}
+      {draft?.why && <p className="border-l-3 border-input pl-3 text-sm"><WhyDraft draft={draft} artifact={artifact} /></p>}
       {draft && <SameAs draft={draft} />}
       {againOf !== undefined && <p className="note bad">The previous attempt may have succeeded. Running again could repeat it.</p>}
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
@@ -112,6 +119,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           {warnings.map((one) => <li key={one}><b><Inert text={one} /></b></li>)}
         </ul>
       )}
+      <ActsThen of={actsAfter(action, artifact)} />
       {(action.seenByOthers || !action.canBeUndone) && <p className="text-sm">{action.seenByOthers && "Others see it. "}{!action.canBeUndone && <b className="font-semibold">It cannot be undone.</b>}</p>}
       <Facts rows={[
         ...(afterwards !== undefined ? [["Effect", <Inert key="a" text={afterwards} />] as [string, ReactNode]] : []),
@@ -131,7 +139,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }), ...(question.after !== undefined && { retryOf: question.after }),
+            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }), ...(question.after !== undefined && { retryOf: question.after }), ...(action.onlyYou && { byItself: was.byItself }),
           }, {
             say: became, sent: key,
             done: (ended) => {
@@ -157,7 +165,7 @@ export function useEarly(itself: boolean): string | undefined {
   return early ? "Read it first." : undefined;
 }
 
-const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The artifact type" : by === "agent" ? "The worker" : "Someone");
+const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The artifact type" : by === "agent" ? "The worker" : by === "rule" ? "Your rule" : "Someone");
 
 function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) {
   const change = useChange();
@@ -165,6 +173,16 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
   return (
     <Act change={change} shown={shown} onAct={({ id }) => void change.send<ArtifactAction, DeclineAction>(`${paths.action(id)}/decline`, {}, { say: "Draft dismissed.", ...(done && { done }), focus: "artifact" })}>Dismiss</Act>
   );
+}
+
+/**
+ * The reason of a rule is Orchard's own sentence, and that of anybody else is a quote. Rules of two projects can ask the same here,
+ * and a no to one of them is none to the other, so with several tasks it says for which one.
+ */
+function WhyDraft({ draft: { by, why, taskId }, artifact: { links, kept } }: { draft: ArtifactAction; artifact: Pick<Artifact, "links" | "kept"> }) {
+  if (why === undefined) return null;
+  if (by !== "rule") return <Quote text={why} />;
+  return <>{links.length > 1 && taskId !== undefined && <><ThisTask quoted id={taskId} />: </>}<Why text={why} kept={kept} /></>;
 }
 
 /** So that a sentence can name what nobody can change. */
@@ -197,7 +215,7 @@ const SameAs = ({ draft }: { draft: ArtifactAction }) => (draft.sameAs === undef
 
 /** Whether this draft is only words that can be edited here and sent in one tap. What needs a warning, or does more than the card can show, gets the whole question. */
 function inlineTextField(action: KindAction | undefined, draft: ArtifactAction, artifact: Artifact): { textField: KindInput; entryField?: KindInput } | undefined {
-  if (!action || !action.canBeUndone || action.later || action.unsure || action.unprotected || action.standsInFor || action.fixed.length > 0 || notSo(action, artifact).length > 0) return undefined;
+  if (!action || !action.canBeUndone || action.onlyYou || action.later || action.unsure || action.unprotected || action.standsInFor || action.fixed.length > 0 || notSo(action, artifact).length > 0) return undefined;
   if ( action.input.length === 0 || action.input.length > 2) return undefined;
   const textFields = action.input.filter((one) => one.type.endsWith("text") && !one.entries.length);
   const entryFields = action.input.filter((one) => one.entries.length > 0);
@@ -222,7 +240,7 @@ export function Draft({ draft, artifact, kind, action, ask, tell, primary = true
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>
       <div className="grid gap-0.5">
         <h3 id={`draft-${draft.id}`} tabIndex={-1} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
-        <p className="text-sm text-muted-foreground">{draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} /></p>
+        <p className="text-sm text-muted-foreground">{draft.why && <><WhyDraft draft={draft} artifact={artifact} /> · </>}<When at={draft.at} /></p>
       </div>
       {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
@@ -261,7 +279,7 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
           {isReply ? <>{whoProposed(draft)} drafted a reply</> : <>{whoProposed(draft)} wants to: <Inert text={draft.title} /></>}
         </h3>
         <p className="text-sm text-muted-foreground">
-          {draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} />
+          {draft.why && <><WhyDraft draft={draft} artifact={artifact} /> · </>}<When at={draft.at} />
           {artifact.actsAs && <> · goes out as <Inert text={artifact.actsAs} /></>}{action.seenByOthers && " · others see it"}
         </p>
       </div>
@@ -294,7 +312,7 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
 }
 
 /** Whether only the owner can go on with it. */
-export const isOpen = ({ state, request }: ArtifactAction): boolean => state === "unsure" || (state === "asked" && request !== undefined && requestNeedsYou(request));
+export const isOpen = ({ state, request }: ArtifactAction): boolean => state === "unsure" || (request !== undefined && requestNeedsYou(request));
 
 /** Only the owner can find out what became of it, or whether it is worth another try. */
 export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction; of: KindAction | undefined; kind: Kind | undefined; ask: (question: Question) => void; open: (url: string) => void }) {
@@ -303,7 +321,7 @@ export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction
   const settle = (yes: boolean) => ({ id }: { id: string }) => {
     void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: happened" : "Noted: did not happen" });
   };
-  const request = action.state === "asked" ? action.request : undefined;
+  const request = action.state === "unsure" ? undefined : action.request;
   const failed = request?.state === "failed";
   const again = failed ? { after: action.id } : { againOf: action.id };
   return (

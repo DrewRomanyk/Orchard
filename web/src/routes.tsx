@@ -1,12 +1,13 @@
-import { Activity, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { panelBox } from "./frame/PanelBody.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
 import { ArtifactPanel } from "./screens/Artifact.tsx";
 import { AcceptsPage, AcceptsPanel } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
-import { NewTaskPage, ToPrompt } from "./screens/Ask.tsx";
+import { NewProjectPage, NewTaskPage, ToPrompt } from "./screens/Ask.tsx";
 import { DraftPage } from "./screens/Drafts.tsx";
 import { DesignPanel } from "./screens/DesignPanel.tsx";
 import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
@@ -20,7 +21,6 @@ import { DoPanel } from "./screens/OnTask.tsx";
 import { useOpenTabs } from "./screens/OpenTabs.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
-import { NewProjectPage } from "./screens/NewProject.tsx";
 import { ProjectPage } from "./screens/Project.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
@@ -70,7 +70,7 @@ const ROUTES = [
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => (taskName(task) ? <NamedTask key={task} name={task} params={query} /> : <TaskPage key={task} id={task} params={query} />)),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
-  route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
+  route("initiatives/:initiative/change", ({ initiative }, query) => <ChangeInitiativePage key={initiative} id={initiative} at={query.get("at")} />),
   // All threads stand in the sidebar.
   route("threads", () => <NewThreadPage />),
   route("threads/new", () => <NewThreadPage />),
@@ -87,11 +87,13 @@ const ROUTES = [
   route("settings/notifications", () => <SettingsPage section="notifications" />),
   route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
   route("settings/kinds", () => <SettingsPage section="kinds" />),
+  route("settings/person", (_, query) => <SettingsPage section="person" params={query} />),
   route("settings/projects", () => <SettingsPage section="projects" />),
+  route("settings/storage", () => <SettingsPage section="storage" />),
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. A page `spreads` that needs the room of the sidebar beside it. Without room beside it, the page that `unfolds` it shows it itself. */
-const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
+const PANELS: Record<string, { name?: string; fills?: true; spreads?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
   lead: {
     name: "The Lead", fills: true, same: (of) => leadPanel(readLeadPanel(of).project),
     draw: (of) => { const { project, about } = readLeadPanel(of); return <LeadPanel key={project} id={project} about={about} />; },
@@ -108,7 +110,9 @@ const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?
   accepts: { name: "Who accepts results", draw: (of) => <AcceptsPanel key={of} of={of} /> },
   flow: { name: "A part of a workflow", spreads: true, unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
   artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
-  design: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
+  brief: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} at="brief" of={of} /> },
+  // It can be the brief of a task where no agent designs, which only its tab knows.
+  design: { fills: true, draw: (of) => <DesignPanel key={of} at="design" of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
@@ -116,14 +120,15 @@ const partsOf = (at: string) => { const [, kind = "", of = ""] = /^([a-z-]+)\.(.
 /** Whether this names a panel. One that was kept can be from another version of the page. */
 const isPanel = (at: string): boolean => Object.hasOwn(PANELS, partsOf(at).kind);
 
-function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
+function panelIn(place: Place): Omit<Panel, "tabs" | "box"> | undefined {
   const { hash, query } = place;
   const at = query.get("panel");
   if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
   const { kind, of } = partsOf(at);
   const { name, fills, spreads, same, draw } = PANELS[kind]!;
   const isOther = kind === "task" && !(place.path[0] === "tasks" && place.path[1] === of);
-  return { at: same?.(of) ?? at, link: at, name: isOther ? "Another task" : name, body: draw(of), ...(fills && { full: isFull(place) }), ...(spreads && { spreads }) };
+  const shown = isOther ? "Another task" : name;
+  return { at: same?.(of) ?? at, link: at, ...(shown !== undefined && { name: shown }), body: draw(of), ...(fills && { full: isFull(place) }), ...(spreads && { spreads }) };
 }
 
 /** Whether the page of this address shows what the panel would, once there is no room for it. */
@@ -151,8 +156,9 @@ export function Pages() {
   const place = usePlace();
   const [beside, room] = [panelIn(place), useRoomForPanel()];
   const tabs = useOpenTabs(place, beside?.link, isPanel);
+  const [box] = useState(panelBox);
   // It has a tab also where the page shows it itself, for the row of tabs over whatever opens next.
-  const panel = beside && tabs && (room || !unfolds(place)) ? { ...beside, tabs } : undefined;
+  const panel = beside && tabs && (room || !unfolds(place)) ? { ...beside, tabs, box } : undefined;
   useLayoutEffect(() => showsItself((at) => !room && unfolds(at)), [room]);
   const [last, seen] = [useRef<{ page: string; instead: boolean }>(undefined), useRef<string>(undefined)];
   const instead = panel !== undefined && !room;
@@ -169,8 +175,9 @@ export function Pages() {
   useEffect(() => { if (!instead) seen.current = task; });
   // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
   // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
+  // The frame hears of the room from here. Heard by itself it came first, and for a moment a panel that goes had the title of the page.
   return (
-    <Shell panel={panel}>
+    <Shell panel={panel} room={room}>
       {task !== undefined && <KeepsTask key={task} id={task} />}
       {instead && <PanelPage panel={panel} walk={<Walk brief />} />}
       {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}

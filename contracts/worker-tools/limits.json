@@ -4,13 +4,15 @@
     "submit-feedback/input.schema.json": {"expected": "e", "observed": "o", "impact": "i"},
     "worker-tools/save_progress.schema.json": {"note": "n"},
     "worker-tools/finish.schema.json": {"note": "n"},
+    "worker-tools/write_design.schema.json": {"text": "t", "after": 1},
     "worker-tools/attach_evidence.schema.json": {"claim": "c", "method": "m", "observed": "o", "file": "f.csv", "chart": {"kind": "bar", "x": "a", "y": ["b"]}},
     "worker-tools/finish_phase.schema.json": {"summary": "s", "gaps": [], "howToTry": {"command": ["node"], "opens": "/"}},
     "worker-tools/answer_question.schema.json": {"requestId": "q", "version": 1, "note": "n", "basis": "b"},
     "worker-tools/pass_up.schema.json": {"requestId": "q", "version": 1, "reworded": {"goal": "g", "situation": "s", "ask": "a", "safeDefault": "d"}},
     "worker-tools/read_result.schema.json": {"resultId": "r", "part": 1},
     "worker-tools/answer_result.schema.json": {"resultId": "r", "answer": "accept", "reason": "r"},
-    "worker-tools/reply_to_owner.schema.json": {"answers": 1, "text": "t"}
+    "worker-tools/reply_to_owner.schema.json": {"answers": 1, "text": "t"},
+    "worker-tools/answer_logs.schema.json": {"says": "clear", "words": "w"}
   },
   "limits": [
     {"schema": "request-help/input.schema.json", "field": "goal", "kind": "text", "most": 1200},
@@ -36,6 +38,8 @@
     {"schema": "submit-feedback/input.schema.json", "field": "evidenceRefs", "kind": "refs", "most": 12},
     {"schema": "worker-tools/save_progress.schema.json", "field": "note", "kind": "text", "most": 1200},
     {"schema": "worker-tools/save_progress.schema.json", "field": "handled", "kind": "refs", "most": 200},
+    {"schema": "worker-tools/write_design.schema.json", "field": "text", "kind": "text", "most": 20000},
+    {"schema": "worker-tools/write_design.schema.json", "field": "answered", "kind": "answered", "most": 50},
     {"schema": "worker-tools/finish.schema.json", "field": "note", "kind": "text", "most": 1200},
     {"schema": "worker-tools/finish.schema.json", "field": "handled", "kind": "refs", "most": 200},
     {"schema": "worker-tools/attach_evidence.schema.json", "field": "claim", "kind": "text", "most": 1200},
@@ -73,6 +77,7 @@
     {"schema": "worker-tools/answer_result.schema.json", "field": "reason", "kind": "text", "most": 1200},
     {"schema": "worker-tools/answer_result.schema.json", "field": "repair", "kind": "text", "most": 1200},
     {"schema": "worker-tools/reply_to_owner.schema.json", "field": "answers", "kind": "number", "least": 1, "most": 9007199254740991},
-    {"schema": "worker-tools/reply_to_owner.schema.json", "field": "text", "kind": "text", "most": 4000}
+    {"schema": "worker-tools/reply_to_owner.schema.json", "field": "text", "kind": "text", "most": 4000},
+    {"schema": "worker-tools/answer_logs.schema.json", "field": "words", "kind": "text", "most": 1200}
   ]
 }

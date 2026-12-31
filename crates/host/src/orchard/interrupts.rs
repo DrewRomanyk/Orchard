@@ -71,8 +71,8 @@ impl Orchard {
     pub(super) async fn pays_now(&self, phase: &str) -> Reply<Pays> {
         let account = self.account_of(&self.last_run_of(phase).await?).await?;
         Ok(Pays {
-            policy: self.policy(&account),
-            signed_in: self.mark_of(&account.id),
+            policy: self.tools.policy(&account),
+            signed_in: self.tools.who(&account.id),
         })
     }
 
@@ -190,10 +190,10 @@ impl Orchard {
                 return Ok(());
             }
         };
-        let signed_in = self.mark_of(&account.id);
+        let signed_in = self.tools.who(&account.id);
         let now = Interrupted {
-            policy: self.policy(&account),
-            reach: self.reach(&account),
+            policy: self.tools.policy(&account),
+            reach: self.tools.reach(&account),
             signed_in: signed_in.as_deref(),
             edits: edits.as_ref().map(Commit::as_str),
             until,

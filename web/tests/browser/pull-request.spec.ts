@@ -1,5 +1,6 @@
 // Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
+import { amid } from "./typing.ts";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
 import { asItFades, audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, reads, rested, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
@@ -94,6 +95,31 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
   await expect(step(page, "Merged"), "nobody got there yet").toHaveText(/, later$/);
+});
+
+test("news in the middle of typing the pull request title leaves both edits on screen and in the request", async ({ page, orchard }) => {
+  const { comes, types } = await amid(page);
+  const task = accepted(orchard);
+  const part = await look(page, orchard);
+  const title = part.getByLabel("Title");
+  const text = part.getByLabel("Text", { exact: true });
+  const mine = { title: "One index for all journeys", text: "My own words" };
+  await expect(title).toHaveValue(task.title);
+  await title.selectText();
+  await comes("/api/tasks/t-index", () => orchard.mock.changed([task.id], [task.projectId]));
+  await types(mine.title);
+  expect.soft(await title.inputValue()).toBe(mine.title);
+  await text.fill(mine.text);
+
+  await page.goto(`${orchard.url}#/projects`);
+  await expect(part).toHaveCount(0);
+  await page.goBack();
+  await expect(text).toHaveValue(mine.text);
+  expect.soft(await title.inputValue()).toBe(mine.title);
+  expect(orchard.sent()).toEqual([]);
+  await part.getByRole("button", { name: "Open pull request" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: PATH, body: mine });
 });
 
 function sends() {
@@ -416,7 +442,7 @@ test("an address that was left open hides neither how it went nor Finish", async
   const part = await look(page, orchard);
   task.pullRequest = {
     shown: { id: "elsewhere", tries: 1 }, state: "sending", resultId: "res-index-r", host: "github.com", repository: "tide/timer", base: "next",
-    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false,
+    branch: "orchard/t-index", commit: "8fb29250", title: "One index", letBe: false, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250",
   };
   mock.sent(task);
   await expect(part).toContainText("Did not finish.");
@@ -474,7 +500,7 @@ test("the card says what is true of a pull request once the task went on", async
   const { mock } = orchard;
   const one = task.pullRequest = {
     shown: { id: "s", tries: 1 }, letBe: false, state: "opened" as "opened" | "half", stands: "open" as "open" | "closed" | "merged", resultId: "res-index-r", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, draft: false, notLinked: false, number: 7, address: "https://github.com.example/tide/timer/pull/7",
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false as boolean, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7, address: "https://github.com.example/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   const part = card(page);
@@ -515,7 +541,7 @@ test("the filled button is what helps now: more work while something is wrong th
   const task = accepted(orchard);
   const { mock } = orchard;
   task.pullRequest = {
-    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
     base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
   };
   mock.linked(task);
@@ -589,7 +615,7 @@ function mergeable(orchard: Orchard): string {
   const task = accepted(orchard);
   const { mock } = orchard;
   task.pullRequest = {
-    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
     base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
   };
   mock.linked(task);
@@ -708,7 +734,7 @@ test("a later commit is no draft and opens nothing", async ({ page, orchard }) =
   const task = accepted(orchard);
   task.pullRequest = {
     shown: { id: "s-1", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-older", host: "github.com", repository: "tide/timer", base: "next", branch: "orchard/t-index", commit: "8fb29250",
-    title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7, address: "https://github.com/tide/timer/pull/7",
+    title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7, address: "https://github.com/tide/timer/pull/7",
   };
   await orchard.open("tasks/t-index");
   await card(page).getByRole("button", { name: "Add latest commit" }).click();
@@ -934,7 +960,7 @@ test("whoever comes from the sidebar finds what waits to be sent there, and the 
   const task = accepted(orchard);
   const { mock } = orchard;
   task.pullRequest = {
-    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, number: 7,
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
     base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
   };
   mock.linked(task);

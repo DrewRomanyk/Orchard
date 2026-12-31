@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Pace, Thread } from "../api/types.ts";
 import { Settled, Snoozed, Talk } from "../components/icons.tsx";
-import { threadGroup, type LeadIs, type State } from "./state.ts";
+import { threadLabel, threadState, threadWord } from "../ui/words.ts";
+import type { LeadIs, State } from "./state.ts";
 
 // Drawn for Orchard on a field of 16 by 16. The filled amber one needs the owner, whatever for. A ring does not.
 // The shape says the same as the color, and whoever uses one also writes the word.
@@ -39,17 +40,27 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** What waits, what works, and a dot for a new answer or what is back from a snooze. The names of the others stay in line. */
-export function ThreadGlyph({ thread, needs }: { thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> }; needs?: readonly string[] | undefined }) {
-  const group = threadGroup(thread, needs);
-  if (thread.waits !== undefined || needs?.includes(thread.id)) return <Glyph state="start" />;
-  if (group === "working") return <Glyph state="working" />;
-  if (group === "waiting") return <Glyph state="waiting" />;
-  if (thread.unread || thread.back !== undefined) return <NewAnswer />;
-  const Rests = { yours: Talk, snoozed: Snoozed, settled: Settled }[group];
-  return <Rests className="size-4 shrink-0 text-muted-foreground" />;
+/** The same sign and words in the sidebar, a chip and a tab. The dot belongs to the news alone. */
+export function threadSign(thread: Thread, needs: readonly string[] | undefined) {
+  const state = threadState(thread, needs?.includes(thread.id));
+  const icon = () => {
+    if (state === "needs") return <Glyph state="start" />;
+    if (state === "working" || state === "waiting") return <Glyph state={state} />;
+    const Rests = { yours: Talk, snoozed: Snoozed, settled: Settled }[state];
+    return <Rests className="size-4 shrink-0 text-muted-foreground" />;
+  };
+  const sign = (
+    <span data-thread-state={state} aria-hidden="true" className="relative inline-block shrink-0 align-middle">
+      {icon()}
+      {(thread.unread || thread.back !== undefined) && <NewAnswer onSign />}
+    </span>
+  );
+  const word = threadWord(thread, state, true)!, brief = threadWord(thread, state);
+  return { sign, word, brief, description: word === brief ? undefined : threadLabel[state] };
 }
-export const NewAnswer = () => <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" />;
+export const NewAnswer = ({ onSign = false }: { onSign?: boolean }) => (
+  <span data-unread="" className={cn("rounded-full bg-primary", onSign ? "absolute -top-0.5 -right-0.5 size-1.75 ring-1 ring-background" : "m-1 size-2 shrink-0")} />
+);
 
 const LEAD = { needs: ["start", "needs you"], working: ["working", "working"] } as const;
 

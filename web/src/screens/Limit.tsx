@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account } from "../api/types.ts";
+import type { Account, KeptForPerson } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
+import { Why } from "./NeedsPerson.tsx";
 
 /** The longest that a browser can wait. Beyond that it would not wait at all. */
 const LONGEST = 2 ** 31 - 1;
@@ -42,7 +43,9 @@ export function Unspent({ account: { name, budget } }: { account: Account }) {
 }
 
 /** Why nothing started by itself yet, in the Host's words. If the money is still to decide, the way there stands with it. */
-export function Stuck({ what, says, account }: { what: string; says: string; account: Account | undefined }) {
+export function Stuck({ what, says, account, kept }: { what: string; says: string; account: Account | undefined; kept: KeptForPerson[] }) {
+  // What a setting keeps for a person waits for the tap, and nothing is tried again.
+  if (kept.some((one) => says.includes(one.says))) return <p className="note"><b>It waits for your tap.</b> <Why text={says} kept={kept} /></p>;
   const asks = account?.budget === "not_set" ? "Decide what it may spend" : account?.budget === "spent" ? "Allow it more" : undefined;
   return <p className="note"><b>{what}</b> <Inert text={says} /> Orchard tries again.{asks && <> <a href={href(["accounts"])}>{asks}</a></>}</p>;
 }

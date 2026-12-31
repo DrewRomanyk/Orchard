@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, Phase, Project, Run, Task, Workflow } from "../../src/api/types.ts";
-import { asksAt, isReviewer, lastOfAgent, phasesInShort, phasesOf, phasesOfFlow } from "../../src/ui/phases.ts";
+import { asksAt, isReviewer, lastOfAgent, phasesInShort, phasesOf, phasesOfFlow, wayInShort, type StepAhead } from "../../src/ui/phases.ts";
 
 const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
@@ -80,6 +80,20 @@ test("the workflow says which steps are one phase, and what follows it ends the 
   assert.deepEqual(says(task([phase("look", "working", { partOf: "Look" })], { onlyReads: true, review: {} })), ["Look: Look now, Your OK later"], "its own name counts, also for a review");
 });
 
+test("the flag's schedule follows the work in Rollout even when another phase comes last", () => {
+  const work = task([
+    phase("prepare", "done", { partOf: "ROLLOUT", run: run("2026-12-21T09:00:00Z") }),
+    phase("write", "working", ends),
+  ], { rolloutPlans: { plans: [{ flag: "timer", steps: [{ share: "10%" }, { share: "100%" }] }] } });
+  const phases = phasesOf(work, github);
+  assert.deepEqual(phases.map(({ word }) => word), ["Brief", "ROLLOUT", "Look back"]);
+  assert.equal(phases[1]!.talk?.id, "prepare");
+  assert.deepEqual(says(work, github).slice(1), [
+    "ROLLOUT: Prepare past, 10% later, 100% later",
+    "Look back: Write now, Your OK later, Pull request later, Merged later",
+  ]);
+});
+
 test("a phase has the conversation of its agent, and only the steps of that agent go on in it", () => {
   const work = [
     phase("reproduce", "done", { ...build, run: run("2026-12-21T09:00:00Z") }), phase("fix", "done", { ...build, run: run("2026-12-21T10:00:00Z") }),
@@ -122,4 +136,11 @@ test("a workflow says before there is a task which steps are one phase, and wher
   const some = { ...work, optional: left } as unknown as Workflow;
   assert.equal(phasesInShort(some), "Build (Reproduce, optional Verify, Tidy), then optional Look back (Write)");
   assert.deepEqual(phasesOfFlow(some).map(({ off, steps }) => [off?.name, ...steps.map((one) => one.off?.name)]), [[undefined, undefined, "Verify", undefined], ["Look back", undefined]]);
+});
+
+test("one line has every step before the owner's yes, with those that do not come by themselves", () => {
+  const step = (name: string, more: object = {}): StepAhead => ({ name, readOnly: false, ...more });
+  assert.equal(wayInShort("Feature", [step("Draft", { partOf: "Design" }), step("Read it", { partOf: "Design", off: "optional" }), step("Implement", { partOf: "Build" }), step("Rollout", { partOf: "Rollout", off: "left out" })]),
+    "Feature: Design (Draft, optional Read it), then Build (Implement), then Rollout (left out Rollout)");
+  assert.equal(wayInShort("Small change", [step("Build")]), "Small change: Build", "one step with the name of its phase stands there once");
 });

@@ -1,6 +1,7 @@
 {
   "rollouts": [],
   "takesOut": [],
+  "kept": [],
   "artifacts": [],
   "id": "t-aside",
   "shortName": "ORC-1",
@@ -55,6 +56,7 @@
       "status": "asks",
       "purpose": "Make the approved design work, with proof for every acceptance case.",
       "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
+      "yes": 1,
       "readOnly": false,
       "baseMoved": false,
       "history": [],
@@ -105,6 +107,7 @@
       "status": "blocked",
       "purpose": "Look for what the build missed and report it.",
       "proof": "Every finding names a file and a way to see the problem.",
+      "yes": 1,
       "readOnly": true,
       "baseMoved": false,
       "history": [],

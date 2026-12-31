@@ -228,8 +228,8 @@ fn waits_for_the_owner(orchard: &Orchard, place: &Place) -> (String, [String; 3]
     let asks = orchard.add_task(&project, "Quiet hours");
     let ends = orchard.add_task(&project, "Alarms");
     let design = json!({
-        "title": "Snooze", "outcome": "It rings later.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
+        "title": "Snooze", "outcome": "It rings later.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN,
     });
     let design = orchard.tap(&format!("/api/projects/{project}/tasks"), &design);
     place.script(
@@ -913,7 +913,7 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
         json!({ "title": "Bells" }),
         json!({ "project": project, "title": " ", "outcome": "It rings." }),
         json!({ "project": project, "title": long, "outcome": "It rings." }),
-        json!({ "project": project, "title": "Bells", "outcome": "a", "workflow": BUILD_A_CHANGE }),
+        json!({ "project": project, "title": "Bells", "outcome": "a", "workflow": SMALL_CHANGE }),
     ] {
         assert_eq!(leave(&run, &new_id(), &wrong).0, 400, "{wrong}");
     }
@@ -992,9 +992,9 @@ fn only_the_owner_makes_a_task_of_a_draft() {
     let reader = connect(&orchard, "Claude Code");
     let_draft(&orchard, &reader, true);
     let mut client = Client::start(&reader);
-    client
-        .call("draft_task", &draft(&project, "Sirens"))
-        .unwrap();
+    let mut imported = draft(&project, "Sirens");
+    imported["design"] = DESIGN.into();
+    client.call("draft_task", &imported).unwrap();
     assert!(orchard.stop().success());
 
     let orchard = Orchard::start(&place);
@@ -1021,11 +1021,15 @@ fn only_the_owner_makes_a_task_of_a_draft() {
         assert!(!read.contains(word), "{word}: {read}");
     }
 
-    let task = json!({
-        "title": "Sirens", "outcome": "They ring.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN, "draft": 1,
+    let mut task = json!({
+        "title": "Sirens", "outcome": "They ring.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN, "draft": 1,
     });
     let tasks = format!("/api/projects/{project}/tasks");
+    let (_, why) = orchard.refused(&tasks, &task);
+    assert!(why.contains("draft"), "{why}");
+    assert_eq!(numbers(&orchard), [1]);
+    task["design"] = format!("{DESIGN}\nSirens only.").into();
     let made = orchard.tap(&tasks, &task);
     assert_eq!(made["draftedBy"], "Claude Code");
     assert_eq!(orchard.task(&asks).get("draftedBy"), None);
@@ -1154,8 +1158,8 @@ fn a_draft_that_nobody_opens_is_thrown_away_after_thirty_days() {
     assert_eq!(client.needs()["drafts"], 2);
     assert_eq!(orchard.refused(&open(1), &json!({})).0, 409);
     let task = json!({
-        "title": "Old", "outcome": "It rings.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN, "draft": 1,
+        "title": "Old", "outcome": "It rings.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN, "draft": 1,
     });
     let tasks = format!("/api/projects/{project}/tasks");
     assert_eq!(orchard.refused(&tasks, &task).0, 409);
@@ -1208,4 +1212,78 @@ fn a_draft_that_nobody_opens_is_thrown_away_after_thirty_days() {
         assert_eq!(numbers(&orchard), [1]);
         assert!(orchard.stop().success());
     }
+}
+
+#[test]
+fn copying_a_tools_plan_as_text_cannot_hide_its_origin() {
+    let place = Place::new();
+    place.script("lead", "call take_messages {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let reader = connect(&orchard, "Bells");
+    let_draft(&orchard, &reader, true);
+    let mut client = Client::start(&reader);
+    let mut imported = draft(&project, "Quiet hours");
+    imported["design"] = DESIGN.into();
+    client.call("draft_task", &imported).unwrap();
+    let write = json!({
+        "draft": 1, "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "generation": 0, "working": false, "newest": 0,
+    });
+    let talk = orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
+    let lead = wait_for_the_lead(&place);
+    let message = talk[0]["n"].clone();
+    call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let accept = format!("/api/projects/{project}/proposals/accept");
+    let propose = |message: &Value, plan: &str, approves: bool| {
+        let list = json!({ "message": message, "why": "Nights are loud.", "tasks": [{
+            "key": "quiet", "title": "Quiet hours", "outcome": "At night nothing rings.",
+            "workflow": SMALL_CHANGE, "waits": [],
+            "design": { "text": plan, "accept": approves },
+        }] });
+        let sent = call(&place, &lead, "propose_tasks", &list).unwrap();
+        json!({
+            "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
+            "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
+        })
+    };
+    for approves in [true, false] {
+        let tap = propose(&message, DESIGN, approves);
+        let (_, why) = orchard.refused(&accept, &tap);
+        assert!(why.contains("draft"), "{why}");
+        assert_eq!(place.number("SELECT count(*) FROM tasks"), Some(0));
+    }
+
+    // A different plan ends the comparison on the page. The draft is still a draft.
+    let own = DESIGN.replace("New cases live beside the code.", "Bells only.");
+    let tap = propose(&message, &own, false);
+    let done = orchard.tap(&accept, &tap);
+    let id = text(&done[0]["tasks"][0]["taskId"]);
+    let write = json!({
+        "text": "And the alarm?", "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "generation": 1, "working": true, "newest": message,
+    });
+    let talk = orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
+    let next = &talk.as_array().unwrap().last().unwrap()["n"];
+    call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let tap = propose(next, &DESIGN.replace('\n', "\r\n"), true);
+    let (_, why) = orchard.refused(&accept, &tap);
+    assert!(why.contains("draft"), "{why}");
+
+    let edit = json!({ "after": 1, "text": DESIGN });
+    let changed = orchard.tap(&format!("/api/tasks/{id}/design"), &edit);
+    let approve = format!("/api/tasks/{id}/approve");
+    assert!(
+        orchard
+            .refused(&approve, &approval(&changed))
+            .1
+            .contains("draft")
+    );
+    let mut yes = approval(&changed);
+    yes["revision"] = 1.into();
+    assert_eq!(
+        phase(&orchard.tap(&approve, &yes), BUILD)["status"],
+        "ready"
+    );
 }

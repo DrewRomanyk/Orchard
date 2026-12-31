@@ -102,6 +102,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -122,11 +123,14 @@ impl Desk {
             newest: 1,
             publication: 0,
             plan: 0,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
+            drafts: None,
             optional: &[],
             rollouts: &[],
         };
@@ -234,6 +238,7 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
         waiting: &waiting,
         newer: Some("newer"),
         joins: Some(joins),
+        design: None,
     };
     let first = tap();
     let resume = async |shown| desk.one.resume(first, &build, shown, Desk::order(1)).await;
@@ -393,6 +398,7 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                     waiting: &waiting,
                     newer: None,
                     joins: None,
+                    design: None,
                 };
                 let order = Desk::order(1);
                 done(desk.one.resume(tap(), phase, shown, order).await?).worker
@@ -666,6 +672,7 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         waiting: &desk.waiting(&build).await?,
         newer: None,
         joins: None,
+        design: None,
     };
     // Somebody else goes on with it.
     let agy = AccountKind::Antigravity;

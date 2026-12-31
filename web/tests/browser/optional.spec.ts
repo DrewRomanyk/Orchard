@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task } from "../../src/api/types.ts";
 import { optional, PARTS, step } from "../../mock/optional.ts";
-import { audit, dock, expect, part, reads, test, startLater, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, part, reads, test, startLater, tapRow, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
 const box = (of: Page | Locator, name: string) => of.getByRole("checkbox", { name: new RegExp(`^Include ${name} optional`) });
@@ -76,6 +76,36 @@ test("beside the model stands what its agent does, also with a step that this ta
   await box(approve(page), "Polish").click();
   await expect(approve(page)).toContainText("Builds it:");
   await expect(approve(page)).not.toContainText("Reviews it:");
+});
+
+const WITH_POLISH = [step("Polish", "Build", false, { optional: true }), step("Implement", "Build", false), step("Review", "Build", true, { review: true })];
+const POLISH: Task["optional"] = [{ part: "step", name: "Polish", on: false, worth: "When people look at it.", may: "An agent may change files, on a branch of its own." }];
+
+test("the bar names the step that begins with this yes, also one that it switches on", async ({ page, orchard }) => {
+  usual(orchard);
+  optional(orchard.mock, WITH_POLISH, POLISH);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(dock(page)).toContainText("Then Implement");
+  await box(approve(page), "Polish").click();
+  await expect(dock(page)).toContainText("Then Polish");
+  // Saving an edit starts nothing, so the yes comes first.
+  await dock(page).getByRole("button", { name: "Edit the brief" }).click();
+  await expect(dock(page)).toContainText("Then you approve a brief");
+});
+
+test("the bar names the step that begins again if a newer text is approved while work runs", async ({ page, orchard }) => {
+  usual(orchard);
+  const { mock } = orchard;
+  const task = optional(mock, WITH_POLISH, POLISH);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  Object.assign(task.phaseDetails[0]!, { status: "working", blockedBy: undefined, run: structuredClone(mock.phase("t-drafts-build")[0].run) });
+  mock.addRevision(task, "Show the time zone of each reader.", "Sam");
+  mock.changed([task.id]);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(approve(page)).toContainText("Approving stops work that is running now");
+  await expect(dock(page)).toContainText("Then Implement");
+  await dock(page).getByRole("button", { name: "Edit the brief" }).click();
+  await expect(dock(page)).toContainText("Then you approve a brief");
 });
 
 test("a later change needs another approval, and what cannot change says why", async ({ page, orchard }) => {
@@ -235,6 +265,51 @@ for (const how of ["with nothing running", "with a start as news of its own", "w
     expect(taps(orchard)[1]).toMatchObject({ publication: 1, revision: 1, stops: runs ? [{ phaseId: "t-guide-0", generation: 1 }] : [], optional: [{ on: true }, { on: true }] });
   });
 }
+
+test("the sentence about switching follows the revision on screen after another window approves r2", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  const address = "tasks/t-guide?show=design";
+  await orchard.open(address);
+  const changing = page.getByText("You are changing the optional parts of this task");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Rollout").click();
+  await expect(changing).toBeVisible();
+
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/${address}`);
+  await other.getByRole("button", { name: "Edit the brief" }).click();
+  await other.getByRole("textbox", { name: "Brief" }).fill("Show the time zone of each reader.");
+  await dock(other).getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(approve(other)).toHaveAccessibleName("Approve r2");
+  await (await startLater(other)).click();
+
+  const read = page.getByRole("button", { name: "Read r2" });
+  await expect(page.getByText("r1, an older revision")).toBeVisible();
+  await other.close();
+  await expect(approve(page)).toHaveCount(0);
+  await expect(changing).toHaveCount(0);
+  await read.click();
+  await expect(left(page)).toContainText("Rollout: left out.");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(box(approve(page), "Rollout")).not.toBeChecked();
+  await expect(changing).toBeVisible();
+
+  // The address need not name the revision that is still on screen.
+  await page.getByRole("button", { name: /^Revision: r2/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "r1" }));
+  await expect(read).toBeVisible();
+  await page.goto(`${orchard.url}#/${address}&read=exact`);
+  await expect(page.getByText(/This is its exact text/)).toBeVisible();
+  await expect(read).toBeVisible();
+  await expect(approve(page)).toHaveCount(0);
+  await expect(changing).toHaveCount(0);
+  await read.click();
+  await expect(box(approve(page), "Rollout")).toBeVisible();
+  await expect(changing).toBeVisible();
+  expect(taps(orchard)).toMatchObject([{ revision: 2 }]);
+});
 
 test("another choice that is begun ends with an approval elsewhere", async ({ page, orchard }) => {
   const task = optional(orchard.mock);
@@ -401,8 +476,28 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   await expect(box(approve(page), "Rollout")).toBeChecked();
   task.optional![0]!.advice = { on: false, why: "The change is small." };
   orchard.mock.changed([task.id]);
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the optional parts of this task, or what the brief recommends for them");
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the optional parts of this task, or what is recommended for them");
   expect(taps(orchard)).toEqual([]);
+});
+
+test("one Rollout holds the workflow steps and then the flag's steps", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.plan.flag = "timer";
+  await orchard.open("tasks/t-guide?show=design");
+  await box(approve(page), "Log check").click();
+  await (await startLater(page)).click();
+  await expect(way(page)).toContainText("Switch it on");
+  const rollout = way(page).getByRole("link", { name: "Rollout" });
+  await expect(rollout).toHaveCount(1);
+  const steps = way(page).getByRole("list", { name: "Steps of Rollout" }).getByRole("listitem");
+  await expect(steps).toHaveText([/^Switch it on,/, /^Log check,/, /^Your OK,/, /^Merged,/, /^On for some people,/, /^On for everyone,/]);
+  await rollout.click();
+  await expect(part(page, "Rollout").getByRole("listitem")).toHaveText([/^On for some people:/, /^On for everyone:/]);
+  await expect(part(page, "Rollout").getByRole("heading", { name: "Rollout" })).toBeFocused();
+
+  orchard.mock.rolls(task, { state: "asks", now: "Nobody can say who gets the flag now, so it stands still.", can: ["pause", "off", "leave"] });
+  await expect(steps).toHaveText([/^Switch it on,/, /^Log check,/, /^Your OK,/, /^Merged,/, /^10%,/, /^50%,/, /^100%,/]);
+  await expect(way(page).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Rollout" }) })).toContainText("Needs you");
 });
 
 test("another choice leaves the flag as the owner had it, and asks nothing about it", async ({ page, orchard }) => {
@@ -463,7 +558,7 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   await expect(draft.getByRole("checkbox")).toHaveCount(0);
   // The Lead named the phases that start here, and another one that the owner switches on is not among them.
   await expect(format).toContainText(/Only Build and Review start by themselves, with.*Codex/);
-  await kept.getByText("Details", { exact: true }).click();
+  await kept.getByText(/^[^:]+: Build \(/).click();
   await expect(kept).toContainText("Switch it on may change files");
   await box(kept, "Rollout").click();
   await expect(kept).not.toContainText("Switch it on");

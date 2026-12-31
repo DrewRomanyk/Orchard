@@ -3,7 +3,7 @@ import { plain } from "../text/inert.ts";
 import { updateWords } from "./kinds.ts";
 import { href, NEEDS_YOU } from "./route.ts";
 import { artifactPanel } from "./tabs.ts";
-import { stateWord } from "./words.ts";
+import { itemWord } from "./words.ts";
 
 // What a notification says, which thing it belongs to and where it leads. frame/Notices.tsx shows them.
 
@@ -31,7 +31,7 @@ export function placeOf(item: InboxItem): string {
   return href(["tasks", item.taskId], {
     phase: item.phaseId,
     question: item.requestId,
-    show: item.kind === "approve_design" ? "design" : item.kind === "rollout" ? "rollout" : undefined,
+    show: item.kind === "approve_design" ? "design" : item.kind === "accept_brief" ? "brief" : item.kind === "rollout" ? "rollout" : undefined,
   });
 }
 
@@ -42,7 +42,7 @@ export function placeOf(item: InboxItem): string {
  * a question its time counts and not which one it is.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "question" || kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
+  const which = kind === "question" || kind === "result" || kind === "stopped" ? at : kind === "approve_design" || kind === "accept_brief" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", (kind === "question" ? undefined : requestId) ?? actionId ?? artifactId ?? "", which]);
 }
 
@@ -60,7 +60,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
   return [
     ...items.filter(({ section }) => section === "needs_you").map((item) => ({
       thing: thingOf(item),
-      title: `${stateWord[item.kind]} · ${line(item.project)}`,
+      title: `${itemWord(item)} · ${line(item.project)}`,
       // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
       body: item.kind === "question" ? `${line(item.detail)}\n${item.questions === undefined ? "Asked" : `${item.questions} questions, the first`}: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
       to: placeOf(item),

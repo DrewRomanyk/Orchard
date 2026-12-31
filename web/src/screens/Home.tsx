@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
 import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
-import { PanelLink } from "../frame/SidePanel.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { GROUPS, groupOf } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
@@ -28,7 +28,7 @@ import { ArtifactChip } from "./Chip.tsx";
 import { COVERS, Long, Now, OnItsWay, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
-import { Holding } from "./Plugins.tsx";
+import { LeftRunsWait } from "./LeftRuns.tsx";
 import { Bars, Level } from "./Priority.tsx";
 import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
 import { type Chosen, chosenIn } from "./suggested.ts";
@@ -143,7 +143,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
   useEffect(() => { last.current = order; });
   const left = order.filter((key) => taken.get(key)?.said === undefined);
   const { inbox, projects } = work;
-  const above = (inbox?.plugins ?? 0) + (inbox?.kinds.length ?? 0);
+  const above = (inbox?.leftRuns ?? 0) + (inbox?.kinds.length ?? 0);
   // The Host's inbox is enough to name all of it.
   const here: Loaded<unknown> = lines ? { value: lines } : inbox ? {} : work.all;
   const none = lines !== undefined && order.length + above === 0;
@@ -162,7 +162,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
         {inbox && order.length > 1 && <Order sorted={inbox.sorted} />}
       </div>
       <div className="grid gap-2 empty:hidden">
-        <Holding many={inbox?.plugins ?? 0} />
+        <LeftRunsWait many={inbox?.leftRuns ?? 0} />
         <KindsWait ids={inbox?.kinds ?? []} />
       </div>
       <Wait of={here} what="what needs you">
@@ -225,7 +225,7 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
     <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
-        <p>{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={item?.taskId} />{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
+        <p>{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={item?.taskId} /><RowLink of={task ?? one.initiative ?? one.thread} id={id} href={to} panel={panel} onClick={open} className={COVERS}>{words}</RowLink></p>
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       {/* The link of the row covers it, and then nobody could point at a name that is cut. So it lies above, and gives a tap on to the link. */}
@@ -268,7 +268,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     steered: ready.steered, offer: ready.offer, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
     result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
-    steered: steeredChanged, offer: "why you have this, and not the Lead", newest: "the newest revision of the brief", older: "the checks of the project",
+    steered: steeredChanged, offer: "why you have this, and not the Lead", newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
@@ -295,7 +295,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {why !== undefined && <p>The worker suggests: <Quote text={why} /></p>}
         {answer.line}
       </>,
-      <Above><Act size="sm" about={decides.focus} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
+      <Above><Act size="sm" about={decides.focus} who={answer.who} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
     );
   }
   if (ready) {
@@ -396,7 +396,7 @@ function AtWorkRow({ to, task, ticket, title, now, who, since }: { to: string; t
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={task?.id} /><a href={to} className={COVERS}><Inert text={title} /></a></td>
+      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={task?.id} /><RowLink of={task} href={to} className={COVERS}><Inert text={title} /></RowLink></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">{now}</p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">{who}</td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>

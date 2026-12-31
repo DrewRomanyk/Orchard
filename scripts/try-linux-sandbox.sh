@@ -379,7 +379,7 @@ def programs_and_settings():
 
 
 def room_for_an_agent(bwrap):
-    """Such a room is for the program of a plugin. An agent in it builds a second one for its commands."""
+    """No agent runs in such a room now, and the tests of it do. An agent in it builds a second one for its commands."""
     all = "--unshare-user --unshare-all --cap-drop ALL --new-session --seccomp".split()
     handle = opened(agents_filter)
     all += [str(handle), *programs_and_settings()]
@@ -556,9 +556,9 @@ finally:
 tried = start_in(room_for_an_agent(way[0]), stderr=subprocess.PIPE, text=True)
 problem = tried.communicate()[1].strip()
 if tried.returncode == 0 and own_list:
-    print("works   A closed room for an agent. Only plugins that ask for one need it.")
+    print("works   A closed room for an agent. Only Orchard's own tests need it.")
 else:
-    print("missing A closed room for an agent. Only plugins that ask for one need it, and they start nothing here.")
+    print("missing A closed room for an agent. Only Orchard's own tests need it, and those fail here.")
     print("        Bubblewrap said:", problem.splitlines()[0] if problem else "nothing. The process list is not its own.")
 if broken:
     print("Something is broken. Do not run checks here.")

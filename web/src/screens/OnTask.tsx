@@ -9,7 +9,7 @@ import { artifactPanel } from "../ui/tabs.ts";
 import { DoneContext, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
-import { Add } from "./Artifacts.tsx";
+import { LinkArtifact } from "./LinkArtifact.tsx";
 import { StopNow } from "./Begin.tsx";
 import { IntoNew } from "./Belongs.tsx";
 import { Arrange, canStart } from "./ByItself.tsx";
@@ -69,13 +69,13 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
     [
       ...is(goes, () => ({ key: "waits", name: "Change what it waits for…", title: "What it waits for", draw: () => <ChangeWaits task={task} /> })),
       ...is(stays && project, (project) => ({ key: "initiative", name: "New initiative…", title: "New initiative", draw: () => <IntoNew task={task} project={project} /> })),
-      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <Add task={task} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
+      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <LinkArtifact task={task} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
     ],
     [
       ...is(saysMerged(task), () => ({ key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", draw: () => <Merged task={task} bare /> })),
       ...is(left, (left) => ({ key: "back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> })),
       ...is(without, (without) => ({ key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> })),
-      ...task.phaseDetails.filter((one) => stays && one.status === "done" && one.result).map((one): Thing => ({ key: `reopen.${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
+      ...task.phaseDetails.filter((one) => stays && one.status === "done" && one.result && !one.designs).map((one): Thing => ({ key: `reopen.${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
       ...is(goes, () => ({ key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> })),
     ],
   ];

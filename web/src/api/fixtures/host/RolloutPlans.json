@@ -2,9 +2,21 @@
   {
     "plans": [
       {
+        "again": "o-1",
         "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
         "cleanUp": "14 days after everyone has it",
         "flag": "menu",
+        "logs": {
+          "agents": [
+            {
+              "accountId": "claude",
+              "getsThem": false,
+              "whyNot": "It never starts without your tap."
+            }
+          ],
+          "artifactId": "a-4",
+          "title": "shop.log"
+        },
         "missing": [
           "Link the number to this task. The schedule calls it /home/kim/errors.jsonl."
         ],
@@ -24,9 +36,21 @@
   {
     "plans": [
       {
+        "again": "o-1",
         "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
         "cleanUp": "14 days after everyone has it",
         "flag": "menu",
+        "logs": {
+          "agents": [
+            {
+              "accountId": "claude",
+              "getsThem": false,
+              "whyNot": "It never starts without your tap."
+            }
+          ],
+          "artifactId": "a-4",
+          "title": "shop.log"
+        },
         "missing": [
           "Link the number to this task. The schedule calls it /home/kim/errors.jsonl."
         ],

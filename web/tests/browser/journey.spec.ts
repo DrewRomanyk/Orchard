@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: the whole way of the owner, a worker's text stays text, and nothing is done twice
 import type { Page } from "@playwright/test";
-import { audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
+import { useRepository, audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -86,7 +86,7 @@ test("an answer is refused when the design was approved elsewhere, and the refus
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await card.getByRole("radio", { name: /For 30 days/ }).check();
   const [request, task] = orchard.mock.request("req-keep");
-  task.design.publication!.number = 2;
+  orchard.mock.approvedAgain(task);
   Object.assign(request, { state: "closed", closedBecause: "You approved r2 again." });
   await dock(page).getByRole("button", { name: "Answer and continue" }).click();
   await expect(page.getByRole("alert")).toContainText("This question already has an answer.");
@@ -190,7 +190,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
   await orchard.open();
-  await page.getByRole("link", { name: "Brief: Replay an approval after a restart" }).click();
+  await page.getByRole("link", { name: "Approval: Replay an approval after a restart" }).click();
   const design = page.getByRole("region", { name: "Brief", exact: true });
   await expect(design).toContainText("A protected section changed: Acceptance.");
   await expect(design).toContainText("Also changed: Details.");
@@ -257,17 +257,18 @@ test("a design that is too long says so before the tap", async ({ page, orchard 
   expect(orchard.sent()).toHaveLength(0);
 });
 
-test("start shows who pays first, sends one request, and can be stopped", async ({ page, orchard }) => {
+test("start shows the account first, sends one request, and can be stopped", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Codex/);
   const open = await picker(start);
   await expect(open.locator("[data-row]").filter({ hasText: /Antigravity/ }).last()).toHaveAttribute("aria-disabled", "true");
   await open.press("Escape");
-  await expect(start).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+  await expect(start).toContainText(/Codex chooses the model/);
+  await expect(page.getByText(/What an agent makes stands here/)).toHaveCount(0);
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Brief r1, approved");
-  await expect(start).toContainText("No network, and none of your other tools.");
+  await expect(start).not.toContainText(/Can reach|Who pays|Access|No network|Each run uses its limits/);
   orchard.mock.slow = 300;
   await dock(page).getByRole("button", { name: "Start with Codex" }).dblclick();
   await expect(standing(page)).toContainText("Working");
@@ -290,7 +291,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker reached the limit of its account");
   await expect(next).toContainText("The next one starts from save 2.");
-  await expect(next).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
+  await expect(next).toContainText(/Codex chooses the model/);
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 
@@ -408,7 +409,7 @@ test("ask for changes in one tap, and the worker goes on with the words", async 
 });
 
 test("a result for an earlier approval cannot be accepted", async ({ page, orchard }) => {
-  orchard.mock.task("t-late").design.publication!.number = 2;
+  orchard.mock.approvedAgain(orchard.mock.task("t-late"));
   await orchard.open("tasks/t-late");
   await expect(result(page)).toContainText("Outdated. The brief was approved again after this was made");
   await expect(page.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
@@ -525,6 +526,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
 
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;

@@ -129,7 +129,8 @@ test("a tab has a button that closes it, and a press of the wheel does too", asy
   await opens(page, orchard, PAYS, BUILD, FLAG, PULL);
   if (phone()) {
     // Only the open one has room for it there.
-    await expect(strip(page).getByRole("button")).toHaveText([""]);
+    await expect(strip(page).getByRole("button", { name: /^Close / })).toHaveText([""]);
+    await expect(strip(page).getByRole("button", { name: /^More about / })).toHaveCount(3);
     await strip(page).getByRole("button", { name: "Close #482" }).click();
     await expect(tabs(page)).toHaveText(["Build", "Flag"]);
     await expect(seen(page)).toHaveText("Flag");
@@ -402,4 +403,15 @@ test("threads of their own are told apart where two are open", async ({ page, or
   await expect(seen(page)).toHaveText("Thread");
   await opens(page, orchard, "projects/prj-orchard", "thread.h1");
   await expect(tabs(page)).toHaveText([/^Thread Why do people/, /^Thread Should a finished/]);
+});
+
+test("a shared deployment asks only on the tab of the affected task", async ({ page, orchard }) => {
+  const place = orchard.mock.artifacts.deploys();
+  place.links.push({ ...place.links[0]!, id: "link-index", taskId: "t-index" });
+  place.news[0]!.event = "change.left";
+  orchard.mock.artifacts.settled.add("link-place 2");
+  await orchard.open("tasks/t-index?panel=artifact.t-index.art-place");
+  await expect(seen(page)).toHaveAccessibleName(/production of orchard, needs you/);
+  await opens(page, orchard, PAYS, "artifact.t-pays.art-place");
+  await expect(seen(page)).toHaveAccessibleName(/production of orchard(, done)?$/);
 });

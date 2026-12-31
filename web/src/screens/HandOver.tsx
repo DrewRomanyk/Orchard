@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { LONGEST_FOR_LEAD } from "../api/generated.ts";
 import { together } from "../api/host.ts";
-import { NEW_TASK } from "../api/kept.ts";
+import { NEW_TASK, turnOf } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, InitiativeSummary, LeadMessage, Project, Thread, ThreadMessage } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -11,6 +11,7 @@ import { useWish, type Written } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { atBeginning } from "../talk/history.ts";
 import { Words } from "../talk/Steps.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { Inert, OneLine, Said } from "../text/Text.tsx";
 import { More, Wait, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
@@ -41,8 +42,7 @@ interface Turn {
 }
 /** There is one wish for each thread. */
 const aboutThread = (id: string) => `${NEW_TASK} of thread ${id}`;
-const turnOf = (thread: string) => `${aboutThread(thread)} turn`;
-const useTurn = (thread: string) => useDraft<Turn>(turnOf(thread));
+const useTurn = (thread: string) => useDraft<Turn>(turnOf(aboutThread(thread)));
 
 /** An address from before, when each of these was a page. It opens the same beside the thread. `project` can be "new". */
 export function ToTurn({ thread, project }: { thread: string; project?: string | undefined }) {
@@ -78,7 +78,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
   const host = useHost();
   const [turn = {}, keep] = useTurn(thread.id);
   // An answer can come long after its tap, so it looks at what holds by then.
-  const now = () => host.draft<Turn>(turnOf(thread.id)) ?? {};
+  const now = () => host.draft<Turn>(turnOf(aboutThread(thread.id))) ?? {};
   const set = (more: Partial<Turn>) => keep({ ...now(), ...more });
   const key = aboutThread(thread.id);
   const wish = useWish(key);
@@ -133,7 +133,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
         <>
           {project?.lead && !locked && <Meanwhile key={project.id} project={project} accounts={accounts} />}
           <ToTheLead id={WISH} where={where} label="What do you want from the Lead?" without="Write what you want first." written={wish.to(project?.id ?? "")} take={pick}
-            about={thread.begins} next={(to) => { keep(undefined); go(href(["projects", to], { panel: leadPanel(to) })); }} initiative={initiative && { ...initiative, off: over }}
+            next={(to) => { keep(undefined); go(href(["projects", to], { panel: leadPanel(to) })); }} initiative={initiative && { ...initiative, off: over }}
             {...(talk.length > 0 && { thread: { id: thread.id, newest: talk.at(-1)!.n, says: HANDED } })} />
         </>
       )}
@@ -182,7 +182,7 @@ function Handed({ thread, talk, project, written: { key, told }, accounts }: { t
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-1.5">
       <p className="text-sm font-semibold">Linked thread</p>
-      <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p>
+      <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><RowLink of={thread} className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></RowLink></p>
       <p role="status" id={HANDED} className="text-sm text-muted-foreground">
         The Lead gets this thread to read{upTo && <>, up to <When at={upTo.at} /></>}.
         {newest !== last.n && " What came after that is not sent with this tap."}
@@ -208,4 +208,4 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
 }
 
 /** Where a task or a line of a list comes from. */
-export const FromThread = ({ from: { threadId, begins } }: { from: { threadId: string; begins: string } }) => <a className={LINK} href={href(["threads", threadId])}><Inert text={begins} /></a>;
+export const FromThread = ({ from: { threadId, begins } }: { from: { threadId: string; begins: string } }) => <RowLink of={{ id: threadId, begins }} className={LINK} href={href(["threads", threadId])}><Inert text={begins} /></RowLink>;

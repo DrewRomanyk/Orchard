@@ -29,6 +29,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  *                                                      Also the checks and the way to try a result that fit to what is there. It runs nothing
  * GET    /api/folders?at=x                 Folders     Those in this folder, to choose one from. Without `at`, where the owner has others
  * GET    /api/new-folder?name=x            NewFolder   A path where nothing is, for a new project with this name. Makes nothing
+ * POST   /api/new-folder         CreateFolder → Project   Empty local repository. Starts nothing
  * POST   /api/beginnings         BeginWithLead → Begun   The first words to a Lead. The same tap makes it the Lead, and the project too if that is new. Starts it
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text
@@ -41,9 +42,21 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
  * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
  * POST   /api/projects/:id/go-on GoOn → Project  Starts what was approved to start by itself and is ready
+ * GET    /api/needs-person                 NeedsPerson[]  What Orchard never does without a tap, for every project. In the order of the page
+ * GET    /api/projects/:id/needs-person    NeedsPerson[]  The same for one project, with what the space keeps already
+ * GET    /api/initiatives/:id/needs-person NeedsPerson[]
+ * GET    /api/needs-person/:id/goes-on     WouldGoOn[]  What would go on by itself without that setting
+ * POST   /api/needs-person       AlwaysNeedsPerson → NeedsPerson[]  Only takes away, and what runs goes on
+ * POST   /api/needs-person/end   NeedsNoPerson → NeedsPerson[]  Only what the owner chose goes on
+ * POST   /api/projects/:id/needs-person AlwaysNeedsPerson → NeedsPerson[]
+ * POST   /api/projects/:id/needs-person/end NeedsNoPerson → NeedsPerson[]
+ * POST   /api/initiatives/:id/needs-person AlwaysNeedsPerson → NeedsPerson[]
+ * POST   /api/initiatives/:id/needs-person/end NeedsNoPerson → NeedsPerson[]
  * GET    /api/projects/:id/archive          Archiving    What archiving it would be about now
  * POST   /api/projects/:id/archive ArchiveProject → ArchivedProject[]  Deletes nothing. It takes no tap until it is back
  * POST   /api/projects/:id/bring-back BringProjectBack → Project  It comes back paused
+ * GET    /api/storage                      Storage     What takes room on the disk. Measures again if that is older than five minutes, and answers before
+ * POST   /api/storage/clear ClearStorage → Storage  Clears what can be made again, and answers before it is gone
  * GET    /api/archived-projects             ArchivedProject[]  The newest first
  * POST   /api/projects/:id/delete DeleteProject → ArchivedProject[]  For good, and only an archived one of which nothing runs. The repository stays
  * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
@@ -72,6 +85,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/initiatives/:id ChangeInitiative → Initiative
  * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
  * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/initiatives/:id/let-rules-act LetRulesAct → Initiative  Rules act again for its tasks that came back
  * POST   /api/initiatives/:id/priority SetPriority → Initiative
  * POST   /api/tasks/:id/priority SetPriority → Task
  * POST   /api/tasks/:id/initiative MoveTask → Task
@@ -79,6 +93,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
  * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
  * POST   /api/tasks/:id/take-up TakeUpTask → Task
+ * POST   /api/tasks/:id/let-rules-act LetRulesAct → Task  The same for this one
  * POST   /api/tasks/:id/leave-out LeaveOut → Task  Goes on without its last phases, if those only read
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
@@ -86,6 +101,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for, and no right opens anything for the task any more
  * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
  * POST   /api/tasks/:id/rollouts LetMove → Task      Orchard moves the flags of the approved design from now on
+ * POST   /api/tasks/:id/log-readers LetLogsGo → Task  Lets the provider of an account have the words of a log, or takes that back
  * POST   /api/rollouts/:id       MoveRollout → Task    Pause, go on, yes, off or leave. Off answers once that was tried
  * POST   /api/rollouts/:id/end   EndFlag → Task      Take it out of the code, keep it, say that this is live, or delete it for good
  * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
@@ -93,16 +109,21 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
+ * POST   /api/tasks/:id/accept-brief AcceptBrief → Task  Lets its agents design, and approves nothing
  * POST   /api/tasks/:id/approve  Approval → Task
  * POST   /api/tasks/:id/start-by-itself StartByItself → Task  Its phases then start without another tap
  * POST   /api/tasks/:id/ask-first AskFirst → Task  Takes that back
+ * GET    /api/tasks/:id/may-draft          MayDraft    What the owner can allow with the approval: a draft of the work by itself. Asks GitHub
+ * GET    /api/projects/:id/may-draft       MayDraft    The same for each task of a list
+ * POST   /api/tasks/:id/end-drafts EndDrafts → Task  Nothing more of it goes there without a tap
  * POST   /api/tasks/:id/checks   RenewChecks → Task    The project's present checks count for it from now on
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
  * POST   /api/phases/:id/ask-at-limit {generation} → Task   After this run the owner is asked, whatever they chose for the limit
- * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the next two
+ * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the others that end in `change`
+ * POST   /api/phases/:id/notes/interrupt InterruptWithNote → Task   Ends the agent at work, which goes on once with this note that waits. So do the others of this name
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
  * POST   /api/phases/:id/reopen  Reopen → Task
@@ -126,6 +147,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/refresh RefreshLead → LeadMessage[]  The Lead begins anew. Starts nothing
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work. `newInitiative` is made with it, or nothing happens
  * POST   /api/projects/:id/lead/messages/change ChangeWords → LeadMessage[]
+ * POST   /api/projects/:id/lead/messages/interrupt InterruptWith → LeadMessage[]
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
  * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
@@ -133,10 +155,6 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts                     Account[]
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
- * GET    /api/accounts/:id/at-work         RunsNow[]   On an account of a plugin: who ends with the next one
- * POST   /api/accounts/:id/take-back TakeBackYes → Account   Nothing starts on it before the owner confirms it again
- * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
- * POST   /api/accounts/:id/lost AcceptLost → Account   You looked for the agent of this one run, so the next one may start
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
  * GET    /api/accounts/:id/budget          Allowing    What the next one would let start now, if it allows the account without a limit
@@ -148,12 +166,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused
+ * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
+ * POST   /api/left-runs/:id/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
  * GET    /api/workflow-uses                WorkflowUse[]  How many tasks that are not over use each workflow
- * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
- * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
- * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
- * GET    /api/plugins/:id/at-work          RunsNow[]   On any of its accounts: who ends with the next one
- * POST   /api/plugins/:id/take-back TakeBackYes → Plugin   With all of its accounts. Orchard still runs it to end those
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
  * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes
@@ -171,6 +186,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/seen SeeNews → Artifact   The page showed its news up to this one
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
+ * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact
@@ -188,6 +204,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/threads/:id/messages?before=n ThreadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/threads/:id/messages WriteInThread → Thread   Also starts an agent, unless one is at work
  * POST   /api/threads/:id/messages/change ChangeWords → Thread
+ * POST   /api/threads/:id/messages/interrupt InterruptWith → Thread
  * POST   /api/threads/:id/stop   {generation} → Thread
  * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
  * POST   /api/threads/:id/away   PutAway → Thread    Settled, snoozed until a time, or back. A new message brings it back too

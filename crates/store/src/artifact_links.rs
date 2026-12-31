@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Budget, Disposition, Pace, RoutePolicy, RunFor, Trigger,
-    artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
+    artifact::{ARRIVED, FAILED, How, IN_A_ROW, LEFT, ends_at, has_ended},
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
 };
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     left_out::WENT_ON,
+    needs_person::{self as kept, NeedsPerson, held},
     optional::SWITCHED_OFF,
     pauses::{For, pace},
     projects::{dispatch, stored_policy},
@@ -34,6 +36,8 @@ use crate::{
 
 /// How much an agent gets at once. The rest comes when it asks again.
 const MOST_AT_ONCE: i64 = 50;
+/// Why an agent waits for nothing any more that the page did not name at that tap.
+const ALLOWED: &str = "You allowed its account without a limit meanwhile.";
 /// If nobody can read an artifact for so long, a wait for it is over.
 pub(crate) const UNREADABLE: i64 = 60 * 60_000;
 const DAY: i64 = 24 * 60 * 60_000;
@@ -182,9 +186,8 @@ pub struct ForOwner {
     pub many: i64,
     /// When the first of it came.
     pub since: i64,
-    /// How many of it say that something failed that was asked for, and when the first of them came.
-    /// That needs a person also when the task is over.
-    pub failed: Option<(i64, i64)>,
+    /// Failed requests and rollbacks still need a person after the task ends.
+    pub after_task: Option<(i64, i64)>,
 }
 
 /// News that an agent got with its other messages.
@@ -206,7 +209,35 @@ pub struct ToContinue {
     pub generation: i64,
     pub account: String,
     pub asks: Asks,
+    /// Its account is at its limit, so it goes on after that.
+    pub limited: bool,
+    /// See [`crate::ToStart::needs`].
+    pub needs: Option<NeedsPerson>,
+    /// Its project is paused too.
+    pub paused: bool,
+    /// Its turn went away since, such as when the phase before it was opened again.
+    pub away: bool,
 }
+
+// A rollout watches its own inputs. Routine readings stay quiet after it ends, too.
+// A wake, a failed request or a rollback still matters. Unanswered and exhausted
+// requests already have their own decision.
+const OWNER_NEWS: &str =
+    "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) AS after_task
+    FROM link_news n JOIN link_phases p USING(space,link)
+    JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
+    WHERE n.space=?1 AND s.action IS NULL
+    AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
+    AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
+        OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
+            AND d.taken_up IS NULL)))
+    -- Held words still need permission before a phase can read them.
+    AND ((n.state='held' AND p.phase IS NOT NULL)
+        OR n.wakes=1 OR s.event IN (?2,?3) OR NOT EXISTS (SELECT 1 FROM rollouts r
+        WHERE r.space=p.space AND r.task=p.task
+        AND (r.ended_at IS NULL OR s.at<=r.ended_at)
+        AND (r.artifact=p.artifact OR r.place=p.artifact
+            OR p.artifact IN (SELECT value FROM json_each(r.numbers)))))";
 
 impl Store {
     /// The owner links it. If an agent did that before, this confirms it.
@@ -314,7 +345,8 @@ impl Store {
         Ok(Tapped::Done(ids))
     }
 
-    /// Nothing of it goes to this task any more. What an agent has already stays with it.
+    /// Nothing of it goes to this task any more. What an agent has already stays with it. A flag that rested
+    /// only because of this task waits for its own tap from now on.
     pub async fn unlink(
         &self,
         tap: Tap<'_>,
@@ -328,12 +360,14 @@ impl Store {
             Ok(found) => found,
             Err(tapped) => return Ok(tapped),
         };
+        let rests = kept::resting(&mut tx, tap.space, &task).await?;
         sqlx::query("UPDATE artifact_links SET ended=? WHERE space=? AND id=?")
             .bind(now)
             .bind(tap.space)
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
@@ -387,9 +421,39 @@ impl Store {
 
     /// All that is linked to a task, with its news.
     pub async fn news_of_task(&self, space: &str, task: &str) -> Result<Vec<TaskNews>> {
+        self.task_news(space, task, None).await
+    }
+
+    /// On the task page, held means the owner has a decision. The delivery state stays intact.
+    pub async fn news_on_page(&self, space: &str, task: &str, over: bool) -> Result<Vec<TaskNews>> {
+        self.task_news(space, task, Some(over)).await
+    }
+
+    async fn task_news(
+        &self,
+        space: &str,
+        task: &str,
+        over: Option<bool>,
+    ) -> Result<Vec<TaskNews>> {
         let mut tx = self.0.begin().await?;
         let links = read_links(&mut tx, space, "l.task=?2", Some(task)).await?;
         let mut all = Vec::new();
+        let mut asks = BTreeSet::new();
+        if let Some(over) = over
+            && !links.is_empty()
+        {
+            let ids = sqlx::query_scalar::<_, i64>(&format!(
+                "SELECT seq FROM ({OWNER_NEWS}) WHERE task=?4 AND (NOT ?5 OR after_task)"
+            ))
+            .bind(space)
+            .bind(FAILED)
+            .bind(LEFT)
+            .bind(task)
+            .bind(over)
+            .fetch_all(&mut *tx)
+            .await?;
+            asks.extend(ids);
+        }
         for (link, batches) in links {
             let mut one = TaskNews {
                 held: vec![],
@@ -408,12 +472,15 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
             for row in &rows {
+                let item = news(row)?;
                 let list = match row.try_get("state")? {
-                    "held" => &mut one.held,
-                    "waiting" => &mut one.waiting,
-                    _ => &mut one.given,
+                    "given" => &mut one.given,
+                    state if over.map_or(state == "held", |_| asks.contains(&item.id)) => {
+                        &mut one.held
+                    }
+                    _ => &mut one.waiting,
                 };
-                list.push(news(row)?);
+                list.push(item);
             }
             all.push(one);
         }
@@ -512,40 +579,10 @@ impl Store {
         &self,
         space: &str,
         usable: &BTreeSet<String>,
-        now: i64,
+        now: Clock<'_>,
     ) -> Result<Vec<String>> {
         let mut tx = self.write().await?;
-        // The clock was set back, and the wait does not get longer by that.
-        sqlx::query(
-            "UPDATE news_waits SET until=until-(since-?1), since=?1
-            WHERE space=?2 AND ended IS NULL AND since>?1",
-        )
-        .bind(now)
-        .bind(space)
-        .execute(&mut *tx)
-        .await?;
-        let mut ended = Vec::new();
-        for wait in waits(&mut tx, space, None, true).await? {
-            let over = match wait.ends_at {
-                Some(at) if has_ended(at, now) => Some(None),
-                // The news that came counts, whatever happened since.
-                Some(_) => None,
-                None => (why_over(&mut tx, space, &wait, usable, now).await?).map(Some),
-            };
-            let Some(why) = over else { continue };
-            sqlx::query(
-                "UPDATE news_waits SET ended=?, by_news=?, why=?
-                WHERE space=? AND phase=? AND ended IS NULL",
-            )
-            .bind(now)
-            .bind(why.is_none())
-            .bind(why)
-            .bind(space)
-            .bind(&wait.phase)
-            .execute(&mut *tx)
-            .await?;
-            ended.push(wait.phase);
-        }
+        let ended = end_over(&mut tx, space, Over::Any(usable), now()).await?;
         tx.commit().await?;
         Ok(ended)
     }
@@ -555,33 +592,18 @@ impl Store {
         waits(&mut *self.0.begin().await?, space, task, false).await
     }
 
-    /// Where the owner has something to look at: words of others that nobody sent, and all news of a
-    /// task that is dropped or has no phase left to get it. What a flag rests on while Orchard moves it
-    /// changes for days, such as with each deployment. Orchard looks at that itself, so only what ends a
-    /// wait asks for the owner, also once the flag is through.
+    /// Counts and oldest times for the same events as the task page.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
-        let rows = sqlx::query(
-            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since,
-                count(*) FILTER (WHERE s.event=?2) AS failed,
-                min(s.at) FILTER (WHERE s.event=?2) AS failed_since
-            FROM link_news n JOIN link_phases p USING(space,link)
-            JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
-            JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
-            WHERE n.space=?1 AND s.action IS NULL
-            -- These stand there themselves.
-            AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
-            AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
-                OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
-                    AND d.taken_up IS NULL)))
-            AND (n.wakes=1 OR s.event=?2 OR NOT EXISTS (SELECT 1 FROM rollouts r
-                WHERE r.space=p.space AND r.task=p.task
-                AND (r.ended_at IS NULL OR s.at<=r.ended_at)
-                AND (r.artifact=p.artifact OR r.place=p.artifact
-                    OR p.artifact IN (SELECT value FROM json_each(r.numbers)))))
-            GROUP BY p.link ORDER BY since DESC",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT e.task, e.artifact, a.title, count(*) AS many, min(e.at) AS since,
+                count(*) FILTER (WHERE e.after_task) AS remaining,
+                min(e.at) FILTER (WHERE e.after_task) AS remaining_since
+            FROM ({OWNER_NEWS}) e JOIN artifacts a ON a.space=?1 AND a.id=e.artifact
+            GROUP BY e.link ORDER BY since DESC"
+        ))
         .bind(space)
-        .bind(orchard_core::artifact::FAILED)
+        .bind(FAILED)
+        .bind(LEFT)
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {
@@ -591,8 +613,8 @@ impl Store {
                 title: row.try_get("title")?,
                 many: row.try_get("many")?,
                 since: row.try_get("since")?,
-                failed: (row.try_get::<Option<i64>, _>("failed_since")?)
-                    .map(|since| Ok::<_, sqlx::Error>((row.try_get("failed")?, since)))
+                after_task: (row.try_get::<Option<i64>, _>("remaining_since")?)
+                    .map(|since| Ok::<_, sqlx::Error>((row.try_get("remaining")?, since)))
                     .transpose()?,
             })
         };
@@ -617,7 +639,7 @@ impl Store {
         for one in awaited(&mut tx, space, Some(project)).await? {
             let policy = stored_policy(&mut tx, space, &one.account).await?;
             let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
-            if may == Some(Disposition::EligibleForDispatch) {
+            if may == Some(Disposition::EligibleForDispatch) && one.needs.is_none() {
                 all.push(one);
             }
         }
@@ -625,26 +647,18 @@ impl Store {
     }
 
     /// The phases that go on as soon as the owner allows this account without a limit, because only its
-    /// budget holds them. The page names them before that tap.
+    /// budget holds them. The page names them before that tap. `None` if news starts nobody there after
+    /// it either.
     pub async fn continues_when_allowed(
         &self,
         space: &str,
         account: &str,
-    ) -> Result<Vec<ToContinue>> {
-        let mut tx = self.0.begin().await?;
-        let Some(policy) = stored_policy(&mut tx, space, account).await? else {
-            return Ok(vec![]);
-        };
-        let goes_on = |budget| {
-            let then = RoutePolicy { budget, ..policy }.evaluate(Trigger::Awaited, Pace::Runs);
-            then == Disposition::EligibleForDispatch
-        };
-        if goes_on(policy.budget) || !goes_on(Budget::NoLimit) {
-            return Ok(vec![]);
-        }
-        let mut all = awaited(&mut tx, space, None).await?;
-        all.retain(|one| one.account == account);
-        Ok(all)
+        now: Clock<'_>,
+    ) -> Result<Option<Vec<ToContinue>>> {
+        // As that tap finds it. A question changes nothing, so none of this stays.
+        let mut tx = self.write().await?;
+        end_over(&mut tx, space, Over::CameOn(account), now()).await?;
+        held_by_budget(&mut tx, space, account).await
     }
 
     /// Continue a phase, because its agent waited for news and that came. The account of the last
@@ -689,6 +703,127 @@ impl Store {
     }
 }
 
+/// What says how late it is, in milliseconds. It is asked only once nobody else can write, because news from after
+/// that moment would look as if the clock had been set back.
+pub type Clock<'a> = &'a (dyn Fn() -> i64 + Sync);
+
+/// Which waits may end.
+#[derive(Clone, Copy)]
+pub(crate) enum Over<'a> {
+    /// Each one that is over. These are the kinds whose programs may run now.
+    Any(&'a BTreeSet<String>),
+    /// Only those of agents on this account whose news came.
+    CameOn(&'a str),
+}
+
+/// Ends the waits that are over, see [`Store::end_waits`].
+pub(crate) async fn end_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    which: Over<'_>,
+    now: i64,
+) -> Result<Vec<String>> {
+    let account = match which {
+        Over::Any(_) => None,
+        Over::CameOn(account) => Some(account),
+    };
+    let here: Vec<String> = sqlx::query_scalar(
+        "SELECT w.phase FROM news_waits w JOIN runs r USING(space,phase,generation)
+        WHERE space=?1 AND w.ended IS NULL AND (?2 IS NULL OR r.account=?2)",
+    )
+    .bind(space)
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    // The clock was set back, and the wait does not get longer by that.
+    sqlx::query(
+        "UPDATE news_waits SET until=until-(since-?1), since=?1
+        WHERE space=?2 AND ended IS NULL AND since>?1
+        AND phase IN (SELECT value FROM json_each(?3))",
+    )
+    .bind(now)
+    .bind(space)
+    .bind(json(&here))
+    .execute(&mut *tx)
+    .await?;
+    let mut ended = Vec::new();
+    for wait in waits(tx, space, None, true).await? {
+        if !here.contains(&wait.phase) {
+            continue;
+        }
+        let over = match (wait.ends_at, which) {
+            (Some(at), _) if has_ended(at, now) => Some(None),
+            // The news that came counts, whatever happened since.
+            (Some(_), _) | (None, Over::CameOn(_)) => None,
+            (None, Over::Any(usable)) => (why_over(tx, space, &wait, usable, now).await?).map(Some),
+        };
+        let Some(why) = over else { continue };
+        sqlx::query(
+            "UPDATE news_waits SET ended=?, by_news=?, why=?
+            WHERE space=? AND phase=? AND ended IS NULL",
+        )
+        .bind(now)
+        .bind(why.is_none())
+        .bind(why)
+        .bind(space)
+        .bind(&wait.phase)
+        .execute(&mut *tx)
+        .await?;
+        ended.push(wait.phase);
+    }
+    Ok(ended)
+}
+
+/// The phases that only the budget of this account keeps from going on. `None` if none ever goes on
+/// because of it.
+pub(crate) async fn held_by_budget(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Option<Vec<ToContinue>>> {
+    let Some(policy) = stored_policy(tx, space, account).await? else {
+        return Ok(None);
+    };
+    let goes_on = |budget| {
+        let then = RoutePolicy { budget, ..policy }.evaluate(Trigger::Awaited, Pace::Runs);
+        then == Disposition::EligibleForDispatch
+    };
+    if goes_on(policy.budget) || !goes_on(Budget::NoLimit) {
+        return Ok(None);
+    }
+    let mut all = awaited(tx, space, None).await?;
+    all.retain(|one| one.account == account && one.needs.is_none());
+    Ok(Some(all))
+}
+
+/// The owner allows this account and saw that the agents of `named` go on. Whatever else holds back another one
+/// there whose news came can end without a tap, or with one that does not name it, so that one asks.
+pub(crate) async fn others_ask(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    named: &BTreeSet<(&str, i64)>,
+) -> Result<()> {
+    let came: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT p.task, w.phase, w.generation
+        FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+        WHERE w.space=? AND w.by_news=1 AND r.account=? AND p.task IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM workers n
+            WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)",
+    )
+    .bind(space)
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (task, phase, generation) in &came {
+        if !named.contains(&(&**phase, *generation)) {
+            ends_waits(tx, space, task, Some(phase), ALLOWED).await?;
+        }
+    }
+    Ok(())
+}
+
 /// The phases whose news came and that nothing else holds back. With `paused` those of this project
 /// that its pause holds, else those that no pause does.
 async fn awaited(
@@ -696,40 +831,75 @@ async fn awaited(
     space: &str,
     paused: Option<&str>,
 ) -> Result<Vec<ToContinue>> {
+    let mut all = news_came(tx, space).await?;
+    all.retain(|came| {
+        came.open && came.pause_of.as_deref() == paused && !came.one.away && !came.one.limited
+    });
+    Ok(all.into_iter().map(|came| came.one).collect())
+}
+
+/// What is kept for a person now of all whose news came, also if a pause is in its way, its turn went away or
+/// its project is archived. Each of these can pass without anybody naming it again.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToContinue>> {
+    let all = news_came(tx, space).await?.into_iter();
+    Ok(all
+        .map(|came| came.one)
+        .filter(|one| one.needs.is_some())
+        .collect())
+}
+
+struct Came {
+    one: ToContinue,
+    /// The project whose pause holds it.
+    pause_of: Option<String>,
+    /// Whether anything can happen there now, which it cannot in an archived project.
+    open: bool,
+}
+
+async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> {
     let rows = sqlx::query(
-        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort
+        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort,
+            (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) AS paused
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
         WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
             WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
-        AND (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) IS ?
         ORDER BY w.ended",
     )
     .bind(space)
-    .bind(paused)
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
+    let limited = limits(&mut *tx, space, 0).await?;
     for row in &rows {
+        let (phase, account): (String, String) = (row.try_get("phase")?, row.try_get("account")?);
+        let paused: Option<String> = row.try_get("paused")?;
+        let status = PhaseFacts::read(tx, space, &phase).await?;
+        let status = status.map(|facts| facts.status);
+        let refused = Touches::Phase(&phase).refused(tx, space).await?;
+        // Whoever brings one of these back starts nothing with it, see `ends_waits`.
+        if matches!(refused, Some(Refusal::Dropped))
+            || matches!(status, None | Some(Status::LeftOut))
+        {
+            continue;
+        }
         let one = ToContinue {
+            paused: paused.is_some(),
+            away: status != Some(Status::Continue),
+            needs: held(tx, space, Action::Start, kept::About::Phase(&phase)).await?,
             task: row.try_get("task")?,
-            phase: row.try_get("phase")?,
+            phase,
             generation: row.try_get("generation")?,
-            account: row.try_get("account")?,
+            limited: limited.contains_key(&account),
+            account,
             asks: Asks::from(row)?,
         };
-        let facts = PhaseFacts::read(tx, space, &one.phase).await?;
-        let goes_on = facts.is_some_and(|facts| facts.status == Status::Continue)
-            && Touches::Phase(&one.phase)
-                .refused(tx, space)
-                .await?
-                .is_none();
-        if goes_on
-            && holds_back(tx, space, &one.phase, &one.account)
-                .await?
-                .is_none()
-        {
-            all.push(one);
+        if has_news(tx, space, &one.phase, one.away).await? {
+            all.push(Came {
+                one,
+                pause_of: paused,
+                open: refused.is_none(),
+            });
         }
     }
     Ok(all)
@@ -742,10 +912,31 @@ async fn why_not(
     phase: &str,
     account: &str,
 ) -> Result<Option<Blocked>> {
-    if pace(tx, space, For::Phase(phase)).await? == Pace::Paused {
-        return Ok(Some(Blocked::Paused));
+    match pace(tx, space, For::Phase(phase), None).await? {
+        Pace::Paused => Ok(Some(Blocked::Paused)),
+        Pace::NeedsPerson => Ok(Some(Blocked::NeedsPerson)),
+        Pace::Runs => holds_back(tx, space, phase, account).await,
     }
-    holds_back(tx, space, phase, account).await
+}
+
+/// The news came, and the owner decided something with which this phase does not go on by itself.
+pub(crate) async fn stays_with_owner(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &ToContinue,
+    why: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE news_waits SET by_news=0, why=?
+        WHERE space=? AND phase=? AND generation=? AND by_news=1",
+    )
+    .bind(why)
+    .bind(space)
+    .bind(&one.phase)
+    .bind(one.generation)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The same without the pause.
@@ -759,11 +950,24 @@ async fn holds_back(
     if limits(&mut *tx, space, 0).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
     }
-    // Words of others that nobody let through start nobody. And two programs that answer each other
-    // cannot go on for ever.
+    let goes_on = has_news(tx, space, phase, false).await?;
+    Ok((!goes_on).then_some(Blocked::AskOwner))
+}
+
+/// Whether there is news that may wake its agent. Words of others that nobody let through start nobody.
+/// And two programs that answer each other cannot go on for ever.
+///
+/// While the turn of the phase is `away`, its news can stand at another one, with the worker there, which
+/// can give it back. All of it can come to this phase, but not what a link has for a later one.
+async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: bool) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
-            WHERE n.space=?1 AND l.phase=?2 AND (n.state='waiting' OR n.state='held'
+            WHERE n.space=?1 AND (l.phase=?2
+                OR ?3 AND EXISTS (SELECT 1 FROM artifact_links k
+                    JOIN phases a ON a.space=k.space AND a.task=k.task AND a.id=?2
+                    LEFT JOIN phases b ON b.space=k.space AND b.id=k.phase
+                    WHERE k.space=?1 AND k.id=l.link AND coalesce(b.position<=a.position,1)))
+            AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>
             (SELECT coalesce(max(o.generation),0) FROM workers o
@@ -771,9 +975,10 @@ async fn holds_back(
     )
     .bind(space)
     .bind(phase)
+    .bind(away)
     .fetch_one(tx)
     .await?;
-    Ok((!news || in_a_row >= IN_A_ROW).then_some(Blocked::AskOwner))
+    Ok(news && in_a_row < IN_A_ROW)
 }
 
 /// An open link, as far as a new event needs it.
@@ -854,6 +1059,16 @@ pub(crate) async fn hand_on(
         .execute(tx)
         .await?;
     Ok(())
+}
+
+/// Whether an agent waits for news of this artifact.
+pub(crate) async fn is_waited_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
+    let open = waits(tx, space, None, true).await?;
+    Ok((open.iter().flat_map(|wait| &wait.on)).any(|one| one.artifact == artifact))
 }
 
 /// Give a worker the news for its phase, with what may send itself on this account. It stays with the
@@ -1018,9 +1233,9 @@ async fn came_since(
     Ok(())
 }
 
-/// The owner put this work aside and takes it up again, which starts nothing. So no agent of the task goes on by
-/// itself for what it waited for, whether that came or not. The news stays for whoever comes next, also what
-/// nobody got while the phase was left out. With `only` it is about that phase of the task.
+/// The owner puts this work aside and takes it up again, or goes back to earlier work. That starts nothing, so no
+/// agent of the task goes on by itself for what it waited for, whether that came or not. The news stays for whoever
+/// comes next, also what nobody got while the phase was left out. With `only` it is about that phase of the task.
 pub(crate) async fn ends_waits(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1268,7 +1483,10 @@ pub(crate) async fn link(
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 
+/// A phase that rested on its news does not wait for that any more once the link is for a later one, also
+/// if the owner gives it back.
 async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'_>) -> Result<()> {
+    let rested = resting(tx, space).await?;
     sqlx::query(
         "UPDATE artifact_links SET role=?, wants=?, phase=?, confirmed=1, number=number+1
         WHERE space=? AND id=?",
@@ -1278,8 +1496,15 @@ async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'
     .bind(about.phase)
     .bind(space)
     .bind(id)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    let rests = resting(tx, space).await?;
+    for one in rested {
+        if !rests.iter().any(|other| other.phase == one.phase) {
+            let why = "The news came. You gave it to another phase.";
+            stays_with_owner(tx, space, &one, why).await?;
+        }
+    }
     Ok(())
 }
 

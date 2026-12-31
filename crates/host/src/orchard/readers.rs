@@ -252,10 +252,6 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "A worker ended without a result. The page says why. Decide how it goes on.",
             None,
         ),
-        InboxKind::Unseen => (
-            "Orchard has not seen a worker for a while. The page says why. Stop it if this stays so.",
-            None,
-        ),
         InboxKind::Continue => ("Let the next worker go on.", None),
         InboxKind::Action => (
             "Decide about a change outside of Orchard. The page says which one.",
@@ -265,7 +261,18 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Read what somebody wrote outside of Orchard, and decide whether a worker gets it.",
             None,
         ),
-        InboxKind::ApproveDesign => ("Read and approve the brief.", None),
+        InboxKind::AcceptBrief => (
+            "Read the brief and send it, so that an agent can design it.",
+            None,
+        ),
+        InboxKind::ApproveDesign if item.is_design == Some(true) => (
+            "Read and approve the design. Nothing is built before that.",
+            None,
+        ),
+        InboxKind::ApproveDesign => (
+            "Read and approve the brief. The work starts only after that.",
+            None,
+        ),
         InboxKind::Start => (
             "Start this phase. The page says if something is in its way.",
             None,
@@ -310,8 +317,10 @@ fn place_of(item: &InboxItem) -> String {
     if let Some(question) = &item.request_id {
         place.push(format!("question={question}"));
     }
-    if item.kind == InboxKind::ApproveDesign {
-        place.push("show=design".into());
+    match item.kind {
+        InboxKind::AcceptBrief => place.push("show=brief".into()),
+        InboxKind::ApproveDesign => place.push("show=design".into()),
+        _ => {}
     }
     if item.kind == InboxKind::Rollout {
         place.push("show=rollout".into());
@@ -459,10 +468,12 @@ impl ReaderDesk for Orchard {
             };
             needs_you.extend(need);
         }
-        if inbox.plugins > 0 {
-            let what = match inbox.plugins {
-                1 => "A plugin that runs agents waits for you.".into(),
-                n => format!("{n} plugins that run agents wait for you."),
+        if inbox.left_runs > 0 {
+            let what = match inbox.left_runs {
+                1 => "An agent that a plugin started may still work, and only you can look.".into(),
+                n => format!(
+                    "{n} agents that plugins started may still work, and only you can look."
+                ),
             };
             needs_you.insert(
                 0,
@@ -582,7 +593,7 @@ impl Orchard {
             leads: self.store.leads_to_start(SPACE).await?,
             proposals: self.store.open_proposals(SPACE).await?,
             drafts: self.store.drafts(SPACE).await?,
-            plugins: self.holding_plugins(),
+            left_runs: self.store.left_by_plugins(SPACE).await?.len(),
             kinds: linked.standing(),
             threads: (talks.filter(|one| threads::needs_a_tap(one, now))).collect(),
         };
@@ -620,9 +631,30 @@ mod tests {
             artifact_id: None,
             action_id: None,
             questions: None,
+            unreviewed: None,
             why: None,
             step: None,
+            is_design: None,
         }
+    }
+
+    #[test]
+    fn a_yes_leads_to_the_text_that_it_is_about() {
+        let about = |kind, is_design| {
+            let one = InboxItem {
+                is_design,
+                ..item("t", kind, Section::NeedsYou)
+            };
+            let what = asked(&one, false).unwrap().0;
+            (place_of(&one), what.contains("approve the design"))
+        };
+        let brief = ("tasks/t?show=brief".to_owned(), false);
+        assert_eq!(about(InboxKind::AcceptBrief, None), brief);
+        // Where nobody designs, the brief has kept the name that it always had in the address.
+        let plain = ("tasks/t?show=design".to_owned(), false);
+        assert_eq!(about(InboxKind::ApproveDesign, None), plain);
+        let design = ("tasks/t?show=design".to_owned(), true);
+        assert_eq!(about(InboxKind::ApproveDesign, Some(true)), design);
     }
 
     /// Orchard's notes can name folders of the owner's.
@@ -632,6 +664,7 @@ mod tests {
         for kind in [
             Stopped,
             Continue,
+            AcceptBrief,
             ApproveDesign,
             Start,
             Branch,

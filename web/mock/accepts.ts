@@ -4,7 +4,6 @@ import type { AcceptSetting, Account, Project, SetAccepts, Workflow, WhoAccepts 
 export function onlyByTap({ lead }: Project, accounts: Account[]): WhoAccepts["onlyByTap"] {
   const account = lead && accounts.find((one) => one.id === lead.accountId);
   if (!account) return undefined;
-  if (account.plugin !== undefined) return "plugin";
   if (account.starts === "ask" && !account.byUse) return "plan";
   if (account.budget === "spent") return "spent";
   if (account.budget === "not_set") return "no_budget";

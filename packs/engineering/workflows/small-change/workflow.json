@@ -1,0 +1,35 @@
+{
+  "version": "0.2.0",
+  "name": "Small change",
+  "description": "Approve a short plan and start building. Use Build a change when something is still open, and Fix a bug when something is broken.",
+  "phases": [
+    {
+      "name": "Build",
+      "steps": [
+        {
+          "name": "Implement",
+          "purpose": "Build the approved design in this worktree. Start with the acceptance cases: write the test for each case first and see it fail for the expected reason. Then change the code that owns the behavior, including its failure paths and any migration. Stay inside Scope. If a case cannot be met as written, or meeting it needs something the design does not mention, ask instead of choosing. Save after each case that works.",
+          "readOnly": false,
+          "skills": ["implement"],
+          "proof": "Every acceptance case has a test that failed before the change and passes on the final save. The project's checks pass on that save. Anything not covered is listed as a gap."
+        },
+        {
+          "name": "Verify",
+          "purpose": "Try to show that the accepted commit does not meet the design. Work from the acceptance cases, not from the builder's summary. Use the product the way its user would, through its real interface, for each case. Then try the awkward versions: a repeat, a restart in the middle, an old client, wrong input, two at once. Report what you see. Do not repair anything.",
+          "readOnly": true,
+          "skills": ["verify"],
+          "ownAgent": true,
+          "proof": "One line per acceptance case with the command or steps, what was expected, what happened, and pass, fail or blocked, all on one named commit. At least one check is shown to fail when the behavior is broken in a temporary copy."
+        },
+        {
+          "name": "Review",
+          "purpose": "Read the whole difference between the project's base and the accepted commit as someone who will own it. Before reading the builder's reasons, write down how this change could go wrong for its user. Then look for those failures, for a second place that now decides the same thing, for weakened or missing tests, and for anything outside Scope. Do not edit files.",
+          "readOnly": true,
+          "skills": ["review"],
+          "review": true,
+          "proof": "A recommendation of Approve, Request changes or Blocked for one named commit. Each finding is a gap of its own and names the file and line, what a user would notice, and how to reproduce it. If there are none, say what you tried. The word is clear for Approve and findings for anything else."
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-// Guards rights, tap, data: taking up or going back starts no agent, and the news come once
+// Guards rights, tap, data: taking up or bringing back starts no agent, and the news come once
 //! The owner puts work aside and takes it up again. That starts nothing, whatever they had allowed before, and
 //! the next agent reads once what came meanwhile. Each case runs over real connections to one SQLite file.
 //! The Host, the letters and the agents are stand-ins.
@@ -9,20 +9,27 @@ mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::atomic::{AtomicI64, Ordering},
+    time::Duration,
+};
 
 use cuts::{Cuts, cut_short};
 use desk::*;
-use orchard_core::phase::Status;
+use orchard_core::{AccountKind, Budget, phase::Status, wait::Step};
 use orchard_store::{
-    Aim, Approve, Batch, Completing, LeadStarted, LinkIds, Refusal, Saving, Store, TakingUp, Tap,
-    Tapped, Undoes, Waiting, WaitsFor, Worker,
+    Aim, Allows, Approve, Batch, Clock, Completing, Ending, LeadStarted, LinkIds, NewWait, Refusal,
+    Running, Saving, Store, TakingUp, Tap, Tapped, Undoes, Waiting, WaitsFor, Worker,
 };
 use outside::Letter;
 use sqlx::Result;
 
 const DROPPED: &str = "You dropped the task meanwhile.";
 const WENT_ON: &str = "You went on without this phase meanwhile.";
+const REOPENED: &str = "You opened earlier work again meanwhile.";
+const APPROVED: &str = "You approved another brief meanwhile.";
+const ALLOWED: &str = "You allowed its account without a limit meanwhile.";
 
 /// What an agent waits for. The kind says of the second one that a task only observes it, so without the wait
 /// nobody would get it.
@@ -48,8 +55,19 @@ impl Waits {
         position: usize,
         event: &'static str,
     ) -> Result<Self> {
-        let store = &desk.store;
         let run = done(desk.start(&task, position).await?).worker;
+        Self::with(desk, task, run, 0, event).await
+    }
+
+    /// `after` is the newest save of its phase.
+    async fn with(
+        desk: &Desk,
+        task: String,
+        run: Worker,
+        after: i64,
+        event: &'static str,
+    ) -> Result<Self> {
+        let store = &desk.store;
         let letter = outside::followed(store, "home", &run.phase, &Letter::default()).await?;
         let on = [WaitsFor {
             artifact: letter.artifact.clone(),
@@ -57,7 +75,7 @@ impl Waits {
             events: vec![event.into()],
         }];
         let saving = Saving {
-            after: 0,
+            after,
             files: "base",
             note: "",
             handled: &[],
@@ -140,10 +158,23 @@ fn events(batch: &Batch) -> Vec<&str> {
     batch.news.iter().map(|one| &*one.news.event).collect()
 }
 
-/// The Host looks at the clock, long after any news came.
+/// Long after any news came.
+const LATER: i64 = 60_000;
+const CLOCK: Clock<'static> = &|| LATER;
+
+/// The Host looks at the clock.
 async fn host_looks(store: &Store) -> Result<Vec<String>> {
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    store.end_waits("home", &kinds, 60_000).await
+    store.end_waits("home", &kinds, CLOCK).await
+}
+
+/// A page that said everything and named these agents.
+fn names(goes_on: &[(String, i64)]) -> Allows<'_> {
+    Allows {
+        starts: &[],
+        goes_on,
+        later: true,
+    }
 }
 
 /// On its account agents may start by themselves.
@@ -288,6 +319,7 @@ async fn a_take_up_that_cannot_write_everything_writes_nothing() -> Result<()> {
     for write in [
         "UPDATE ON drops",
         "UPDATE ON news_waits",
+        "INSERT ON resting_rules",
         "INSERT ON commands",
     ] {
         let full =
@@ -423,11 +455,14 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                         newest: 2,
                         publication: 1,
                         plan: desk.plan(task).await?.version,
+                        accepted: 0,
                         closes: &[],
                         stops: &[],
                         outdates: &[],
                         left_out: Some(&left),
+                        review: None,
                         starts: None,
+                        drafts: None,
                         optional: &[],
                         rollouts: &[],
                     };
@@ -448,6 +483,100 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
         }
     }
     Ok(())
+}
+
+/// A later phase waits for news while the owner goes back to what comes before it: they open that work again and
+/// accept it anew, or approve another design and start nothing with it.
+async fn goes_back_with(way: Returns) -> Result<()> {
+    let cases = EVENTS.iter().flat_map(|event| {
+        COMES
+            .iter()
+            .flat_map(move |when| [false, true].map(|own| (*event, *when, own)))
+    });
+    // The letter can belong to the whole task or to the later phase itself, and then nobody else gets its news.
+    for (event, comes, own) in cases {
+        println!("{event} {comes:?} {way:?}, its own: {own}");
+        let desk = free().await?;
+        let store = &desk.store;
+        let task = desk.ready("A").await?;
+        let result = desk.accept(&task, 0).await?;
+        let waits = Waits::for_event(&desk, task, 1, event).await?;
+        let task = &waits.task;
+        if own {
+            let link = sqlx::query("UPDATE artifact_links SET phase=? WHERE id=?");
+            let link = link.bind(&waits.phase).bind(&waits.letter.link);
+            link.execute(&desk.raw).await?;
+        }
+        if comes == Comes::Before {
+            waits.news_comes(store).await?;
+            host_looks(store).await?;
+            assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
+        }
+        let why = match way {
+            Returns::Reopened => {
+                let undoes = Undoes {
+                    publication: 1,
+                    saves: &[(waits.phase.clone(), 1)],
+                    ..Undoes::default()
+                };
+                done(store.reopen(tap(), &result, undoes, "Again").await?);
+                if comes == Comes::Meanwhile {
+                    waits.news_comes(store).await?;
+                }
+                desk.accept(task, 0).await?;
+                REOPENED
+            }
+            _ => {
+                done(store.revise(tap(), task, "Another", 1).await?);
+                if comes == Comes::Meanwhile {
+                    waits.news_comes(store).await?;
+                }
+                let shown = Approve {
+                    revision: 2,
+                    newest: 2,
+                    publication: 1,
+                    accepted: 0,
+                    plan: desk.plan(task).await?.version,
+                    closes: &[],
+                    stops: &[],
+                    outdates: &[],
+                    left_out: None,
+                    starts: None,
+                    review: None,
+                    drafts: None,
+                    optional: &[],
+                    rollouts: &[],
+                };
+                done(store.approve(tap(), task, shown).await?);
+                APPROVED
+            }
+        };
+        if comes == Comes::Afterwards {
+            waits.news_comes(store).await?;
+        }
+        waits.rests(store, why).await?;
+        match way {
+            // The desk starts only what the first approval allows.
+            Returns::ApprovedAgain => waits.is_shown(store).await?,
+            // The agent that did the earlier work anew had it on the way.
+            _ => {
+                waits
+                    .is_told(&desk, !own && comes != Comes::Afterwards)
+                    .await?
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn earlier_work_that_is_opened_again_starts_no_later_agent() -> Result<()> {
+    goes_back_with(Returns::Reopened).await
+}
+
+#[tokio::test]
+async fn another_design_without_a_start_starts_no_agent() -> Result<()> {
+    goes_back_with(Returns::ApprovedAgain).await
 }
 
 /// How the wait of a later agent ended without its news.
@@ -481,7 +610,7 @@ async fn what_an_ended_wait_missed_starts_no_other_agent() -> Result<()> {
             Over::Late => {
                 let kinds = BTreeSet::from(["letter".to_owned()]);
                 let ended = store
-                    .end_waits("home", &kinds, 8 * 24 * 60 * 60_000)
+                    .end_waits("home", &kinds, &|| 8 * 24 * 60 * 60_000)
                     .await?;
                 assert_eq!(ended, std::slice::from_ref(&later.phase));
             }
@@ -600,5 +729,419 @@ async fn a_question_of_a_task_that_is_taken_up_starts_no_lead() -> Result<()> {
     desk.drop(&read).await?;
     desk.take_up(&read).await?;
     assert!(store.request("home", &question).await?.unwrap().with_lead);
+    Ok(())
+}
+
+/// What keeps an agent back whose news came, so that the page cannot say that it goes on.
+#[derive(Clone, Copy, Debug)]
+enum Back {
+    EarlierWork,
+    AnotherTask,
+    ALimit,
+    APause,
+}
+
+/// A run of this task ends at the limit of its account.
+async fn hits_a_limit(desk: &Desk, task: &str) -> Result<()> {
+    let run = done(desk.start(task, 0).await?).worker;
+    let soon = sqlx::query_scalar("SELECT unixepoch()+1800");
+    let soon: i64 = soon.fetch_one(&desk.raw).await?;
+    let end = (desk.store).end_run(&run, Ending::Failed, "Usage limit reached.", Some(soon));
+    assert!(end.await?);
+    desk.store.confirm_stopped(&run).await?;
+    Ok(())
+}
+
+async fn the_limit_is_over(desk: &Desk) -> Result<()> {
+    let over = "UPDATE runs SET limited_until=limited_until-7200 WHERE limited_until>0";
+    sqlx::query(over).execute(&desk.raw).await?;
+    Ok(())
+}
+
+/// The news of an agent came on an account without a budget. While something else holds it back too, the owner
+/// allows that account without a limit, and the page names nobody. Its wait is over also if no look of the Host has
+/// noticed that yet.
+async fn is_named_or_asks(back: Back) -> Result<()> {
+    for looked in [true, false] {
+        // Before that look the news goes to the earlier phase first, so this agent still waits.
+        if !looked && matches!(back, Back::EarlierWork) {
+            continue;
+        }
+        println!("{back:?}, looked: {looked}");
+        asks_later(back, looked).await?;
+    }
+    Ok(())
+}
+
+async fn asks_later(back: Back, looked: bool) -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let task = desk.ready("A").await?;
+    let result = desk.accept(&task, 0).await?;
+    let other = desk.ready("Other").await?;
+    let waits = Waits::begin(&desk, task, 1).await?;
+    waits.news_comes(store).await?;
+    if looked {
+        host_looks(store).await?;
+    }
+    let named = async || (store.continues_when_allowed("home", "codex", CLOCK)).await;
+    assert_eq!(named().await?.unwrap().len(), 1, "only the budget holds it");
+    match back {
+        Back::EarlierWork => {
+            let undoes = Undoes {
+                publication: 1,
+                saves: &[(waits.phase.clone(), 1)],
+                ..Undoes::default()
+            };
+            done(store.reopen(tap(), &result, undoes, "Again").await?);
+        }
+        Back::AnotherTask => {
+            let wait = NewWait {
+                step: Step::Phase(2),
+                ..on(&other)
+            };
+            done(desk.set(&waits.task, None, &[wait]).await?.unwrap());
+        }
+        Back::ALimit => {
+            hits_a_limit(&desk, &other).await?;
+        }
+        Back::APause => {
+            let pause = store.pause(tap(), &desk.project, 0, Running::MayFinish);
+            done(pause.await?);
+        }
+    }
+    assert_eq!(named().await?.unwrap(), [], "the page names nobody");
+    done(
+        store
+            .allow(tap(), "codex", Budget::NotSet, names(&[]), CLOCK)
+            .await?,
+    );
+    assert_eq!(store.to_continue("home").await?, []);
+    match back {
+        Back::EarlierWork => {
+            desk.accept(&waits.task, 0).await?;
+        }
+        Back::AnotherTask => {
+            desk.accept_all(&other).await?;
+            desk.merged(&other, true).await?;
+        }
+        Back::ALimit => {
+            the_limit_is_over(&desk).await?;
+        }
+        Back::APause => {
+            let then = store.continues_when_it_goes_on("home", &desk.project);
+            assert_eq!(then.await?, [], "that tap names nobody either");
+            done(store.go_on(tap(), &desk.project, 1, &[]).await?);
+        }
+    }
+    // Opening the earlier work again ended this wait already, so the later tap finds none.
+    let why = match back {
+        Back::EarlierWork => REOPENED,
+        _ => ALLOWED,
+    };
+    waits.rests(store, why).await?;
+    // The agent that did the earlier work again got the news too.
+    waits
+        .is_told(&desk, matches!(back, Back::EarlierWork))
+        .await
+}
+
+#[tokio::test]
+async fn allowing_an_account_starts_no_agent_later_whose_earlier_work_is_open() -> Result<()> {
+    is_named_or_asks(Back::EarlierWork).await
+}
+
+#[tokio::test]
+async fn allowing_an_account_starts_no_agent_later_that_another_task_holds() -> Result<()> {
+    is_named_or_asks(Back::AnotherTask).await
+}
+
+#[tokio::test]
+async fn allowing_an_account_starts_no_agent_once_its_limit_is_over() -> Result<()> {
+    is_named_or_asks(Back::ALimit).await
+}
+
+#[tokio::test]
+async fn allowing_an_account_in_a_pause_starts_no_agent_at_its_end() -> Result<()> {
+    is_named_or_asks(Back::APause).await
+}
+
+/// The tap counts for the agents that stood beside it, and for nobody else.
+#[tokio::test]
+async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let one = Waits::begin(&desk, desk.ready("One").await?, 0).await?;
+    let two = Waits::begin(&desk, desk.ready("Two").await?, 0).await?;
+    let later = Waits::begin(&desk, desk.ready("Later").await?, 0).await?;
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "claude", "Claude", claude)
+        .await?;
+    let elsewhere = Waits::begin(&desk, desk.ready("Elsewhere").await?, 0).await?;
+    elsewhere.news_comes(store).await?;
+    sqlx::query("UPDATE runs SET account='claude' WHERE phase=?")
+        .bind(&elsewhere.phase)
+        .execute(&desk.raw)
+        .await?;
+    one.news_comes(store).await?;
+    two.news_comes(store).await?;
+    host_looks(store).await?;
+    let there = async || store.news_waits("home", Some(&elsewhere.task)).await;
+    let before = there().await?;
+    let agent = |waits: &Waits| (waits.phase.clone(), waits.run.generation);
+    let old = [agent(&one)];
+    let both = [agent(&one), agent(&two)];
+    let made_up = [&both[..], &[agent(&later)]].concat();
+    let allow = async |request, goes_on: &[(String, i64)]| {
+        (store.allow(
+            named(request),
+            "codex",
+            Budget::NotSet,
+            names(goes_on),
+            CLOCK,
+        ))
+        .await
+    };
+    for (request, shown) in [("nobody", &[][..]), ("old", &old), ("made up", &made_up)] {
+        let tapped = allow(request, shown).await?;
+        assert_eq!(tapped, Tapped::Refused(Refusal::Outdated), "{request}");
+    }
+    let still = store.continues_when_allowed("home", "codex", CLOCK);
+    let still = still.await?;
+    assert_eq!(still.unwrap().len(), 2, "a refused tap takes nothing away");
+    done(allow("both", &both).await?);
+    // Its answer was lost, so the page sends it again.
+    assert!(!matches!(allow("both", &both).await?, Tapped::Refused(_)));
+    let other = allow("both", &old).await?;
+    assert_eq!(other, Tapped::Refused(Refusal::Conflict));
+    assert_eq!(there().await?, before, "the tap is about one account");
+    let goes_on = async || -> Result<BTreeSet<_>> {
+        let all = store.to_continue("home").await?.into_iter();
+        let here = all.filter(|one| one.account == "codex");
+        Ok(here.map(|one| (one.phase, one.generation)).collect())
+    };
+    assert_eq!(goes_on().await?, BTreeSet::from(both));
+    // The news of this one comes after the tap. The page says of an account whether that starts an agent.
+    later.news_comes(store).await?;
+    host_looks(store).await?;
+    assert_eq!(goes_on().await?.len(), 3);
+    let on_a_claude_plan = store.continues_when_allowed("home", "claude", CLOCK);
+    assert_eq!(
+        on_a_claude_plan.await?,
+        None,
+        "no news starts an agent there"
+    );
+    Ok(())
+}
+
+/// The page names an agent, and not a phase. Since it was read, the owner approved another brief and started a new
+/// agent, whose news came as well.
+#[tokio::test]
+async fn allowing_an_account_lets_no_newer_agent_of_a_named_phase_go_on() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let first = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    first.news_comes(store).await?;
+    host_looks(store).await?;
+    let read = store.continues_when_allowed("home", "codex", CLOCK).await?;
+    let read = read.unwrap().into_iter();
+    let read: Vec<_> = read.map(|one| (one.phase, one.generation)).collect();
+
+    done(store.revise(tap(), &first.task, "Another", 1).await?);
+    let another = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        accepted: 0,
+        plan: desk.plan(&first.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        review: None,
+        drafts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    done(store.approve(tap(), &first.task, another).await?);
+    let run = done(desk.start_with(&first.task, 0, 2).await?).worker;
+    let newer = Waits::with(&desk, first.task.clone(), run, 1, "signed").await?;
+    assert_eq!(newer.phase, first.phase);
+    newer.news_comes(store).await?;
+    host_looks(store).await?;
+
+    let tapped = (store.allow(tap(), "codex", Budget::NotSet, names(&read), CLOCK)).await?;
+    assert_eq!(tapped, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(
+        store.to_continue("home").await?.len(),
+        1,
+        "it still waits for that tap"
+    );
+    Ok(())
+}
+
+/// Its news is there. Until that has been quiet for a while the agent still waits, and the page says of all such agents
+/// that they go on. After that it is named, whether a look of the Host has noticed the end or not.
+#[tokio::test]
+async fn allowing_an_account_names_an_agent_as_soon_as_its_wait_is_over() -> Result<()> {
+    for now in [20_000, 40_000] {
+        println!("{now}");
+        let desk = free().await?;
+        let store = &desk.store;
+        done(
+            store
+                .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+                .await?,
+        );
+        let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+        waits.news_comes(store).await?;
+        let read = store
+            .continues_when_allowed("home", "codex", &|| now)
+            .await?;
+        let read = read.unwrap().into_iter();
+        let read: Vec<_> = read.map(|one| (one.phase, one.generation)).collect();
+        let is_over = now > 30_002;
+        assert_eq!(read.len(), usize::from(is_over));
+        assert_eq!(
+            store.to_continue("home").await?,
+            [],
+            "a question ends nothing"
+        );
+        let allow = async |goes_on| {
+            let said = names(goes_on);
+            (store.allow(tap(), "codex", Budget::NotSet, said, &|| now)).await
+        };
+        if is_over {
+            assert_eq!(allow(&[]).await?, Tapped::Refused(Refusal::Outdated));
+        }
+        done(allow(&read).await?);
+        host_looks(store).await?;
+        assert_eq!(store.to_continue("home").await?.len(), 1);
+    }
+    Ok(())
+}
+
+/// The page read the account and what goes on there one after the other, so the sentence can be missing beside the tap.
+#[tokio::test]
+async fn a_page_that_did_not_say_what_goes_on_later_allows_nothing() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "claude", "Claude", claude)
+        .await?;
+    let silent = Allows {
+        later: false,
+        ..names(&[])
+    };
+    let tapped = store
+        .allow(tap(), "codex", Budget::NotSet, silent, CLOCK)
+        .await?;
+    assert_eq!(tapped, Tapped::Refused(Refusal::Outdated));
+    // No news starts an agent there, so there is nothing to say.
+    done(
+        store
+            .allow(tap(), "claude", Budget::NotSet, silent, CLOCK)
+            .await?,
+    );
+    Ok(())
+}
+
+/// Another account may let agents go on already. Its waits end at the next look of the Host, as always.
+#[tokio::test]
+async fn allowing_an_account_ends_no_wait_of_another_one() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let other = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    store
+        .save_account("home", "other", "Other", AccountKind::Codex)
+        .await?;
+    sqlx::query("UPDATE runs SET account='other' WHERE phase=?")
+        .bind(&other.phase)
+        .execute(&desk.raw)
+        .await?;
+    other.news_comes(store).await?;
+    let there = async || store.news_waits("home", Some(&other.task)).await;
+    let before = there().await?;
+    done(
+        store
+            .allow(tap(), "codex", Budget::NotSet, names(&[]), CLOCK)
+            .await?,
+    );
+    assert_eq!(there().await?, before);
+    assert_eq!(host_looks(store).await?, [other.phase]);
+    Ok(())
+}
+
+/// The Host's look or the tap waited for another writer, and news came meanwhile. It is not from the future, so the
+/// agent still waits, and the pause that holds it takes nothing from it.
+#[tokio::test]
+async fn a_wait_meets_the_clock_only_once_nobody_else_can_write() -> Result<()> {
+    for by_tap in [false, true] {
+        println!("by a tap: {by_tap}");
+        let desk = free().await?;
+        let store = &desk.store;
+        done(
+            store
+                .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+                .await?,
+        );
+        let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+        done((store.pause(tap(), &desk.project, 0, Running::MayFinish)).await?);
+        let news = Letter {
+            signed: true,
+            ..Letter::default()
+        };
+        outside::see(store, "home", &waits.letter.artifact, 5_000, &news).await?;
+        let clock = AtomicI64::new(4_000);
+        let now = || clock.load(Ordering::SeqCst);
+        let kinds = BTreeSet::from(["letter".to_owned()]);
+        let looks = async {
+            if by_tap {
+                let tapped = store.allow(tap(), "codex", Budget::NotSet, names(&[]), &now);
+                done(tapped.await?);
+            } else {
+                assert!(store.end_waits("home", &kinds, &now).await?.is_empty());
+            }
+            Ok::<_, sqlx::Error>(())
+        };
+        let writer = desk.raw.begin_with("BEGIN IMMEDIATE").await?;
+        let (looked, freed) = tokio::join!(looks, async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            clock.store(6_000, Ordering::SeqCst);
+            writer.rollback().await
+        });
+        freed?;
+        looked?;
+        let wait = store.news_waits("home", Some(&waits.task)).await?.remove(0);
+        assert_eq!((wait.ended, wait.why), (None, None));
+    }
     Ok(())
 }

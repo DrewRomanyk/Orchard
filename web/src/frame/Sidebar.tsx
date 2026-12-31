@@ -10,10 +10,10 @@ import { Shortly } from "../ui/parts.tsx";
 import { href, NEEDS_YOU, NEW, promptAt, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useDraft, useKeepPlace, useRead, useWide } from "../ui/use.ts";
-import { count, stateWord, threadWord } from "../ui/words.ts";
+import { count, stateWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Demo } from "./Demo.tsx";
-import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, NewAnswer, ThreadGlyph } from "./Glyph.tsx";
+import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, NewAnswer, threadSign } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
 import { PanelLink, useLeadOpen } from "./SidePanel.tsx";
@@ -62,8 +62,8 @@ export function useWork() {
     const byProject = Map.groupBy(tasks.value ?? [], (task) => task.projectId);
     return {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
-      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a plugin that waits belong to no task. */
-      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.plugins + inbox.value.kinds.length,
+      /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a run that a plugin left belong to no task. */
+      needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.leftRuns + inbox.value.kinds.length,
       /** The project for which the owner wrote a new task that they have not sent. */
       wishIn,
       initiatives, threads, noThreads: talks.value === undefined && talks.refusal !== undefined,
@@ -308,12 +308,12 @@ function ThreadFold({ place, name, all, here, folds, needs }: { place: Exclude<T
   const Chevron = expanded ? ChevronDown : ChevronRight;
   // Whatever comes back first stands first.
   const sorted = place === "snoozed" ? all.toSorted((a, b) => (a.until ?? "").localeCompare(b.until ?? "")) : all;
-  const fresh = (place === "working" || place === "waiting") && all.some(({ unread }) => unread);
+  const fresh = !expanded && all.some(({ unread }) => unread);
   return all.length > 0 && (
     <>
-      <button type="button" data-fold={key} aria-expanded={expanded} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer text-sm text-muted-foreground")}>
+      <button type="button" data-fold={key} aria-expanded={expanded} aria-description={fresh ? "With a new answer" : undefined} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer text-sm text-muted-foreground")}>
         <Chevron className="size-4 shrink-0" />{name}
-        {fresh && !expanded && <><NewAnswer /><span className="sr-only">, with a new answer</span></>}
+        {fresh && <NewAnswer />}
         <span className="ml-auto text-xs"><span className="sr-only">, </span>{all.length}</span>
       </button>
       <SomeThreads of={key} all={expanded ? sorted : sorted.filter(({ id }) => id === here.thread)} most={FEW} here={here} folds={folds} name={name} needs={needs} />
@@ -332,13 +332,13 @@ function SomeThreads({ of, all, most, here, folds: [open, setOpen], name, needs 
     <>
       <ul aria-label={name ?? "Your turn"} className={cn("list-none", name !== undefined && "ml-4 border-l border-border pl-1")}>
         {shown.map((one) => {
-          const word = needs?.includes(one.id) && one.waits === undefined ? "Needs you" : threadWord(one);
+          const { sign, brief, description } = threadSign(one, needs);
           return (
             <li key={one.id} className="flex">
-              <a href={href(["threads", one.id])} data-thread={one.id} {...menuOf(`thread.${one.id}`)} aria-current={here.thread === one.id ? "page" : undefined} className={cn(ROW, BESIDE_MORE)}>
-                <ThreadGlyph thread={one} needs={needs} />
+              <a href={href(["threads", one.id])} data-thread={one.id} aria-description={description} {...menuOf(`thread.${one.id}`)} aria-current={here.thread === one.id ? "page" : undefined} className={cn(ROW, BESIDE_MORE)}>
+                {sign}
                 <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
-                {word !== undefined && <span className="sr-only">, {word.toLowerCase()}</span>}
+                {brief && <span className="sr-only">, {brief.toLowerCase()}</span>}
                 {one.until !== undefined && <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, back at </span><Shortly at={one.until} /></span>}
               </a>
               <MoreAbout about={`thread.${one.id}`} name={one.begins} className={MORE} />
@@ -349,7 +349,7 @@ function SomeThreads({ of, all, most, here, folds: [open, setOpen], name, needs 
       {(rest.length > 0 || expanded && all.length > first.length + 1) && (
         <button type="button" data-fold={key} aria-expanded={expanded} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer pl-8 text-xs text-muted-foreground")}>
           {expanded ? "Show fewer" : count(rest.length, "more thread")}
-          {name === undefined && rest.some(({ unread }) => unread) && <><NewAnswer /><span className="sr-only">, with a new answer</span></>}
+          {rest.some(({ unread }) => unread) && <><NewAnswer /><span className="sr-only">, with a new answer</span></>}
           {name !== undefined && <span className="sr-only">, {name.toLowerCase()}</span>}
         </button>
       )}
@@ -366,14 +366,15 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
         const asks = work.inbox?.asks.includes(id) ?? false;
         const done = tasks.filter(({ stage }) => stage === "done").length;
         return (
-          <li key={id} className="pt-1">
-            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
+          <li key={id} className="grid grid-cols-[minmax(0,1fr)_auto] pt-1 [&>ul]:col-span-full [&>[data-fold]]:col-span-full">
+            <a data-initiative={id} {...menuOf(`initiative.${id}`)} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, BESIDE_MORE, "font-semibold")}>
               <span className="grid min-w-0 flex-1 leading-tight">
                 <OneLine text={name} />
                 {!asks && tasks.length > 0 && <span className="truncate text-xs font-normal text-muted-foreground">{done} of {count(tasks.length, "task")} done</span>}
               </span>
               {asks && <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>}
             </a>
+            <MoreAbout about={`initiative.${id}`} name={name} className={MORE} />
             <Tasks of={id} name={name} tasks={tasks} states={states} here={here.task} folds={folds} />
           </li>
         );

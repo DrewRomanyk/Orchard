@@ -10,10 +10,13 @@
   "fields": [
     { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged"] },
     { "name": "draft", "title": "Still a draft", "type": "yes_no" },
+    { "name": "was_draft", "title": "Ever a draft", "type": "yes_no" },
+    { "name": "drafts_again", "title": "Times a draft again", "type": "number" },
     { "name": "checks", "title": "Checks", "type": "choice", "values": ["waiting", "passed", "failed"], "perVersion": true },
     { "name": "approvals", "title": "People who approved what it is now", "type": "number", "perVersion": true },
     { "name": "merge", "title": "Can it be merged", "type": "choice", "values": ["ready", "not_allowed_yet"], "perVersion": true }
   ],
+  "draft": { "field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "make_ready" },
   "entries": [{ "name": "comment", "title": "Comment" }],
   "events": [
     { "name": "checks_passed", "says": "The checks passed", "when": { "field": "checks", "becomes": "passed" }, "suggests": "wake" },

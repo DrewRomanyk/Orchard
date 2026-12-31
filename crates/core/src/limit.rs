@@ -37,7 +37,7 @@ impl Step {
 pub struct Account {
     pub kind: AccountKind,
     pub by_use: bool,
-    /// A plugin starts its agents, so nobody can prove whose account it is.
+    /// Its agents came through a plugin, and Orchard has none any more. So nothing starts there.
     pub plugin: bool,
     pub budget: Budget,
     /// See [`crate::RoutePolicy::balanced`].
@@ -54,7 +54,7 @@ impl Account {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum No {
     ClaudePlan,
-    UnknownCompany,
+    NothingStarts,
     AsksFirst,
     NoBudget,
     SameCompany,
@@ -72,9 +72,9 @@ impl No {
             }
             Self::AsksFirst => "You can change this once it may start work by itself.",
             Self::NoBudget => "You can change this once you allow it without a limit.",
-            Self::UnknownCompany => {
-                "That is fixed for an account of a plugin, because Orchard cannot tell which company is \
-                 behind it."
+            Self::NothingStarts => {
+                "That is fixed, because its agents came through a plugin and nothing starts on it any \
+                 more."
             }
             Self::NeverSaysWhen => {
                 "That is fixed for Codex paid by use, because it never says for certain when a limit \
@@ -88,8 +88,8 @@ impl No {
     pub fn as_a_backup(self) -> &'static str {
         match self {
             Self::ClaudePlan => "Work on a Claude plan waits for your tap.",
-            Self::UnknownCompany => {
-                "A plugin starts its agents, so Orchard cannot tell which company is behind it."
+            Self::NothingStarts => {
+                "Its agents came through a plugin, and nothing starts on it any more."
             }
             Self::AsksFirst => "Let it start work by itself first.",
             // Only [`may_choose`] says the second, about the account at its limit.
@@ -105,7 +105,7 @@ impl No {
 /// Whether the owner can choose any [`Step`] for this account, or it always asks.
 pub fn may_choose(account: Account) -> Result<(), No> {
     if account.plugin {
-        Err(No::UnknownCompany)
+        Err(No::NothingStarts)
     } else if account.is_claude_plan() {
         Err(No::ClaudePlan)
     } else if account.by_use && account.kind == AccountKind::Codex {
@@ -144,7 +144,7 @@ pub fn starts(to: Account) -> Starts {
 /// accounts, and [`may_choose`] about `from` alone.
 pub fn backup(from: Account, to: Account) -> Result<Starts, No> {
     if to.plugin || from.plugin {
-        Err(No::UnknownCompany)
+        Err(No::NothingStarts)
     } else if !to.by_use && to.kind == from.kind {
         // Each kind is the tool of another company.
         Err(No::SameCompany)
@@ -168,7 +168,7 @@ impl NoRest {
     pub fn words(self) -> &'static str {
         match self {
             Self::ByUse => "It is paid by use, so it has no plan of which something could be left.",
-            Self::Plugin => "Its plugin does not tell Orchard what is left.",
+            Self::Plugin => "Its agents came through a plugin, and nothing starts on it any more.",
             Self::ClaudePlan => {
                 "Its tool does not tell Orchard what is left. So what you approved beforehand starts \
                  there however little that is."
@@ -233,7 +233,7 @@ pub struct Ended {
     pub came_by: Option<Step>,
     /// How many runs in a row, with this one, went on after a reset and saved nothing.
     pub fruitless: usize,
-    /// It had the model already that would be next. Only for [`Step::Lighter`].
+    /// It had the next model already, or its default could have been that model. Only for [`Step::Lighter`].
     pub had_it: bool,
     /// What would be next is at its own limit now.
     pub next_is_limited: bool,
@@ -270,7 +270,7 @@ const ASKS: [(Asks, &str, &str); 5] = [
     (
         Asks::SameModel,
         "same_model",
-        "the agent had the lighter model already",
+        "the agent may have had the lighter model already",
     ),
     (
         Asks::NextIsLimited,
@@ -456,9 +456,9 @@ mod tests {
                 plugin: true,
                 ..account
             };
-            assert_eq!(may_choose(plugin), Err(No::UnknownCompany));
-            assert_eq!(backup(GOOGLE, plugin), Err(No::UnknownCompany));
-            assert_eq!(backup(plugin, GOOGLE), Err(No::UnknownCompany));
+            assert_eq!(may_choose(plugin), Err(No::NothingStarts));
+            assert_eq!(backup(GOOGLE, plugin), Err(No::NothingStarts));
+            assert_eq!(backup(plugin, GOOGLE), Err(No::NothingStarts));
         }
     }
 

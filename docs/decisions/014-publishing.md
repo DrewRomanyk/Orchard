@@ -131,11 +131,14 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 
 - **The right is for one project and a setting of its own,** not a rule for actions. A rule there has conditions that the owner chooses, and here none of them is a choice. It is only for a kind that the owner agreed to. `gh` alone needs the tap, because no yes to a kind stands behind it.
 - **A new right opens nothing old,** only what was accepted after it, or what somebody asked for since. What came first is the order of the database and no time, because two times can be the same. Each task gets one pull request this way. Pausing the project lets the right rest.
-- **One question decides every step of a right:** does this right, by its number, still count, did the owner say no to nothing here, was the work accepted after the right, is the project not paused, is the wish the same one. The step that writes down what is sent asks it. So does the last one before the push (since 2026-12-26), because the looks at GitHub before it can take minutes: then nothing has left. Both last ones also compare again all that the sentence of the right names. A try that a pause stopped is not the one that a right has, so it goes on after the pause. And so does the last one before the pull request is opened, because the push can take minutes too: then the branch is there and nothing is opened. The page says which. From that last answer on a no comes too late, and is refused. A push that already runs cannot be called back either.
+- **“Stop reading it” ends the right.** The owner can no longer see or change it there. Connecting again only lets Orchard read the branch, even where an older Host left a right behind. Opening pull requests automatically needs a new choice.
+- **One question decides every step of a right:** does this right, by its number, still count, did the owner say no to nothing here, was the work accepted after the right, is the project not paused, does nothing keep it for a person ([021](021-needs-a-person.md)), is the wish the same one. The step that writes down what is sent asks it. So does the last one before the push (since 2026-12-26), because the looks at GitHub before it can take minutes: then nothing has left. Both last ones also compare again all that the sentence of the right names. A try that a pause stopped is not the one that a right has, so it goes on after the pause. And so does the last one before the pull request is opened, because the push can take minutes too: then the branch is there and nothing is opened. The page says which. From that last answer on a no comes too late, and is refused. A later commit is in the pull request as soon as it arrives, so for that one the answer before the push is the last one. A push that already runs cannot be called back either.
 - **The right belongs to an account and not to its name.** It is kept as `github.com/583231`, because a name can go to somebody else.
 - **One token for all that a right sends.** Orchard takes it from `gh` once, asks with it who it is before the push and before the opening, and gives exactly this one to git, to `gh` and to the program of the kind. So whoever signs in as somebody else meanwhile changes nothing. It is only in memory and in the environment of these programs. If it stops working, nobody gets another one, and the owner decides. A kind that has its token from another program than `gh` needs the tap, because nobody can tell whose token that is. The owner's own tap goes as before: nothing in it names an account, an old `gh` cannot print a token, and a kind may have a token of its own then.
+- **“Only accept” reserves this result for a manual send.** The same decision ends the permission to publish drafts for this task, even during a pause. A push or opening that has not passed its last permission check stops there. A later request from an agent still waits for the owner. A new result has its own decision. Older acceptances keep their behavior because the old page sent the same request for both choices.
 - **An accept despite a check that did not pass is no yes to sending it.** Neither is one of the Lead, for any phase of the task.
 - **The owner's no holds for the task,** whatever files come later. No right opens anything for it, until the owner sends something themselves or lets the right count there again. That is a tap at the task, because a right for the whole project says nothing about this one, and as a new right it is only for what comes after it. An agent hears `declined` for the same files. It can ask again once something new was accepted, and that waits for the tap.
+- **It rests for work that comes back,** as [every rule does](003-dispatch.md#work-that-comes-back).
 - **To put away what is out of date is no no.** It decides nothing.
 - **What waits for the owner stays so for the same files,** whoever hands them in again and in whatever words an agent asks.
 - **After three failed looks it waits for the owner,** for example without the network. If it stopped after it began, Orchard goes on once by itself, if the right still holds and nothing can arrive any more. What fails then waits too.
@@ -150,6 +153,76 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 - **An agent that waits for the acceptance.** Its run is over by then, and it could hold up nothing but itself. So the wish waits, and not the agent.
 
 Room is left for a ticket or a message, which need no commit, and for other places such as GitLab. Such a place also has to say which commit was merged and how to fetch somebody else's. That is not designed.
+
+## A draft that the approved design allows
+
+Agreed with the owner on 2026-12-26 for [one task, many changes](../proposals/many-changes.md), and built on 2026-12-27.
+
+**Approving a design can give one more right:** Orchard opens a draft pull request for this task by itself, as soon as the agent says that the change is done. The page shows it as one sentence beside the tap, which names the repository and who can read it, and the owner can leave it out there. It is [the same way](#a-right-that-the-owner-can-give) as the right of a project: the same comparison before the push and before the opening, one token, nothing twice.
+
+| | Right of a project | Right of an approved design |
+|---|---|---|
+| For | All tasks, one pull request each | This task and this version of its design |
+| When | The owner accepted all of the work | The last phase that changes files handed in a result |
+| What it opens | As the owner chose it | Always a draft |
+| Later commits | Need a tap | Go onto it, while it is open, still a draft, and has nothing from somebody else |
+| Checks | Have to be passed | Are still running, so its text says that nobody accepted it yet |
+| What the owner allowed to happen by itself there | Counts at once, except at a draft | **Counts for nothing** until the owner's yes after the draft |
+
+- **It gives nothing else:** no start of an agent, no acceptance, not "ready", no answer and no merge.
+- **It ends** with a new version of the design, also one that nobody approved yet, with a pause, and with a word of the owner. Dropping the task, completing its initiative or disconnecting the repository ends it too. Taking work up again, letting project rules act or reconnecting cannot restore it. The owner can allow drafts again at the next approval. What is open stays open. A yes from before, or from an old page, never has it. Going back to an older copy of the data ends it as well, because that copy knows nothing of a draft that is open since.
+- **The link counts at once,** because Orchard made both ends of it. It gives no rule anything: [nothing acts at a draft](#nothing-acts-at-a-draft-by-itself).
+- **A no to a pull request of this task counts here too.** So does one that somebody closed or merged at GitHub: Orchard opens no second one by itself.
+- **What was begun goes to its end,** also if a check fails meanwhile and the work goes back. The next result goes on top of it. Otherwise a branch would stay there without its pull request.
+- **When all of the work is accepted with the same files,** the open pull request counts as the one of the accepted work. So Orchard finds its merge, and nothing is sent again.
+- **If something speaks against it,** nothing is opened. The task says why, and once the work is accepted the owner decides with their own tap, as before.
+
+## Nothing acts at a draft by itself
+
+Decided on 2026-12-27 for now, and it can change later. A pull request that Orchard opens before anybody accepted its work must not be merged by a rule from another day. We first held the link back until the work was accepted. That was wrong as often as Orchard did not recognize the draft: after a lost answer, under another name of the repository, or with a clock that went back, the rule acted. So it is the other way round now, and what Orchard does not recognize stays still:
+
+1. **At a pull request that is a draft no rule of the owner acts,** whoever opened it. If nobody can read whether it is or was one, none acts either.
+2. **Orchard by itself only opens drafts,** adds commits only while it is still a draft, and never makes it ready.
+3. **“Make ready for review” is always the owner's own tap,** for exactly the commit on screen. It names the rules that act from then on.
+4. **That yes stays with the pull request,** not with a task, a project or a way of sending. Another commit there ends it, and so does work that the owner opens again, also if two artifact types know the same pull request and only one of them looked. The same address or the same commit says that they do, and an address from before the repository got another name counts too.
+5. **If something was a draft and has no such yes,** nothing acts there until the owner taps “Let my rules act”, also if somebody else made it ready at GitHub.
+
+**GitHub's own history says whether it was a draft.** We first trusted what Orchard remembers. Two reviews found six ways around that on 2026-12-28, all for one reason: Orchard can lose an answer, forget a project, or look too late. So [the artifact type](../../contracts/artifact/README.md#drafts) now says three things in each reading: whether it is a draft, whether it ever was one, and how often it became one again.
+
+- **It is the count of the whole history, or it is unknown.** Then nothing acts, and the page says why. A number that is smaller than before is unknown too.
+- **The yes counts for one commit and one such number.** If somebody makes it a draft and ready again between two looks, the number is higher, and the yes is over.
+- **It is read right before each action, together with commit, base and checks.** A few seconds are left between that look and the merge, and nobody can close those from here: GitHub compares the commit once more, but not the history.
+- **At the address of a pull request an artifact type without `draft` lets no rule act.** A pull request that never was a draft needs no yes.
+- **What Orchard remembers is the second line.** The mark is written when it begins to open a draft, before anybody read it. After a project is deleted only a hash is left of it.
+- **The yes also names what the Lead and the worker may do from then on,** and not only what happens by itself. Whoever read an older sentence is asked again.
+- **It names the rules of exactly the tasks that have the pull request.** If another one has it by the moment of the tap, the owner reads the list again. From the tap on, also while it is still at work, each new link names what acts there itself.
+- **A repair and the tap that ends the draft wait for each other.** While “Make ready for review” is at work, Orchard sends no commit there by itself, and while one is on its way, the tap is refused. If a look found the later commit and then the earlier one again, somebody took it out, and nothing is on its way, until the later one goes out once more. Whether it still is a draft is asked once more right before the push, because the looks before it can take minutes.
+- **No schedule moves a share at a draft,** so an artifact type cannot have both.
+- **The yes keeps who gave it, for which commit, what they read and which action it came with.** Only a tap of the owner counts today. One yes that makes ready and merges, and a right that needs no tap, can be added there. Neither is built.
+- **An old choice does not vanish.** One that acts at drafts, or one for “Make ready for review”, stays in sight, rests, and says why in one sentence. It is no yes.
+
+**What that costs today:**
+
+- Rules that the owner made on purpose for drafts rest too, such as an answer to a reviewer there. That one comes back as a right of its own, with a name, once the agent answers reviewers.
+- Nobody can let “Make ready for review” happen by itself any more, also not at a draft of their own.
+- The yes does not ask whether the work was accepted. The page of the task says that beside it.
+- While nobody knows whether Orchard opened a draft, each pull request of that repository that nobody read before counts as that draft. So an ordinary one can need one yes too many.
+- If the number of times ever falls, nothing acts there by itself any more until it is as high again. The owner still merges with a tap.
+- An extra artifact type at the same address can name an older or a removed commit of Orchard, such as the last one with a review. If the owner's yes is to the commit before a removed one, or to one of somebody else, each look of that artifact type ends it. The same happens if another repository takes the old name of this one and has a pull request with the same number.
+- A GitHub that does not know these entries of the history cannot be read by this artifact type at all. We only tried github.com.
+
+**What it cannot know:**
+
+- Whether GitHub's history is right. Nobody can take an entry out of it, as far as we know.
+- What GitHub does by itself. If somebody turned on its own automatic merge, that is no rule of Orchard, and the sentence beside the tap does not name it.
+- Whether “Make ready for review” happened, if its answer was lost. It stays the owner's yes to that commit until they say that it did not happen.
+- That two entries are one pull request, if two artifact types write its address in different ways and read it at different commits. Opening the work again then ends the yes under one of them only.
+- That a commit was taken out again before any look found it, or if only an artifact type found it that writes the address in another way. The owner cannot say yes to the earlier one then, until another commit is there.
+- That another commit was there and is gone again, if only another artifact type saw it. For one of somebody else, that artifact type must have read the commit of the yes right before it, at an address that both know. For one of Orchard, it must know the address that Orchard sent to, or the one of the artifact type with the yes. An artifact type that was linked after the repository got another name knows neither. A rule then still acts only at exactly the commit that the owner said yes to.
+- Whether the program of an artifact type tells the truth. The owner agrees to its files.
+- That something is a pull request, if its artifact type names no `draft` and gives no address, or one that does not look like GitHub's.
+
+**One repair is left for later,** because an address is a weak way to tell that two entries are one pull request. It is for the extra artifact type that names another commit, the old name that another repository takes, and the later commit of Orchard that only an artifact type with the new name saw. Of the artifact types that come with Orchard only one stands for a pull request, so two of them never meet, and the old name does not let anything through. The repair: a yes remembers which sending, and which try of it, was the newest when it was given. A look at any address that finds the commit of a later one ends it, and nothing older does. Whoever builds the one yes that merges begins there.
 
 ## A part of Orchard, or a kind of artifact?
 

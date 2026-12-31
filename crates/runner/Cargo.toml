@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 close_fds = "0.3"
-rustix = { version = "1", features = ["event", "fs", "net", "process"] }
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -19,6 +19,11 @@ signal-hook = { version = "0.3", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 0.40.5 takes variables for arguments if one is empty: https://github.com/GuillaumeGomez/sysinfo/pull/1830
+# The commit is on its `main`. The first release after 0.40.5 that has it can take its place.
+sysinfo = { git = "https://github.com/GuillaumeGomez/sysinfo", rev = "6e65b4fd640a69f29ac09cb2c71c84b2d3e65a5c", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -5,6 +5,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store, Worker, artifact_links,
     board::{Board, New, settle, tick},
+    came_back,
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
     lead_accepts::{Which, not_offered, to_owner},
@@ -140,6 +141,7 @@ impl Store {
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         artifact_links::ends_waits(&mut tx, space, task, None, DROPPED).await?;
+        came_back::rest(&mut tx, space, task, at).await?;
         starts_no_lead(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
@@ -157,6 +159,7 @@ pub(crate) async fn cancel(
     note: &str,
     initiative: Option<&str>,
 ) -> Result<Vec<Worker>> {
+    crate::draft_rights::end(tx, (tap.space, task), tap.owner).await?;
     // Afterwards the queue has none of them, and the task can come back.
     to_owner(tx, tap.space, Which::OfTask(task), DROPPED).await?;
     sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")

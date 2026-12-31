@@ -78,3 +78,22 @@ test("a flag that everyone in the demo has waits its days, and the owner keeps i
   await expect(page.getByRole("group", { name: "Flag held-places" })).toHaveCount(0);
   expect(flags()).toBe(100);
 });
+
+test("an expected deployment during a rollout needs no acknowledgement", async ({ page, start }) => {
+  const { url, link } = await start();
+  await page.goto(await link());
+  await expect(page.locator("#main")).toBeVisible();
+  await page.goto(`${url}#/projects`);
+  await page.getByRole("link", { name: "ridgeline-web", exact: true }).first().click();
+  await page.getByRole("main").getByRole("link", { name: /^Keep a place for ten minutes/ }).click();
+  const flag = part(page, "Rollout").getByRole("region", { name: "held-places" });
+  await expect(flag).toContainText("10% have it", { timeout: 60_000 });
+  const row = page.getByRole("region", { name: "Linked to this task" }).getByRole("listitem").filter({ hasText: "production of web" });
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText("Needs you");
+  await row.getByRole("link", { name: /production of web/ }).click();
+  await expect(page.getByRole("region", { name: "Does it contain this change?" })).toContainText("Yes");
+  await expect(page.getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/production of web(, done)?$/);
+  await expect(flag).toContainText("10% have it");
+});

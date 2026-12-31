@@ -127,7 +127,10 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
     let (next, at, says) = match one.next {
         NextAfterLimit::GoesOn(0) => (NextAtLimit::GoesOn, None, None),
         NextAfterLimit::GoesOn(at) => (NextAtLimit::GoesOn, Some(show::moment(at * 1000)), None),
-        NextAfterLimit::Taps => (NextAtLimit::Taps, None, None),
+        NextAfterLimit::Taps => {
+            let needs = one.needs.as_ref();
+            (NextAtLimit::Taps, None, needs.map(|needs| needs.says()))
+        }
         NextAfterLimit::Asks(why) => (NextAtLimit::Asks, None, Some(why_asks(why))),
     };
     AfterLimit {
@@ -148,9 +151,14 @@ pub fn why_asks(why: WhyAsks) -> String {
         WhyAsks::Over(why) => return ended_because(why),
         WhyAsks::Wanted => "you wanted that",
         WhyAsks::Rule(why) => why.words(),
-        WhyAsks::Changed => "the brief, the plan of the task or the work before it changed",
+        WhyAsks::Changed => {
+            "the task changed. Check the latest brief, what you approved, the plan and the work so far"
+        }
     })
 }
+
+/// Ends each reason why nothing starts by itself below what the owner keeps.
+pub(super) const YOURSELF: &str = "You can still start it yourself.";
 
 /// When a start by itself began to look at what is left. `None` if the owner kept nothing then.
 pub(super) type LookedAt = Option<std::time::Instant>;
@@ -269,7 +277,7 @@ impl Orchard {
                 };
                 return Ok(Some(format!(
                     "{name} has {}% of its limit \u{201c}{}\u{201d}{of} left, and you keep {keeps}%.{again} \
-                     You can still start it yourself.",
+                     {YOURSELF}",
                     one.left, one.name
                 )));
             }
@@ -278,7 +286,7 @@ impl Orchard {
         };
         Ok(Some(format!(
             "Orchard cannot tell how much of its limit {name} has left, and you keep {keeps}% of \
-             it.{unsure} You can still start it yourself."
+             it.{unsure} {YOURSELF}"
         )))
     }
 
@@ -355,7 +363,6 @@ impl Orchard {
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
-        self.may_go_on(&view, &one.account)?;
         let room = self.disk_for_start(&view.summary.project).await?;
         if let Some(why) = self.was_asked_in_vain(one) {
             return Err(why);
@@ -363,7 +370,7 @@ impl Orchard {
         if let Err(why) = self.is_known_to_have(&account, &one.asks).await {
             return self.has_it_no_more(one, why).await;
         }
-        if let Some(why) = self.just_said_no(&one.account) {
+        if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         let counts = limit::counts_the_rest(one.step);
@@ -389,13 +396,14 @@ impl Orchard {
             return Ok(());
         }
         let account = self.usable(&one.account).await?;
-        let view = self.still_has_its_merges(&one.phase).await?;
+        // An approval meanwhile can have left out steps, so its place can be another one.
+        let (view, position) = self.still_has_its_merges(&one.phase).await?;
         let has_rest = !counts || self.still_leaves_the_rest(&account, looked)?;
-        if self.mark_of(&one.account) != who || !has_rest {
+        if self.tools.who(&one.account) != who || !has_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        let publication = view.yes_for(position);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         fault::point("limit is over");
         let handed = (self.store).go_on_after_limit(SPACE, one, order, known.as_deref());
@@ -408,7 +416,10 @@ impl Orchard {
                 return Ok(());
             }
             Err(store::Refusal::Handoff(
-                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+                Blocked::Paused
+                | Blocked::NeedsPerson
+                | Blocked::NotStopped
+                | Blocked::EditsNotKept,
             )) => return Ok(()),
             Err(why) => return Err(refused(why)),
         };
@@ -427,7 +438,7 @@ impl Orchard {
             self.has_it_no_more(one, why).await?;
             return Ok(None);
         }
-        let who = self.mark_of(&one.account);
+        let who = self.tools.who(&one.account);
         Ok(Some((who, self.who_is_at(&one.own, &one.account).await?)))
     }
 
@@ -473,12 +484,12 @@ impl Orchard {
     }
 
     /// What it builds on is still in its base, or the owner has to say that this is fine.
-    async fn still_has_its_merges(&self, phase: &str) -> Reply<store::TaskView> {
+    async fn still_has_its_merges(&self, phase: &str) -> Reply<(store::TaskView, usize)> {
         let (view, position) = self.phase_in_task(phase).await?;
         if let Some(base) = &view.phases[position].base {
             self.has_its_merges(&view, position, base, None).await?;
         }
-        Ok(view)
+        Ok((view, position))
     }
 
     /// The tool does not take what the owner named. Nothing else takes its place, and they are asked. After
@@ -493,5 +504,18 @@ impl Orchard {
         lock(&self.stuck).remove(&one.phase);
         self.changed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_brief_or_a_new_choice_can_end_the_wait() {
+        assert_eq!(
+            why_asks(WhyAsks::Changed),
+            "Orchard asks you, because the task changed. Check the latest brief, what you approved, the plan and the work so far."
+        );
     }
 }

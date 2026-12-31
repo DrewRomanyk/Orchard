@@ -100,7 +100,7 @@ fn approve(orchard: &Orchard, task: &Value, names: &[&str], tries: Option<i64>) 
 fn new_task(orchard: &Orchard, project: &str) -> Value {
     let task = json!({
         "title": "Quiet hours", "outcome": "At night nothing rings.",
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "design": DESIGN,
     });
     orchard.tap(&format!("/api/projects/{project}/tasks"), &task)
@@ -605,7 +605,7 @@ fn a_yes_with_tries_can_be_taken_back_after_its_last_start() {
         }
         // What the account may spend ends it too, because a try would spend it.
         let budget = |now: &str, was: &str| {
-            let set = json!({ "budget": now, "was": was });
+            let set = json!({ "budget": now, "was": was, "later": true });
             orchard.tap("/api/accounts/stand-in/budget", &set);
         };
         budget("not_set", "no_limit");
@@ -754,7 +754,7 @@ fn a_yes_that_ended_while_its_phase_was_accepted_stays_ended() {
     orchard.until_status(id, "Implement", "result");
     let done = orchard.accept(id, "Implement", false);
     for (now, was) in [("not_set", "no_limit"), ("no_limit", "not_set")] {
-        let set = json!({ "budget": now, "was": was });
+        let set = json!({ "budget": now, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     }
     let reopened = opens_again(&orchard, &done);

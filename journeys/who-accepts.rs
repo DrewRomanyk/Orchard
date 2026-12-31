@@ -25,6 +25,7 @@ fn choices(needs: &[Need]) -> Vec<SetPhase> {
     let choice = |phase: &str, who, needs: &[Need]| SetPhase {
         read_only: phase != "Implement",
         is_review: phase == "Review",
+        designs: false,
         accepts: Accepts {
             phase: phase.into(),
             who,

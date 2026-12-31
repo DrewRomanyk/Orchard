@@ -47,6 +47,14 @@ pub struct Asks {
     pub effort: Option<String>,
 }
 
+// A choice of model or effort wraps the original tap in a string, see Asks::with.
+macro_rules! start_tap {
+    () => {
+        "CASE json_type(c.what,'$[0]') WHEN 'text' THEN c.what->>'$[0]' ELSE c.what END"
+    };
+}
+pub(crate) use start_tap;
+
 impl Asks {
     pub const NOTHING: Self = Self {
         model: None,
@@ -95,11 +103,14 @@ pub struct Order<'a> {
 
 /// The rest of what the owner saw at a first start.
 #[derive(Clone, Copy)]
-struct First<'a> {
-    base: &'a str,
-    earlier: &'a [String],
-    waiting: &'a [i64],
-    keep: bool,
+pub struct First<'a> {
+    pub base: &'a str,
+    pub earlier: &'a [String],
+    pub waiting: &'a [i64],
+    /// The project has this account and these choices from now on, unless it has some already.
+    pub keep: bool,
+    /// See [`Shown::design`].
+    pub design: Option<i64>,
 }
 
 /// What the owner saw of the last worker when they tapped Continue.
@@ -121,6 +132,8 @@ pub struct Shown<'a> {
     pub newer: Option<&'a str>,
     /// What the Host made of both. Only a tap that comes again can do without it.
     pub joins: Option<Joins<'a>>,
+    /// The version that a reviewer of the design would read. `None` for any other step.
+    pub design: Option<i64>,
 }
 
 /// The work so far and the newer commit of the base branch, which the Host joined already.
@@ -235,31 +248,13 @@ impl Store {
             earlier,
             waiting,
             keep: false,
+            design: None,
         };
         self.start_first(tap, phase, first, order).await
     }
 
-    /// The same, and the project has this account and these choices from now on, unless it has some
-    /// already.
-    pub async fn start_and_keep(
-        &self,
-        tap: Tap<'_>,
-        phase: &str,
-        base: &str,
-        earlier: &[String],
-        waiting: &[i64],
-        order: Order<'_>,
-    ) -> Result<Tapped<Handed>> {
-        let first = First {
-            base,
-            earlier,
-            waiting,
-            keep: true,
-        };
-        self.start_first(tap, phase, first, order).await
-    }
-
-    async fn start_first(
+    /// The same as [`Store::start`], with all that the owner saw.
+    pub async fn start_first(
         &self,
         tap: Tap<'_>,
         phase: &str,
@@ -279,7 +274,7 @@ impl Store {
             Some(open) if first.keep => format!("{open},\"keep\"]"),
             _ => what,
         };
-        let what = order.asks.with(what);
+        let what = order.asks.with(with_design(what, first.design));
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -295,6 +290,7 @@ impl Store {
             Err(refusal) => return Ok(refusal.into()),
         };
         let seen = knew
+            && sees_design(&mut tx, tap.space, phase, first.design).await?
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !seen {
@@ -344,7 +340,8 @@ impl Store {
             None => json(&seen),
             Some(newer) => json(&(&seen.0, &seen.1, newer)),
         };
-        let what = order.asks.with(with_pause(what, order.pause));
+        let what = with_design(with_pause(what, order.pause), shown.design);
+        let what = order.asks.with(what);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -370,6 +367,7 @@ impl Store {
         let current = facts.save == shown.save
             && facts.started_from.as_deref() == Some(shown.base)
             && aside.flatten().as_deref() == shown.set_aside
+            && sees_design(&mut tx, tap.space, phase, shown.design).await?
             && sees_waiting(&mut tx, tap.space, phase, &waiting).await?
             && still_stand(&mut tx, tap.space, phase, &earlier).await?
             && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
@@ -402,12 +400,11 @@ impl Store {
     /// Each start and Continue that the owner tapped in a task. A tap whose form is from an older
     /// Orchard is left out, because nobody knows what was on screen.
     pub async fn start_taps(&self, space: &str, task: &str) -> Result<Vec<StartTap>> {
-        // Both forms are written above. A choice of model or effort puts the whole tap in a text of its
-        // own, see `Asks::with`. The third part of a Continue is a commit or a pause.
-        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
-            "WITH told AS (SELECT c.about, c.at,
-                CASE json_type(c.what,'$[0]') WHEN 'text' THEN c.what->>'$[0]' ELSE c.what END
-                AS what FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
+        // The third part of a Continue is a commit or a pause.
+        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(concat!(
+            "WITH told AS (SELECT c.about, c.at, ",
+            start_tap!(),
+            " AS what FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
                 WHERE p.space=? AND p.task=? AND json_valid(c.what))
             SELECT phase, base, plan, at FROM (SELECT about AS phase,
                 CASE what->>'$[0][0]' WHEN 'start' THEN what->>'$[0][2]'
@@ -417,8 +414,8 @@ impl Store {
                     WHEN 'resume' THEN what->>'$[0][4]' END AS plan,
                 CAST(round(unixepoch(at,'subsec')*1000) AS INTEGER) AS at
                 FROM told WHERE json_valid(what))
-            WHERE typeof(base)='text' AND typeof(plan)='integer' ORDER BY at",
-        )
+            WHERE typeof(base)='text' AND typeof(plan)='integer' ORDER BY at"
+        ))
         .bind(space)
         .bind(task)
         .fetch_all(&self.0)
@@ -544,7 +541,7 @@ impl Store {
             JOIN phases p ON p.space=d.space AND p.id=d.phase
             WHERE d.space=? AND d.phase=? AND d.state='leased' AND d.generation=?
             AND e.kind IN (?,?) AND (r.generation<=p.redo_after OR r.publication<>
-                (SELECT max(b.number) FROM publications b WHERE b.space=r.space AND b.task=r.task))
+                (SELECT max(b.number) FROM step_yeses b WHERE b.space=r.space AND b.phase=r.phase))
             ORDER BY d.seq",
         )
         .bind(space)
@@ -792,6 +789,32 @@ pub(crate) fn with_pause(what: String, pause: PauseShown) -> String {
     }
 }
 
+fn with_design(what: String, design: Option<i64>) -> String {
+    match (what.strip_suffix(']'), design) {
+        (Some(open), Some(_)) => format!("{open},{}]", json(&("design", design))),
+        _ => what,
+    }
+}
+
+/// Whether this is the version that a reviewer who starts now would read. Any other step reads none.
+async fn sees_design(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    design: Option<i64>,
+) -> Result<bool> {
+    let newest: Option<i64> = sqlx::query_scalar(
+        "SELECT max(d.revision) FROM phases p
+        JOIN design_versions d ON d.space=p.space AND d.task=p.task
+        WHERE p.space=? AND p.id=? AND p.designs=1 AND p.review=1",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await?;
+    Ok(newest == design)
+}
+
 /// Whether each of these is still the accepted result of a phase before this one.
 async fn still_stand(
     tx: &mut SqliteConnection,
@@ -917,6 +940,7 @@ pub(crate) async fn hand_over(
         Asker::News => Trigger::Awaited,
         Asker::Limit => Trigger::AfterLimit,
         Asker::Answer => Trigger::Answered,
+        Asker::Interrupt => Trigger::Interrupted,
         Asker::Approval => Trigger::ApprovedStart,
     };
     let policy = dispatch(
@@ -945,8 +969,12 @@ pub(crate) async fn hand_over(
     ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let automatic = !matches!(asker, Asker::Owner | Asker::Answer);
+    let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
     let handed = follow(tx, old, facts, order, automatic).await?;
+    // These continue the same work. An approval can start new work even with news ready.
+    if matches!(asker, Asker::Answer | Asker::Interrupt | Asker::News) {
+        crate::limits::continued(tx, old).await?;
+    }
     Ok(Next::Handed(handed))
 }
 

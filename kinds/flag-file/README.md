@@ -54,7 +54,8 @@ before, and a rule by itself acts once for each version.
 **A rollout by its schedule** uses *Give a variant to a share of people* and *Switch the flag*, see `share` in
 [the contract](../../contracts/artifact/README.md#a-share-of-the-people). The rule has to divide people already
 and name the new variant first, because the share in a reading is that of the first one. If an answer
-gets lost, the program compares the flag with the version from before and with the requested setting.
+gets lost, a fresh reading can confirm the requested setting. The old version could mean that somebody
+restored the flag, so the program answers `unsure` and the increase waits for the owner.
 
 Task completion offers to remove a fully allocated split and make its winner
 the default. Static flags need no cleanup. Orchard deduplicates cards.

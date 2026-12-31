@@ -1,11 +1,11 @@
 import type { Inbox, InboxItem, InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
-import { endingMayWait, list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
+import { list, threadState, type ThreadStanding, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. Those in `NEEDS` need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
-const NEEDS: State[] = ["question", "result", "stopped", "unseen", "rollout", "branch", "pull_request", "action", "wish", "to_open", "to_settle", "news", "approve_design", "continue", "start"];
+const NEEDS: State[] = ["question", "result", "stopped", "rollout", "branch", "pull_request", "action", "wish", "to_open", "to_settle", "news", "accept_brief", "approve_design", "continue", "start"];
 
 /** The most urgent first. */
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
@@ -59,26 +59,18 @@ export const leadIs = ({ inbox, projects }: { inbox?: Pick<Inbox, "leads" | "pro
 export type ThreadGroup = Thread["place"] | "waiting";
 
 export function threadGroup(
-  thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> },
+  thread: ThreadStanding & { id: string },
   needs?: readonly string[],
 ): ThreadGroup {
-  if (thread.waits !== undefined || needs?.includes(thread.id)) return "yours";
-  if (thread.place === "working" || thread.status === "working") return "working";
-  if (thread.place === "snoozed" || thread.place === "settled") return thread.place;
-  if ((thread.place as string) === "waiting"
-    || ((thread.isEnding || thread.run?.closing === true) && endingMayWait(thread.run?.ending) && !thread.unread && thread.back === undefined)) return "waiting";
-  return "yours";
+  const state = threadState(thread, needs?.includes(thread.id));
+  // A fresh answer stays above the folds even while Orchard cleans up the run.
+  if (state === "needs" || state === "waiting" && (thread.unread || thread.back !== undefined)) return "yours";
+  return state;
 }
 
 /** The phases that the state of a task is about. */
 const phasesAt = ({ phases }: TaskSummary, state: State, about: InboxItem[]) => (state === "working" ? phases.filter((phase) => phase.status === "working")
   : isQuiet(state) ? [] : phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id)));
-
-/** Those among them that Orchard cannot see at work. */
-export function unseenIn(task: TaskSummary, state: State, about: InboxItem[]) {
-  const of = phasesAt(task, state, about);
-  return { of, unseen: of.filter((phase) => phase.unseen !== undefined) };
-}
 
 /** What comes before Orchard sends work back by itself, in the Host's words. `waits` is about something outside. */
 export const beforeTry = ({ phases }: Pick<TaskSummary, "phases">, about: InboxItem[]): string | undefined =>

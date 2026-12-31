@@ -6,6 +6,7 @@ use orchard_core::{
     AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
     beforehand::{Ended, Since, ended},
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
     tries::{MOST, says},
 };
@@ -15,6 +16,7 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    needs_person::{About, NeedsPerson, held_since},
     pauses::{For, PauseShown, is_paced, pace},
     projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
     read::{limits, lines},
@@ -141,6 +143,12 @@ pub struct ToStart {
     pub signed_in: Option<String>,
     /// See [`crate::GoesOn::without`].
     pub without: Option<String>,
+    /// The owner keeps this start for a person, so it rests.
+    pub needs: Option<NeedsPerson>,
+    /// Its project is paused too.
+    pub paused: bool,
+    /// It rested, and since then its turn went away, such as when the phase before it was opened again.
+    pub away: bool,
 }
 
 /// The newest one of a task, or for a phase with an answer.
@@ -248,8 +256,19 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
+        // For steps that design, `publication` is the yes to the brief, and nothing is approved yet.
+        let first = shown.starts.phases.first().map(|(phase, _)| phase);
+        let (designs, yes): (bool, i64) = sqlx::query_as(
+            "SELECT coalesce((SELECT designs FROM phases WHERE space=?1 AND task=?2 AND id=?3), 0),
+            (SELECT coalesce(max(number),0) FROM step_yeses WHERE space=?1 AND phase=?3)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(first)
+        .fetch_one(&mut *tx)
+        .await?;
         let seen = Seen {
-            publication: shown.publication,
+            publication: if designs { 0 } else { shown.publication },
             newest: shown.newest,
             plan: shown.plan,
             phases: shown.starts.phases,
@@ -257,6 +276,7 @@ impl Store {
             starts_from: Some(shown.starts.starts_from),
         };
         let same = shown.publication > 0
+            && (!designs || shown.publication == yes)
             && is_as_seen(&mut tx, space, task, seen).await?
             && is_as_shown(&mut tx, space, task, shown.starts).await?;
         if !same {
@@ -360,8 +380,11 @@ impl Store {
             tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
-        if pace(&mut tx, space, For::Phase(phase)).await? == Pace::Paused {
-            return Ok(Err(Refusal::Handoff(Blocked::Paused)));
+        let tapped = one.answers.then_some(one.at);
+        match pace(&mut tx, space, For::Phase(phase), tapped).await? {
+            Pace::Paused => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
+            Pace::NeedsPerson => return Ok(Err(Refusal::Handoff(Blocked::NeedsPerson))),
+            Pace::Runs => {}
         }
         // Another run can have found the limit a moment ago.
         if limits(&mut *tx, space, 0)
@@ -416,6 +439,27 @@ async fn end(tx: &mut SqliteConnection, number: i64, as_word: &str) -> Result<bo
         .execute(tx)
         .await?;
     Ok(ended.rows_affected() == 1)
+}
+
+/// The owner takes this one back.
+pub(crate) async fn take_back(tx: &mut SqliteConnection, number: i64) -> Result<bool> {
+    end(tx, number, "taken_back").await
+}
+
+/// When the owner answered, so that this phase goes on.
+pub(crate) async fn answered_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT max(b.at) FROM beforehand b JOIN beforehand_phases s USING(number)
+        WHERE b.space=? AND s.phase=? AND b.answers IS NOT NULL AND b.ended IS NULL",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await
 }
 
 /// What the owner took back or changed for more than one yes.
@@ -514,7 +558,9 @@ pub(crate) async fn ready(
             if found.iter().any(|other| other.phase == phase) {
                 continue;
             }
+            let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
                 limited: limited.contains_key(&one.account),
@@ -527,13 +573,109 @@ pub(crate) async fn ready(
                 at: one.at,
                 signed_in: one.signed_in.clone(),
                 without: one.without.clone(),
+                paused: paused.is_some(),
+                away: false,
             });
         }
     }
     Ok(found)
 }
 
-/// What [`Store::allow`] lets start on this account.
+/// Remembers what has its turn and only rests because a person has to start it, so that whoever ends that
+/// later sees it also if its turn goes away before. **Whatever can bring a turn calls this.** A try is
+/// only for the no that it answers, and another no is something new.
+pub(crate) async fn note_rests(tx: &mut SqliteConnection, space: &str) -> Result<()> {
+    let any: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM needs_person
+        WHERE space=? AND action='start' AND ended_at IS NULL)",
+    )
+    .bind(space)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !any {
+        return Ok(());
+    }
+    let mut all = ready_or_paused(tx, space).await?;
+    all.retain(|one| one.needs.is_some() && !one.again);
+    set_rested(tx, &all, true).await
+}
+
+pub(crate) async fn set_rested(
+    tx: &mut SqliteConnection,
+    all: &[ToStart],
+    rested: bool,
+) -> Result<()> {
+    for one in all {
+        sqlx::query("UPDATE beforehand_phases SET rested=?1 WHERE number=?2 AND phase=?3")
+            .bind(rested)
+            .bind(one.approval)
+            .bind(&one.phase)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// What has its turn, whether a pause is in its way too or not. An archived project is paused as well.
+async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let mut all = ready(tx, space, None).await?;
+    let paused: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT project FROM held_tasks WHERE space=?")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+    for project in &paused {
+        all.extend(ready(tx, space, Some(project)).await?);
+    }
+    Ok(all)
+}
+
+/// What is kept for a person now of all that may start: what has its turn, and what rested before its turn
+/// went away.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let mut all = ready_or_paused(tx, space).await?;
+    let rested: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT s.number, s.phase FROM beforehand_phases s JOIN beforehand b USING(number)
+        WHERE b.space=? AND b.ended IS NULL AND s.rested=1",
+    )
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !rested.is_empty() {
+        let rested: BTreeSet<_> = rested.into_iter().collect();
+        for (task, one) in given(tx, space, None).await? {
+            for phase in &one.phases {
+                if !rested.contains(&(one.number, phase.id.clone()))
+                    || all.iter().any(|other| other.phase == phase.id)
+                {
+                    continue;
+                }
+                let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
+                all.push(ToStart {
+                    needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
+                    task: task.clone(),
+                    phase: phase.id.clone(),
+                    limited: false,
+                    follows: phase.follows,
+                    again: false,
+                    answers: one.answers,
+                    account: one.account.clone(),
+                    asks: one.asks.clone(),
+                    approval: one.number,
+                    at: one.at,
+                    signed_in: one.signed_in.clone(),
+                    without: one.without.clone(),
+                    paused: false,
+                    away: true,
+                });
+            }
+        }
+    }
+    all.retain(|one| one.needs.is_some());
+    Ok(all)
+}
+
+/// What [`Store::allow`] lets start on this account. Not what a person has to start there.
 pub(crate) async fn held_by_budget(
     tx: &mut SqliteConnection,
     space: &str,
@@ -549,7 +691,7 @@ pub(crate) async fn held_by_budget(
         Some(Budget::NoLimit | Budget::Left) | None => false,
     };
     let mut all = ready(tx, space, None).await?;
-    all.retain(|one| one.account == account && holds(one));
+    all.retain(|one| one.account == account && one.needs.is_none() && holds(one));
     Ok(all)
 }
 
@@ -694,9 +836,10 @@ pub(crate) async fn add(
     if starts.signed_in.is_none() && kind_named(&kind).says_who() {
         return Ok(Err(Refusal::NobodyNamed));
     }
+    // Without a yes of the owner that it could work from, a step waits for nothing that this can give.
     let open: Vec<(String, i64)> = sqlx::query_as(
         "SELECT phase, coalesce(generation,0) FROM phase_facts
-        WHERE space=? AND task=? AND accepted=0 AND left_out=0",
+        WHERE space=? AND task=? AND accepted=0 AND left_out=0 AND publication>0",
     )
     .bind(space)
     .bind(task)
@@ -774,11 +917,12 @@ async fn write(
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            answers,without,tries,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-            (SELECT max(number) FROM publications WHERE space=?1 AND task=?2),
+            answers,without,tries,designs,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, p.designs,
+            (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
-            (SELECT version FROM plans WHERE space=?1 AND task=?2) RETURNING number",
+            (SELECT version FROM plans WHERE space=?1 AND task=?2)
+        FROM phases p WHERE p.space=?1 AND p.id=?12 RETURNING number",
     )
     .bind(space)
     .bind(task)
@@ -791,6 +935,7 @@ async fn write(
     .bind(on.answers)
     .bind(on.without)
     .bind(on.tries)
+    .bind(phases.first().map(|(phase, _)| *phase))
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
@@ -802,6 +947,7 @@ async fn write(
             .execute(&mut *tx)
             .await?;
     }
+    note_rests(tx, space).await?;
     Ok(number)
 }
 
@@ -850,10 +996,18 @@ async fn select(
             JOIN phases p ON p.space=s.space AND p.id=s.phase
             WHERE s.number=b.number AND p.redo_after>=s.follows) AS reopened,
         a.budget NOT IN ('not_set', 'spent') AS may_spend,
-        b.publication<>(SELECT max(n.number) FROM publications n
-            WHERE n.space=b.space AND n.task=b.task)
-        OR b.revision<>(SELECT max(r.number) FROM revisions r
-            WHERE r.space=b.space AND r.task=b.task) AS design,
+        -- A design that an agent wrote is no other brief, or it would end the yes that it came from.
+        -- Once the owner approved one, the yes to the brief is used up.
+        iif(b.designs=1, b.publication<>(SELECT max(y.number) FROM brief_yes y
+                WHERE y.space=b.space AND y.task=b.task)
+            OR EXISTS (SELECT 1 FROM publications n WHERE n.space=b.space AND n.task=b.task)
+            OR EXISTS (SELECT 1 FROM revisions r WHERE r.space=b.space AND r.task=b.task
+                AND r.number>b.revision AND NOT EXISTS (SELECT 1 FROM design_versions v
+                    WHERE v.space=r.space AND v.task=r.task AND v.revision=r.number)),
+            b.publication<>(SELECT max(n.number) FROM publications n
+                WHERE n.space=b.space AND n.task=b.task)
+            OR b.revision<>(SELECT max(r.number) FROM revisions r
+                WHERE r.space=b.space AND r.task=b.task)) AS design,
         b.plan<>p.version AS waits,
         EXISTS (SELECT 1 FROM drops d WHERE d.space=b.space AND d.task=b.task AND d.at>b.at)
             AS dropped,

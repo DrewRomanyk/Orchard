@@ -60,6 +60,10 @@ pub enum Refusal {
     /// Reopen the phase first. Nobody would read this now.
     PhaseDone,
     PhaseBlocked(Blocker),
+    /// This revision is a brief, and an agent of this task designs first.
+    NoDesign,
+    /// Its workflow has a review, and none of this design is complete. The owner can say that they want none.
+    NotReviewed,
     Answer(question::Refused),
     Handoff(handoff::Blocked),
     /// A check failed, is missing or still runs, and the owner did not accept that.
@@ -108,8 +112,11 @@ pub enum Refusal {
         /// It has it now.
         now: bool,
     },
-    /// Half of a pull request is outside already. This is the title of its task.
-    HalfSent(String),
+    /// Everything still in the way at the instant the owner tried to archive.
+    ArchiveBlocked {
+        half_sent: Vec<crate::UnfinishedRequest>,
+        flags: Vec<crate::WatchedFlag>,
+    },
 }
 
 impl From<Held> for Refusal {

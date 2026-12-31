@@ -60,7 +60,7 @@ The page groups the work of a task under three headings. They come from what is 
 | One task | Its own copy of the workflow, with what is different for it. The owner sees the difference when they approve the task. |
 | Space, project, initiative | "Always needs a person": for each action, so for example "merging in this project". It only ever takes away. No workflow, task or Lead can give it back. |
 
-An action happens by itself only if the workflow allows it and no level holds it back. The page of each task says which of them asked for the tap, for example: "Needs your tap, because ridgeline-web always asks before a merge."
+An action happens by itself only if the workflow allows it and no level holds it back. The page of each task says which of them asked for the tap, for example: "Needs your tap, because ridgeline-web always asks before a merge." The last row is built, see [021](../decisions/021-needs-a-person.md).
 
 | Action | In the default workflow |
 |---|---|

@@ -80,7 +80,7 @@ test("a start is told in one line only if there is nothing else to say about it"
   assert.equal(plainStart(phase, { ...project, paused: { number: 1, at, by: "Drew", goesOn: [task.id] } }, codex), false);
   assert.equal(plainStart({ ...phase, startsWithout: { says, asksFirst: false } }, project, codex), false);
   for (const change of [
-    { available: false }, { asking: true }, { limit: { until: at, guessed: true } }, { kept: { at, why: says } }, { plugin: "away" }, { byUse: { mark: "m", number: 1 } }, { budget: "spent" },
+    { available: false }, { asking: true }, { limit: { until: at, guessed: true } }, { kept: { at, why: says } }, { plugin: "away" }, { billed: "by_use" }, { billed: "unknown" }, { budget: "spent" },
   ] as const) assert.equal(plainStart(phase, project, { ...codex, ...change } as typeof codex), false, JSON.stringify(change));
 });
 
@@ -125,7 +125,7 @@ test("a result is accepted in its row whatever speaks against it, unless the Hos
   assert.equal(of((phase) => { phase.status = "working"; }), undefined, "the worker goes on from it");
   assert.equal(of((phase) => { phase.result!.decision = { kind: "accepted" } as never; }), undefined);
   assert.equal(of((_, task) => { task.stage = "dropped"; }), undefined);
-  assert.equal(of((_, task) => { task.design.publication!.number++; }), undefined, "the design was approved again");
+  assert.equal(of((phase) => { phase.yes++; }), undefined, "the design was approved again");
 });
 
 test("how the checks ended is said in a few words, and only passed ones pass", () => {

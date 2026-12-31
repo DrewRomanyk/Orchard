@@ -1,7 +1,7 @@
 // Guards tap, data: only the newest changes have the button that accepts, and no words are lost
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
-import { audit, beside, dock, doing, expect, made, more, type Orchard, part, presses, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
+import { about, audit, beside, dock, doing, expect, made, more, type Orchard, part, presses, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -11,7 +11,7 @@ const wide = () => test.info().project.name === "desktop";
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", "Codex"],
   ["t-names", "The Lead is looking at a question", "Codex"],
-  ["t-guide", "Brief to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
+  ["t-guide", "Ready to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
 ] as const) {
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
@@ -118,6 +118,7 @@ test("what a worker asks stands there word for word, and a long block of code wh
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
   await expect(page.getByRole("group", { name: /asks$/ })).toContainText(`Asks to be allowed: “${request.requestedScope}”`);
+  await expect(page.getByText(/Your reply can’t give the tool more access/)).toBeVisible();
   // Whose words these are stands there for the eye too.
   await expect(page.getByText("The worker asks", { exact: true })).toBeVisible();
 
@@ -128,6 +129,54 @@ test("what a worker asks stands there word for word, and a long block of code wh
   const code = page.getByRole("group", { name: "What the worker says it made" }).locator("pre");
   await expect(code).toContainText("This deletes everything.");
   expect(await code.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});
+
+test("a request for access offers a reply without suggesting a grant", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  request.kind = "permission";
+  request.requestedScope = "Bash";
+  const grant = "Grant Bash for this phase";
+  for (const words of [request, request.original!]) {
+    words.ask = "May I run Bash commands here?";
+    words.situation = "The tool refused my test command.";
+    words.options[0]!.label = grant;
+    words.options[0]!.consequence = "I can run the tests.";
+    words.recommendation = grant + ". I can then run the tests.";
+  }
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect.soft(card.getByText("Your reply can’t give the tool more access, so anything it blocked will probably stay blocked.")).toBeVisible();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await expect.soft(card).toContainText("The Lead wrote: “Grant Bash for this phase. I can then run the tests.”");
+  await expect.soft(card.getByRole("radio", { name: /Grant Bash/ })).toHaveAccessibleName(/^Reply “Grant Bash for this phase”/);
+  await card.getByRole("radio", { name: /What the worker asked/ }).check();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await card.getByRole("radio", { name: /Something else/ }).check();
+  const note = "Try the test command on its own.";
+  await card.getByLabel("Your answer in your own words").fill(note);
+  await dock(page).getByRole("button", { name: "Send reply and run again" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/requests/req-keep/answer", body: { wording: 1, note, continues: { plan: 0 } } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("responseId");
+});
+
+test("a request for access can be left unanswered when the owner ends the work", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  delete request.original;
+  request.kind = "permission";
+  request.ask = "May I clear the cache?";
+  request.situation = "I have not tried to delete anything yet.";
+  request.requestedScope = "Delete the cache";
+  request.options = [];
+  delete request.leadNote;
+  request.recommendation = "Keep it until the tests pass.";
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect(card.getByText(/anything it blocked will probably stay blocked/)).toBeVisible();
+  await expect(card).toContainText("The worker wrote: “Keep it until the tests pass.”");
+  await expect(card).not.toContainText(/Suggested|suggests:/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page.getByRole("heading", { name: "This task is dropped" })).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-aside/drop"]);
 });
 
 test("a worker's summary keeps its lines, lists and code, and nothing in it becomes a link", async ({ page, orchard }) => {
@@ -766,12 +815,12 @@ test("a task opens at a design that waits, and one tap below the text decides ab
 test("the button says who starts, with room for the way, on a small phone with large text", async ({ page, orchard }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
-  orchard.mock.world.accounts[1]!.name = "Claude Code, through T3 Code";
+  orchard.mock.world.accounts[1]!.name = "Claude Code of the whole team";
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Claude Code/);
-  await expect(start).toContainText(/Claude Code, through T3 Code chooses the model.*On your Claude plan/);
-  const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
+  await expect(start).toContainText(/Claude Code of the whole team chooses the model.*Claude plan/);
+  const go = dock(page).getByRole("button", { name: "Start with Claude Code of the whole team" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
   expect(inside.x + inside.width).toBeLessThanOrEqual(around.x + around.width);
@@ -789,14 +838,16 @@ test("a start that the owner cannot make here says why", async ({ page, orchard 
   await expect(dock(page).getByRole("button", { name: /^Start/ })).toBeDisabled();
 });
 
-test("where the work is kept, who did it and who pays stand under Details, which is closed", async ({ page, orchard }) => {
+test("where the work is kept and who did it stand under Details, which is closed", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   const main = page.getByRole("main");
   const details = main.locator("details").filter({ hasText: /^Details/ });
   await expect(details).not.toHaveAttribute("open", "");
-  await expect(main.getByText("Who pays")).toHaveCount(0);
+  await expect(main.getByText("Last save", { exact: true })).toHaveCount(0);
   await details.getByText("Details").click();
-  for (const name of ["Commit", "Branch", "Started from", "Last save", "Brief", "Agent", "Who pays", "Can reach", "Started"]) await expect(details.getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["Commit", "Branch", "Started from", "Last save", "Brief", "Agent", "Started"]) await expect(details.getByText(name, { exact: true })).toBeVisible();
+  await expect(details).toContainText("AgentCodex");
+  await expect(details).not.toContainText(/Who pays|Can reach|Access|Each run uses its limits|No network/);
   await expect(details).toContainText("so far");
   await audit(page);
 });
@@ -1191,7 +1242,7 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
   const result = page.getByRole("region", { name: "Result of Build" });
   const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
   await expect(accept).toBeEnabled();
-  // Orchard ran this one itself, or its plugin said that nobody did.
+  // Orchard ran this one itself.
   await expect(result).not.toContainText("to this agent");
 
   const says = async (steered: Required<NonNullable<typeof build.result>>["steered"], text: string) => {
@@ -1199,7 +1250,6 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
     orchard.mock.changed([task.id], []);
     await expect(result.getByText(text, { exact: true })).toBeVisible();
   };
-  await says({ word: "not_yet", products: ["Omnigent"], plugins: ["omnigent"] }, "Orchard cannot tell yet whether somebody also wrote to this agent in Omnigent.");
   await says({ word: "unknown", products: ["T3 Code", "Omnigent"], plugins: ["t3-code", "omnigent"] }, "Orchard cannot tell whether somebody also wrote to this agent in T3 Code or Omnigent.");
   await expect(accept).toBeEnabled();
   await expect(result.getByRole("link", { name: "See the log" })).toHaveCount(0);
@@ -1396,4 +1446,41 @@ test("the thread of a phase stands beside the task, with the field for its worke
   await page.keyboard.press("Escape");
   await expect(talk).toHaveCount(0);
   await expect(strip).toBeFocused();
+});
+
+test("a run says which model worked, in the details and among the workers so far", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [review, task] = mock.phase("t-pays-review");
+  const main = page.getByRole("main");
+  await orchard.open("tasks/t-pays");
+  const agent = (await about(page)).getByRole("definition").filter({ hasText: /^Claude Code/ });
+  // Nobody chose or named one.
+  await expect(agent).toHaveText("Claude Code");
+  const models = (...named: [string, boolean][]) => {
+    review.run!.models = named.map(([name, answered]) => ({ name, answered }));
+    mock.changed([task.id]);
+  };
+  models();
+  await expect(agent).toContainText("Model not known");
+  models(["gpt-one", false]);
+  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered");
+  models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);
+  await expect(agent).toContainText("Model: gpt-one, then gpt-two");
+  models(["gpt-one", false], ["<b>gpt-two</b>", true]);
+  await expect(agent).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered");
+  await audit(page);
+  // A tool of Orchard's own that does not say it.
+  delete review.run!.models;
+  review.run!.asks = { model: "gpt-one" };
+  mock.changed([task.id]);
+  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered");
+
+  const [build] = mock.phase("t-late-build");
+  build.run!.models = [{ name: "gpt-one", answered: true }];
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await main.getByText("Details", { exact: true }).click();
+  await expect(main.getByRole("definition").filter({ hasText: /^Codex/ })).toContainText("Model: gpt-one");
+  await expect(main.getByRole("heading", { name: "2 workers so far" })).toBeVisible();
+  await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
+  await audit(page);
 });
