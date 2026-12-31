@@ -1707,22 +1707,32 @@ finish
     let question = host.task(&alarms)["requests"][0].clone();
     assert_eq!(question["with"], "owner", "{question:#}");
     let first = |host: &Orchard| host.get(&pause)["starts"][0].clone();
-    assert_eq!(first(&host)["name"], "Verify");
-    assert_eq!(first(&host)["detail"], Value::Null);
+    let before = first(&host);
+    assert_eq!(before["name"], "Verify");
+    assert_eq!(before["detail"], Value::Null);
     host.stop();
 
     let command = format!("{}; true", counts(&place));
     keep(&place, "claude", &gateway.address, &command);
     let host = Orchard::start(&place);
     ready(&host);
-    let next = first(&host);
-    let why = "Work was changed since you approved this, so it asks you again.";
-    assert_eq!(next["detail"], why);
+    // The change now ends the approval at startup, before even a preview can use it.
+    assert_eq!(host.get(&pause)["starts"], json!([]));
+    let ended = host.task(&task)["startsItself"].clone();
+    assert_eq!(ended["holds"], false, "{ended}");
+    assert_eq!(
+        ended["says"],
+        "Verify stopped automatic starts. The Work account changed."
+    );
+    let path = format!("/api/projects/{project}/go-on");
+    let stale = json!([{"phaseId":before["phaseId"],"approval":before["approval"]}]);
+    assert_eq!(
+        host.refused(&path, &json!({"pause":1,"starts":stale})).0,
+        409
+    );
     thread::sleep(std::time::Duration::from_secs(1));
     assert!(!place.path("token-runs").exists(), "nobody needed a token");
-    let starts = json!([{ "phaseId": next["phaseId"], "approval": next["approval"] }]);
-    let on = json!({ "pause": 1, "starts": starts });
-    host.tap(&format!("/api/projects/{project}/go-on"), &on);
+    host.tap(&path, &json!({ "pause": 1, "starts": [] }));
     wait_for(|| host.task(&task)["startsItself"]["holds"] == false);
     assert_eq!(phase(&host.task(&task), "Verify")["run"], Value::Null);
     assert!(!place.path("token-runs").exists());
@@ -1808,8 +1818,8 @@ fn what_was_approved_beforehand_ends_with_the_account() {
     host.accept(&task, "Implement", true);
     thread::sleep(std::time::Duration::from_secs(2));
     let shown = host.task(&task);
-    let why = "It does not start by itself any more, because its account was taken away, or a \
-               phase started on another one.";
+    assert_eq!(shown["startsItself"]["holds"], false);
+    let why = "Verify stopped automatic starts. The Work account changed.";
     assert_eq!(shown["startsItself"]["says"], why);
     assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
     assert_eq!(gateway.asked().len(), 0);
