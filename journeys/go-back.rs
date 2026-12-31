@@ -1534,7 +1534,10 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let why = not_back(&place, &[&older.to_string()], "");
     assert!(why.contains("There is no copy"), "{why}");
 
-    place.rows("PRAGMA user_version = 2147483647");
+    place.rows(&format!(
+        "PRAGMA user_version = {}",
+        orchard_store::VERSION + 1
+    ));
     let why = not_back(&place, &[&older.to_string()], "");
     let data = place.data().canonicalize().unwrap();
     let whose = format!("/orchard' go-back --data {}", data.display());
