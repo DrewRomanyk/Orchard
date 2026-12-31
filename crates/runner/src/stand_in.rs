@@ -19,7 +19,7 @@
 //! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`, and `"$last:n@with_lead"` the last one that stands beside the text `with_lead`. |
 //! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
 //! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
-//! | `about WORDS STEP` | Does the step only if that message has one of these words, such as `late\|cancel` |
+//! | `about WORDS STEP`, `unless-about WORDS STEP` | Does the step if that message has one of these words, such as `late\|cancel`, or if it has none |
 //! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer |
 //! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever. A call that Orchard refused has the word `refused`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
@@ -49,6 +49,7 @@
 //! first line, both cut if they are long. Once `reply_to_owner` answered it, no message waits until
 //! the next `take_messages`.
 //!
+//! In a design, `{answer}` is the latest decision in the brief and `{outcome}` the task's goal.
 //! A heading `== run 2` starts the steps for the second and later workers of a phase.
 //!
 //! **One call is not in the script.** Orchard's prompt tells every agent to get its brief first, and
@@ -220,8 +221,10 @@ impl Actor<'_> {
                     return self.act(text);
                 }
             }
-            "about" => {
-                if (self.wish.as_ref()).is_some_and(|wish| has_one(&wish.text, first)) {
+            "about" | "unless-about" => {
+                if (self.wish.as_ref())
+                    .is_some_and(|wish| has_one(&wish.text, first) == (word == "about"))
+                {
                     return self.act(text);
                 }
             }
@@ -391,6 +394,11 @@ impl Actor<'_> {
             wish.fill_in(&mut input);
         }
         fill_in(&mut input, &self.answer);
+        if tool == "write_design"
+            && let Some(Value::String(text)) = input.get_mut("text")
+        {
+            fill_design(text, &self.answer);
+        }
         if self.connection.is_none() {
             self.connection = Some(Connection::open(self.mcp)?);
         }
@@ -570,6 +578,26 @@ fn has(value: &Value, word: &str) -> bool {
     }
 }
 
+fn fill_design(text: &mut String, brief: &Value) {
+    let decision = brief["takenUp"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|one| one["kind"] == "decision")
+        .and_then(|one| one["text"].as_str())
+        .and_then(|words| words.split_once("\n\n"))
+        .map_or("", |(_, answer)| {
+            answer.strip_prefix("None of these\n\n").unwrap_or(answer)
+        });
+    let goal = brief["task"]["outcome"].as_str().unwrap_or_default();
+    *text = text
+        .split("{answer}")
+        .map(|part| part.replace("{outcome}", goal))
+        .collect::<Vec<_>>()
+        .join(decision);
+}
+
 fn fill_in(value: &mut Value, answer: &Value) {
     match value {
         Value::String(text) => {
@@ -683,6 +711,18 @@ mod tests {
         let mut given = json!({ "answers": "$last:n", "first": "$n", "none": "$last:lead" });
         fill_in(&mut given, &answer);
         assert_eq!(given, json!({ "answers": 5, "first": 3, "none": null }));
+    }
+
+    #[test]
+    fn a_design_uses_the_last_decision_without_expanding_the_owners_words() {
+        let brief = json!({"task":{"outcome":"Show {answer}"}, "takenUp":[
+            {"kind":"decision", "text":"Who?\n\nA first visit"},
+            {"kind":"decision", "text":"When?\n\nNone of these\n\nAt {outcome}."},
+            {"kind":"note", "text":"Another thing"}
+        ]});
+        let mut text = "{outcome}: {answer}".to_owned();
+        fill_design(&mut text, &brief);
+        assert_eq!(text, "Show {answer}: At {outcome}.");
     }
 
     #[test]
