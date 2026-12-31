@@ -36,7 +36,10 @@ test("a delete names the source of this flag even when another has the same key"
   one!.artifactId = flag.id;
   other!.flag = one!.flag;
   await orchard.open("tasks/t-pays");
-  await card(page, "who-pays").first().getByRole("button", { name: "Delete the flag…" }).click();
+  const picked = card(page, "who-pays").first();
+  await expect(picked.getByRole("heading", { name: /who-pays/ })).toContainText(flag.theirs);
+  await expect(picked.getByText(/No file/)).toContainText(flag.theirs);
+  await picked.getByRole("button", { name: "Delete the flag…" }).click();
   await expect(page.getByRole("group", { name: "Delete who-pays" })).toContainText(flag.theirs);
 });
 

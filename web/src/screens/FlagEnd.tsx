@@ -55,7 +55,7 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
         </ul>
       )}
       {reads && <p className="text-sm">Is it still read? <Inert text={reads} /></p>}
-      {!over && <Names names={names} />}
+      {!over && <Names names={names} source={source} />}
       {tells && <More title="What the agent is told">{() => <p className="text-sm"><Inert text={tells} /></p>}</More>}
       {asked && deletes && (
         <div id={question} tabIndex={-1} role="group" aria-label={`Delete ${flag}`} className="note grid grid-cols-[minmax(0,1fr)] gap-2 outline-none">
@@ -99,12 +99,13 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
   );
 }
 
-/** The files that still have its name. That says nothing about what they do with it, so it holds nothing up. */
-function Names({ names }: { names: string[] | undefined }) {
-  if (!names) return <p className="text-sm text-muted-foreground">Nobody could search the code for its name.</p>;
-  if (!names.length) return <p className="text-sm">No file of the project has its name.</p>;
+/** A name alone can match a different flag, so these are only possible uses. */
+function Names({ names, source }: { names: string[] | undefined; source: string | undefined }) {
+  const which = source ? `the flag at ${source}` : "this flag";
+  if (!names) return <p className="wrap-anywhere text-sm text-muted-foreground">Nobody could search the code for <Inert text={which} />.</p>;
+  if (!names.length) return <p className="wrap-anywhere text-sm">No file matched the search for <Inert text={which} />.</p>;
   return (
-    <More title={names.length === 1 ? "1 file still has its name" : `${names.length} files still have its name`}>
+    <More title={<span className="wrap-anywhere">Possible uses of <Inert text={which} /> ({names.length})</span>}>
       {() => <ul className="grid list-none gap-0.5 text-sm">{names.map((one) => <li key={one}><code className="wrap-anywhere"><Inert text={one} /></code></li>)}</ul>}
     </More>
   );
