@@ -282,7 +282,7 @@ async fn interrupt(
     source: Option<&str>,
 ) -> Result<()> {
     // The caller skips continuing yes answers.
-    let again = event.again(false);
+    let again = event.again();
     if again.places {
         sqlx::query(
             "UPDATE artifact_links AS l SET deploy_after=a.looks FROM artifacts a, tasks t
@@ -307,8 +307,9 @@ async fn interrupt(
             ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
         ).bind(space).bind(task).bind(project).execute(&mut *tx).await?;
     }
-    if again.absence {
-        sqlx::query(&format!(
+    // All of these changes require a new absence, even if a known
+    // percentage would stand on its own.
+    sqlx::query(&format!(
             "{REQUIRE_LOOK}rollout IN (SELECT r.id FROM rollouts r
                 JOIN tasks t ON t.space=r.space AND t.id=r.task JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
                 WHERE r.space=?1 AND (?2 IS NULL OR t.id=?2) AND (?3 IS NULL OR t.project=?3)
@@ -316,7 +317,6 @@ async fn interrupt(
         )).bind(space).bind(task).bind(project).bind(source)
             .bind(again.flag)
             .execute(tx).await?;
-    }
     Ok(())
 }
 
@@ -338,6 +338,20 @@ pub(crate) async fn attempted(
     Ok(())
 }
 
+/// The same sources that interrupt the task must also hold back urgent
+/// looks while they are unavailable. Absence answers the flag question.
+macro_rules! interrupts {
+    ($gone:literal) => {
+        concat!(
+            "((NOT ",
+            $gone,
+            " AND r.artifact=a.id) OR r.place=a.id OR a.contains IS NOT NULL
+         OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space))"
+        )
+    };
+}
+pub(crate) use interrupts;
+
 /// An unavailable source interrupts each task that needs it, including
 /// deployments for which no successful reading has ever been kept.
 pub(crate) async fn unread(
@@ -346,13 +360,11 @@ pub(crate) async fn unread(
     id: &str,
     gone: bool,
 ) -> Result<()> {
-    let tasks=sqlx::query_scalar::<_,String>(
+    let tasks=sqlx::query_scalar::<_,String>(concat!(
         "SELECT DISTINCT l.task FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
          JOIN rollouts r ON r.space=l.space AND r.task=l.task
-         WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND
-         ((NOT ?3 AND r.artifact=?2) OR r.place=?2 OR a.contains IS NOT NULL
-         OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=?1))"
-    ).bind(space).bind(id).bind(gone).fetch_all(&mut *tx).await?;
+         WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL AND ", interrupts!("?3")
+    )).bind(space).bind(id).bind(gone).fetch_all(&mut *tx).await?;
     for task in tasks {
         interrupt(
             tx,

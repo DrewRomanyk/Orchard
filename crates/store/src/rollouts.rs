@@ -2033,6 +2033,21 @@ impl Store {
             said = next(&schedule, &given).1;
             reading = Some((read, agent));
         }
+        // A deployment or merge can invalidate an answer between the look
+        // and this decision. It is stale, not an unreadable source to wait on.
+        if matches!(said, Next::Stands(Why::FlagUnknown))
+            && looked.flag.is_some()
+            && crate::artifacts::stale_look(&mut tx, space, flag).await?
+        {
+            return Ok(FlagMove::Stale);
+        }
+        if matches!(said, Next::Stands(Why::CannotTellLive(_)))
+            && matches!(looked.place, AtPlace::Looked(_))
+            && let Some(place) = row.try_get::<Option<&str>, _>("place")?
+            && crate::artifacts::stale_look(&mut tx, space, place).await?
+        {
+            return Ok(FlagMove::LookAtPlace);
+        }
         // Whoever waits for the change asks for it as well, or it would wait for a look by chance.
         let needs_place = matches!(
             said,

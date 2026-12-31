@@ -244,6 +244,40 @@ pub struct ToLook {
     pub not_before: Option<i64>,
     /// A change made the last reading stale before the next scheduled look.
     pub needs_look: bool,
+    /// The first consecutive failed look. A confirmed absence is an answer.
+    pub failed_since: Option<i64>,
+}
+
+const LOOKS: &str = concat!(
+    "WITH silent AS MATERIALIZED (
+        SELECT DISTINCT l.task,a.id FROM artifacts a
+        JOIN artifact_links l ON l.space=a.space AND l.artifact=a.id AND l.ended IS NULL
+        JOIN rollouts r ON r.space=l.space AND r.task=l.task
+        WHERE a.space=?1 AND a.why IS NOT NULL AND ", flag_ends::interrupts!("a.gone"), ")
+    SELECT id, kind, theirs, version, asked_at, not_before,
+        iif(a.gone,NULL,a.why_since) AS failed_since,
+        EXISTS(SELECT 1 FROM artifact_links l JOIN silent s ON s.task=l.task
+            WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND s.id<>a.id) AS other_silent,
+        ", flag_ends::evidence!(), ", EXISTS(SELECT 1 FROM artifact_links l
+        WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.deploy_after>0 AND l.deploy_after>=a.kept) AS place_due FROM artifacts a
+    WHERE space=?1"
+);
+
+// A failure ends the evidence, but cannot hurry another source. Once it
+// answers, both the poller and a step in progress see the outstanding look.
+fn needs_look(row: &SqliteRow) -> Result<bool> {
+    Ok(!row.try_get::<bool, _>("other_silent")?
+        && (row.try_get("place_due")?
+            || flag_ends::observation(row)? == flag_ends::Observation::AwaitingLook))
+}
+
+pub(crate) async fn stale_look(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<bool> {
+    let row = sqlx::query(&format!("{LOOKS} AND a.id=?2"))
+        .bind(space)
+        .bind(id)
+        .fetch_one(tx)
+        .await?;
+    Ok(row.try_get::<Option<&str>, _>("unread")?.is_none() && needs_look(&row)?)
 }
 
 impl Store {
@@ -294,9 +328,7 @@ impl Store {
     /// archived project needs nothing.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "SELECT id, kind, theirs, version, asked_at, not_before, {}, EXISTS(SELECT 1 FROM artifact_links l
-                WHERE l.space=a.space AND l.artifact=a.id AND l.ended IS NULL AND l.deploy_after>0 AND l.deploy_after>=a.kept) AS place_due FROM artifacts a
-            WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
+            "{LOOKS} AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
             OR EXISTS (SELECT 1 FROM artifact_links l
@@ -321,8 +353,7 @@ impl Store {
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
                     AND j.project=t.project)))
-            ORDER BY coalesce(asked_at,0), id",
-            flag_ends::evidence!()
+            ORDER BY coalesce(asked_at,0), id"
         ))
         .bind(space)
         .bind(now - STAYS)
@@ -334,8 +365,8 @@ impl Store {
                 kind: row.try_get("kind")?,
                 theirs: row.try_get("theirs")?,
                 version: row.try_get("version")?,
-                needs_look: row.try_get("place_due")?
-                    || flag_ends::observation(row)? == flag_ends::Observation::AwaitingLook,
+                needs_look: needs_look(row)?,
+                failed_since: row.try_get("failed_since")?,
                 asked_at: row.try_get("asked_at")?,
                 not_before: row.try_get("not_before")?,
             })
@@ -440,7 +471,7 @@ impl Store {
                     ).bind(space).bind(id).fetch_one(&mut *tx).await?);
                 sqlx::query(
                     "UPDATE artifacts SET gone=gone AND NOT ?8, why=iif(gone=1 AND NOT ?8,why,?1),
-                    why_since=min(coalesce(why_since,?2),?2), not_before=?3,
+                    why_since=iif(?8,?2,min(coalesce(why_since,?2),?2)), not_before=?3,
                     older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since),
                     older_held=older_held OR ?7
                     WHERE space=?4 AND id=?5",

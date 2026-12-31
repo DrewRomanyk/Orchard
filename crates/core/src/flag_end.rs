@@ -12,7 +12,6 @@ const SHOWS: i64 = 5 * 60_000;
 /// of a flag may restore it while nobody can tell what is deployed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Evidence {
-    Restart,
     Resumed,
     MergeChanged,
     PlacesChanged,
@@ -21,7 +20,6 @@ pub enum Evidence {
     /// A change from an explicit no to yes.
     Deployed,
     Live,
-    Gone,
 }
 
 /// Which answers must be obtained again. Even an in-flight answer may
@@ -30,40 +28,30 @@ pub enum Evidence {
 pub struct Again {
     pub places: bool,
     pub flag: bool,
-    pub absence: bool,
 }
 
 impl Evidence {
     /// A continuing yes is the only deployment reading that leaves a
     /// previous absence in order. A confirmed 100% variant stands on its
     /// own through a merge while the cleanup is still being deployed.
-    pub fn again(self, continuous: bool) -> Again {
+    pub fn again(self) -> Again {
         use Evidence::*;
         match self {
-            Gone => Again {
-                places: false,
-                flag: false,
-                absence: false,
-            },
             Live => Again {
                 places: false,
                 flag: false,
-                absence: !continuous,
             },
             Deployed => Again {
                 places: false,
                 flag: true,
-                absence: true,
             },
             MergeChanged => Again {
                 places: true,
                 flag: false,
-                absence: true,
             },
-            Restart | Resumed | PlacesChanged | Unclear | RolledBack => Again {
+            Resumed | PlacesChanged | Unclear | RolledBack => Again {
                 places: true,
                 flag: true,
-                absence: true,
             },
         }
     }
@@ -77,15 +65,6 @@ pub struct Stretch {
 }
 
 impl Stretch {
-    pub fn after(self, event: Evidence) -> Self {
-        use Evidence::*;
-        let again = event.again(self.live);
-        Self {
-            live: matches!(event, Live | Deployed) || self.live && !again.places,
-            gone: event == Gone || self.gone && !again.absence,
-        }
-    }
-
     pub fn complete(self) -> bool {
         self.live && self.gone
     }
@@ -648,41 +627,6 @@ mod tests {
             Next::Over,
         ] {
             assert!(!leaves.may_keep(Code::Merged), "{leaves:?}");
-        }
-    }
-}
-
-#[test]
-fn every_order_of_the_two_answers_and_the_gaps() {
-    use Evidence::*;
-    let alphabet = [
-        Live,
-        Gone,
-        Unclear,
-        Restart,
-        Resumed,
-        PlacesChanged,
-        RolledBack,
-    ];
-    // Independent model: read the journal backwards to the most recent interruption.
-    // There must be a yes followed by an absence in the remaining suffix.
-    for len in 0..=4 {
-        for mut n in 0..alphabet.len().pow(len) {
-            let mut history = Vec::new();
-            let mut evidence = Stretch::default();
-            for _ in 0..len {
-                let event = alphabet[n % alphabet.len()];
-                n /= alphabet.len();
-                history.push(event);
-                evidence = evidence.after(event);
-            }
-            let mut suffix = history
-                .iter()
-                .rev()
-                .take_while(|e| matches!(e, Live | Gone));
-            let may_end = suffix.any(|e| *e == Gone) && suffix.any(|e| *e == Live);
-            assert_eq!(evidence.complete(), may_end, "end {history:?}");
-            assert_eq!(evidence.everyone(Flag::Gone), may_end, "wait {history:?}");
         }
     }
 }
