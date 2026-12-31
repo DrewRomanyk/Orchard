@@ -118,13 +118,17 @@ impl Office {
         self.desk.store.wish("home", task).await
     }
 
-    /// Most agents ask while they work on an earlier step, and what is sent is the result of the last one.
-    async fn is_of_an_earlier_step(&self, task: &str, wish: &WishView) -> Result<()> {
-        let sql = "UPDATE create_wishes SET (phase, generation)=(SELECT r.phase, r.generation FROM results r
-            JOIN phases p ON p.id=r.phase WHERE p.task=? ORDER BY p.position LIMIT 1 OFFSET 1) WHERE id=?";
-        let moved = sqlx::query(sql).bind(task).bind(&wish.id);
-        assert_eq!(moved.execute(&self.desk.raw).await?.rows_affected(), 1);
-        Ok(())
+    /// The Lead asks while the work is still under review. Accepting the review keeps the same files.
+    async fn asked_before_review(&self) -> Result<(String, WishView)> {
+        let desk = &self.desk;
+        let task = desk.ready("A").await?;
+        desk.accept(&task, 0).await?;
+        desk.accept(&task, 1).await?;
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let wish = self.asks(&self.lead, &task, "It is done.").await?;
+        desk.accept(&task, 2).await?;
+        Ok((task, wish))
     }
 
     /// Nobody has to answer it any more.
@@ -827,11 +831,7 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
                     .execute(&desk.raw)
                     .await?;
             }
-            let task = office.accepted("A").await?;
-            desk.drop(&task).await?;
-            desk.take_up(&task).await?;
-            let wish = office.asks(&office.lead, &task, "It is done.").await?;
-            office.is_of_an_earlier_step(&task, &wish).await?;
+            let (task, wish) = office.asked_before_review().await?;
             let asks = (HOW, CameBack::TakenUp.says());
             let of = office.due(&task).await?.expect("a question");
             let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
@@ -866,11 +866,7 @@ async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again
 async fn what_an_agent_asked_for_waits_also_if_the_work_was_open_at_the_tap() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let task = office.accepted("A").await?;
-    desk.drop(&task).await?;
-    desk.take_up(&task).await?;
-    let wish = office.asks(&office.lead, &task, "It is done.").await?;
-    office.is_of_an_earlier_step(&task, &wish).await?;
+    let (task, wish) = office.asked_before_review().await?;
     let asks = (HOW, CameBack::TakenUp.says());
     let of = office.due(&task).await?.expect("a question");
     let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
@@ -1321,11 +1317,7 @@ async fn what_an_earlier_run_left_is_no_question_again() -> Result<()> {
 async fn what_the_owner_sent_is_no_question_again() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let task = office.accepted("A").await?;
-    desk.drop(&task).await?;
-    desk.take_up(&task).await?;
-    let before = office.asks(&office.lead, &task, "It is done.").await?;
-    office.is_of_an_earlier_step(&task, &before).await?;
+    let (task, before) = office.asked_before_review().await?;
     let wish = office.asks(&office.lead, &task, "Really.").await?;
     assert_ne!(wish.id, before.id);
     desk.lets_rules_act(&task).await?;
