@@ -52,6 +52,7 @@ fn ended_because(why: Over) -> String {
 
 /// What the tools said against a start, so that they are not asked again after every change.
 pub(super) struct InVain {
+    pub account: String,
     generation: i64,
     asked: Instant,
     why: Refusal,
@@ -483,6 +484,7 @@ impl Orchard {
 
     fn asked_in_vain(&self, one: &ToGoOn, why: &Refusal) {
         let vain = InVain {
+            account: one.account.clone(),
             generation: one.generation,
             asked: Instant::now(),
             why: why.clone(),

@@ -52,6 +52,42 @@ fn readings(rollout: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn a_log_waits_for_the_list_without_spending_a_read_or_asking_the_owner() {
+    let shop = Shop::new();
+    let readable = readable_models(&shop.place);
+    readable(true);
+    let host = shop.host();
+    let (task, log) = with_logs(&shop, &host);
+    let ask = || host.tap("/api/accounts/codex/ask", &json!({}));
+    ask();
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+    host.tap("/api/accounts/codex/budget", &budget);
+    let body = json!({ "artifactId": log, "accountId": "codex", "yes": true });
+    host.tap(&format!("/api/tasks/{task}/log-readers"), &body);
+    let mut body = chosen(&host, &task);
+    body["rollouts"][0]["reader"] = json!({"accountId":"codex","asks":{"model":"six"}});
+    host.tap(&format!("/api/tasks/{task}/approve"), &body);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    readable(false);
+    ask();
+    shop.passes(DAY, 0.01);
+    let waiting = until_seen(&host, &task, |one| {
+        text(&one["now"]).contains("cannot read the models of Codex")
+    });
+    assert!(readings(&waiting).is_empty(), "{waiting}");
+    assert_eq!(shop.flag().1, 10);
+    let began = shop.place.path("tools/started");
+    assert!(!began.exists());
+    readable(true);
+    ask();
+    until_seen(&host, &task, |_| began.exists());
+    let args = fs::read_to_string(began).unwrap();
+    assert!(args.contains("six"), "{args}");
+}
+
+#[test]
 fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     let shop = Shop::new();
     plays(

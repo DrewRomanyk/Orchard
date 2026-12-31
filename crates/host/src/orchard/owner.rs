@@ -3553,6 +3553,7 @@ impl OwnerDesk for Orchard {
         self.ask_in_time(account).await;
         let (orchard, id) = (self.clone(), account.to_owned());
         blocking(move || orchard.tools.owner_asked(&id)).await?;
+        lock(&self.asked_in_vain).retain(|_, wait| wait.account != account);
         // What was left is not known any more, and the store cannot tell that.
         self.everything_changed();
         self.maybe_free.notify_one();
