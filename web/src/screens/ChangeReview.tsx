@@ -13,6 +13,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { accountName, count, isFinished, list, modelWord, short, toolWord } from "../ui/words.ts";
 import { checksChanged, onlyPassed } from "./Accept.tsx";
+import { useWhoGoesOn } from "./AgentLine.tsx";
 import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.ts";
 import { approved, designChanged, NO_BRANCHES } from "./facts.ts";
 import { Files, type Marks } from "./Files.tsx";
@@ -267,7 +268,7 @@ function Code({ of: { finding: { found: { place } }, gone }, reviewed }: { of: P
   return (
     <>
       {gone && <p className="border-b border-border px-3 py-1.5 text-sm text-muted-foreground">This line has changed since. The reviewer saw this:</p>}
-      {lines && <CodeSnippet lines={lines} />}
+      {lines && <CodeSnippet lines={lines} path={place!.file} />}
     </>
   );
 }
@@ -353,6 +354,7 @@ function Send({ way: { is, phase, result, to }, review, view, focus }: { way: Ex
   const again = useReopening(task, phase, result.id);
   const account = accounts?.find(({ id }) => id === phase.run?.accountId);
   const follows = goesOn(phase.run?.generation ?? 0, phase, account, accounts !== undefined && project !== undefined);
+  const who = useWhoGoesOn({ task, phase, project }, follows, account);
   const checks = checksFor(result.commit, phase).map(({ name, state, attempt }) => ({ name, state, attempt }));
   const facts = { review: { id: review.resultId, findings: review.findings }, back: is === "back", publication: result.publication, approved: approved(task), checks, ...factsToGoOn(phase, task, project, accounts) };
   const shown = useShown(again && { ...again, ...facts }, {
@@ -364,7 +366,7 @@ function Send({ way: { is, phase, result, to }, review, view, focus }: { way: Ex
   const off = follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.")
     : n === 0 ? "Choose Follow or Ask for a finding first." : unasked && `Write your question for finding ${unasked.number}.`;
   return (
-    <Act look="go" change={change} shown={shown} off={off || is === "again" && again && stopsFirst(again)} onAct={(was) => {
+    <Act who={who} look="go" change={change} shown={shown} off={off || is === "again" && again && stopsFirst(again)} onAct={(was) => {
       const chosen = sentOf(choices);
       const more = { note: noteOf(review, chosen), findings: { reviewId: was.review.id, chosen }, ...(follows === "continues" && continuing(was)) };
       const then = {

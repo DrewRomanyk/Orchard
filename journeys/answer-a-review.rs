@@ -136,7 +136,7 @@ impl Work {
             account: "codex",
             phases: &phases,
             policy: order().policy,
-            signed_in: Some("drew"),
+            signed_in: Some("person"),
             before: StartsShown::default(),
             asks: &Asks::NOTHING,
             pause: PauseShown::default(),
@@ -148,6 +148,9 @@ impl Work {
             revision: 1,
             newest: 1,
             publication: 0,
+            accepted: 0,
+            review: None,
+            drafts: None,
             plan: work.desk.plan(&work.task).await?.version,
             closes: &[],
             stops: &[],
@@ -218,6 +221,7 @@ impl Work {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design: None,
         };
         let next = self.desk.store.resume(tap(), &of.id, shown, order);
         self.signed_in(next.await?).await
@@ -226,7 +230,7 @@ impl Work {
     /// The runner says who that is as soon as the agent runs.
     async fn signed_in(&self, started: Tapped<Handed>) -> Result<Tapped<Handed>> {
         if let Tapped::Done(handed) = &started {
-            self.desk.store.runs_for(&handed.worker, "drew").await?;
+            self.desk.store.runs_for(&handed.worker, "person").await?;
         }
         Ok(started)
     }
@@ -344,6 +348,7 @@ impl Work {
             closes: &[],
             saves: &screen.saves,
             opens: None,
+            design: None,
             left_out: None,
         };
         let sends = Sends {
@@ -372,9 +377,9 @@ impl Work {
                 ..order()
             };
             let store = &self.desk.store;
-            let start = store.start_approved("home", &one.phase, &base, order, Some("drew"));
+            let start = store.start_approved("home", &one.phase, &base, order, Some("person"));
             let handed = start.await?.expect("it may start");
-            store.runs_for(&handed.worker, "drew").await?;
+            store.runs_for(&handed.worker, "person").await?;
             all.push(handed);
         }
         Ok(all)
