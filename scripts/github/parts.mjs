@@ -69,15 +69,22 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
   }
   for (const one of told) {
     if (!wanted.includes(one.part)) wrong.push(`nobody asked for ${one.part}`);
-    else if (counts) {
-      if (one.division !== plan.division) wrong.push(`${one.part} used another division`);
+    else {
+      if (counts && one.division !== plan.division) wrong.push(`${one.part} used another division`);
       const { kind, at } = readPart(one.part), seen = new Set();
-      for (const { name } of one.steps) {
+      for (const { name, isRepeat, share } of one.steps) {
+        const planned = plan.steps.find(step => step.name === name);
         // Page jobs and the Web step build the page locally while the shared build runs.
         const local = name === "Web: build the page" && (kind === "pages" || kind === "small");
-        if (seen.has(name) || !plan.steps.some(step => step.name === name) || !local && (kindOf(name) !== kind || at !== 1 && !isDivided(name)))
+        if (seen.has(name) || !planned || !local && (kindOf(name) !== kind || at !== 1 && !isDivided(name)))
           wrong.push(`unexpected step "${name}" in ${one.part}`);
+        if (Boolean(isRepeat) !== Boolean(planned?.isRepeat) || share?.late?.length && (!planned?.isRepeat || counts))
+          wrong.push(`${one.part} disagrees with the plan about repeats of "${name}"`);
         seen.add(name);
+      }
+      for (const { step } of one.late) {
+        if (counts || !seen.has(step) || !plan.steps.some(one => one.name === step && one.isRepeat))
+          wrong.push(`${one.part} ran out of time for "${step}"`);
       }
     }
     if (one.commit !== commit) wrong.push(`${one.part} ran ${one.commit?.slice(0, 7)}`);
@@ -87,7 +94,7 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
     if (!isSame(one.everyStep, plan.steps.map(step => step.name))) wrong.push(`${one.part} chose other steps than the plan`);
   }
   if (wrong.length > 0) return wrong;
-  for (const { name } of plan.steps) {
+  for (const { name, isRepeat } of plan.steps) {
     const kind = kindOf(name), its = told.filter(({ part }) => readPart(part).kind === kind).filter(({ part }) => isDivided(name) || readPart(part).at === 1);
     const ran = its.map(one => one.steps.find(step => step.name === name));
     if (name === "Web: build the page" && its.length === 0) continue;
@@ -96,7 +103,7 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
       continue;
     }
     // `none` is a share without a test, and only a repeat may find no time. Neither can have run something.
-    const isGood = ({ is, isRepeat, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
+    const isGood = ({ is, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
     // One that failed says so by itself, and can have ended before it named its tests. If all named them, one that nobody ran still shows.
     if (!isDivided(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.share?.all)) continue;
@@ -107,8 +114,7 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
       continue;
     }
     // Only an ordinary check can run out of time for repeats.
-    const late = ran[0].isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
-    if (counts && late.length) wrong.push(`a part left out repeats of "${name}"`);
+    const late = isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
     const copies = Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
     const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
     const expected = new Set(all), without = all.filter(key => !played.has(key) && !missed.has(key));

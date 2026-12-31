@@ -18,7 +18,7 @@ const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
   "Rust: new and changed tests, 5 times", "Rust: build the Host for the page", "Rust: Orchard as a service"];
 const RUST = NAMES[4], AGAIN = NAMES[7], PAGES = NAMES[5];
-const plan = { commit: SHA, since: OLD, guarded: ["rights"], steps: NAMES.map(name => ({ name, kind: kindOf(name), seconds: name === RUST ? 4000 : 0 })) };
+const plan = { commit: SHA, since: OLD, guarded: ["rights"], steps: NAMES.map(name => ({ name, kind: kindOf(name), isRepeat: name === AGAIN, seconds: name === RUST ? 4000 : 0 })) };
 const TESTS = Array.from({ length: 10 }, (_, at) => `journeys/a.rs test_${at}`);
 const said = { rust: many => `test result: ok. ${many} passed; 0 failed; 1 ignored; 0 measured`, other: "ℹ pass 3\nℹ fail 0\nℹ skipped 0" };
 
@@ -30,7 +30,7 @@ function good(its = plan) {
     return { commit: SHA, since: OLD, division: its.division, part: text, what: "the quick check", everyStep, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
       steps: names.map((name) => {
         const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 }).flatMap(key => Array(Number(/, (\d+) times$/.exec(name)?.[1] ?? 1)).fill(key));
-        return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
+        return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: Boolean(its.steps.find(step => step.name === name).isRepeat), ...(all && { share: { all, ran, late: [], untried: [] } }) };
       }) };
   });
 }
@@ -115,6 +115,24 @@ test("parts that do not agree on what there is to run have no result", () => {
     assert.equal(end(told).state, "error");
   }
 });
+
+for (const [what, change] of [
+  ["a first play called a repeat", (one, step) => {
+    step.isRepeat = true;
+    step.share.late.push(step.share.ran.pop());
+  }],
+  ["a missing repeat mark", (one, step, told) => stepOf(told, one.part, AGAIN).isRepeat = false],
+  ["a first play both made and missed", (one, step) => step.share.late.push(step.share.ran[0])],
+  ["an unplanned delay even when all tests ran", (one, step) => one.late.push({ step: RUST, key: step.share.ran[0] })],
+  ["a second copy", (one, step) => one.steps.push(step)],
+  ["a copy in the wrong part", (one, step, told) => told.find(other => other.part === "host").steps.push(step)],
+]) {
+  test(`the ordinary plan refuses ${what}`, () => {
+    const told = good(), one = told.find(report => report.part === "rust:1/3");
+    change(one, stepOf(told, one.part, RUST), told);
+    assert.equal(end(told).state, "error");
+  });
+}
 
 test("only a repeat may lack time, and then the result says so", () => {
   for (const [name, state] of [[RUST, "error"], [AGAIN, "success"]]) {
@@ -901,7 +919,7 @@ test("the queue reserves status names and only its decision can be the required 
 test("another copy never counts for a missing one, within a step or across parts", () => {
   for (const kind of ["pages", "host", "rust"]) {
     const name = kind === "rust" ? AGAIN : `Browser: test:${kind === "host" ? "host" : "browser"}, 10 times`;
-    const its = { ...plan, steps: [{ name, kind, seconds: 10_000 }] };
+    const its = { ...plan, steps: [{ name, kind, seconds: 10_000, isRepeat: true }] };
     const parts = Object.values(partsOf(its)).flat();
     const reports = parts.map((part, i) => {
       const mine = TESTS.filter((_, at) => at % parts.length === i);

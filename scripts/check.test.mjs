@@ -651,6 +651,13 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
   appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
   appendFileSync(join(root, "web/tests/browser/ask.spec.ts"), '\ntest("one more", async () => {});\n');
   try {
+    const file = join(root, "plan.json");
+    const planned = runWith({}, [], "--quick", first, "--plan", file);
+    assert.equal(planned.status, 0, planned.said);
+    const { steps } = JSON.parse(readFileSync(file, "utf8"));
+    rmSync(file);
+    assert.deepEqual(steps.filter(one => one.isRepeat).map(one => one.name).sort(),
+      ["Browser: test:browser, 10 times", "Rust: new and changed tests, 5 times"]);
     for (const more of [{}, LANE]) {
       const { status, said, began } = runWith(more, [], "--quick", first);
       assert.equal(status, 0, said);
