@@ -1203,14 +1203,14 @@ async fn last_permission(
         if pace(tx, space, For::Lead(&project), None).await? == orchard_core::Pace::Paused {
             return Ok(Err("The project is paused."));
         }
+        let at = (space, &*artifact, &*action);
+        if needs(tx, at, (&task, &says), of_kind).await?.is_some() {
+            return Ok(Err("You chose that this needs a person here."));
+        }
         if crate::drafted::drafted(tx, space, &artifact, kind).await? != Drafted::No {
             return Ok(Err(
                 "It is a draft, or it was one and you did not say yes to what is there now.",
             ));
-        }
-        let at = (space, &*artifact, &*action);
-        if needs(tx, at, (&task, &says), of_kind).await?.is_some() {
-            return Ok(Err("You chose that this needs a person here."));
         }
         if let Some(plan) = prepared {
             let place = Place {

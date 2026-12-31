@@ -1695,14 +1695,17 @@ fn needing_a_person_at_the_last_permission_leaves_a_question() {
     let (desk, host, project, hold, at) = waiting_to_merge("a merge asks to send");
     keeps_for_a_person(&host, &project, "merge");
     hold.go_on();
-    until("it asks", || {
-        let now = host.tap(&format!("{at}/look"), &json!({}));
-        now["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|one| one["state"] == "asks")
+    until("the reservation ends", || {
+        host.get(&at)["actions"][0]["state"] == "refused"
     });
+    let now = host.get(&at);
+    assert_eq!(now["afterDraft"]["byItself"][0]["asks"], true, "{now}");
+    assert_eq!(desk.merges(), 0);
+    host.tap(
+        &format!("{at}/after-draft"),
+        &json!({"version":now["version"],"again":0,"byItself":now["afterDraft"]["byItself"]}),
+    );
+    until("it asks", || host.get(&at)["actions"][0]["state"] == "asks");
     assert_eq!(desk.merges(), 0);
     let now = host.get(&at);
     assert!(
@@ -1842,7 +1845,7 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
         if point == "accept recorded" {
             hold.on();
         } else {
-            fs::write(desk.github.join("lags"), "").unwrap();
+            fs::write(desk.github.join("pushing"), "").unwrap();
             let _ = fs::remove_file(desk.github.join("arrived"));
         }
         std::thread::scope(|all| {
@@ -1865,7 +1868,7 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
             if point == "accept recorded" {
                 hold.go_on();
             } else {
-                fs::remove_file(desk.github.join("lags")).unwrap();
+                fs::remove_file(desk.github.join("pushing")).unwrap();
             }
             tap.join().unwrap();
         });
