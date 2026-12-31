@@ -287,7 +287,13 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
             Ask::Delete => {
                 let tried = end.tried.as_ref();
                 let before = tried.map_or_else(String::new, |tried| {
-                    format!("The last try did not delete it.{} ", what_said(tried))
+                    use orchard_core::rollout::Ended;
+                    let last = match tried.ended {
+                        Ended::Unsure | Ended::Running => "Nobody knows whether the last try deleted it. The flag is there now.",
+                        Ended::Did => "The program says it deleted the flag. The flag is there now.",
+                        Ended::Refused => "The last try did not delete it.",
+                    };
+                    format!("{last}{} ", what_said(tried))
                 });
                 format!("{before}No code that runs asks for the flag any more. Delete it?")
             }
@@ -928,6 +934,35 @@ mod tests {
             said.contains("program says") && said.contains("source still shows"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn asking_again_does_not_claim_that_a_lost_try_failed() {
+        use orchard_core::rollout::Ended;
+        let next = Next::Asks(Ask::Delete);
+        let mut view = end(next);
+        for (ended, expected) in [
+            (Ended::Unsure, "Nobody knows"),
+            (Ended::Did, "program says"),
+            (Ended::Refused, "did not delete"),
+        ] {
+            view.tried = Some(store::TriedToDelete {
+                action: "delete".into(),
+                ended,
+                says: Some("The flag is there.".into()),
+                at: 1,
+            });
+            let says = says_next(&flag("menu"), &view, next);
+            assert!(
+                says.contains(expected) && says.contains("The flag is there."),
+                "{says}"
+            );
+            assert_eq!(
+                says.contains("did not delete"),
+                ended == Ended::Refused,
+                "{says}"
+            );
+        }
     }
 
     #[test]
