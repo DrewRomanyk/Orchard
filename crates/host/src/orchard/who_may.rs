@@ -1549,6 +1549,11 @@ mod tests {
             (OnAnother, "", None),
             (Out, "", None),
             (Free, "lower", Some("Once “Data” is merged")),
+            (
+                Sending,
+                "lower",
+                Some("Merge “Data” first. Orchard is still checking what reached GitHub."),
+            ),
             (Held, "lower", None),
             (Unaccepted, "lower", None),
         ] {

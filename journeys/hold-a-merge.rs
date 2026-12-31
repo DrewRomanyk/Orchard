@@ -2238,11 +2238,16 @@ async fn a_new_dependency_stops_a_prepared_merge_and_one_waiting_to_go_out() -> 
 
 #[tokio::test]
 async fn releasing_a_hold_promises_no_merge_that_the_change_cannot_make() -> Result<()> {
-    for (state, free, stopped) in [
-        ("open", false, true),
-        ("another", false, false),
-        ("out", false, false),
-        ("accepted", true, false),
+    use orchard_core::merging::Place;
+    for (state, unanswered, expected) in [
+        ("open", false, Place::OnOpen),
+        ("open", true, Place::OnOpen),
+        ("another", false, Place::OnAnother),
+        ("another", true, Place::OnAnother),
+        ("out", false, Place::Out),
+        ("out", true, Place::Out),
+        ("accepted", false, Place::Free),
+        ("accepted", true, Place::Free),
     ] {
         let change = on_top().await?;
         if state != "open" {
@@ -2260,24 +2265,48 @@ async fn releasing_a_hold_promises_no_merge_that_the_change_cannot_make() -> Res
                 .sql("UPDATE lines SET out_by=1 WHERE number=1")
                 .await?;
         }
-        change.hold().await?;
+        let case = format!("{state}, unanswered push {unanswered}");
         let store = &change.desk.store;
+        if unanswered {
+            change
+                .sql(
+                    "UPDATE sendings SET state='half', onto=number, number=NULL, stood=NULL,
+                    request_there='maybe', unsure_since=1, let_be=1 WHERE id='s-1'",
+                )
+                .await?;
+            let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+            let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE id='s-1'")
+                .fetch_one(&change.desk.raw)
+                .await?;
+            for accepting in [None, Some(result.as_str())] {
+                let after = store
+                    .merge_after_lower("home", &there, &change.kind, accepting)
+                    .await?;
+                assert_eq!(
+                    after,
+                    (expected == Place::OnOpen).then(|| (Merging::Sending, "The data".into())),
+                    "{case}, accepting {accepting:?}"
+                );
+            }
+        }
+        change.hold().await?;
         let view = store
             .merge_view("home", &change.id, ("orchard/pull-request", &change.kind))
             .await?;
-        assert_eq!(view.place.stops_tap(), stopped, "{state}");
+        assert_eq!(view.place, expected, "{case}");
+        assert_eq!(view.place.stops_tap(), state == "open", "{case}");
         let rules = store
             .rules_here("home", &change.id, &change.kind, 10)
             .await?;
         assert_eq!(
             rules.iter().any(|one| one.merges_by_itself),
-            free,
-            "{state}"
+            expected == Place::Free,
+            "{case}"
         );
         assert_eq!(
             rules.iter().any(|one| one.merges_after_lower),
-            state == "open",
-            "{state}"
+            expected == Place::OnOpen,
+            "{case}"
         );
     }
     Ok(())

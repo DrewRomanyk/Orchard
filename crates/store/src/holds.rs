@@ -752,13 +752,11 @@ pub(crate) async fn after_hold(
     }
     let (place, _) = place(tx, (space, artifact), version).await?;
     let possible = match place {
-        Place::Free => {
-            sending
-                || matches!(
-                    work_at(tx, space, artifact, version).await?.0,
-                    Work::LinkedOnly | Work::Accepted
-                )
-        }
+        Place::Free | Place::OnOpen if sending => true,
+        Place::Free => matches!(
+            work_at(tx, space, artifact, version).await?.0,
+            Work::LinkedOnly | Work::Accepted
+        ),
         Place::OnOpen => work_at(tx, space, artifact, version).await?.0 == Work::Accepted,
         Place::Out | Place::OnAnother => false,
     };
@@ -1083,7 +1081,7 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let (mut here, below) =
             in_orchard(&mut tx, (space, &there.id), &there.version, accepting).await?;
-        if here.place != Place::OnOpen || here.work != Work::Accepted {
+        if here.place != Place::OnOpen || !(here.sending || here.work == Work::Accepted) {
             return Ok(None);
         }
         here.place = Place::Free;
