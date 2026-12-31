@@ -18,10 +18,11 @@ import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
 import { keyOf, MOST_BY_CHANCE, ROW_TRIES, verdict } from "../chance.mjs";
-import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
+import { isDivided, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
-import { GROUP } from "../places.mjs";
+import { LINUX } from "../places.mjs";
+import { layout } from "./divisions.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, read as readLog, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
@@ -35,11 +36,11 @@ export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
 export function partsOf({ steps, division = "ordinary" }) {
-  if (!["ordinary", "group"].includes(division)) throw new Error("Unknown division of the check.");
+  const { counts } = layout(division);
   const all = [...Map.groupBy(steps, one => one.kind)].flatMap(([kind, its]) => {
     const { seconds, most } = DIVIDED[kind] ?? { seconds: Infinity, most: 1 };
     const divided = its.some(one => isDivided(one.name));
-    const of = !divided ? 1 : division === "group" ? GROUP[kind] : Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds)));
+    const of = !divided ? 1 : counts ? counts[kind] : Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds)));
     // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
     if (kind === "build" && its.every(one => one.name === "Web: build the page")) return [];
     return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
@@ -59,6 +60,7 @@ const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
  */
 export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan)).flat() }) {
   const wrong = [];
+  const { kindOf, counts } = layout(plan.division ?? "ordinary");
   if (plan.commit !== commit) return [`the plan belongs to ${plan.commit?.slice(0, 7)}`];
   for (const name of wanted) {
     const its = told.filter(one => one.part === name);
@@ -66,6 +68,17 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
   }
   for (const one of told) {
     if (!wanted.includes(one.part)) wrong.push(`nobody asked for ${one.part}`);
+    else if (counts) {
+      if (one.division !== plan.division) wrong.push(`${one.part} used another division`);
+      const { kind, at } = readPart(one.part), seen = new Set();
+      for (const { name } of one.steps) {
+        // Page jobs and the Web step build the page locally while the shared build runs.
+        const local = name === "Web: build the page" && (kind === "pages" || kind === "small");
+        if (seen.has(name) || !plan.steps.some(step => step.name === name) || !local && (kindOf(name) !== kind || at !== 1 && !isDivided(name)))
+          wrong.push(`unexpected step "${name}" in ${one.part}`);
+        seen.add(name);
+      }
+    }
     if (one.commit !== commit) wrong.push(`${one.part} ran ${one.commit?.slice(0, 7)}`);
     if (one.isStopped) wrong.push(`${one.part} was stopped`);
     // `main` can move while a check runs, and then another choice can have steps of the same names.
@@ -92,8 +105,9 @@ export function gaps({ plan, told, commit, wanted = Object.values(partsOf(plan))
       wrong.push(`the parts of "${name}" do not agree on its tests`);
       continue;
     }
-    // Only a repeat may lack time, because the same test has run once before it.
+    // Only an ordinary check can run out of time for repeats.
     const late = ran[0].isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
+    if (counts && late.length) wrong.push(`a part left out repeats of "${name}"`);
     const copies = Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
     const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
     const expected = new Set(all), without = all.filter(key => !played.has(key) && !missed.has(key));
@@ -159,7 +173,14 @@ export function result({ plan, told, commit, seconds, what }) {
 }
 
 /** Only a complete whole run can excuse a first failure. An unreported test or a failed repeat is never a pass. */
-export function queueResult({ plan, told, commit, base, seconds }) {
+export function queueResult({ plan, told, commit, base, seconds, division }) {
+  const missing = title => ({ state: "error", title: "No result: " + title, text: "" });
+  if (!["group", "pages-10"].includes(division) || plan.division !== division) return missing("the plan did not use the selected division");
+  const { kindOf } = layout(division), names = new Set(plan.steps.map(step => step.name));
+  if (names.size !== plan.steps.length || !names.has("Contracts") || !names.has("Browser: test:browser") || plan.steps.some(step => step.kind !== kindOf(step.name)))
+    return missing("the plan does not match the selected division");
+  const { build, behind, alone } = partsOf(plan);
+  if (!build.length || behind.length + alone.length !== LINUX) return missing("the plan lacks part of the whole check");
   const what = "the whole", answer = result({ plan, told, commit, seconds, what });
   const incomplete = plan.since !== base || told.some(one => one.what !== what || !Array.isArray(one.failures) || !Array.isArray(one.unnamed)
     || one.steps.some(step => step.is === "not run" || isDivided(step.name) && !step.share?.all));
@@ -207,7 +228,8 @@ async function plan() {
   mkdirSync(TOLD, { recursive: true });
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
-  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now(), division: process.env.DIVISION || "ordinary" };
+  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
+  if (said.division !== (process.env.DIVISION || "ordinary")) throw new Error("The plan changed the selected division.");
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
@@ -255,7 +277,7 @@ async function join() {
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
   const group = event().merge_group, parts = names.map(read);
   let answer = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
-    : (group ? queueResult : result)({ plan: its, told: parts, commit, base: process.env.BASE || group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
+    : (group ? queueResult : result)({ plan: its, told: parts, commit, division: process.env.DIVISION, base: process.env.BASE || group?.base_sha, seconds: (Date.now() - its.began) / 1000, what: runs });
   // A lost result job can hide a failure that its parts already reported. Never use an earlier pass to fill a gap.
   const previous = path(temporary, "previous");
   if (group && existsSync(previous)) {
