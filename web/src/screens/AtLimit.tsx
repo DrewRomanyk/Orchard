@@ -14,7 +14,7 @@ import { AgentWords, NextAgent, NotListed } from "./AgentLine.tsx";
 import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { Paid } from "./Paid.tsx";
+import { ExtraAccess, Paid } from "./Paid.tsx";
 
 const NAME = "When its limit is reached";
 const ASKS = "Waits until the reset, then asks you";
@@ -100,7 +100,8 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
       {next && step !== "ask" && (
         <p id={consent} className="note">
           {taps ? <>Orchard starts nothing there by itself. It asks you to go on with <AgentWords account={next} of={nextAs(known?.asks)} />.</>
-            : <>With this you let Orchard start the next run without asking you, {step === "reset" ? <>after the reset, with the same model<Paid account={account} /></> : <>at once, with <AgentWords account={next} of={nextAs(known?.asks)} /></>}.</>}
+            : <>With this you let Orchard start the next run without asking you, {step === "reset" ? <>after the reset, with the same model on <Inert text={account.name} /><Paid account={account} /></> : <>at once, with <AgentWords account={next} of={nextAs(known?.asks)} /></>}.</>}
+          <ExtraAccess account={next} />
           {" "}It counts for runs on tasks that reach the limit from now on.
           {step !== "reset" && (taps ? " If Orchard cannot tell when the limit resets, or if the next agent reaches a limit too, it asks you without proposing this backup."
             : " Orchard still asks you if it cannot tell when the limit resets, or if the next agent reaches a limit too.")}

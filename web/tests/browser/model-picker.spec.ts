@@ -495,20 +495,21 @@ test("the picker stays above its button if the page moves on in the same moment"
   expect(sides).toEqual(["top"]);
 });
 
-test("one line says whose money it is, and a plan stands there only if Orchard knows that it pays", async ({ page, orchard }) => {
+test("start and the picker show an account name and distinguish charges, free runs and unknown billing", async ({ page, orchard }) => {
   const [codex] = orchard.mock.world.accounts;
   const why = "Orchard could not read your accounts that are paid by use when it started.";
   await orchard.open("tasks/t-logs");
   // Whoever took it before keeps it on screen when it is gone.
   await takes(start(page), "Codex");
-  for (const [billed, says] of [["plan", "ChatGPT plan"], ["by_use", "Paid by use"], ["nobody", "Costs nothing"], ["unknown", "Payer unknown"]] as const) {
+  for (const [billed, says] of [["plan", "Codex chooses the model"], ["by_use", "Paid by use"], ["nobody", "Costs nothing"], ["unknown", "Billing unknown"]] as const) {
     Object.assign(codex!, { billed, ...(billed === "unknown" && { available: false, why, pays: "" }) });
     orchard.mock.changed();
     await expect(start(page).getByText(says, { exact: true })).toBeVisible();
+    await expect(start(page)).not.toContainText(/Who pays|Can reach|Would pay|ChatGPT plan/);
     const open = await picker(start(page));
     const codexs = open.getByRole("region", { name: "Codex", exact: true });
-    // In the head of the account. A line without a plan has the same words for whoever hears it.
-    await expect(codexs.getByText(says, { exact: true }).first()).toBeVisible();
+    await expect(codexs.getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
+    if (billed !== "plan") await expect(codexs.getByText(says, { exact: true }).first()).toBeVisible();
     if (billed !== "plan") await expect(codexs).not.toContainText("plan");
     if (billed !== "unknown") { await page.keyboard.press("Escape"); await expect(open).toHaveCount(0); continue; }
     // It stays there by its name with the reason, and nothing starts on it.
@@ -536,21 +537,23 @@ test("what is left of a plan stands once beside its account, and at a line only 
   await expect(marked).not.toHaveClass(/sr-only/);
 });
 
-test("behind the button stands whose bill it is and what the account can reach, unless a plan pays", async ({ page, orchard }) => {
+test("only a metered account shows its bill behind the button, and ordinary access stays in settings", async ({ page, orchard }) => {
   const [codex] = orchard.mock.world.accounts;
   const theirs = structuredClone(codex!);
   await orchard.open("tasks/t-logs");
   await takes(start(page), "Codex");
-  const bill = `Who pays${(codex!.pays = "By use, whoever gets the bill of gateway.example.")}Can reach${(codex!.reach = "Its own copy. It goes there only through your proxy.")}`;
+  const bill = "By use, whoever gets the bill of gateway.example.";
+  codex!.pays = bill;
   for (const [now, has, not] of [
-    [{ billed: "plan" }, "ChatGPT plan", /Who pays|You confirmed|Can reach/],
+    [{ billed: "plan" }, "Codex", /gateway.example|ChatGPT plan|You confirmed/],
     [{ billed: "by_use" }, bill, /You confirmed/],
-    [{ billed: "unknown" }, "Payer unknown", /Who pays|Can reach|ChatGPT plan/],
+    [{ billed: "unknown" }, "Billing unknown", /gateway.example|ChatGPT plan/],
   ] as const) {
     Object.assign(codex!, now);
     orchard.mock.changed();
     const open = await picker(start(page));
     await expect(open).toContainText(has);
+    await expect(open).not.toContainText(codex!.reach);
     await expect(open).not.toContainText(not);
     await page.keyboard.press("Escape");
     await expect(open).toHaveCount(0);

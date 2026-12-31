@@ -17,34 +17,37 @@ test("the page says how to pay by use, and an account that is gone only says tha
   await expect(page.getByText(/in Orchard’s own folder, then restart Orchard/)).toBeVisible();
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Old work" }) });
   await expect(gone).toContainText(why);
-  await expect(gone).not.toContainText("Who pays");
+  await expect(gone).not.toContainText(/Billing|Access/);
   await expect(gone).not.toContainText("it runs as");
   await expect(gone.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await expect(gone).toContainText("Paid by use");
-  await expect(gone.getByText("Access and billing")).toHaveCount(0);
+  await expect(gone.getByText("Access and automatic starts")).toHaveCount(0);
   await audit(page);
 });
 
-test("beside each account one word says whose money it is, and the rest is folded unless each run costs money", async ({ page, orchard }) => {
+test("an account shows its name, access and any charge or uncertainty before consent", async ({ page, orchard }) => {
   orchard.mock.world.accounts.push({
     id: "by-use-0123456789ab", name: "Work", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
     pays: "By use, whoever gets the bill of https://gateway.example.", billed: "by_use", reach: "Its own copy of the repository.",
   });
   await orchard.open("accounts");
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
-  await expect(row("Codex")).toContainText(/^Codex\s*ChatGPT plan/);
+  await expect(row("Codex").getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText(/Who pays|Can reach|Would pay|Agents run with tools|ChatGPT plan/);
+  await expect(row("Antigravity")).toContainText("Extra credits stay off.");
   await expect(row("Work")).toContainText(/^Work\s*Paid by use/);
   // Who gets the bill, and where that account leads, stand in front of the yes to it. Of a plan both are one tap away.
-  await expect(row("Work")).toContainText("Who paysBy use, whoever gets the bill of https://gateway.example.");
-  for (const words of ["Who pays", "Can reach"]) await expect(row("Codex")).not.toContainText(words);
-  await row("Codex").getByText("Access and billing", { exact: true }).click();
-  for (const words of ["Who pays", "Can reach", "When you tap, or where you approved it beforehand."]) await expect(row("Codex")).toContainText(words);
-  await expect(row("Work")).toContainText("Can reachIts own copy of the repository.");
-  // While nobody knows who pays, both stand in front of that yes too.
+  await expect(row("Work")).toContainText("BillingBy use, whoever gets the bill of https://gateway.example.");
+  await expect(row("Codex")).not.toContainText("No network");
+  await row("Codex").getByText("Access and automatic starts", { exact: true }).click();
+  for (const words of ["AccessOnly the folder", "No network", "Only if the project allows it."]) await expect(row("Codex")).toContainText(words);
+  await expect(row("Work")).toContainText("AccessIts own copy of the repository.");
+  await expect(row("Codex")).not.toContainText(/Who pays|Can reach|Each run uses its limits/);
   Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { billed: "unknown", budget: "not_set" });
   orchard.mock.changed();
-  await expect(row("Claude Code")).toContainText(/^Claude Code\s*Payer unknown/);
-  for (const words of ["Would pay", "Can reach"]) await expect(row("Claude Code")).toContainText(words);
+  await expect(row("Claude Code")).toContainText(/^Claude Code\s*Billing unknown/);
+  await expect(row("Claude Code")).toContainText("AccessOnly the folder");
+  await expect(row("Claude Code")).not.toContainText(/Would pay|Your Claude plan/);
   await audit(page);
 });
 
@@ -55,15 +58,16 @@ test("the first answer of a tool holds back no choice of the budget, and another
   await orchard.open("accounts");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
   const off = row.getByRole("button", { name: "Turn off automatic starts" });
-  await expect(row).toContainText("Payer unknown");
+  await expect(row).toContainText("Billing unknown");
   await expect(off).toBeEnabled();
   codex.billed = "plan";
   mock.changed();
-  await expect(row).toContainText("ChatGPT plan");
+  await expect(row).not.toContainText("Billing unknown");
+  await expect(row.getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
   await expect(off).toBeEnabled();
   Object.assign(codex, { billed: "by_use", pays: "By use, with a key." });
   mock.changed();
-  await expect(row).toContainText("who pays");
+  await expect(row).toContainText("billing");
   await expect(off).toHaveAttribute("aria-disabled", "true");
   await row.getByRole("button", { name: "I read what changed" }).click();
   await expect(off).toBeEnabled();
@@ -509,7 +513,8 @@ test("an account of a plugin says that nothing starts on it, and stands in no li
   await orchard.open("accounts");
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code" }) });
   await expect(gone).toContainText(why);
-  await expect(gone.getByText("Who pays")).toHaveCount(0);
+  await expect(gone.getByText("Billing unknown", { exact: true })).toBeVisible();
+  await expect(gone.getByText("Billing", { exact: true })).toHaveCount(0);
   await expect(gone.getByRole("button", { name: /Ask/ })).toHaveCount(0);
   await orchard.open("tasks/t-logs");
   const open = await picker(page.getByRole("region", { name: "Start Build" }));

@@ -36,7 +36,7 @@ export function WholeWay({ workflow, steps, agent, runs = 1, children }: {
             </li>
           ))}
         </ol>
-        {agent && steps.some(({ designs }) => designs) && <p className="text-muted-foreground">You approve the design before anything is built. The agent and the model stand there again, and you can change them.</p>}
+        {agent && steps.some(({ designs }) => designs) && <p className="text-muted-foreground">You approve the design before anything is built.</p>}
         {children}
       </>
     )}</More>

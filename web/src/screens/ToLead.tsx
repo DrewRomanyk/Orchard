@@ -379,7 +379,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
           : idle ? <Act key="send" {...button} second={form.busy} shown={lead} off={without} onAct={() => undefined}>{says ?? SEND}</Act>
           : <Act key="send" {...button} second={form.busy} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
-      {more && project && <p><ProjectName of={project} /> has no Lead yet. A Lead reads the project and proposes tasks. It also sees the questions of workers before you do.</p>}
+      {more && project && <p><ProjectName of={project} /> has no Lead yet. The Lead sees worker questions before you do.</p>}
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
       {more && account && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">

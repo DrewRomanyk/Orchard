@@ -17,11 +17,6 @@ import { otherWay, usualWay, type Way } from "./way.ts";
 export const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: "Interrupt" };
 /** Whether a button that says this sends words to an agent at work. */
 export const isWay = (says: string | null | undefined): boolean => Object.values(NAMES).some((name) => name === says);
-const DOES: Record<Way, string> = {
-  queue: "It gets this when it has finished.",
-  steer: "It reads this and works on.",
-  interrupt: "It stops and goes on with this.",
-};
 const SIGNS: Record<Way, ReactNode> = { queue: <List />, steer: <ArrowUp className="rotate-45" />, interrupt: <Bolt /> };
 /** What stops work looks like what stops work. */
 const LOOKS = { queue: "go", steer: "go", interrupt: "stop" } as const;
@@ -179,7 +174,6 @@ function Others({ ways }: { ways: Ways }) {
               <span className="mt-0.5">{SIGNS[way]}</span>
               <span className="grid min-w-0 flex-1 gap-0.5">
                 <span className="flex items-center gap-1.5 font-semibold">{NAMES[way]}{(way === chosen || way === usual) && <span className="flex items-center gap-0.5 text-xs font-normal text-muted-foreground">{way === usual && <Check className="size-3!" />}{way === chosen ? "Usual" : `Instead of ${NAMES[chosen]}`}</span>}{keys && <DropdownMenuShortcut className="touch:hidden">{keys}</DropdownMenuShortcut>}</span>
-                <span className="text-sm text-muted-foreground">{DOES[way]}</span>
                 {why !== undefined && <span className="text-sm text-foreground"><b>Not possible now.</b> <Inert text={why} /></span>}
               </span>
             </DropdownMenuItem>

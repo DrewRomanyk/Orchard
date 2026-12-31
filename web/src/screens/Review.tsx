@@ -22,7 +22,7 @@ import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes 
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { PaidBy } from "./Paid.tsx";
+import { Bill, ExtraAccess, PaidBy } from "./Paid.tsx";
 import { projectPullLink, prState } from "./pullRequestView.ts";
 
 const FOUND = "found";
@@ -267,7 +267,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
             {(all) => (all.length === 0 ? <p className="text-muted-foreground">No agent configured. Open <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</p> : (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <ModelPicker called="Reviewer" none="Choose a reviewer" accounts={all} chosen={choosing.agent} onPick={choosing.pick} whyNot={(a) => whyNot(a) ?? (a.budget === "spent" ? "Budget used up" : undefined)} />
-                {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+                {account && <PaidBy account={account} className="text-sm text-muted-foreground" />}
               </div>
             ))}
           </Wait>
@@ -281,6 +281,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
           <Kept account={account} />
         </>
       )}
+      {account && <ExtraAccess account={account} />}
       {project.paused && <p className="note"><b><ProjectName of={project} /> is paused.</b> This review will start; other work stays paused.</p>}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === was.takes?.accountId);
@@ -300,11 +301,8 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
             ["Commit", <><code>{short(of.version)}</code> against <code>{short(of.base)}</code></>],
             ["Link", <Link host={of.host} link={of.link} />],
             ...(of.keptOut.length > 0 ? [["Excluded checks", <><Inert text={list(of.keptOut)} /> (require network)</>] as [string, ReactNode]] : []),
-            ...(account ? [
-              ["Who pays", <Inert text={account.pays} />] as [string, ReactNode],
-              ["Can reach", <Inert text={account.reach} />] as [string, ReactNode],
-            ] : []),
           ]} />
+          {account && <Bill account={account} />}
           {account && <RunsAs account={account} />}
           <More title="Review brief">{() => <Doc text={of.design} top={4} />}</More>
         </div>

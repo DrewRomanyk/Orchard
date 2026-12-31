@@ -257,17 +257,18 @@ test("a design that is too long says so before the tap", async ({ page, orchard 
   expect(orchard.sent()).toHaveLength(0);
 });
 
-test("start shows who pays first, sends one request, and can be stopped", async ({ page, orchard }) => {
+test("start shows the account first, sends one request, and can be stopped", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Codex/);
   const open = await picker(start);
   await expect(open.locator("[data-row]").filter({ hasText: /Antigravity/ }).last()).toHaveAttribute("aria-disabled", "true");
   await open.press("Escape");
-  await expect(start).toContainText(/Codex chooses the model.*ChatGPT plan/);
+  await expect(start).toContainText(/Codex chooses the model/);
+  await expect(page.getByText(/What an agent makes stands here/)).toHaveCount(0);
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Brief r1, approved");
-  await expect(start).toContainText("No network, and none of your other tools.");
+  await expect(start).not.toContainText(/Can reach|Who pays|Access|No network|Each run uses its limits/);
   orchard.mock.slow = 300;
   await dock(page).getByRole("button", { name: "Start with Codex" }).dblclick();
   await expect(standing(page)).toContainText("Working");
@@ -290,7 +291,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker reached the limit of its account");
   await expect(next).toContainText("The next one starts from save 2.");
-  await expect(next).toContainText(/Codex chooses the model.*ChatGPT plan/);
+  await expect(next).toContainText(/Codex chooses the model/);
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 

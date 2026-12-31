@@ -105,7 +105,7 @@ test("a project without a Lead gets one with the tap that sends, on the model th
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
   await asksFor(page, "GPT Large", "high");
-  await expect(page.getByText("ChatGPT plan", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Codex, GPT Large · high/ })).toBeVisible();
   await audit(page);
   expect(orchard.sent()).toEqual([]);
   await send(page).click();
@@ -418,7 +418,7 @@ test("what costs money for each use, and what is in the way, stands in front of 
   await wish(page).fill("Ring only by day");
   await expect(page.getByText("Paid by use", { exact: true })).toBeVisible();
   // Whose bill it is stands behind the name.
-  await expect(await picker(page)).toContainText("Who paysYour own key. About $3 for an hour.");
+  await expect(await picker(page)).toContainText("Your own key. About $3 for an hour.");
   await page.keyboard.press("Escape");
   account.available = false;
   account.why = "Signed out.";

@@ -2463,7 +2463,7 @@ sent! {
         /// False with `why` when the tool is missing, signed out or at its usage limit. The
         /// Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
         available: bool,
-        /// Plain words shown before Start: what it can reach and who pays.
+        /// Access and billing details for the account settings.
         reach: String,
         pays: String,
         /// The page takes who pays from this and never from something that is missing. `pays` has the details, and is
@@ -2476,6 +2476,8 @@ sent! {
         starts: Starts,
         cannot: Cannot,
         ;
+        /// What goes beyond the usual restrictions, to show before starting work.
+        extra_access: String,
         why: String,
         /// True while the tool has not said anything definite yet. Until then nothing is known about it.
         asking: bool,

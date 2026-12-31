@@ -21,7 +21,7 @@ import { standing } from "./acceptDraft.ts";
 import { RunsAs } from "./AskAgain.tsx";
 import { sentAsks, takesChanged, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
-import { Bill, hasBill, PaidBy } from "./Paid.tsx";
+import { Bill, ExtraAccess, PaidBy } from "./Paid.tsx";
 
 /**
  * The one question before the Lead is another one, nobody, or one that remembers nothing. It hangs on the button that led to it, says only
@@ -132,9 +132,9 @@ export function ChangeLead({ project, lead, accounts, asked, close, on, wakes: a
     <LeadQuestion key={JSON.stringify(of)} open={asked !== undefined} set={(open) => { if (!open) close(); }} title={title} on={on}
       act={<Change {...{ project, lead: was, rights: had, accounts, account, stays, wakes, what }} next={of.next} />}>
       {!of.next ? <p>Every question then comes straight to you.</p>
-        : account && <p><Shown account={account} of={nextAs(of.next.asks)} listed /> <span className="text-muted-foreground"><PaidBy account={account} /></span></p>}
-      {account && !stays && <RunsAs account={account} />}
-      {account && !stays && hasBill(account) && <Bill account={account} />}
+        : account && <p><Shown account={account} of={nextAs(of.next.asks)} listed /> <PaidBy account={account} className="text-muted-foreground" /></p>}
+      {account && !stays && <><ExtraAccess account={account} /><RunsAs account={account} /></>}
+      {account && !stays && <Bill account={account} />}
       {account && wasAsked.effort !== undefined && asks.effort === undefined && (
         <p>The effort <Inert text={wasAsked.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
       )}

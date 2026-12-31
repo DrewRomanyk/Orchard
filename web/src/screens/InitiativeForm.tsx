@@ -65,16 +65,13 @@ function Page({ to, back, title, name, children }: { to: string; back: ReactNode
 
 const [ABOUT, WANTED] = ["What is it about?", "Wanted by"];
 
-/** What stands at a name that Orchard may still guess. */
-export const guessed = (by: boolean, name: string) => (by ? (name ? "Orchard guessed it. You can change it here, and any time later." : "Orchard guesses it from what you write. You can change it here, and any time later.") : "You can change it any time later.");
-
 interface Aiming { flat?: boolean; aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent }
 
 /** The same wherever an initiative is made or changed. */
 function AimFields({ empty = false, ...of }: Aiming & { /** What it is for is known without words. */ empty?: boolean }) {
   return (
     <>
-      <Field label={ABOUT} hint={`What will be better once all of it is done.${empty ? " You can also leave this empty." : ""}`}>
+      <Field label={ABOUT} hint={empty ? "Optional" : undefined}>
         {(ids) => <textarea {...ids} rows={3} value={of.aim.goal} onChange={(e) => of.set({ goal: e.target.value })} />}
       </Field>
       <BesideIt {...of} />
@@ -87,7 +84,7 @@ export function BesideIt({ aim, set, begins, label = "Name", flat }: Aiming & { 
   const required = !!flat && !!aimMeant(begins);
   const details = (
     <>
-      <Field label="Reached when" hint="How anybody can see that it is reached. Orchard shows it to you when it asks whether the initiative is complete.">
+      <Field label="Reached when">
         {(ids) => <textarea {...ids} rows={3} value={aim.reachedWhen} onChange={(e) => set({ reachedWhen: e.target.value })} />}
       </Field>
       <Field label={WANTED} hint="Only for you to see. Nothing happens on that day.">
@@ -97,7 +94,7 @@ export function BesideIt({ aim, set, begins, label = "Name", flat }: Aiming & { 
   );
   return (
     <>
-      <Field label={flat ? required ? "Initiative name (required)" : "Initiative name" : label} {...(!flat && begins && { hint: guessed(begins.name === undefined, aim.name) })}>
+      <Field label={flat ? required ? "Initiative name (required)" : "Initiative name" : label} hint={!flat && begins && begins.name === undefined && aim.name ? "Orchard guessed it." : undefined}>
         {(ids) => <input {...ids} required={required} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
       </Field>
       {flat ? details : <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""} of={`${aim.wantedBy} ${aim.reachedWhen}`}>{() => details}</More>}
@@ -130,7 +127,6 @@ export function NewInitiativeForm({ project, from = "", next, done }: { project:
   const wanted = trimmed(aim);
   return (
     <>
-      <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={here} unsure={unsure}><AimFields begins={intent} empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" onForget={forget} />}
       <Act look="go" change={change} shown={useNothingShown()} off={wanted.name || wanted.goal || intent.name !== undefined ? wrongAim(wanted) : "Write what it is about first."}
