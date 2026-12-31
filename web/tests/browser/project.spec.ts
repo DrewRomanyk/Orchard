@@ -1384,3 +1384,27 @@ test("leaving a preference sends it now and closing warns only while it is unsav
   await expect.poll(mayClose).toBe(true);
   expect(orchard.sent().map(({ body }) => body.name)).toEqual(["Leave", "Hide"]);
 });
+
+test("a repeated rename receipt cannot confirm a value another window replaced", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const name = page.getByLabel("Name", { exact: true });
+  orchard.mock.loseNews = true;
+  await page.route("**/api/projects/*/name", async (route) => {
+    await route.fetch();
+    expect(project(orchard).name).toBe("Mine");
+    project(orchard).name = "Orchard";
+    await route.abort();
+  }, { times: 1 });
+  await name.fill("Mine");
+  await page.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 15000 });
+  const conflict = page.getByRole("status").filter({ hasText: "Saved elsewhere: Orchard" });
+  await expect(conflict).toContainText("Yours: Mine");
+  await expect(name).toHaveValue("Mine");
+  await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+  const ids = orchard.sent().map(({ body }) => body.requestId);
+  expect(ids).toEqual([ids[0], ids[0]]);
+  await conflict.getByRole("button", { name: "Keep mine" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(project(orchard).name).toBe("Mine");
+  expect(orchard.sent()[2]!.body.requestId).not.toBe(ids[0]);
+});

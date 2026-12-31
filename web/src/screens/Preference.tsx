@@ -14,12 +14,14 @@ interface Field<T> {
   describe: (value: T) => string;
   invalid?: (value: T) => string | undefined;
   clean?: (value: T) => T;
+  equal?: (a: T, b: T) => boolean;
 }
 interface Edit<T> {
   value: T;
   was: T;
   sent?: { value: T };
   error?: string;
+  replaced?: true;
 }
 
 // A timer belongs to an edit, not the screen. After reload a draft has no timer:
@@ -35,12 +37,13 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
   const [draft, set] = useDraft<Edit<T>>(key);
   const saved = spec.read(project);
   const clean = spec.clean ?? ((value: T) => value);
+  const equal = spec.equal ?? same;
   const value = draft ? draft.value : saved;
   const invalid = spec.invalid?.(value);
   const busy = draft && pending.has(draft);
-  const received = draft && !busy && !invalid && same(clean(value), saved);
-  const reconciled = draft?.sent && !busy && same(saved, draft.sent.value);
-  const conflict = draft && !busy && !received && !reconciled && !same(saved, draft.was);
+  const received = draft && !busy && !invalid && equal(clean(value), saved);
+  const reconciled = draft?.sent && !busy && equal(saved, draft.sent.value);
+  const conflict = draft && !busy && !received && !reconciled && (draft.replaced || !equal(saved, draft.was));
   useEffect(() => {
     if (received) {
       host.dropDraft(key, draft);
@@ -60,7 +63,7 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       if (host.draft(key) !== edit) return;
       const sent = { value: clean(edit.value) };
       const latestRead = host.peek(paths.read.projects).value?.find((one) => one.id === project.id);
-      if (latestRead && !same(spec.read(latestRead), edit.was)) {
+      if (latestRead && !equal(spec.read(latestRead), edit.was)) {
         set({ ...edit });
         return;
       }
@@ -75,10 +78,13 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       const latest = host.draft<Edit<T>>(key);
       if (!latest || latest.sent !== sent) return;
       const current = host.peek(paths.read.projects).value?.find((one) => one.id === project.id);
-      const actual = current && spec.read(current);
-      const confirmed = outcome.kind === "done" || same(actual, sent.value);
-      const was = outcome.kind === "done" ? spec.read(outcome.value) : confirmed ? sent.value : edit.was;
-      if (confirmed && (latest === sending || same(clean(latest.value), was))) {
+      // A repeated request returns the project as it stands now, even if another window undid this edit.
+      const actual = current ?? (outcome.kind === "done" ? outcome.value : undefined);
+      const confirmed = actual && equal(spec.read(actual), sent.value);
+      const was = confirmed ? spec.read(actual) : edit.was;
+      if (outcome.kind === "done" && !confirmed) {
+        set({ was, value: latest.value, replaced: true });
+      } else if (confirmed && (latest === sending || equal(clean(latest.value), was))) {
         host.forget(key);
         set(undefined);
       } else if (latest !== sending && (confirmed || outcome.kind === "refused")) {
@@ -99,7 +105,8 @@ export function usePreference<T>(project: Project, field: string, spec: Field<T>
       const queued = { ...current, value: next };
       pending.add(queued);
       set(queued);
-    } else if (same(next, saved)) {
+    } else if (equal(next, saved)) {
+      remember(undefined);
       host.forget(key);
       set(undefined);
     } else {

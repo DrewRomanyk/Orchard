@@ -26,6 +26,8 @@ export function IdentityPart({ project }: { project: Project }) {
   const mark = usePreference<Pick<ProjectIdentity, "icon" | "emoji">>(project, "icon", {
     path: "identity", read: ({ identity: { icon, emoji } }) => ({ icon, ...(emoji && { emoji }) }),
     body: (value, was) => ({ identity: { ...withoutEmoji(identity), ...value }, was: { ...withoutEmoji(identity), ...was } }),
+    // The Host adds variation selectors for the full emoji.
+    equal: (a, b) => a.icon === b.icon && a.emoji?.replaceAll("\uFE0F", "") === b.emoji?.replaceAll("\uFE0F", ""),
     describe: (one) => one.emoji ?? ICONS[one.icon].name,
     invalid: (one) => one.emoji && !isEmoji(one.emoji) ? "Enter exactly one emoji, or none." : undefined,
   });
