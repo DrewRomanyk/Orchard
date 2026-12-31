@@ -19,10 +19,10 @@ import { Bill, ExtraAccess, Paid, PaidBy } from "./Paid.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 /** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
-export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
+export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean; listed?: boolean }) {
   return (
     <>
-      <Is account={account} of={{ ...of, next: true }} listed={rest.exact === true} {...rest} inSentence />
+      <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
       <Paid account={account} />
     </>
   );
