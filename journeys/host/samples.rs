@@ -217,6 +217,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         gaps: vec![s("Windows")],
         at: s(AT),
         decision: decision.map(|kind| Decided {
+            receipt: (kind == ResultVerdict::SentBack).then(|| s("left-note")),
             kind,
             by: s("Drew"),
             at: s(AT),
@@ -251,6 +252,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             Some(ResultVerdict::Accepted) => None,
         },
         checks_first: None,
+        files_incomplete: (decision == Some(ResultVerdict::SentBack)).then_some(true),
         checks_touched: (decision == Some(ResultVerdict::SentBack))
             .then(|| vec![s("tests/ring.rs")]),
         checks_left: (decision == Some(ResultVerdict::SentBack))
@@ -326,6 +328,7 @@ pub fn full_phase() -> Phase {
             chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
+            receipt: (kind == MessageKind::Note).then(|| s("left-note")),
             id: s("m-1"),
             kind,
             text: s("Keep it."),
@@ -350,6 +353,7 @@ pub fn full_phase() -> Phase {
             model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
+            receipt: None,
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
@@ -710,6 +714,7 @@ fn fate_at(state: TalkState) -> FateState {
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from: if state.is_some() {
             With::Owner
@@ -815,7 +820,9 @@ pub fn news() -> NewsLine {
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
         checks_choice: None,
-        lead_may_accept: None,
+        checks_under: None,
+        checks_together: None,
+        lead_by_hand: None,
         summary: summary(),
         outcome: s("People sleep."),
         design,
@@ -1510,6 +1517,7 @@ pub fn lead(status: LeadStatus) -> Lead {
         had: 9,
         is_ending: false,
         waiting: vec![Message {
+            receipt: None,
             id: s("m-3"),
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
@@ -1858,6 +1866,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         None => (Speaker::Agent, "codex"),
     };
     ThreadMessage {
+        receipt: state.map(|_| s("sent-message")),
         n: 2,
         from,
         by: s(by),
@@ -2008,15 +2017,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
             "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
             "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
-            json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
+            json!({"requestId": "1", "number": 1, "lead": [acts_then()], "worker": [acts_then()], "role": "The switch of the new menu",
             "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "endsYes": true, "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -2045,7 +2054,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("DeclineAction", json!({"requestId": "1"})),
         ("SettleAction", json!({"requestId": "1", "happened": true})),
-        ("Unlink", json!({"requestId": "1", "number": 1})),
+        (
+            "Unlink",
+            json!({"requestId": "1", "number": 1, "endsYes": true}),
+        ),
         ("LookAgain", json!({"requestId": "1"})),
         ("SeeNews", json!({"requestId": "1", "newest": 7})),
         (
@@ -2116,6 +2128,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}],
             "howToTry": {"command": ["serve"], "opens": "/"}}),
+        ),
+        (
+            "RenameProject",
+            json!({"requestId": "1", "name": "n", "was": "m"}),
         ),
         (
             "ChangeProject",
@@ -2544,7 +2560,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
-            lead_may_accept: full.then(|| vec![s("Build")]),
+            checks_together: full.then(|| vec![s("Verify")]),
+            lead_by_hand: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),
             name: s("Build a change"),
             pack: s("engineering"),
@@ -2882,8 +2899,10 @@ pub fn an_account() -> Account {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
-        lead_may_accept: Some(vec![s("Build")]),
+        checks_together: Some(vec![s("Verify")]),
+        lead_by_hand: Some(vec![s("Build")]),
         checks_choice: Some(false),
+        checks_under: Some(vec![s("Build")]),
         artifacts: vec![task_artifact()],
         starts_itself: Some(StartsItself {
             number: 3,
@@ -3348,6 +3367,10 @@ pub fn artifact_step() -> ArtifactStep {
 
 pub fn artifact_link() -> ArtifactLink {
     ArtifactLink {
+        lead: Some(vec![acts_then()]),
+        worker: Some(vec![acts_then()]),
+        confirm_ends_yes: None,
+        unlink_ends_yes: None,
         id: s("link-1"),
         task_id: s("t-1"),
         role: s("The switch of the new menu"),
@@ -3374,6 +3397,7 @@ pub fn made_by() -> MadeBy {
 
 pub fn would_act() -> WouldAct {
     WouldAct {
+        ends_yes: None,
         by_itself: vec![acts_then()],
         lead: vec![merges()],
         worker: vec![acts_then()],
@@ -3382,6 +3406,8 @@ pub fn would_act() -> WouldAct {
 
 fn merges() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
+        asks: None,
         action: s("merge"),
         title: s("Merge"),
         shown: s("c04d"),
@@ -3391,6 +3417,8 @@ fn merges() -> ActsThen {
 
 pub fn acts_then() -> ActsThen {
     ActsThen {
+        asks_to_merge: None,
+        asks: None,
         action: s("set_percent"),
         title: s("Change the switch"),
         shown: s("3f9a"),
@@ -3451,6 +3479,7 @@ pub fn artifact() -> Artifact {
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),
+            task_id: s("t-1"),
             number: 1,
             action: s("set_percent"),
             who: WhoMay::ByItself,
@@ -3490,6 +3519,7 @@ pub fn artifact() -> Artifact {
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
             still: true,
+            before_update: None,
             again: 1,
             by_itself: vec![
                 acts_then(),
@@ -3534,6 +3564,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        tried_again: matches!(state, ActionState::Unsure).then_some(true),
         request: Some(asked_outside(AskedState::Failed)),
         same_as: Some(s("Give it to everybody")),
     }
@@ -3565,6 +3596,7 @@ pub fn asked_outside(state: AskedState) -> AskedOutside {
 
 pub fn action_rule() -> ActionRule {
     ActionRule {
+        save_again: None,
         kind_id: s("example/switch-file"),
         action: s("set_percent"),
         title: s("Change how many people get it"),

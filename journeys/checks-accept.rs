@@ -539,6 +539,7 @@ async fn a_step_that_passed_leads_to_the_next_one_and_the_review_to_the_owner() 
         assert_eq!((&*decision.by, decision.lead_said), ("orchard", None));
         assert_eq!(decision.rested_on.unwrap().checks.len(), 1);
         let looked = CheckLook {
+            incomplete: false,
             because: None,
             tests: vec!["tests/loud.rs".into()],
         };
@@ -711,6 +712,110 @@ async fn what_any_review_of_the_commit_found_keeps_the_checks_from_accepting() -
     }
     let why = "A review of this commit found something.";
     trial.owner_has(&result, &nothing(), why).await
+}
+
+#[tokio::test]
+async fn the_workflow_can_give_the_preceding_step_to_the_lead_even_when_only_verify_is_chosen()
+-> Result<()> {
+    for (running, chosen) in [(false, true), (false, false), (true, false)] {
+        for who in [Who::Owner, Who::LeadWhenSure] {
+            let trial = Trial::open().await?;
+            let store = trial.store();
+            let project = &trial.0.project;
+            done(store.set_balanced(tap(), "codex", true, false).await?);
+            done(
+                store
+                    .set_lead(tap(), project, Some("codex"), true, None, None)
+                    .await?,
+            );
+            trial.sets(who, None).await?;
+            let task = trial.task(DESIGN).await?;
+            let begin = async || {
+                let handed = done(trial.0.start_from(&task, BUILD, "base").await?);
+                store.lease(&handed.worker, order().policy).await?;
+                Ok::<_, sqlx::Error>(handed)
+            };
+            let underway = if running { Some(begin().await?) } else { None };
+            let view = store.task("home", &task).await?.unwrap();
+            let shown = view.lead_by_hand().unwrap();
+            let phases = if chosen {
+                &[BUILD, VERIFY][..]
+            } else {
+                &[VERIFY][..]
+            };
+            trial.yes(&task, phases, false, 0).await?;
+            let handed = match underway {
+                Some(handed) => handed,
+                None if chosen => trial.starts().await?.1,
+                None => begin().await?,
+            };
+            trial.hands_in(&handed, &task, &[], None).await?;
+            trial.check(CheckState::Pass).await?;
+            let offers = store.results_to_offer("home", project).await?;
+            let lead = who == Who::LeadWhenSure;
+            assert_eq!(
+                offers.len(),
+                usize::from(lead),
+                "{running} {chosen} {who:?}"
+            );
+            assert_eq!(shown.contains(&"Implement".to_owned()), lead);
+            let may_accept = !chosen && shown.contains(&"Implement".to_owned());
+            assert_eq!(may_accept, lead && !chosen);
+            let now = store.task("home", &task).await?.unwrap();
+            assert_eq!(
+                now.lead_by_hand()
+                    .unwrap()
+                    .contains(&"Implement".to_owned()),
+                may_accept
+            );
+            if let Some(offer) = offers.first() {
+                let offered = store
+                    .offer_result("home", offer, Some(&nothing()), order().policy)
+                    .await?;
+                assert_eq!(offered, may_accept, "{running} {chosen} {who:?}");
+                if !offered {
+                    assert_eq!(
+                        store
+                            .result_offer("home", &offer.result)
+                            .await?
+                            .unwrap()
+                            .because
+                            .as_str(),
+                        "It comes from a run that you did not start."
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_may_still_need_a_decision_when_the_comparison_finishes() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (_, result) = trial.built(DESIGN, true).await?;
+    trial.check(CheckState::Pass).await?;
+    trial.pause(true).await?;
+    let shown = trial
+        .store()
+        .starts_when_it_goes_on("home", &trial.0.project)
+        .await?;
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].after_files);
+    trial.pause(false).await?;
+    let touched = Touched {
+        checks: vec!["check.sh".into()],
+        ..nothing()
+    };
+    trial
+        .owner_has(
+            &result,
+            &touched,
+            "The change touches what a check runs: check.sh.",
+        )
+        .await?;
+    assert!(trial.store().to_start("home").await?.is_empty());
+    Ok(())
 }
 
 /// A project where the owner said who accepts this step is not changed by a yes to one task.
@@ -908,6 +1013,7 @@ async fn changing_the_commands_takes_another_choice_on_the_same_approval() -> Re
         );
         let view = trial.store().task("home", &task).await?.unwrap();
         assert_eq!(view.checks_choice, Some(before));
+        assert!(view.checks_under.contains(&"Implement".to_owned()));
         assert_eq!(trial.checks_first(&task, BUILD).await?, before);
         let yes = view.summary.plan.starts.unwrap().number;
         let stale = trial
@@ -918,11 +1024,20 @@ async fn changing_the_commands_takes_another_choice_on_the_same_approval() -> Re
             stale,
             orchard_store::Tapped::Refused(orchard_store::Refusal::Outdated)
         ));
-        done(
+        let receipt = tap();
+        let renew = |on: bool| {
             trial
                 .store()
-                .renew_checks(tap(), &task, &new, &was, after.then_some(yes))
-                .await?,
+                .renew_checks(receipt, &task, &new, &was, on.then_some(yes))
+        };
+        done(renew(after).await?);
+        assert_eq!(
+            renew(after).await?,
+            orchard_store::Tapped::Repeat(task.clone())
+        );
+        assert_eq!(
+            renew(!after).await?,
+            orchard_store::Tapped::Refused(orchard_store::Refusal::Conflict)
         );
         trial.check(CheckState::Pass).await?;
         assert_eq!(trial.checks_first(&task, BUILD).await?, after);
@@ -1074,6 +1189,7 @@ async fn a_pause_holds_the_acceptance_until_the_project_goes_on() -> Result<()> 
         .starts_when_it_goes_on("home", project)
         .await?;
     assert_eq!(starts.len(), 1);
+    assert!(starts[0].after_files);
     assert_eq!(starts[0].phase, trial.0.phases(&task).await?[VERIFY].0);
     assert_eq!(starts[0].account, "codex");
     let pause = trial

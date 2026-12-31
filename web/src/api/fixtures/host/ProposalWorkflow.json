@@ -1,7 +1,10 @@
 [
   {
+    "checksTogether": [
+      "Verify"
+    ],
     "id": "engineering/build-a-change",
-    "leadMayAccept": [
+    "leadByHand": [
       "Build"
     ],
     "name": "Build a change",

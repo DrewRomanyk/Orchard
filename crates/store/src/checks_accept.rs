@@ -114,9 +114,9 @@ pub(crate) async fn choice(
     space: &str,
     task: &str,
     one: &Beforehand,
-) -> Result<Option<bool>> {
+) -> Result<Vec<String>> {
     if one.ended.is_some() || one.phases.is_empty() || one.answers {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let steps: Vec<(String, bool, bool, bool)> = sqlx::query_as(
         "SELECT f.phase, p.review, p.designs, f.accepted OR f.left_out OR EXISTS (
@@ -130,17 +130,20 @@ pub(crate) async fn choice(
     .fetch_all(tx)
     .await?;
     let covers = |phase: &str| one.phases.iter().any(|next| next.id == phase);
-    let any = steps.windows(2).any(|pair| {
-        let (id, is_review, designs, over) = &pair[0];
-        !over
-            && (covers(id) || one.begun.iter().any(|p| p.id == *id))
-            && checks_may_accept(Step {
-                is_review: *is_review,
-                designs: *designs,
-                next_follows: covers(&pair[1].0),
-            })
-    });
-    Ok(any.then_some(one.checks_accept))
+    let names = steps
+        .windows(2)
+        .filter(|pair| {
+            let (id, is_review, designs, over) = &pair[0];
+            !over
+                && (covers(id) || one.begun.iter().any(|p| p.id == *id))
+                && checks_may_accept(Step {
+                    is_review: *is_review,
+                    designs: *designs,
+                    next_follows: covers(&pair[1].0),
+                })
+        })
+        .map(|pair| pair[0].0.clone());
+    Ok(names.collect())
 }
 
 /// What lifting the pause can release before the next owner tap. The comparison of the

@@ -154,6 +154,7 @@
       ],
       "kind": "sent_back",
       "note": "Again, please.",
+      "receipt": "left-note",
       "reviews": [
         {
           "resultId": "r-0",
@@ -162,6 +163,7 @@
       ],
       "setting": 2
     },
+    "filesIncomplete": true,
     "findings": [
       {
         "evidence": "Ran it.",

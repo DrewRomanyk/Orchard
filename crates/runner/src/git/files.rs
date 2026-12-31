@@ -300,7 +300,7 @@ impl Project {
         &self,
         commit: &Commit,
         mut pending: Vec<String>,
-        names: impl Fn(&str) -> HashSet<String>,
+        names: impl Fn(&str) -> Option<HashSet<String>>,
     ) -> Result<HashSet<String>> {
         let entries = self.entries(commit)?;
         let mut by_name = HashMap::<String, Vec<&Entry>>::new();
@@ -336,7 +336,10 @@ impl Project {
                 if text.contains('\0') {
                     return failed("A file named by a check is not text");
                 }
-                for next in names(&text) {
+                let Some(references) = names(&text) else {
+                    return failed("A check does not give a literal file name");
+                };
+                for next in references {
                     if all.insert(next.clone()) {
                         pending.push(next);
                     }

@@ -929,6 +929,21 @@ async fn stops(desk: &Desk, agent: &Worker) -> Result<()> {
     Ok(())
 }
 
+async fn a_different_model_works(desk: &Desk) -> Result<()> {
+    let task = desk.ready("Another model").await?;
+    let other = done(
+        desk.start_on(&task, 0, "codex", &model("gpt-6-sol"))
+            .await?,
+    );
+    desk.store.runs_for(&other.worker, "drew").await?;
+    desk.finish(&other).await?;
+    assert!(
+        is_limited(desk).await?,
+        "another model says nothing about the first"
+    );
+    Ok(())
+}
+
 /// The limit of the account is why it works there, so only the one of its own model is in its way.
 #[tokio::test]
 async fn on_the_lighter_model_an_interrupt_goes_by_the_limit_of_that_model() -> Result<()> {
@@ -952,7 +967,24 @@ async fn on_the_lighter_model_an_interrupt_goes_by_the_limit_of_that_model() -> 
     // On any other model of the account it would meet the limit at once.
     let (task, there) = light(&desk, "Two").await?;
     stops(&desk, &there.worker).await?;
-    let own = model("gpt-6-sol");
+    let other = done(
+        desk.start_on(
+            &desk.ready("Unproven").await?,
+            0,
+            "codex",
+            &model("gpt-6-sol"),
+        )
+        .await?,
+    );
+    desk.store.runs_for(&other.worker, "drew").await?;
+    talks(&desk, &other.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &other.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    stops(&desk, &other.worker).await?;
+    a_different_model_works(&desk).await?;
+    let own = model("large");
     let heavy = done(desk.start_on(&task, 0, "codex", &own).await?);
     desk.store.runs_for(&heavy.worker, "drew").await?;
     talks(&desk, &heavy.worker, "drew").await?;
@@ -1061,7 +1093,8 @@ async fn another_model_that_works_says_nothing_about_the_lighter_one() -> Result
     done(desk.choose(Some(lighter())).await?);
     let (one, there) = light(&desk, "One").await?;
     desk.hits(&there.worker, desk.soon().await?).await?;
-    let own = model("gpt-6-sol");
+    a_different_model_works(&desk).await?;
+    let own = model("large");
     let heavy = done(desk.start_on(&one, 0, "codex", &own).await?);
     desk.store.runs_for(&heavy.worker, "drew").await?;
     desk.finish(&heavy).await?;
@@ -2046,5 +2079,525 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
             assert_eq!(desk.next(&task).await?, Some(NOW));
         }
     }
+    Ok(())
+}
+
+async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String> {
+    let task = desk.ready("Waiting").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let plan = desk.plan(&task).await?;
+    let shown = orchard_store::StartsByItself {
+        starts: orchard_store::ByItself {
+            account: order.account,
+            phases: &[(phase.clone(), 0)],
+            policy: order.policy,
+            signed_in: Some(who),
+            before: plan.starts_shown,
+            asks: order.asks,
+            pause: desk.sees(&task).await?,
+            keep: false,
+            starts_from: &desk.starts_from().await?,
+            tries: 0,
+        },
+        publication: 1,
+        newest: 1,
+        plan: plan.version,
+    };
+    done(desk.store.start_by_itself(tap(), &task, shown).await?);
+    Ok(phase)
+}
+
+#[tokio::test]
+async fn another_organization_neither_inherits_nor_clears_the_limit() -> Result<()> {
+    let mut desk = desk().await?;
+    let mut plan = Order {
+        account: "claude",
+        ..order()
+    };
+    plan.policy.route = AccountKind::Claude.route();
+    let manual = async |who: &str| -> Result<Handed> {
+        let task = desk.ready("By hand").await?;
+        let phase = desk.phases(&task).await?.remove(0).0;
+        let run = done(
+            desk.store
+                .start(tap(), &phase, "base", &[], &[], plan)
+                .await?,
+        );
+        desk.store.runs_for(&run.worker, who).await?;
+        Ok(run)
+    };
+    let hit = manual("personal").await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    assert!(held_for(&desk, Some("personal")).await?);
+    assert!(!held_for(&desk, Some("team")).await?);
+    assert!(held_for(&desk, None).await?);
+    let team = approve_one(&desk, plan, "team").await?;
+    let inherited = desk.store.to_start("home").await?.remove(0);
+    assert_eq!(inherited.phase, team);
+    desk.minutes_go_by(1).await?;
+    let retry = manual("team").await?;
+    desk.finish(&retry).await?;
+    desk.restart().await?;
+    let own = approve_one(&desk, plan, "personal").await?;
+    let started = desk
+        .store
+        .start_approved("home", &own, "base", plan, Some("personal"))
+        .await?;
+    assert_eq!((inherited.limited, started.is_ok()), (false, false));
+    let task = desk.ready("Recovered").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let recovery = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], plan)
+            .await?,
+    );
+    desk.store.runs_for(&recovery.worker, "personal").await?;
+    desk.finish(&recovery).await?;
+    assert!(!held_for(&desk, Some("personal")).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_manual_lighter_run_does_not_release_the_original_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let who = BOTH.own.unwrap();
+    let heavy = Order {
+        asks: &model("heavy"),
+        ..order()
+    };
+    let phase = approve_one(&desk, heavy, who).await?;
+    let hit = desk
+        .store
+        .start_approved("home", &phase, "base", heavy, Some(who))
+        .await?
+        .unwrap();
+    desk.store.runs_for(&hit.worker, who).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    let fallback = desk.go_on().await?.remove(0);
+    desk.finish(&fallback).await?;
+    let waiting = approve_one(&desk, heavy, who).await?;
+    assert!(desk.store.to_start("home").await?.remove(0).limited);
+    desk.minutes_go_by(1).await?;
+    let task = desk.ready("Try anyway").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let light = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    let run = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], light)
+            .await?,
+    );
+    desk.store.runs_for(&run.worker, who).await?;
+    desk.finish(&run).await?;
+    let start = desk
+        .store
+        .start_approved("home", &waiting, "base", heavy, Some(who))
+        .await?;
+    assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
+    let task = desk.ready("Try the original model").await?;
+    let retry = done(desk.start_on(&task, 0, "codex", heavy.asks).await?);
+    desk.store.runs_for(&retry.worker, who).await?;
+    desk.finish(&retry).await?;
+    assert!(
+        desk.store
+            .start_approved("home", &waiting, "base", heavy, Some(who))
+            .await?
+            .is_ok()
+    );
+    Ok(())
+}
+
+async fn held_for(desk: &Desk, who: Option<&str>) -> Result<bool> {
+    let all = desk
+        .store
+        .accounts_for("home", |_| who.map(str::to_owned))
+        .await?;
+    Ok(all
+        .into_iter()
+        .find(|a| a.id == "claude")
+        .unwrap()
+        .limit
+        .is_some())
+}
+
+#[tokio::test]
+async fn an_older_plan_limit_without_an_identity_waits_for_its_reset() -> Result<()> {
+    let mut desk = desk().await?;
+    sqlx::raw_sql(
+        "ALTER TABLE plan_limits DROP COLUMN signed_in;
+        INSERT INTO plan_limits(space,account,at,until_at,guessed,lighter)
+        VALUES ('home','claude',datetime('now','-1 minute'),unixepoch()+1800,0,0);
+        PRAGMA user_version=83;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    desk.restart().await?;
+    assert!(held_for(&desk, Some("team")).await?);
+    let mut plan = Order {
+        account: "claude",
+        ..order()
+    };
+    plan.policy.route = AccountKind::Claude.route();
+    let task = desk.ready("Retry").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let run = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], plan)
+            .await?,
+    );
+    desk.store.runs_for(&run.worker, "team").await?;
+    desk.finish(&run).await?;
+    assert!(held_for(&desk, Some("team")).await?);
+    desk.by_hand("UPDATE plan_limits SET until_at=unixepoch()-1")
+        .await?;
+    assert!(!held_for(&desk, Some("team")).await?);
+    Ok(())
+}
+
+async fn manual_run(desk: &Desk, plan: Order<'_>) -> Result<Handed> {
+    let task = desk.ready("Try anyway").await?;
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let run = done(
+        desk.store
+            .start(tap(), &phase, "base", &[], &[], plan)
+            .await?,
+    );
+    desk.store.runs_for(&run.worker, "team").await?;
+    Ok(run)
+}
+
+async fn check_approval(desk: &Desk, plan: Order<'_>, held: bool) -> Result<()> {
+    let phase = approve_one(desk, plan, "team").await?;
+    let ready = desk
+        .store
+        .to_start("home")
+        .await?
+        .into_iter()
+        .find(|one| one.phase == phase)
+        .unwrap();
+    let start = desk
+        .store
+        .start_approved("home", &phase, "base", plan, Some("team"))
+        .await?;
+    assert_eq!(
+        (ready.limited, start.is_ok()),
+        (held, !held),
+        "{:?}",
+        plan.asks
+    );
+    if held {
+        assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
+    } else {
+        stops(desk, &start.unwrap().worker).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claude_default_waits_after_a_manual_success_on_another_model() -> Result<()> {
+    let desk = desk().await?;
+    let mut plan = Order {
+        account: "claude",
+        ..order()
+    };
+    plan.policy.route = AccountKind::Claude.route();
+    let hit = manual_run(&desk, plan).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    let light = Order {
+        asks: &model(SMALL),
+        ..plan
+    };
+    let success = manual_run(&desk, light).await?;
+    desk.finish(&success).await?;
+    assert!(held_for(&desk, Some("team")).await?);
+    check_approval(&desk, plan, true).await?;
+    check_approval(&desk, light, false).await
+}
+
+#[tokio::test]
+async fn only_the_model_that_worked_can_start_before_the_reset() -> Result<()> {
+    let mut desk = desk().await?;
+    let heavy = Order {
+        asks: &model("heavy"),
+        ..order()
+    };
+    let hit = manual_run(&desk, heavy).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    let light = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    check_approval(&desk, light, true).await?;
+    let success = manual_run(&desk, light).await?;
+    desk.finish(&success).await?;
+    desk.restart().await?;
+    check_approval(&desk, light, false).await?;
+    check_approval(&desk, heavy, true).await?;
+    check_approval(&desk, order(), true).await?;
+    let original = manual_run(&desk, heavy).await?;
+    desk.finish(&original).await?;
+    check_approval(&desk, heavy, false).await?;
+    check_approval(
+        &desk,
+        Order {
+            asks: &model("untested"),
+            ..order()
+        },
+        true,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_default_can_prove_a_named_model_only_when_it_answers() -> Result<()> {
+    let desk = desk().await?;
+    let heavy = Order {
+        asks: &model("heavy"),
+        ..order()
+    };
+    let hit = manual_run(&desk, heavy).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    for answered in [false, true] {
+        let success = manual_run(&desk, order()).await?;
+        let named = Named {
+            model: "heavy".into(),
+            answered,
+        };
+        assert!(desk.store.name_model(&success.worker, &named).await?);
+        desk.finish(&success).await?;
+        check_approval(&desk, heavy, !answered).await?;
+        assert_eq!(is_limited(&desk).await?, !answered);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_named_default_that_works_again_releases_the_original_order() -> Result<()> {
+    let desk = desk().await?;
+    let hit = manual_run(&desk, order()).await?;
+    large(&desk, &hit.worker).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    a_different_model_works(&desk).await?;
+    check_approval(&desk, order(), true).await?;
+    let large = Order {
+        asks: &model("large"),
+        ..order()
+    };
+    let success = manual_run(&desk, large).await?;
+    desk.finish(&success).await?;
+    check_approval(&desk, order(), false).await?;
+    check_approval(&desk, large, false).await?;
+    check_approval(
+        &desk,
+        Order {
+            asks: &model(SMALL),
+            ..order()
+        },
+        true,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_new_hit_without_a_time_ends_the_proof_for_that_model() -> Result<()> {
+    let desk = desk().await?;
+    let hit = manual_run(&desk, order()).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    let light = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    let success = manual_run(&desk, light).await?;
+    desk.finish(&success).await?;
+    check_approval(&desk, light, false).await?;
+    let again = manual_run(&desk, light).await?;
+    desk.hits(&again.worker, NO_RESET).await?;
+    check_approval(&desk, light, true).await?;
+    desk.minutes_go_by(40).await?;
+    check_approval(&desk, light, false).await
+}
+
+async fn answered(desk: &Desk, run: &Handed, name: &str) -> Result<()> {
+    let name = Named {
+        model: name.into(),
+        answered: true,
+    };
+    assert!(desk.store.name_model(&run.worker, &name).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_substitute_does_not_prove_the_model_requested() -> Result<()> {
+    let desk = desk().await?;
+    let heavy = Order {
+        asks: &model("heavy"),
+        ..order()
+    };
+    let hit = manual_run(&desk, heavy).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    let retry = manual_run(&desk, heavy).await?;
+    answered(&desk, &retry, SMALL).await?;
+    desk.finish(&retry).await?;
+    check_approval(&desk, heavy, true).await?;
+    assert!(is_limited(&desk).await?);
+    check_approval(
+        &desk,
+        Order {
+            asks: &model(SMALL),
+            ..order()
+        },
+        false,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn each_model_that_answered_before_a_hit_must_work_again() -> Result<()> {
+    let desk = desk().await?;
+    let heavy = Order {
+        asks: &model("heavy"),
+        ..order()
+    };
+    let hit = manual_run(&desk, heavy).await?;
+    answered(&desk, &hit, SMALL).await?;
+    answered(&desk, &hit, "heavy").await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    let light = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    let retry = manual_run(&desk, light).await?;
+    desk.finish(&retry).await?;
+    check_approval(&desk, light, false).await?;
+    check_approval(&desk, heavy, true).await?;
+    assert!(is_limited(&desk).await?);
+    let retry = manual_run(&desk, heavy).await?;
+    desk.finish(&retry).await?;
+    assert!(!is_limited(&desk).await?);
+    check_approval(&desk, heavy, false).await
+}
+
+#[tokio::test]
+async fn an_interrupt_on_a_model_that_worked_can_go_on() -> Result<()> {
+    let desk = desk().await?;
+    let hit = manual_run(&desk, order()).await?;
+    desk.hits(&hit.worker, desk.soon().await?).await?;
+    desk.minutes_go_by(1).await?;
+    let light = Order {
+        asks: &model(SMALL),
+        ..order()
+    };
+    let retry = manual_run(&desk, light).await?;
+    desk.finish(&retry).await?;
+    let work = manual_run(&desk, light).await?;
+    interrupted(&desk, &work.worker, "team").await?;
+    Ok(())
+}
+
+async fn heavy_recovers(desk: &Desk, account: &str) -> Result<()> {
+    let heavy = model("heavy");
+    let run = async |name: &str| -> Result<Handed> {
+        let task = desk.ready(name).await?;
+        let run = done(desk.start_on(&task, 0, account, &heavy).await?);
+        desk.store.runs_for(&run.worker, "drew").await?;
+        Ok(run)
+    };
+    let hit = run("Limit").await?;
+    desk.hits(&hit.worker, desk.soon().await? + 7200).await?;
+    desk.minutes_go_by(1).await?;
+    let retry = run("Try again").await?;
+    desk.finish(&retry).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn news_waits_for_its_own_model_to_work() -> Result<()> {
+    let desk = desk().await?;
+    let run = manual_run(&desk, order()).await?;
+    news_arrives(&desk, &run.worker).await?;
+    assert_eq!(desk.store.to_continue("home").await?.len(), 1);
+    heavy_recovers(&desk, "codex").await?;
+    let ready = desk.store.to_continue("home").await?;
+    let start = desk.store.continue_awaited(&run.worker, order()).await?;
+    assert_eq!(
+        (ready.len(), start),
+        (0, Err(Refusal::Handoff(Blocked::Denied)))
+    );
+    let retry = manual_run(&desk, order()).await?;
+    desk.finish(&retry).await?;
+    assert_eq!(desk.store.to_continue("home").await?.len(), 1);
+    assert!(
+        desk.store
+            .continue_awaited(&run.worker, order())
+            .await?
+            .is_ok()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_first_reset_waits_for_a_later_hold_on_its_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("At the first limit").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    heavy_recovers(&desk, "codex").await?;
+    desk.minutes_go_by(40).await?;
+    let ready = desk.store.to_go_on("home").await?;
+    assert!(!ready.iter().any(|one| one.task == task));
+    let retry = done(desk.start(&desk.ready("Retry").await?, 0).await?);
+    desk.store.runs_for(&retry.worker, "drew").await?;
+    desk.finish(&retry).await?;
+    assert!(
+        desk.store
+            .to_go_on("home")
+            .await?
+            .iter()
+            .any(|one| one.task == task)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backup_waits_for_its_own_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(backup("google"))).await?);
+    heavy_recovers(&desk, "google").await?;
+    let task = desk.ready("Uses backup").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::NextIsLimited));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lead_waits_for_its_own_model() -> Result<()> {
+    let desk = desk().await?;
+    done(
+        desk.store
+            .set_lead(tap(), &desk.project, Some("codex"), true, None, None)
+            .await?,
+    );
+    heavy_recovers(&desk, "codex").await?;
+    let task = desk.ready("Question").await?;
+    let run = done(desk.start_on(&task, 0, "codex", &model("heavy")).await?);
+    let question = desk.asks(&run.worker).await?;
+    let asked = desk.store.request("home", &question).await?.unwrap();
+    assert!(!asked.with_lead);
+    assert_eq!(
+        asked.owner_because.as_deref(),
+        Some(orchard_core::lead::Skip::AtLimit.words())
+    );
     Ok(())
 }

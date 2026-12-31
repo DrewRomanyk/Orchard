@@ -13,7 +13,8 @@ test("the yes to start lets the checks accept, and says what still waits for the
   usual(orchard);
   await orchard.open("tasks/t-guide?show=design");
   await expect(tick(page)).toBeChecked();
-  await expect(page.getByRole("main")).toContainText("You still accept every review and the last step");
+  await expect(page.getByRole("main")).toContainText("mise exec -- node scripts/check.mjs");
+  await expect(page.getByRole("main")).toContainText("The checks may accept Build. You accept the other steps.");
   await expect(page.getByRole("main")).toContainText(OF_REQUEST);
   await audit(page);
   await approve(page).click();
@@ -22,16 +23,58 @@ test("the yes to start lets the checks accept, and says what still waits for the
 });
 
 for (const lead of [[], ["Build"]]) {
-  test(`the setting gives Build to ${lead.length ? "the Lead" : "the owner"}`, async ({ page, orchard }) => {
+  test(`Build starts by itself and stays with the owner ${lead.length ? "with" : "without"} a Lead`, async ({ page, orchard }) => {
     usual(orchard);
-    orchard.mock.task("t-guide").leadMayAccept = lead;
+    orchard.mock.task("t-guide").leadByHand = lead;
     await orchard.open("tasks/t-guide?show=design");
     await expect(approve(page)).toBeVisible();
     await expect(tick(page)).toHaveCount(0);
-    await expect(page.getByRole("main")).toContainText(lead.length ? "The Lead may accept Build." : "You accept each step before the next one starts.");
+    await expect(page.getByRole("main")).toContainText("You accept each step before the next one starts.");
     await approve(page).click();
     await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
     expect(starts(orchard)).not.toHaveProperty("checksAccept");
+  });
+}
+
+const OWNER = "You accept each step before the next one starts.";
+const LEAD = "The Lead may accept Build. You accept the other steps.";
+const CHECKS = "The checks may accept Build and Verify. You accept the other steps.";
+
+for (const [state, chosen, who, words] of [
+  ["ready", true, "Lead", OWNER], ["ready", false, "Lead", LEAD], ["working", false, "Lead", LEAD],
+  ["ready", true, "owner", OWNER], ["ready", false, "owner", OWNER], ["working", false, "owner", OWNER],
+  ["ready", true, "checks", CHECKS], ["ready", false, "checks", "The checks may accept Verify. You accept the other steps."],
+  ["working", false, "checks", "The checks may accept Verify. You accept the other steps."],
+] as const) {
+  test(`Build is ${state} and ${chosen ? "chosen" : "outside the selection"} with ${who}`, async ({ page, orchard }) => {
+    usual(orchard);
+    const task = orchard.mock.task("t-logs");
+    const build = task.phaseDetails[0]!;
+    if (who !== "checks") task.leadByHand = who === "Lead" ? ["Build"] : [];
+    task.phaseDetails.splice(1, 0, { ...build, id: "t-logs-verify", name: "Verify", status: "blocked" });
+    build.status = state;
+    const run = orchard.mock.task("t-pays").phaseDetails.find((one) => one.run)!.run!;
+    if (state === "working") build.run = run;
+    await orchard.open("tasks/t-logs");
+    const form = await more(page, "Let phases start by themselves…");
+    const step = form.getByRole("checkbox", { name: "Build", exact: true });
+    if (!chosen && state === "ready") await step.uncheck();
+    if (state === "working") await expect(step).toHaveCount(0);
+    const answer = form.locator("p").filter({ hasText: /The (Lead|checks) may accept|You accept (each step|the other steps)/ });
+    await expect(answer).toHaveText([words]);
+    if (who === "checks") await expect(tick(page)).toBeChecked();
+    else await expect(tick(page)).toHaveCount(0);
+    if (who === "Lead" && chosen) {
+      build.run = run;
+      build.status = "working";
+      orchard.mock.changed([task.id]);
+      await expect(step).toHaveCount(0);
+      await expect(answer).toHaveText([LEAD]);
+      build.status = "done";
+      task.leadByHand = [];
+      orchard.mock.changed([task.id]);
+      await expect(answer).toHaveText([OWNER]);
+    }
   });
 }
 
@@ -65,6 +108,7 @@ for (const before of [true, false]) {
     const project = orchard.mock.project(task.projectId);
     task.startsItself = { number: 7, accountId: "acc-codex", phaseIds: task.phaseDetails.slice(1).map((one) => one.id), by: "owner", at: "2026-12-21T09:00:00Z", holds: true, tries: 0, triesUsed: 0, says: "Review starts next." };
     task.checksChoice = before;
+    task.checksUnder = ["Build"];
     project.olderChecks = [{ taskId: task.id, title: task.title, checks: project.checks }];
     project.checks = [{ name: "Build", command: ["make", "test"] }];
     await orchard.open("tasks/t-late?phase=t-late-build");

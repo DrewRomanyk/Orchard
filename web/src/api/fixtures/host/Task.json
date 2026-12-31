@@ -160,6 +160,13 @@
               ],
               "confirmed": false,
               "id": "link-1",
+              "lead": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
+                }
+              ],
               "madeBy": {
                 "action": "Try it again",
                 "artifact": "Old menu",
@@ -173,6 +180,13 @@
                 {
                   "event": "test_failed",
                   "how": "wake"
+                }
+              ],
+              "worker": [
+                {
+                  "action": "set_percent",
+                  "shown": "3f9a",
+                  "title": "Change the switch"
                 }
               ]
             }
@@ -396,6 +410,12 @@
       }
     ],
     "checksChoice": false,
+    "checksTogether": [
+      "Verify"
+    ],
+    "checksUnder": [
+      "Build"
+    ],
     "design": {
       "edit": {
         "closes": [
@@ -605,7 +625,7 @@
         "says": "Merging a pull request always needs a person in “Shop”."
       }
     ],
-    "leadMayAccept": [
+    "leadByHand": [
       "Build"
     ],
     "leftOut": {
@@ -976,6 +996,7 @@
             "id": "m-1",
             "kind": "note",
             "outdated": true,
+            "receipt": "left-note",
             "text": "Keep it."
           },
           {

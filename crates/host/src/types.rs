@@ -994,11 +994,14 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
-        /// The steps the Lead may accept. An empty list leaves all to the owner.
-        /// Absent when the owner may let the checks accept a step.
-        lead_may_accept: Vec<String>,
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
         /// Only the initial choice beside “Use the new checks”. Absent where it cannot apply.
         checks_choice: bool,
+        /// The steps of the existing approval to which this choice applies.
+        checks_under: Vec<String>,
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
         /// The newest such approval, also once all of it has started. Send it back as `before` when
@@ -1552,6 +1555,8 @@ sent! {
         /// The lines across the conversation right below this message, oldest first.
         marks: Vec<LeadMark>,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
@@ -1977,6 +1982,8 @@ sent! {
         /// What the checks of the pull request come to, if the owner's yes counts them. Once the checks
         /// accepted it, only which of those did not run.
         request_checks: RequestChecks,
+        /// Orchard could only name part of what the checks might use.
+        files_incomplete: bool,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
@@ -2080,6 +2087,8 @@ sent! {
         at: String,
         ;
         note: String,
+        /// The request that sent the owner's note back with this result.
+        receipt: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
         /// Present if nobody decided it: every check had passed, and the owner allows that with
@@ -2106,6 +2115,8 @@ sent! {
         text: String,
         at: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
@@ -2389,6 +2400,8 @@ sent! {
         at: String,
         text: String,
         ;
+        /// The request that sent these words, on the owner's page. Absent for older messages.
+        receipt: String,
         /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
         /// Only for the owner's.
@@ -2552,9 +2565,10 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
-        /// The steps the Lead may accept. An empty list leaves all to the owner.
-        /// Absent when the owner may let the checks accept a step.
-        lead_may_accept: Vec<String>,
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
         /// Absent if the pack is not there any more.
         pack_from: PackFrom,
     }
@@ -3513,6 +3527,13 @@ received! {
         how_to_try: Option<HowToTry>,
     }
 
+    /// Changes just the name, independently of executable settings.
+    struct RenameProject {
+        request_id: RequestId,
+        name: String,
+        was: String,
+    }
+
     struct ChangeProject {
         request_id: RequestId,
         name: String,
@@ -4144,6 +4165,7 @@ received! {
 
     /// As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
     /// came stands in `Task.pullRequest`.
+    #[derive(Serialize)]
     struct SendsThen {
         sends: Sends,
         instead: Option<SendingShown>,

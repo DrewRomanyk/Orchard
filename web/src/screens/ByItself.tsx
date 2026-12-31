@@ -12,7 +12,7 @@ import { accountName, isFinished, joinCommand, list, lastToChange, whatItDoes } 
 import { isSameAgent } from "../talk/models.ts";
 import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
-import { canAccept, CHECKS_ACCEPT, ChecksAccept, RequestChecks } from "./ChecksAccept.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, decisions, RequestChecks } from "./ChecksAccept.tsx";
 import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, type Terms } from "./facts.ts";
@@ -79,7 +79,7 @@ export function useUsualIn(projectId: Id, { own, project, projectUnread, account
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
 export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, agent: Agent | undefined, takes: Takes | undefined, phases = unfinished(task)) =>
-  ({ phases, agent, takes, lead: task.leadMayAccept, checkCommands: commandsOf({ task, project, projectUnread: false })?.commands, before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
+  ({ phases, agent, takes, lead: [task.leadByHand, task.checksTogether], checkCommands: commandsOf({ task, project, projectUnread: false })?.commands, before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
@@ -120,14 +120,16 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const begins = first && task.phaseDetails.find(({ id }) => id === phaseIds[0]);
   const known = useUsual(view, whyNotItself, first);
   const agent = useAgent(`itself ${task.id}`, known, project, view.accounts, begins && lastOfAgent(task, begins));
-  const steps = everyStep(task).filter(({ id }) => phases.some((one) => one.id === id));
-  const selected = ({ name }: { name: string }) => phases.some((one) => one.name === name && phaseIds.includes(one.id));
-  const lead = task.leadMayAccept?.filter((name) => selected({ name }));
-  const can = !lead && canAccept(steps, commandsOf(view)?.commands, selected);
+  const commands = commandsOf(view)?.commands;
+  const pending = everyStep(task).filter((step) => phases.some((one) => one.id === step.id)
+    || (!("after" in step) && !!step.run && !isFinished(step)));
+  const starts = phases.filter(({ id }) => phaseIds.includes(id)).map(({ name }) => name);
+  const steps = decisions(task, pending.map(({ name }) => name), starts, commands);
+  const can = steps.some((step) => step.byChecks);
   const checksAccept = can && accepts;
-  const changes = steps.some((step) => selected(step) && ("after" in step || !step.readOnly));
+  const changes = pending.some((step) => phaseIds.includes(step.id) && ("after" in step || !step.readOnly));
   const chosen: Chosen = { accountId: agent.accountId, phaseIds, tries, checksAccept, requestChecks: changes && (checksAccept || tries > 0) };
-  return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { on: accepts, set: setAccepts, can, lead } };
+  return { phases, chosen, agent, ...known, not, leaveOut, setTries, accepts: { on: accepts, set: setAccepts, steps, commands } };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;

@@ -344,7 +344,7 @@ fn a_check_of_the_pull_request_that_fails_goes_back_to_the_same_agent() {
 /// A comparison or a branch write can be slow while an unrelated project is ready.
 #[test]
 fn another_project_starts_while_the_first_waits() {
-    for point in ["checks accept", "checks accepted"] {
+    for point in ["checks accept", "checks accepted", "owner compares files"] {
         let first = place(&hands_in("write notes.md right\n", &[]));
         let second = Place::new();
         let (host, hold) = Orchard::start_and_hold_at(&first, point);
@@ -358,13 +358,20 @@ fn another_project_starts_while_the_first_waits() {
             }),
         );
         hold.on();
-        let one = begun(&host, &project, &json!({ "checksAccept": true }));
-        hold.until_there();
-        let two = begun(&host, text(&other["id"]), &json!({}));
-        host.until_status(&two, "Implement", "result");
-        assert!(hold.is_there());
-        hold.go_on();
-        host.until_status(&one, "Review", "result");
+        let owner = point == "owner compares files";
+        let one = begun(&host, &project, &json!({ "checksAccept": !owner }));
+        thread::scope(|scope| {
+            if owner {
+                host.until_status(&one, "Implement", "result");
+                scope.spawn(|| host.accept(&one, "Implement", false));
+            }
+            hold.until_there();
+            let two = begun(&host, text(&other["id"]), &json!({}));
+            host.until_status(&two, "Implement", "result");
+            assert!(hold.is_there());
+            hold.go_on();
+        });
+        host.until_status(&one, if owner { "Verify" } else { "Review" }, "result");
         host.stop();
     }
 }

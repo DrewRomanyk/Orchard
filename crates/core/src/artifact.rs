@@ -179,7 +179,7 @@ pub struct Look {
     /// Exactly what was asked, in that order. `None` if its kind cannot tell.
     pub contains: Option<Vec<Contained>>,
     /// `None` if nobody asked, or its source knows nothing about that time.
-    pub measured: Option<Measured>,
+    pub measured: Option<Measurement>,
     /// The same for the text of a log.
     pub logs: Option<Logs>,
     /// What each check that failed on this version said last. `None` if nobody asked.
@@ -199,6 +199,13 @@ pub struct Logs {
 pub struct WhyFailed {
     pub name: String,
     pub says: String,
+}
+
+/// A quiet source can confirm it is still reporting without supplying a value for a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Measurement {
+    Values(Measured),
+    EmptyUntil(i64),
 }
 
 /// How a number was between two moments, as its source says it.
@@ -866,6 +873,11 @@ pub enum No {
 }
 
 impl Choice {
+    /// A number or a fixed value leaves no words for an agent to supply.
+    pub fn leaves_open(&self) -> bool {
+        self.input.values().any(|limit| *limit == Limit::Open)
+    }
+
     /// What the owner said for it already, whoever does it and whatever is known by then.
     pub fn says_already(&self) -> Values {
         let is = |(name, limit): (&String, &Limit)| match limit {

@@ -53,9 +53,11 @@ function Renew({ task, older, project, focus, taken }: Taking & { task: Task; ol
   const change = useChange();
   const [choice, choose] = useState<{ number: number; on: boolean }>();
   const approval = present.length && task.checksChoice !== undefined && task.startsItself?.holds ? task.startsItself.number : undefined;
+  const steps = approval === undefined ? [] : task.phaseDetails.filter((step) => step.status !== "done" && step.status !== "left_out")
+    .map(({ name }) => ({ name, byChecks: !!task.checksUnder?.includes(name), byLead: false }));
   const on = choice && choice.number === approval ? choice.on : task.checksChoice ?? false;
   const set = (next: boolean) => { if (approval !== undefined) choose({ number: approval, on: next }); };
-  const shown = useShown({ checks: present, was: older.checks, approval }, { approval: "what you let start by itself", checks: "the checks of the project", was: "the checks of this task" });
+  const shown = useShown({ checks: present, was: older.checks, approval, steps }, { steps: "who accepts each step", approval: "what you let start by itself", checks: "the checks of the project", was: "the checks of this task" });
   return (
     <div role="group" aria-label="Older checks" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2.5 border-y border-border py-3">
       <p><b>This task keeps its checks from its first approval.</b> The project has other ones now.</p>
@@ -64,7 +66,7 @@ function Renew({ task, older, project, focus, taken }: Taking & { task: Task; ol
         <List title="Of the project now" checks={present} />
       </div>
       <p className="text-sm text-muted-foreground">With the new ones, they run on the newest save of each phase that you have not accepted.</p>
-      <ChecksAccept on={on} set={set} can={approval !== undefined} busy={change.busy} />
+      <ChecksAccept on={on} set={set} steps={steps} busy={change.busy} />
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, RenewChecks>(paths.task(older.taskId) + "/checks", { checks: was.checks, was: was.was, ...(on && was.approval !== undefined && { acceptUnder: was.approval }) }, {
           say: "This task has the checks of the project now", shows: paths.read.task(older.taskId), focus,

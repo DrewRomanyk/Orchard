@@ -363,7 +363,22 @@ impl Store {
     /// The owner accepts exactly this commit for the current approval, or sends it back. Only
     /// an accepted result makes a phase done. This starts nothing.
     pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
-        self.decided(tap, decide, Sends::default()).await
+        self.decided(tap, decide, Sends::default(), None).await
+    }
+
+    /// Keep the owner's publication choice with this acceptance. Only a revalidated owner
+    /// send consumes it, even if Orchard closes between the two writes.
+    pub async fn accept_for_sending(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        choice: &str,
+    ) -> Result<Tapped<()>> {
+        if !matches!(decide.verdict, Verdict::Accept { .. }) {
+            return Ok(Refusal::Outdated.into());
+        }
+        self.decided(tap, decide, Sends::default(), Some(choice))
+            .await
     }
 
     /// The owner sends it back, and the phase goes on once, as after
@@ -378,7 +393,7 @@ impl Store {
             goes_on: Some(goes_on),
             ..Sends::default()
         };
-        self.decided(tap, decide, sends).await
+        self.decided(tap, decide, sends, None).await
     }
 
     /// The same, with what they chose for the findings of the review of this change.
@@ -388,7 +403,7 @@ impl Store {
         decide: Decide<'_>,
         sends: Sends<'_>,
     ) -> Result<Tapped<()>> {
-        self.decided(tap, decide, sends).await
+        self.decided(tap, decide, sends, None).await
     }
 
     async fn decided(
@@ -396,6 +411,7 @@ impl Store {
         tap: Tap<'_>,
         decide: Decide<'_>,
         sends: Sends<'_>,
+        pending: Option<&str>,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
@@ -422,6 +438,20 @@ impl Store {
             .earlier(&mut tx, &what, Touches::Result(decide.result))
             .await?
         {
+            if matches!(earlier, crate::commands::Earlier::Same(_)) {
+                let different: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM result_decisions WHERE space=? AND result=?
+                        AND pending_send IS NOT NULL AND pending_send IS NOT ?)",
+                )
+                .bind(space)
+                .bind(decide.result)
+                .bind(pending)
+                .fetch_one(&mut *tx)
+                .await?;
+                if different {
+                    return Ok(Refusal::Conflict.into());
+                }
+            }
             return Ok(earlier.into());
         }
         let Some(found) = Proposal::read(&mut tx, space, decide.result).await? else {
@@ -477,9 +507,10 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
-        if accepted && let Some(files) = decide.touched {
-            sqlx::query("UPDATE result_decisions SET owner_files=? WHERE space=? AND result=?")
-                .bind(crate::lead_accepts::kept(files))
+        if accepted && decide.touched.is_some() || pending.is_some() {
+            sqlx::query("UPDATE result_decisions SET owner_files=?,pending_send=? WHERE space=? AND result=?")
+                .bind(decide.touched.filter(|_| accepted).map(crate::lead_accepts::kept))
+                .bind(pending)
                 .bind(space)
                 .bind(decide.result)
                 .execute(&mut *tx)
@@ -1141,7 +1172,15 @@ async fn tell_note(
         author: tap.owner,
         key,
     };
-    note.send(tx, tap.space, phase).await
+    let seq = note.save(tx, tap.space).await?;
+    sqlx::query("INSERT INTO deliveries(space,phase,seq,state,receipt) VALUES (?,?,?,'pending',?)")
+        .bind(tap.space)
+        .bind(phase)
+        .bind(seq)
+        .bind(tap.request)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// True if someone told this phase something that no worker was handed.
