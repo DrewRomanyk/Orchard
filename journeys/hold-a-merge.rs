@@ -2666,7 +2666,7 @@ async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Resu
         )
         .await?;
     assert!(!asks().await?, "the project checked exactly what was sent");
-    let unreviewed = but(none, "approvals", Some(Value::Number(0.)));
+    let unreviewed = but(none.clone(), "approvals", Some(Value::Number(0.)));
     change.reads(&unreviewed).await?;
     accepted_by(&change, &result, "checks").await?;
     change
@@ -2675,8 +2675,20 @@ async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Resu
     assert!(asks().await?, "the checks cannot replace the owner");
     let held = change.hold().await?;
     assert!(!asks().await?, "a hold keeps the question away");
+    change.reads(&none).await?;
+    change
+        .rests_as(Merging::Held, "a reviewer approved during a hold")
+        .await?;
     done(change.ends(held).await?);
+    change.reads(&none).await?;
+    assert!(
+        change.plan().await?.is_some(),
+        "the separate approval counts"
+    );
     change.reads(&unreviewed).await?;
+    change
+        .rests_as(Merging::Unreviewed, "the approval went away")
+        .await?;
     assert!(asks().await?);
     accepted_by(&change, &result, "owner").await?;
     assert!(!asks().await?);
