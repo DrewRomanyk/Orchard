@@ -1,3 +1,4 @@
+// Decides: rights, start
 //! A prediction and a launch use the same facts. Once a choice is approved, the
 //! task and project defaults are deliberately outside the lookup.
 use super::{Orchard, Reply, asks, beforehand::spending, blocking, show};

@@ -1,3 +1,4 @@
+// Decides: rights, start
 //! The same answer before approval and when the owner taps. A workflow suggests only
 //! a model. A named account, even one that disappeared, never moves to a different plan.
 
