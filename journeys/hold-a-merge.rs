@@ -1261,6 +1261,13 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
         .rests_as(Merging::Unchecked, "no link to this change")
         .await?;
     let other = change.letter("8", ADDRESS).await?;
+    change
+        .rests_as(
+            Merging::HoldUnknown,
+            "another card at this address is unread",
+        )
+        .await?;
+    change.at(&other, ADDRESS, good("one")).await?;
     for id in [&other, &change.id] {
         sqlx::query("UPDATE sendings SET artifact=?")
             .bind(id)

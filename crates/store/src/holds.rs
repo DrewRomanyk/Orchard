@@ -494,8 +494,11 @@ pub(crate) async fn read_hold(
     (space, artifact, look): (&str, &str, i64),
     kind: &OfKind,
     now: &Values,
+    (before, link): (Option<&str>, Option<&str>),
 ) -> Result<()> {
-    meet(tx, space, artifact).await?;
+    if before != link {
+        address(tx, space, artifact, link).await?;
+    }
     name_older(tx, space, artifact, kind).await?;
     let says = match held_there(kind.merge.as_ref(), now) {
         HeldThere::NoSuch => "none",

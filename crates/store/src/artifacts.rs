@@ -659,9 +659,10 @@ async fn keep_reading(
         links: (row.try_get("link")?, look.link.as_deref()),
         first,
     };
+    let links = read.links;
     keep_drafted(tx, (space, id), read).await?;
     let at = (space, id, before.look);
-    holds::read_hold(tx, at, kind, &reading.fields).await?;
+    holds::read_hold(tx, at, kind, &reading.fields, links).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
