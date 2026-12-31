@@ -15,6 +15,7 @@ pub mod limit;
 pub mod loose_words;
 pub mod may_create;
 pub mod moment;
+pub mod needs_person;
 pub mod own_work;
 pub mod pace;
 pub mod phase;
@@ -57,6 +58,12 @@ impl Subscription {
 pub enum ExecutionRoute {
     PersonalSubscription(Subscription),
     Managed { allow_automatic: bool },
+}
+
+impl ExecutionRoute {
+    pub fn keeps_what_it_reads(self) -> bool {
+        self == Self::PersonalSubscription(Subscription::Google)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +117,9 @@ pub enum Trigger {
     /// By someone the owner chose.
     ChosenComment,
     LeadQuestion,
+    /// Before a step of a flag, as the owner approved it. It comes days later and more than once, so it
+    /// is no [`Self::ApprovedStart`].
+    LogsBeforeStep,
     /// The news came that an agent ended its run to wait for. See [`artifact`].
     Awaited,
     /// The last run ended at a usage limit, and the owner chose for its account what follows. See
@@ -120,6 +130,19 @@ pub enum Trigger {
     /// The owner answered the question that the last run ended with, and let the phase go on with
     /// the same tap.
     Answered,
+    /// The owner ended the last run a moment ago, so that the same agent goes on with their words. See
+    /// decision 003. Whatever they say after that tap ends its right, also that starts need a person.
+    Interrupted,
+}
+
+impl Trigger {
+    /// Words that go to a worker who is there start nobody.
+    fn starts_by_itself(self) -> bool {
+        !matches!(
+            self,
+            Self::OwnerRequest | Self::ChosenComment | Self::Interrupted
+        )
+    }
 }
 
 /// See decision 003.
@@ -128,6 +151,9 @@ pub enum Pace {
     /// Nobody paused the project, or the owner chose this task to go on meanwhile.
     Runs,
     Paused,
+    /// Whatever the pause says, the owner keeps starting an agent for a person here. See
+    /// [`needs_person`].
+    NeedsPerson,
 }
 
 /// From strictest to loosest, so the smaller of two answers is the one that holds.
@@ -162,20 +188,26 @@ pub struct RoutePolicy {
 impl RoutePolicy {
     /// The one answer to "may this start now".
     pub fn evaluate(self, trigger: Trigger, pace: Pace) -> Disposition {
-        let answer = self.unless_paused(trigger);
+        let answer = self.whatever_the_pace(trigger);
         match pace {
             Pace::Paused if trigger != Trigger::OwnerRequest => answer.min(Disposition::Inbox),
-            Pace::Paused | Pace::Runs => answer,
+            Pace::NeedsPerson if trigger.starts_by_itself() => answer.min(Disposition::Inbox),
+            Pace::Paused | Pace::NeedsPerson | Pace::Runs => answer,
         }
     }
 
-    fn unless_paused(self, trigger: Trigger) -> Disposition {
+    fn whatever_the_pace(self, trigger: Trigger) -> Disposition {
         if !(self.source_allowed
             && self.provider_allowed
             && self.data_allowed
             && self.grant_active
             && self.budget != Budget::Spent)
         {
+            return Disposition::Block;
+        }
+
+        // Its tool keeps every conversation, and cannot work without its own tools. See decision 020.
+        if trigger == Trigger::LogsBeforeStep && self.route.keeps_what_it_reads() {
             return Disposition::Block;
         }
 
@@ -187,7 +219,10 @@ impl RoutePolicy {
             (ExecutionRoute::PersonalSubscription(_), Trigger::SharedJob) => Disposition::Block,
             (_, trigger)
                 if self.budget == Budget::NotSet
-                    && !matches!(trigger, Trigger::OwnerRequest | Trigger::Answered) =>
+                    && !matches!(
+                        trigger,
+                        Trigger::OwnerRequest | Trigger::Answered | Trigger::Interrupted
+                    ) =>
             {
                 Disposition::Inbox
             }
@@ -205,19 +240,22 @@ impl RoutePolicy {
                 Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
+                | Trigger::LogsBeforeStep
                 | Trigger::Awaited
                 | Trigger::AfterLimit,
             ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
-            // The first three are the owner's own request, only the last two are from before. So Ask
+            // The first four are the owner's own request, only the last two are from before. So Ask
             // me does not count for them, and a Claude plan takes them as well.
             (
                 _,
                 Trigger::OwnerRequest
                 | Trigger::ApprovedStart
                 | Trigger::Answered
+                | Trigger::Interrupted
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
+                | Trigger::LogsBeforeStep
                 | Trigger::Awaited
                 | Trigger::AfterLimit,
             )
@@ -269,6 +307,12 @@ mod tests {
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
             assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
+            let logs = match route {
+                ExecutionRoute::PersonalSubscription(Subscription::Google) => Disposition::Block,
+                _ => answers[0],
+            };
+            let reads = policy.evaluate(Trigger::LogsBeforeStep, Pace::Runs);
+            assert_eq!(reads, logs, "it would keep the log");
             let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
             if on_a_plan {
                 assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);
@@ -299,7 +343,11 @@ mod tests {
         };
         let plans = PLANS.map(ExecutionRoute::PersonalSubscription);
         for route in plans {
-            for trigger in [Trigger::ApprovedStart, Trigger::Answered] {
+            for trigger in [
+                Trigger::ApprovedStart,
+                Trigger::Answered,
+                Trigger::Interrupted,
+            ] {
                 let yes = Disposition::EligibleForDispatch;
                 assert_eq!(on(route, Budget::Left, trigger), yes, "{route:?}");
                 assert_eq!(on(route, Budget::Spent, trigger), Disposition::Block);
@@ -313,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn in_a_paused_project_only_the_owner_starts_anything() {
+    fn where_it_is_paused_or_needs_a_person_only_the_owner_starts_anything() {
         let everything = [
             Trigger::OwnerRequest,
             Trigger::SharedJob,
@@ -322,10 +370,12 @@ mod tests {
             Trigger::Replacement,
             Trigger::ChosenComment,
             Trigger::LeadQuestion,
+            Trigger::LogsBeforeStep,
             Trigger::Awaited,
             Trigger::AfterLimit,
             Trigger::ApprovedStart,
             Trigger::Answered,
+            Trigger::Interrupted,
         ];
         let routes = [
             ExecutionRoute::PersonalSubscription(Subscription::Claude),
@@ -349,6 +399,12 @@ mod tests {
                     };
                     let paused = policy.evaluate(trigger, Pace::Paused);
                     assert_eq!(paused, expected, "{route:?} {budget:?} {trigger:?}");
+                    let expected = match trigger {
+                        Trigger::ChosenComment | Trigger::Interrupted => before,
+                        _ => expected,
+                    };
+                    let kept = policy.evaluate(trigger, Pace::NeedsPerson);
+                    assert_eq!(kept, expected, "{route:?} {budget:?} {trigger:?}");
                 }
             }
         }

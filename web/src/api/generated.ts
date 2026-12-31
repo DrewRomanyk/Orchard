@@ -139,7 +139,7 @@ export type Account = {
    * Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
    */
   available: boolean,
-  /** Plain words shown before Start: what it can reach and who pays. */
+  /** Access and billing details for the account settings. */
   reach: string,
   pays: string,
   /**
@@ -155,6 +155,8 @@ export type Account = {
    */
   starts: Starts,
   cannot: Cannot,
+  /** What goes beyond the usual restrictions, to show before starting work. */
+  extraAccess?: string,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
   asking?: boolean,
@@ -249,6 +251,7 @@ export type ActionRule = {
    * yes that it needs.
    */
   rests?: string,
+  kept?: KeptForPerson,
 };
 
 /**
@@ -307,7 +310,7 @@ export type AfterLimit = {
   asks?: Asks,
   /** Not before this moment, only for `goes_on`. Absent if it waits for no time. */
   at?: string,
-  /** Only for `asks`, a sentence. */
+  /** Only for `asks`, a sentence. For `taps` it is there if a setting in `Task.kept` is the reason. */
   says?: string,
   /** As in `StartsItself`. */
   stuck?: string,
@@ -415,6 +418,12 @@ export type AllowsDrafts = {
   says: string,
   by: string,
   at: string,
+};
+
+/** From here on this always needs a person there, whatever a rule, a Lead or an approval says. */
+export type AlwaysNeedsPerson = {
+  requestId: string,
+  action: KeptAction,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -586,6 +595,8 @@ export type Artifact = {
   data: string,
   /** Its tasks that came back and for which a rule would do something now. */
   rulesRest: Array<RulesRest>,
+  /** What always needs a person in one of its tasks. */
+  kept: Array<KeptForPerson>,
   /** Absent if the kind has none, or if its files changed. */
   panel?: PanelAt,
   /**
@@ -2396,11 +2407,36 @@ export type KeepsRest = {
   locked?: string,
 };
 
+/**
+ * What Orchard can do without a tap. `answer` is any words on a pull request, `flag` is more people for
+ * a flag, and `outside` is whatever else a rule does there.
+ */
+export type KeptAction = "start" | "accept" | "push" | "open" | "answer" | "merge" | "flag" | "outside";
+
 export type KeptAnswer = {
   /** When the tool said last that it can be used. */
   at: string,
   /** What went wrong since then. */
   why: string,
+};
+
+export type KeptAt = "space" | "project" | "initiative";
+
+/** Why something waits for a tap although a rule, a Lead or an approval would let it go on. */
+export type KeptForPerson = {
+  action: KeptAction,
+  /** One sentence. */
+  says: string,
+  level: KeptAt,
+  /** The project or the initiative. Absent for the space. */
+  id?: string,
+};
+
+export type KeptHere = {
+  /** Send it back to end it. Another one if the owner said it anew. */
+  number: number,
+  by: string,
+  at: string,
 };
 
 /** What Orchard knows about one sort of artifacts, from one folder. All of it is the maker's words. */
@@ -2826,6 +2862,17 @@ export type LetDraft = {
   choice: number,
 };
 
+/**
+ * Whether the provider of models of this account gets the words of this log. The yes counts for every
+ * flag of the project until it is taken back, and an agent that reads it now is stopped with that.
+ */
+export type LetLogsGo = {
+  requestId: string,
+  artifactId: string,
+  accountId: string,
+  yes: boolean,
+};
+
 /** For a design that is approved already. `Approval.rollouts` does it with the approval. */
 export type LetMove = {
   requestId: string,
@@ -2949,6 +2996,14 @@ export type ListWaits = {
   message?: number,
 };
 
+export type LogAgent = {
+  accountId: string,
+  /** The owner lets its provider of models have the words of this log, see `LetLogsGo`. */
+  getsThem: boolean,
+  /** Why it cannot read them, whatever the owner lets it have. */
+  whyNot?: string,
+};
+
 /**
  * `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
  * helps to find a fault, so it is no problem by itself.
@@ -2966,6 +3021,18 @@ export type LogLine = {
   goesOn?: boolean,
   step?: AgentStep,
 };
+
+export type LogReading = {
+  /** Who had the flag, such as "10%". */
+  share: string,
+  says: LogsWere,
+  at: string,
+  /** Those of the agent, who read what strangers wrote. Or why there was no answer. */
+  words?: string,
+};
+
+/** What an agent said of the logs of a step. `reads`: it reads them now. */
+export type LogsWere = "reads" | "clear" | "found" | "cannot_tell";
 
 export type LookAgain = {
   requestId: string,
@@ -3030,10 +3097,12 @@ export type MayCreateNow = {
   at: string,
   /** Why it does nothing now. */
   rests?: string,
+  kept?: KeptForPerson,
 };
 
 /** What the owner can allow with the approval of a design. Empty if no pull request comes of it. */
 export type MayDraft = {
+  kept?: KeptForPerson,
   /** What Orchard would do. Send it and `shown` back to allow it. */
   says?: string,
   shown?: string,
@@ -3146,6 +3215,28 @@ export type NeededHere = {
   needs: string,
   /** Absent if nobody knows it now. */
   is?: string,
+};
+
+/** Ends it. What waits only for that goes on only if it is in `lets`, and the rest needs its own tap. */
+export type NeedsNoPerson = {
+  requestId: string,
+  /** `KeptHere.number` */
+  number: number,
+  /** Each `WouldGoOn` on screen. */
+  shown: Array<ThenShown>,
+  /** Those of them that the owner lets go on. */
+  lets: Array<ThenShown>,
+};
+
+/** One thing that Orchard can do without a tap, at the space, a project or an initiative. */
+export type NeedsPerson = {
+  action: KeptAction,
+  /** Such as "Merge a pull request". */
+  title: string,
+  /** The owner said at this very place that it always needs a person. */
+  here?: KeptHere,
+  /** A wider place says so already, and this one cannot give it back. */
+  above?: KeptForPerson,
 };
 
 export type NewAim = {
@@ -3666,6 +3757,13 @@ export type PhaseWait = {
   needsTap?: string,
 };
 
+export type PlanLogs = {
+  artifactId: string,
+  title: string,
+  /** Each account, also one that cannot do it. */
+  agents: Array<LogAgent>,
+};
+
 /** In the order in which a task reaches them. */
 export type Point = "design_approved" | "accepted" | "merged" | "flag_some" | "flag_everyone" | "done";
 
@@ -4082,6 +4180,8 @@ export type ReadPlan = {
   says: string,
   shown: string,
   before?: string,
+  /** Who reads the logs, if the plan has `logs`. */
+  reader?: Agent,
 };
 
 /**
@@ -4353,8 +4453,13 @@ export type Rollout = {
   was?: string,
   /** Since when `now` is so. */
   since?: string,
+  /** When Orchard does what `now` ends with. */
+  nextAt?: string,
   asks?: RolloutAsks,
   notEnough?: string,
+  /** Each step needs the owner's tap. A crossed limit turns it off without one. */
+  kept?: KeptForPerson,
+  logs?: RolloutLogs,
 };
 
 export type RolloutAsks = {
@@ -4370,6 +4475,20 @@ export type RolloutAsks = {
  * - `leave`: Orchard does nothing with this flag any more, and it stays as it is.
  */
 export type RolloutDoes = "pause" | "go_on" | "yes" | "off" | "leave";
+
+/** The agent that reads a log before each further step. */
+export type RolloutLogs = {
+  artifactId: string,
+  title: string,
+  accountId: string,
+  /** How many agents started for it, and how many may. */
+  used: number,
+  most: number,
+  getsThem: boolean,
+  /** The newest one first. */
+  readings: Array<LogReading>,
+  asks?: Asks,
+};
 
 export type RolloutMove = {
   actionId: string,
@@ -4418,6 +4537,11 @@ export type RolloutPlan = {
   notEnough?: string,
   /** The one of `Task.rollouts` that nobody watches now, and that this yes lets Orchard move again. */
   again?: string,
+  /**
+   * Set if an agent reads a log before each further step, once that log is linked.
+   * `ReadPlan.reader` says which agent.
+   */
+  logs?: PlanLogs,
 };
 
 export type RolloutPlans = {
@@ -4470,6 +4594,8 @@ export type RuleHere = {
   from?: FromYou,
   /** Why it does nothing here now, although its conditions may hold. */
   rests?: string,
+  /** It asks the owner instead of doing it. */
+  kept?: KeptForPerson,
 };
 
 export type RuleWould = {
@@ -5478,6 +5604,8 @@ export type Task = {
   /** The flags of the newest approval that has some. */
   rollouts: Array<Rollout>,
   plan: TaskPlan,
+  /** What always needs a person here. */
+  kept: Array<KeptForPerson>,
   /**
    * Goes up whenever the owner lets the task go on in a paused project or holds it again,
    * and whenever what they approved to start by itself is saved or ends.
@@ -5653,6 +5781,11 @@ export type ThenAtLimit = {
   signedIn?: string,
   /** The same of `account_id`. */
   theirs?: string,
+};
+
+export type ThenShown = {
+  id: string,
+  about: string,
 };
 
 /**
@@ -6223,6 +6356,17 @@ export type WouldBring = {
   takenBack: Array<string>,
 };
 
+/** Something that waits only because a person has to do it. Without that it would go on by itself. */
+export type WouldGoOn = {
+  /** These two go back as `ThenShown`. */
+  id: string,
+  about: string,
+  taskId: string,
+  /** Of the task. */
+  title: string,
+  says: string,
+};
+
 /** Starts the agent with the same tap, unless one is at work. Then the message waits for it. */
 export type WriteInThread = {
   requestId: string,
@@ -6322,7 +6466,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
-  ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
+  ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again", kept: "KeptForPerson" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   ActsThen: { who: "WhoMay" },
   AfterDraft: { byItself: "ActsThen" },
@@ -6333,6 +6477,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AgentStepState: ["running", "done", "failed"],
   AgentTodo: { state: "AgentStepState" },
   Allowing: { starts: "StartsThen", goesOn: "GoesOnThen" },
+  AlwaysNeedsPerson: { action: "KeptAction" },
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
@@ -6341,7 +6486,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -6435,6 +6580,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Initiative: { warning: "CompletionWarning", rulesRest: "RulesRest", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
+  KeptAction: ["start", "accept", "push", "open", "answer", "merge", "flag", "outside"],
+  KeptAt: ["space", "project", "initiative"],
+  KeptForPerson: { action: "KeptAction", level: "KeptAt" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
   KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition", choices: "KindChoice", fixed: "FixedInput", starts: "InputValue", later: "KindLater" },
   KindChoice: { conditions: "Condition" },
@@ -6464,14 +6612,19 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
+  LogReading: { says: "LogsWere" },
+  LogsWere: ["reads", "clear", "found", "cannot_tell"],
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
-  MayCreateNow: { who: "WhoMay" },
+  MayCreateNow: { who: "WhoMay", kept: "KeptForPerson" },
+  MayDraft: { kept: "KeptForPerson" },
   Measured: { uses: "StorageUse", clearable: "Clearable" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   MoveRollout: { does: "RolloutDoes" },
+  NeedsNoPerson: { shown: "ThenShown", lets: "ThenShown" },
+  NeedsPerson: { action: "KeptAction", here: "KeptHere", above: "KeptForPerson" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
   NewWait: { step: "StepKind", until: "Point" },
   NewsState: ["held", "waiting", "given", "settled", "dismissed"],
@@ -6497,6 +6650,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
+  PlanLogs: { agents: "LogAgent" },
   Point: ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"],
   PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
   Preview: { howToTry: "HowToTry", state: "PreviewState" },
@@ -6516,6 +6670,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
+  ReadPlan: { reader: "Agent" },
   Refusal: { error: "Problem", archiveBlocked: "ArchiveBlocked" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
@@ -6528,15 +6683,16 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
   Reviewed: { word: "ReviewWord" },
-  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks" },
+  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", kept: "KeptForPerson", logs: "RolloutLogs" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
+  RolloutLogs: { readings: "LogReading", asks: "Asks" },
   RolloutNumber: { is: "NumberIs" },
-  RolloutPlan: { steps: "RolloutStep" },
+  RolloutPlan: { steps: "RolloutStep", logs: "PlanLogs" },
   RolloutPlans: { plans: "RolloutPlan" },
   RolloutState: ["waits", "opens", "stands", "asks", "off", "done", "replaced", "left", "over"],
   RolloutStep: { is: "StepIs" },
   RuleEverywhere: { who: "WhoMay" },
-  RuleHere: { who: "WhoMay", conditions: "ConditionHere", waitsFor: "NeededHere", from: "FromYou" },
+  RuleHere: { who: "WhoMay", conditions: "ConditionHere", waitsFor: "NeededHere", from: "FromYou", kept: "KeptForPerson" },
   Rules: { rules: "ActionRule", everywhere: "RuleEverywhere" },
   RulesRest: { then: "RuleWould" },
   Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", hears: "Hears", models: "Model" },
@@ -6587,7 +6743,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

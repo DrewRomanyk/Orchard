@@ -1,15 +1,16 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Day, Fields, useEdit } from "../ui/form.tsx";
 import { Act, Facts, Field, More, Title, Unsure, WaitPage } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
+import { cameBack, go, href } from "../ui/route.ts";
 import { useNothingShown } from "../ui/shown.ts";
 import { focusOn, useChange, useCreation, useDraft, useRead } from "../ui/use.ts";
 import { dayOf } from "../ui/words.ts";
 import { guess } from "./named.ts";
+import { NeedsPersonGroup } from "./NeedsPerson.tsx";
 
 /** What the owner says about an initiative. Only its name is needed. What they do not say is empty. */
 export interface Aim {
@@ -64,16 +65,13 @@ function Page({ to, back, title, name, children }: { to: string; back: ReactNode
 
 const [ABOUT, WANTED] = ["What is it about?", "Wanted by"];
 
-/** What stands at a name that Orchard may still guess. */
-export const guessed = (by: boolean, name: string) => (by ? (name ? "Orchard guessed it. You can change it here, and any time later." : "Orchard guesses it from what you write. You can change it here, and any time later.") : "You can change it any time later.");
-
 interface Aiming { flat?: boolean; aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent }
 
 /** The same wherever an initiative is made or changed. */
 function AimFields({ empty = false, ...of }: Aiming & { /** What it is for is known without words. */ empty?: boolean }) {
   return (
     <>
-      <Field label={ABOUT} hint={`What will be better once all of it is done.${empty ? " You can also leave this empty." : ""}`}>
+      <Field label={ABOUT} hint={empty ? "Optional" : undefined}>
         {(ids) => <textarea {...ids} rows={3} value={of.aim.goal} onChange={(e) => of.set({ goal: e.target.value })} />}
       </Field>
       <BesideIt {...of} />
@@ -86,7 +84,7 @@ export function BesideIt({ aim, set, begins, label = "Name", flat }: Aiming & { 
   const required = !!flat && !!aimMeant(begins);
   const details = (
     <>
-      <Field label="Reached when" hint="How anybody can see that it is reached. Orchard shows it to you when it asks whether the initiative is complete.">
+      <Field label="Reached when">
         {(ids) => <textarea {...ids} rows={3} value={aim.reachedWhen} onChange={(e) => set({ reachedWhen: e.target.value })} />}
       </Field>
       <Field label={WANTED} hint="Only for you to see. Nothing happens on that day.">
@@ -96,7 +94,7 @@ export function BesideIt({ aim, set, begins, label = "Name", flat }: Aiming & { 
   );
   return (
     <>
-      <Field label={flat ? required ? "Initiative name (required)" : "Initiative name" : label} {...(!flat && begins && { hint: guessed(begins.name === undefined, aim.name) })}>
+      <Field label={flat ? required ? "Initiative name (required)" : "Initiative name" : label} hint={!flat && begins && begins.name === undefined && aim.name ? "Orchard guessed it." : undefined}>
         {(ids) => <input {...ids} required={required} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
       </Field>
       {flat ? details : <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""} of={`${aim.wantedBy} ${aim.reachedWhen}`}>{() => details}</More>}
@@ -129,7 +127,6 @@ export function NewInitiativeForm({ project, from = "", next, done }: { project:
   const wanted = trimmed(aim);
   return (
     <>
-      <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={here} unsure={unsure}><AimFields begins={intent} empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" onForget={forget} />}
       <Act look="go" change={change} shown={useNothingShown()} off={wanted.name || wanted.goal || intent.name !== undefined ? wrongAim(wanted) : "Write what it is about first."}
@@ -138,15 +135,16 @@ export function NewInitiativeForm({ project, from = "", next, done }: { project:
   );
 }
 
-export function ChangeInitiativePage({ id }: { id: string }) {
-  return <WaitPage of={useRead(paths.read.initiative(id))} name="initiative">{(initiative) => <Change initiative={initiative} />}</WaitPage>;
+export function ChangeInitiativePage({ id, at }: { id: string; at: string | null }) {
+  return <WaitPage of={useRead(paths.read.initiative(id))} name="initiative">{(initiative) => <Change initiative={initiative} at={at} />}</WaitPage>;
 }
 
 const rows = ({ name, goal, reachedWhen, wantedBy }: Aim): [string, ReactNode][] => [
   ["About", goal ? <Inert text={goal} /> : "Nothing"], ["Name", <Inert text={name} />], ["Reached when", reachedWhen ? <Inert text={reachedWhen} /> : "Nothing"], [WANTED, wantedBy ? dayOf(wantedBy) : "No day"],
 ];
 
-function Change({ initiative }: { initiative: Initiative }) {
+function Change({ initiative, at }: { initiative: Initiative; at: string | null }) {
+  useEffect(() => { if (at !== null && !cameBack()) focusOn(at); }, [at]);
   const { id, name, version, state } = initiative;
   const key = `initiative ${id}`;
   const saved = aimOf(initiative);
@@ -178,6 +176,7 @@ function Change({ initiative }: { initiative: Initiative }) {
                 say: "Saved", shows: paths.read.initiative(id), sent: key, next: () => go(href(["initiatives", id])),
               })}>Save</Act>
           </div>
+          <NeedsPersonGroup at={{ initiative: id }} />
         </>
       )}
     </Page>

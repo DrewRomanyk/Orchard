@@ -181,6 +181,7 @@ fn assignment(root: &Path) -> Assignment {
             args: Vec::new(),
             tools: vec!["get_brief".into()],
         },
+        only_orchard: false,
         conversation: None,
         token: None,
         model: None,

@@ -33,6 +33,23 @@
         "```"
       ],
       "ways": ["10% for 1 day, 50% for 36 hours, 100% for 1 day", "50% for 1 day"]
+    },
+    {
+      "why": "one with a log that an agent reads before each step after the first",
+      "design": [
+        "```rollout",
+        "flag: /work/flags.json#menu",
+        "needs: this change",
+        "runs in: ask me",
+        "steps: 10% for 24 hours, 100% for 1 day",
+        "watch: ask me",
+        "logs: /work/shop, big.log, at most 4 reads, ask me after 2 hours",
+        "if a number turns bad: turn it off",
+        "off is enough: yes",
+        "clean up: 14 days after everyone has it",
+        "```"
+      ],
+      "ways": ["10% for 1 day, 100% for 1 day"]
     }
   ],
   "refused": [
@@ -40,6 +57,26 @@
       "why": "a line that is missing",
       "design": ["```rollout", "flag: menu", "needs: this change", "```"],
       "says": "The schedule of “menu” does not say “runs in”."
+    },
+    {
+      "why": "a log without how often an agent reads it",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 10% for 1 day, 100% for 1 day", "watch: ask me", "logs: shop.log, ask me after 2 hours", "```"],
+      "says": "The schedule of “menu”: “shop.log, ask me after 2 hours” does not say a log and who hears of it, such as “…, at most 6 reads, ask me after 2 hours”."
+    },
+    {
+      "why": "a log that nobody would read, because there is only one step",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 10% for 1 day", "watch: ask me", "logs: shop.log, at most 4 reads, ask me after 2 hours", "```"],
+      "says": "The schedule of “menu”: nobody reads logs, because no step comes after the first."
+    },
+    {
+      "why": "a log for which an agent may start less often than there are steps",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 10% for 1 day, 50% for 1 day, 100% for 1 day", "watch: ask me", "logs: shop.log, at most 1 reads, ask me after 2 hours", "```"],
+      "says": "The schedule of “menu”: it reads logs 2 to 50 times, once at least before each step after the first."
+    },
+    {
+      "why": "a log whose silence the owner would never hear of",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 10% for 1 day, 100% for 1 day", "watch: ask me", "logs: shop.log, at most 4 reads, ask me after 8 days", "```"],
+      "says": "The schedule of “menu”: it asks you 1 hour to 7 days after nobody could read the logs."
     },
     {
       "why": "a line that nobody knows",

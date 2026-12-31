@@ -180,6 +180,16 @@ pub struct Look {
     pub contains: Option<Vec<Contained>>,
     /// `None` if nobody asked, or its source knows nothing about that time.
     pub measured: Option<Measured>,
+    /// The same for the text of a log.
+    pub logs: Option<Logs>,
+}
+
+/// What a log says between two moments. Strangers can have written any of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Logs {
+    pub text: String,
+    /// Nothing of that time is missing, as its source says it.
+    pub whole: bool,
 }
 
 /// How a number was between two moments, as its source says it.
@@ -847,6 +857,15 @@ pub enum No {
 }
 
 impl Choice {
+    /// What the owner said for it already, whoever does it and whatever is known by then.
+    pub fn says_already(&self) -> Values {
+        let is = |(name, limit): (&String, &Limit)| match limit {
+            Limit::Is(value) => Some((name.clone(), value.clone())),
+            _ => None,
+        };
+        self.input.iter().filter_map(is).collect()
+    }
+
     /// The exact input that may go now. `wants` is what an agent asked for. By itself there is none.
     /// `part` is the one that tells how its request went.
     pub fn allows(

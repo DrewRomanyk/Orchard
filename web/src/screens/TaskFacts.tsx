@@ -16,6 +16,7 @@ import { leftOut } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { MayStillDraft } from "./OpensDraft.tsx";
+import { Paid } from "./Paid.tsx";
 import { RowLink } from "./RowLink.tsx";
 import { OWN_LOGINS } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -73,14 +74,14 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
   );
 }
 
-const Agent = ({ run, accounts }: { run: Run; accounts: Account[] | undefined }) => (
-  <><Inert text={accountName(accounts, run.accountId)} />{modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}</>
-);
+function Agent({ run, accounts }: { run: Run; accounts: Account[] | undefined }) {
+  const account = accounts?.find((one) => one.id === run.accountId);
+  return <><Inert text={accountName(accounts, run.accountId)} />{modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}{(account?.billed === "by_use" || account?.billed === "unknown") && <Paid account={account} />}</>;
+}
 
 /** Everything behind the work of a phase that decides nothing by itself. It is closed, and says what is in it. */
 export function Details({ phase, view: { task, project, accounts }, open = false }: { phase: Phase; view: Pick<TaskView, "task" | "project" | "accounts">; open?: boolean }) {
   const { run, result, save, baseCommit, branch } = phase;
-  const account = accounts?.find((one) => one.id === run?.accountId);
   const yes = phase.designs ? task.designing?.accepted : task.design.publication;
   const commit = result?.commit ?? save?.commit;
   const body = () => (
@@ -94,8 +95,6 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         [task.designing && !phase.designs ? "Design" : "Brief", yes ? <>{nameOf(task, result?.revision ?? run?.revision ?? yes.revision)}{(result?.publication ?? run?.publication ?? yes.number) !== yes.number && ", an earlier one"}, {phase.designs ? "sent" : "approved"} by you, <When at={yes.at} /></> : phase.designs ? "Nothing sent yet" : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
-        ...row(account, "Who pays", () => <Inert text={account!.pays} />),
-        ...row(account, "Can reach", () => <Inert text={account!.reach} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),
         ...row(task.leftOut, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
         ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],

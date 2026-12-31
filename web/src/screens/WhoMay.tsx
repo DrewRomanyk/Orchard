@@ -17,6 +17,7 @@ import { requestSaid } from "../ui/asked.ts";
 import { OneOf, type Option } from "./Choices.tsx";
 import { LookThenYes } from "./Different.tsx";
 import { OneInput, valueOf } from "./KindInputs.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 interface About { artifact: Artifact; kind: Kind; action: KindAction; projectId: string; taskId: string | undefined }
 
@@ -32,13 +33,14 @@ export function WhoMayLine({ here, choose, ...about }: About & { here: RuleHere 
   return (
     <div className="grid justify-items-start gap-1.5 border-l-3 border-primary pl-3 text-sm">
       <p><Inert text={[here.says, alsoOrders(about.action, here.who)].filter(Boolean).join(" ")} /></p>
+      {here.kept && <p className="text-muted-foreground"><b className="font-semibold text-foreground">It asks you first.</b> <Why text={here.kept.says} kept={[here.kept]} /></p>}
       {here.rests ? <p className="text-muted-foreground">It rests: <Inert text={here.rests} /></p>
         : conditions.length > 0 && (
           <ul aria-label="What it waits for" className="flex list-none flex-wrap gap-x-3 gap-y-0.5">
             {conditions.map(({ says, holds: does, now }) => <li key={says} className={does ? "text-muted-foreground" : "font-semibold"}><Sign holds={does} /> <Inert text={says} />{now !== undefined && <span className="font-normal"> (now: <Inert text={now} />)</span>}<span className="sr-only">{does ? ", so it is" : does === undefined ? ", not known" : ", not yet"}</span></li>)}
           </ul>
         )}
-      {!here.rests && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : "It acts as soon as that is so."}</p>}
+      {!here.rests && !here.kept && here.who === "by_itself" && <p className="text-muted-foreground" role="status">{asked ? <Going of={asked} /> : conditions.every(({ holds: does }) => does) ? "All of it is so." : "It acts as soon as that is so."}</p>}
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <StopHere here={here} {...about} />
         {!about.action.onlyYou && <button type="button" className="link min-h-8.5 touch:min-h-touch" aria-label={`Change this: ${plain(about.action.title)}`} onClick={choose}>Change this</button>}
@@ -131,7 +133,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
           <legend className="mb-1 font-semibold">When?</legend>
           <Choices>
             {action.choices.map(({ name, title, says }) => <Choice key={name} group={`${group} when`} checked={chosen.when === name} onChoose={() => set({ when: name, conditions: [] })} title={title}><Inert text={says} /></Choice>)}
-            <Choice group={`${group} when`} checked={chosen.when === undefined} onChoose={() => set({ when: undefined, conditions: others(action.suggests) })} title="My own conditions">You put them together below.</Choice>
+            <Choice group={`${group} when`} checked={chosen.when === undefined} onChoose={() => set({ when: undefined, conditions: others(action.suggests) })} title="My own conditions" />
           </Choices>
         </fieldset>
       )}

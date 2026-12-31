@@ -20,6 +20,25 @@
       "t-4"
     ],
     "id": "t-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "initiative",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
@@ -454,6 +473,25 @@
     ],
     "id": "t-1",
     "initiativeId": "i-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "initiative",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
@@ -1225,6 +1263,17 @@
           "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
           "cleanUp": "14 days after everyone has it",
           "flag": "menu",
+          "logs": {
+            "agents": [
+              {
+                "accountId": "claude",
+                "getsThem": false,
+                "whyNot": "It never starts without your tap."
+              }
+            ],
+            "artifactId": "a-4",
+            "title": "shop.log"
+          },
           "missing": [
             "Link the number to this task. The schedule calls it /home/kim/errors.jsonl."
           ],
@@ -1260,6 +1309,32 @@
         "cleanUp": "14 days after everyone has it",
         "flag": "menu",
         "id": "o-1",
+        "kept": {
+          "action": "merge",
+          "id": "pr-1",
+          "level": "project",
+          "says": "Merging a pull request always needs a person in “Shop”."
+        },
+        "logs": {
+          "accountId": "codex",
+          "artifactId": "a-4",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "getsThem": true,
+          "most": 6,
+          "readings": [
+            {
+              "at": "2026-12-21T22:20:00Z",
+              "says": "found",
+              "share": "10%",
+              "words": "Many orders have no address."
+            }
+          ],
+          "title": "shop.log",
+          "used": 2
+        },
         "moves": [
           {
             "actionId": "x-1",
@@ -1269,6 +1344,7 @@
             "why": "errors.jsonl was 0.4"
           }
         ],
+        "nextAt": "2026-12-21T22:20:00Z",
         "notEnough": "orders that were made have to be sent again",
         "now": "It is off for everyone. Shall it begin again with 10%?",
         "numbers": [

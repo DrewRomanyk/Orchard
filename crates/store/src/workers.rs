@@ -940,6 +940,7 @@ pub(crate) async fn hand_over(
         Asker::News => Trigger::Awaited,
         Asker::Limit => Trigger::AfterLimit,
         Asker::Answer => Trigger::Answered,
+        Asker::Interrupt => Trigger::Interrupted,
         Asker::Approval => Trigger::ApprovedStart,
     };
     let policy = dispatch(
@@ -968,10 +969,10 @@ pub(crate) async fn hand_over(
     ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let automatic = !matches!(asker, Asker::Owner | Asker::Answer);
+    let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
     let handed = follow(tx, old, facts, order, automatic).await?;
-    // Interrupts also go through Answer. An approval can start work even with news ready.
-    if matches!(asker, Asker::Answer | Asker::News) {
+    // These continue the same work. An approval can start new work even with news ready.
+    if matches!(asker, Asker::Answer | Asker::Interrupt | Asker::News) {
         crate::limits::continued(tx, old).await?;
     }
     Ok(Next::Handed(handed))

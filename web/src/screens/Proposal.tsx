@@ -423,8 +423,8 @@ function Starting({ line, accounts, usual, from, starter, sure, later, why, disa
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground">
             {starter !== null && <span>{some ? <>Only <Inert text={both(starts.phases)} /> {starts.phases.length === 1 ? "starts by itself" : "start by themselves"}, with</> : "Starts with"}</span>}
             <ModelPicker alone called={`Who starts “${line.title}”`} accounts={accounts} chosen={starter ?? undefined} onPick={choose} whyNot={whyNotItself} disabled={disabled}
-              others={[{ title: "Ask me first", says: "You start each phase with a tap.", chosen: starter === null, onPick: () => choose(null) }]} {...(lead && { before: { title: "The Lead suggests", agents: [lead] } })} />
-            {account && starter && <span className="text-sm"><PaidBy account={account} /></span>}
+              others={[{ title: "Ask me first", chosen: starter === null, onPick: () => choose(null) }]} {...(lead && { before: { title: "The Lead suggests", agents: [lead] } })} />
+            {account && starter && <PaidBy account={account} className="text-sm" />}
             {starter && <span className="text-sm">{same(starter, lead) ? "The Lead suggests this" : same(starter, usual) ? from : "Your choice"}</span>}
           </div>
           {account && starter && <NotListed account={account} asks={starter.asks} alone />}
@@ -588,7 +588,6 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
                 ["Starts", <ul className="grid list-none gap-1">{mine.map(({ line, phases }) => <WhenItStarts key={line.key} line={line} phases={phases} account={account} />)}</ul>],
                 // A tool either names a person, whom Orchard can tell from another one, or the Host says above that it cannot.
                 ...(account.runsAs !== undefined || account.signedIn === undefined ? [] : [["Runs as", <>The person who is signed in to <Inert text={account.name} /> now. If that is somebody else later, it asks you before each start.</>] as [string, ReactNode]]),
-                ["Can reach", <Inert text={account.reach} />],
                 ["Changes files", <Inert text={writers(mine)} />],
               ]} />
             );

@@ -56,7 +56,7 @@ export const usual = { level: "normal", from: "nobody" } satisfies Ranked;
 export const alone = {
   // The mock works it out for every answer.
   shortName: "",
-  stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, artifacts: [], rollouts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, kept: [], artifacts: [], rollouts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -146,7 +146,7 @@ export function story(now = Date.now()): World {
     },
     {
       id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT_GO_ON, available: false, why: "Signed out. Open Antigravity and sign in.",
-      budget: "not_set", starts: "balanced", pays: "Your Google plan.", billed: "unknown", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
+      budget: "not_set", starts: "balanced", pays: "Extra credits stay off.", billed: "unknown", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {

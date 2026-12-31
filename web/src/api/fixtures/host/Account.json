@@ -131,6 +131,7 @@
     "cannot": {
       "steer": "It takes no words while it works."
     },
+    "extraAccess": "Commands can use the shared temporary folder.",
     "id": "codex",
     "keeps": {
       "percent": 20

@@ -7,7 +7,9 @@
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
 
+mod places;
 mod program;
+mod shop;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 
@@ -53,6 +55,7 @@ enum Way {
 use Way::*;
 
 const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
+const LOGS: Way = ByItself("allowing_a_provider_to_read_logs_does_not_start_a_claude_plan");
 const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
 const LEAD: Way = ByItself("a_question_starts_no_lead");
 const INTERRUPT: Way = Same("an_interrupt_lets_the_agent_that_the_owner_named_go_on_once");
@@ -80,6 +83,7 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/beforehand::hand_to", Before),
     ("host/orchard/beforehand::continue_one", NEWS),
     ("host/orchard/limits::go_on_one", LIMIT),
+    ("host/orchard/log_readers::begin_to_read", LOGS),
     ("host/orchard/lead::try_wake_lead", LEAD),
     ("host/orchard/interrupts::go_on", INTERRUPT),
     (
@@ -89,7 +93,7 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/runs::launch", Helps),
     ("host/orchard/beforehand::start_what_is_approved", Helps),
     ("host/orchard/demo/story::ask_lead", Demo),
-    ("host/orchard/demo/story::bring", Demo),
+    ("host/orchard/demo/story::play_phases", Demo),
     ("host/orchard/demo/story::go_on", Demo),
     ("host/orchard/demo/story::start", Demo),
     ("host/orchard/demo/story::talk", Demo),
@@ -111,6 +115,9 @@ const WAYS: &[(&str, Way)] = &[
     ("store/beforehand::start_approved", Before),
     ("store/artifact_links::continue_awaited", NEWS),
     ("store/limits::go_on_after_limit", LIMIT),
+    ("store/log_readers::may_ever", LOGS),
+    ("store/log_readers::may_begin", LOGS),
+    ("store/log_readers::begin", LOGS),
     ("store/leads::may_take", LEAD),
     ("store/leads::start_lead", LEAD),
     ("store/leads::start_or_not", LEAD),
@@ -125,6 +132,8 @@ const WAYS: &[(&str, Way)] = &[
     ("store/leads::start_no_lead", Helps),
     ("store/leads::withdraw_refused", Helps),
     ("store/limits::goes_on_after_pause", Helps),
+    ("store/needs_person::goes_on_then", Helps),
+    ("store/projects::dispatch", Helps),
     ("store/projects::choose_lead", Helps),
     ("store/read::phases", Helps),
     ("store/workers::first_worker", Helps),
@@ -478,6 +487,61 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
                 assert_eq!(self.runs(), i64::try_from(so_far.len()).ok(), "{what}");
             }
         }
+    }
+}
+
+#[test]
+fn allowing_a_provider_to_read_logs_does_not_start_a_claude_plan() {
+    for (account, starts) in ACCOUNTS {
+        let shop = shop::Shop::new();
+        made_up(&shop.place, CLAUDE)(
+            r#"
+case "$*" in
+  auth*) echo '{"loggedIn":true,"authMethod":"claude.ai","email":"owner@example.invalid","orgId":"7"}'; exit 0;;
+  *--replay-user-messages*) ;;
+  *--input-format*) exit 1;; # It is asked for its models.
+esac
+touch "$(dirname "$0")/launched"
+"#,
+        );
+        shop.place.script("logs", "call get_brief {}\nalone call answer_logs {\"says\":\"clear\",\"words\":\"All well.\"}\nfinish\n");
+        let host = shop.host();
+        let (task, artifact) = shop::with_logs(&shop, &host);
+        let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+        host.tap("/api/accounts/claude/budget", &budget);
+        let permission = json!({ "artifactId": artifact, "accountId": account, "yes": true });
+        let shown = host.tap(&format!("/api/tasks/{task}/log-readers"), &permission);
+        let agents = shown["rolloutPlans"]["plans"][0]["logs"]["agents"]
+            .as_array()
+            .unwrap();
+        let agent = agents
+            .iter()
+            .find(|one| one["accountId"] == account)
+            .unwrap();
+        assert_eq!(agent["getsThem"], true);
+        assert_eq!(agent.get("whyNot").is_none(), starts, "{agent}");
+        let mut body = approval(&shown);
+        body["rollouts"] = shop::read_plans(&shown);
+        body["rollouts"][0]["reader"] = json!({ "accountId": account });
+        let path = format!("/api/tasks/{task}/approve");
+        if starts {
+            host.tap(&path, &body);
+            shop.merged(&task);
+            shop.passes(shop::HOUR, 0.01);
+            shop::until_share(&shop, &host, &task, 10);
+            shop.passes(shop::DAY, 0.01);
+            shop::until_share(&shop, &host, &task, 50);
+        } else {
+            let (_, why) = host.refused(&path, &body);
+            assert!(why.contains("may not read"), "{why}");
+            assert!(host.task(&task)["rollouts"].as_array().unwrap().is_empty());
+        }
+        assert_eq!(
+            shop.place.number("SELECT count(*) FROM runs"),
+            Some(i64::from(starts))
+        );
+        assert!(!shop.place.path("tools/launched").exists());
+        host.stop();
     }
 }
 

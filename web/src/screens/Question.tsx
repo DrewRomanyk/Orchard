@@ -24,11 +24,12 @@ import { answering, askedWith, follows, questionChanged, useAnswering, wentOn, w
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whoGets, whyFinal } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Unread } from "./OlderChecks.tsx";
-import { Bill, hasBill } from "./Paid.tsx";
+import { Bill } from "./Paid.tsx";
 import { draftsOf, NONE, saidTo, useBegun, type Begun, type Wording } from "./said.ts";
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 /** Whether the owner decides on this question now, which needs the bar. While `correcting` that is one the Lead answered. */
 export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: boolean): boolean =>
@@ -160,7 +161,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
         )}</More>
       )}
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
-      {r.ownerBecause && open && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {r.ownerBecause && open && <p className="text-muted-foreground"><b>Why it is with you:</b> <Why text={r.ownerBecause} kept={view.task.kept} /></p>}
       {one && reading}
       {r.original && <Original request={r} own={r.original} open={open} />}
       <Place id={`question ${r.id}`} />
@@ -426,7 +427,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
       <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
-      {hasBill(account) && <Bill account={account} />}
+      <Bill account={account} />
       <BeforeStart account={account} />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
@@ -476,7 +477,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {starts && account && hasBill(account) && <Bill account={account} />}
+      {starts && account && <Bill account={account} />}
       {starts && account && <BeforeStart account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Act who={who} change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>

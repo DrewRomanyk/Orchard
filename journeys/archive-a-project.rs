@@ -1518,6 +1518,42 @@ async fn deleting_a_project_does_not_clear_a_limit_in_another() -> Result<()> {
 }
 
 #[tokio::test]
+async fn deleting_a_run_that_never_started_keeps_no_recovery() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let task = desk
+        .in_project(&other, async |there| there.ready("At the limit").await)
+        .await?;
+    let hit = done(desk.start(&task, 0).await?).worker;
+    let waiting = done(desk.start(&desk.ready("Waiting").await?, 0).await?).worker;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    let store = &desk.store;
+    assert!(
+        store
+            .end_run(&hit, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(store.confirm_stopped(&hit).await?);
+    // The second run got its turn after the limit, but the agent never used the account.
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute') WHERE limited_until IS NOT NULL")
+        .execute(&desk.raw)
+        .await?;
+    let why = Some(orchard_store::Reason::NotStarted);
+    assert!(
+        store
+            .end_run_for(&waiting, Ending::Finished, why, "", None)
+            .await?
+    );
+    assert!(store.confirm_stopped(&waiting).await?);
+    delete_and_reopen(&mut desk).await?;
+    let account = desk.store.accounts("home").await?.remove(0);
+    assert_eq!(account.limit.map(|limit| limit.until_at), Some(until));
+    Ok(())
+}
+
+#[tokio::test]
 async fn deleting_a_project_does_not_revive_a_limit_in_another() -> Result<()> {
     let mut desk = Desk::open().await?;
     let other = desk.elsewhere().await?;

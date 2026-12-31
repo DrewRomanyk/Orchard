@@ -113,6 +113,7 @@ impl Stage {
                 .into(),
                 tools: Vec::new(),
             },
+            only_orchard: false,
             conversation: None,
             token: None,
             model: None,

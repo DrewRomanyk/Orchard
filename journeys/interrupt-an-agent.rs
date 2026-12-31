@@ -15,14 +15,15 @@ use orchard_core::{
     handoff::Blocked,
     lead::Skip,
     limit::Step,
+    needs_person::Action,
     same_agent::{Agent, Why},
 };
 use orchard_store::{
     Aim, Approve, Asks, Away, Chosen, Dropping, EditsTo, Ending, FateState, Finds, Handed,
-    InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice,
-    NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part, PauseShown, Process,
-    Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, StartsShown, Store,
-    TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word, Worker,
+    InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NeedsAt, NewDraft,
+    NewLimitChoice, NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part,
+    PauseShown, Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside,
+    StartsShown, Store, TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 
@@ -555,6 +556,93 @@ async fn whatever_overtakes_an_interrupt_ends_it_for_good() -> Result<()> {
         let over = Some(InterruptView::Over(Over::TakenBack, String::new()));
         assert_eq!(scene.run().await?.interrupt, over, "{kind:?}");
         assert_eq!(scene.runs().await?, 1);
+    }
+    Ok(())
+}
+
+/// Where a person starts every agent, the owner's tap on this one is such a start. A setting that is newer than
+/// the tap ends its right, like every other word of theirs, and the page has its sentence.
+#[tokio::test]
+async fn a_newer_word_that_starts_need_a_person_ends_an_interrupt() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Start);
+        done(kept.await?);
+        scene.interrupts().await?;
+        // Neither another action nor another project has to do with it.
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
+        done(kept.await?);
+        let other = new_project(store).await?;
+        let kept = store.always_needs_person(tap(), NeedsAt::Project(&other), Action::Start);
+        done(kept.await?);
+        scene.is_over(None).await?;
+        let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+        assert_eq!(store.start_is_kept(&next).await?, None, "{kind:?}");
+        assert_eq!(scene.runs().await?, 2, "{kind:?}");
+
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        // Only the one of the whole space can reach a thread, which is in no project.
+        let here = match kind {
+            Kind::Thread => NeedsAt::Space,
+            _ => NeedsAt::Project(&scene.desk.project),
+        };
+        let number = done(
+            store
+                .always_needs_person(tap(), here, Action::Start)
+                .await?,
+        );
+        scene.is_over(None).await?;
+        let tried = scene.goes_on(goes_on()).await?;
+        if kind == Kind::Thread {
+            assert!(tried.is_ok(), "a thread only starts by a tap");
+            continue;
+        }
+        assert_eq!(tried, Err(Over::Overtaken), "{kind:?}");
+        let Some(InterruptView::Over(Over::Refused, says)) = scene.run().await?.interrupt else {
+            panic!("{kind:?} went on");
+        };
+        assert!(says.contains("always needs a person"), "{says}");
+        assert_eq!(scene.fate().await?, FateState::Waits, "{kind:?}");
+        // Ending the setting brings nothing back.
+        let ended = store.needs_no_person(tap(), here, number, (&[], &[]));
+        done(ended.await?);
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+        assert_eq!(scene.runs().await?, 1, "{kind:?}");
+    }
+    Ok(())
+}
+
+/// The owner says that a person starts every agent in an initiative, after they interrupted this one, and then
+/// moves its task there. An older word than the tap does not stop it, as with an answer.
+#[tokio::test]
+async fn a_newer_word_of_the_initiative_that_the_task_moves_into_ends_an_interrupt() -> Result<()> {
+    for is_newer in [false, true] {
+        let scene = Scene::begin(Kind::Task).await?;
+        let (store, project) = (&scene.desk.store, &scene.desk.project);
+        let aim = Aim {
+            name: "Quiet nights",
+            goal: "Nothing rings at night.",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let to = done(store.create_initiative(tap(), project, aim).await?);
+        let there = NeedsAt::Initiative(&to);
+        if !is_newer {
+            let kept = store.always_needs_person(tap(), there, Action::Start);
+            done(kept.await?);
+        }
+        scene.interrupts().await?;
+        if is_newer {
+            let kept = store.always_needs_person(tap(), there, Action::Start);
+            done(kept.await?);
+        }
+        done(store.move_task(tap(), &scene.of, None, Some(&to)).await?);
+        scene.is_over(None).await?;
+        let begins = scene.goes_on(goes_on()).await?.is_ok();
+        assert_eq!(begins, !is_newer, "the word is newer: {is_newer}");
     }
     Ok(())
 }

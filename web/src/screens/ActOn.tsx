@@ -19,6 +19,7 @@ import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
 import { ThisTask } from "./RulesRest.tsx";
 import { Wrong } from "./Wrong.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 /** What Orchard asks before anything changes outside: one action, one input, one thing and its version. */
 export interface Question {
@@ -178,10 +179,10 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
  * The reason of a rule is Orchard's own sentence, and that of anybody else is a quote. Rules of two projects can ask the same here,
  * and a no to one of them is none to the other, so with several tasks it says for which one.
  */
-function WhyDraft({ draft: { by, why, taskId }, artifact: { links } }: { draft: ArtifactAction; artifact: Pick<Artifact, "links"> }) {
+function WhyDraft({ draft: { by, why, taskId }, artifact: { links, kept } }: { draft: ArtifactAction; artifact: Pick<Artifact, "links" | "kept"> }) {
   if (why === undefined) return null;
   if (by !== "rule") return <Quote text={why} />;
-  return <>{links.length > 1 && taskId !== undefined && <><ThisTask quoted id={taskId} />: </>}<Inert text={why} /></>;
+  return <>{links.length > 1 && taskId !== undefined && <><ThisTask quoted id={taskId} />: </>}<Why text={why} kept={kept} /></>;
 }
 
 /** So that a sentence can name what nobody can change. */

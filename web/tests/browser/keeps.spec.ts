@@ -9,7 +9,7 @@ test("the owner keeps some of a limit, sees what that holds back, and takes it a
   await orchard.open("accounts");
   const codex = part(page, "Codex");
   const sent = () => orchard.mock.posts.filter(({ path }) => path.endsWith("/keeps")).map(({ body }) => body);
-  await expect(codex).toContainText("Off. You keep nothing.");
+  await expect(codex.getByText("Off", { exact: true })).toBeVisible();
   await codex.getByRole("button", { name: "Change how much you keep of the limit of Codex" }).click();
   await expect(codex.getByRole("radio", { name: "Nothing" })).toBeChecked();
   await expect(codex).toContainText("This holds now.");
@@ -23,7 +23,7 @@ test("the owner keeps some of a limit, sees what that holds back, and takes it a
 
   await codex.getByRole("radio", { name: "Nothing" }).check();
   await codex.getByRole("button", { name: "Keep nothing" }).click();
-  await expect(codex).toContainText("Off. You keep nothing.");
+  await expect(codex.getByText("Off", { exact: true })).toBeVisible();
   expect(sent()[1]).toMatchObject({ was: 20 });
   expect(sent()[1]).not.toHaveProperty("percent");
 });

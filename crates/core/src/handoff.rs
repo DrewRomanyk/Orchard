@@ -25,6 +25,8 @@ pub enum Asker {
     Limit,
     /// The owner, with the tap that answered the last worker's question.
     Answer,
+    /// The owner, with the tap that interrupted the last worker.
+    Interrupt,
     /// The owner, with the tap that approved a new design and the work on it.
     Approval,
 }
@@ -41,6 +43,8 @@ pub enum Blocked {
     AskOwner,
     /// The owner paused the project, and this is no start of theirs.
     Paused,
+    /// The owner said that a person always starts agents here, and this is no start of theirs.
+    NeedsPerson,
 }
 
 /// `policy` is the answer for whoever is asking. Blockers that a person must look into come before
@@ -96,6 +100,7 @@ mod tests {
             Asker::News,
             Asker::Limit,
             Asker::Answer,
+            Asker::Interrupt,
             Asker::Approval,
         ] {
             let may = |old, policy| may_replace(old, policy, asker);

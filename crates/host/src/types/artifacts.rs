@@ -484,6 +484,8 @@ sent! {
         data: String,
         /// Its tasks that came back and for which a rule would do something now.
         rules_rest: Vec<RulesRest>,
+        /// What always needs a person in one of its tasks.
+        kept: Vec<KeptForPerson>,
         ;
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
@@ -772,6 +774,8 @@ sent! {
         from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
         rests: String,
+        /// It asks the owner instead of doing it.
+        kept: KeptForPerson,
     }
 
     /// Such as `Test`, `“passed”` and `failed`.
@@ -838,6 +842,7 @@ sent! {
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
+        kept: KeptForPerson,
     }
 }
 

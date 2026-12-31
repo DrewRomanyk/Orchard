@@ -23,7 +23,7 @@ test("the owner chooses the model and the effort of a start, and the page always
   await orchard.open("tasks/t-logs");
   const card = start(page);
   await says(card, "Codex chooses the model");
-  await expect(card).toContainText("ChatGPT plan");
+  await expect(card).not.toContainText(/ChatGPT plan|Who pays|Can reach/);
   await asksFor(card, "GPT Large");
   await says(card, "Codex, GPT Large");
   const open = await picker(card);
@@ -355,7 +355,7 @@ test("what a tool chooses by itself has the same name in the picker, beside the 
   await expect((await picker(line)).getByRole("region", { name: "The Lead suggests" }).locator("[data-row]")).toHaveAccessibleName("Codex, GPT Large");
   await page.keyboard.press("Escape");
   const decision = page.getByRole("region", { name: "Your decision" });
-  await expect(decision).toContainText("with Codex, GPT Large, on your ChatGPT plan");
+  await expect(decision).toContainText("with Codex, GPT Large");
   await expect(decision).not.toContainText("chooses the model");
   await page.getByRole("button", { name: "Accept and start when ready" }).click();
   await expect.poll(() => (orchard.sent().at(-1)?.body.starts as { asks?: object }[] | undefined)?.map(({ asks }) => asks)).toEqual([{ model: "gpt-large" }, { model: "gpt-large" }]);
@@ -694,12 +694,14 @@ test("a saved model or effort that the tool does not list any more is named, and
 test("whoever lets a Lead start by itself on an account that is paid by use reads whose bill it is there", async ({ page, orchard }) => {
   const codex = orchard.mock.world.accounts.find(({ id }) => id === "acc-codex")!;
   const panel = await changesLead(page, orchard, {});
-  await expect(panel).not.toContainText("Who pays");
+  await expect(panel).not.toContainText(/By use|Paid by use/);
   Object.assign(codex, { starts: "balanced", billed: "by_use", byUse: { mark: "m", number: 1 }, pays: "By use, whoever gets the bill of gateway.example." });
   await page.reload();
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(panel.getByRole("checkbox", { name: /may start the Lead/ })).toBeChecked();
-  await expect(panel).toContainText("Who paysBy use, whoever gets the bill of gateway.example.Can reach");
+  await expect(panel).toContainText("Paid by use");
+  await expect(panel).toContainText("By use, whoever gets the bill of gateway.example.");
+  await expect(panel).not.toContainText(codex.reach);
 });
 
 test("a chosen model is named while the tool's list loads and when it is refused", async ({ page, orchard }) => {

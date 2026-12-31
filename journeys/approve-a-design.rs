@@ -956,6 +956,7 @@ async fn a_newer_brief_is_no_newer_design() -> Result<()> {
         flag: "",
         place: None,
         numbers: &[],
+        logs: None,
         says: "",
         digest: "",
         name: None,

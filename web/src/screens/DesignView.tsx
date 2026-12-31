@@ -64,7 +64,7 @@ function NoDesign({ view, bar }: Shows) {
   return (
     <div className="grid justify-items-start gap-3 font-sans text-base">
       <Place id="design" />
-      <p className="text-muted-foreground">Nobody wrote a design yet. It says what will be built, and nothing is built before you approve it.</p>
+      <p className="text-muted-foreground">No design yet. Nothing is built before you approve it.</p>
       {task.stage !== "dropped" && <Button variant="outline" onClick={() => { write(); view.design({ at: "design" }); }}>{draft ? "Go on with my design" : "Write the design yourself"}</Button>}
     </div>
   );

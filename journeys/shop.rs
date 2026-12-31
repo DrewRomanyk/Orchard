@@ -3,8 +3,9 @@
 #![allow(dead_code)] // Each journey uses its own part of this.
 
 use std::{
-    fmt::Write,
-    fs,
+    fmt::Write as _,
+    fs::{self, OpenOptions},
+    io::Write as _,
     path::PathBuf,
     thread::sleep,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -17,12 +18,15 @@ use crate::{places::*, program::*};
 
 pub const FLAG: &str = "orchard/flag-file";
 pub const NUMBER: &str = "orchard/number-file";
+pub const LOG: &str = "orchard/log-file";
 pub const MINUTE: i64 = 60_000;
 pub const HOUR: i64 = 60 * MINUTE;
 pub const DAY: i64 = 24 * HOUR;
 pub const OFTEN: (&str, &str) = ("ORCHARD_LIMITS", "look around=200");
 /// How often the made-up shop writes its number down.
 pub const APART: i64 = 5 * MINUTE;
+/// How often it writes into its log, if it has one.
+const LOGS_APART: i64 = 45 * MINUTE;
 
 /// The shop outside of Orchard, and the task that brings its new menu.
 pub struct Shop {
@@ -101,8 +105,20 @@ impl Shop {
             at += APART;
         }
         fs::write(self.path("errors.jsonl"), lines).unwrap();
+        let mut at = now;
+        while self.path("shop.log").exists() && at <= now + by {
+            self.logs_at(at, "GET /menu 200");
+            at += LOGS_APART;
+        }
         let turned = self.turned() + by;
         fs::write(self.place.scripts().join("clock"), turned.to_string()).unwrap();
+    }
+
+    pub fn logs_at(&self, at: i64, words: &str) {
+        let mut options = OpenOptions::new();
+        let options = options.create(true).append(true);
+        let mut file = options.open(self.path("shop.log")).unwrap();
+        writeln!(file, "{} {words}", moment(at)).unwrap();
     }
 
     /// Whether it is on, and for how many of a hundred.
@@ -117,6 +133,14 @@ impl Shop {
 
     pub fn host(&self) -> Orchard {
         Orchard::start_as(&self.place, Some(OFTEN))
+    }
+
+    pub fn host_with(&self, more: &[(&str, &str)]) -> Orchard {
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_orchard"))
+            .canonicalize()
+            .unwrap();
+        let all = [&[OFTEN], more].concat();
+        Orchard::start_with(&program, &self.place, &all)
     }
 
     /// The task with everything that its design names, not approved yet.
@@ -168,6 +192,28 @@ impl Shop {
     }
 }
 
+/// The design with a log, which is linked. Nobody approved it yet.
+pub fn with_logs(shop: &Shop, host: &Orchard) -> (String, String) {
+    with_logs_from(shop, host, LOG)
+}
+
+pub fn with_logs_from(shop: &Shop, host: &Orchard, kind: &str) -> (String, String) {
+    host.allow_spending();
+    agree(host, kind);
+    shop.logs_at(shop.now() - MINUTE, "The shop opens");
+    let task = shop.task(host);
+    let log = format!(
+        "50% for 24 hours, 100% for 24 hours\nlogs: {}, at most 3 reads, ask me after 2 hours",
+        shop.path("shop.log").display()
+    );
+    let text = shop.design().replace("100% for 24 hours", &log);
+    let new = json!({ "after": 1, "text": text });
+    host.tap(&format!("/api/tasks/{task}/design"), &new);
+    shop.link_all(host, &task);
+    let log = shop.link(host, kind, "shop.log", &task);
+    (task, log)
+}
+
 pub fn read_plans(task: &Value) -> Value {
     let plans = task["rolloutPlans"]["plans"].as_array().unwrap().iter();
     plans
@@ -194,10 +240,12 @@ pub fn rollout(host: &Orchard, task: &str) -> Value {
     host.task(task)["rollouts"][0].clone()
 }
 
-/// Until the file shows this share, and the page a rollout that goes on.
+/// Until the file shows this share, and the page a rollout that goes on. The time of a step begins only
+/// once Orchard has seen its move, so whoever turns the clock before that turns it for the step before.
 pub fn until_share(shop: &Shop, host: &Orchard, task: &str, share: i64) -> Value {
     until_seen(host, task, |one| {
-        shop.flag() == (true, share) && one["state"] == "opens"
+        let is_seen = one["moves"][0]["seen"] != false;
+        shop.flag() == (true, share) && one["state"] == "opens" && is_seen
     })
 }
 

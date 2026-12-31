@@ -123,7 +123,6 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
     arrive(el);
   });
 
-  const hintExample = (selectedKind ?? enabled[0])?.finds[0]?.example;
   const detectedBadge = wanted ? (
     classified.state === "matched" && matched.length === 1 ? (
       <span data-detected={matched[0]!.id} className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-0.5 text-xs font-semibold", matched[0]!.agreedAt !== undefined ? "bg-accent text-foreground" : "bg-muted text-muted-foreground")}>
@@ -192,10 +191,6 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
         </div>
       )}
 
-      {!selectedKind && !picked && (
-        <p className="text-sm text-muted-foreground">Something outside that this task tracks. Paste an address, or choose a type below.</p>
-      )}
-
       {selectedKind && selectedKind.agreedAt === undefined && !selectedUnagreedShownInline && (
         <p className="note">“<Inert text={selectedKind.title} />” waits for your yes before Orchard can read it. <a className="text-primary" href={href(["kinds", selectedKind.id])}>Open artifact types</a></p>
       )}
@@ -239,7 +234,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
 
       {showAddressField && (
         <form className="grid w-full grid-cols-[minmax(0,1fr)] gap-3" onSubmit={(e) => { e.preventDefault(); if (wanted) save({ ...draft, text, asked: wanted }); }}>
-          <Field label="Paste a link or a path" hint={!wanted && !selectedKind && hintExample ? <>For example <code className="wrap-anywhere"><Inert text={hintExample} /></code></> : undefined}>
+          <Field label="Paste a link or a path">
             {(ids) => (
               <div className="flex min-h-touch w-full items-center gap-2 rounded-md border border-input bg-background px-2.5 transition-colors duration-100 focus-within:border-ring focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-ring">
                 {detectedBadge}

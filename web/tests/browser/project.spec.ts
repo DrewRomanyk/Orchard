@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 const FIELD = "Write to the Lead";
 
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
-type Group = "General" | "Lead" | "Work" | "Connections";
+type Group = "General" | "Lead" | "Work" | "Always needs a person" | "Connections";
 const groups = (page: Page) => page.getByRole("navigation", { name: "Groups of settings" });
 /** One group of the settings, with everything open that one can change. */
 async function settings(orchard: Orchard, page: Page, group: Group = "Work"): Promise<void> {
@@ -66,7 +66,7 @@ test("the settings name the agent for new work, and the owner chooses another or
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings/work");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
-  await expect(area).toContainText("Codex chooses the model · low. The default for new tasks.");
+  await expect(area).toContainText("Codex chooses the model · low");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
@@ -101,7 +101,7 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await page.getByRole("button", { name: "Add a check" }).click();
   await expect(page.getByLabel("Name of check 2")).toBeFocused();
   await page.getByLabel("Name of check 2").fill("Ports");
-  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
+  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command.");
   await page.getByLabel("Command of check 2").fill("dotnet test 'My App'");
   await page.getByRole("checkbox").nth(1).check();
   await expect(page.getByText("If Orchard runs on a Mac, the check can then reach every program that listens on that Mac")).toBeVisible();
@@ -131,6 +131,7 @@ test("the settings show one group at a time, each at its own address, and Back l
     ["General", "", ["Name", "Icon, color and key", "Folder", "Archive"]],
     ["Lead", "/lead", ["Project Lead", "Who accepts results"]],
     ["Work", "/work", ["Agent for new tasks", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
+    ["Always needs a person", "/person", ["Start an agent", "Accept a result", "Push a commit", "Open a pull request", "Answer on a pull request", "Merge a pull request", "Open a flag for more people", "Change anything else outside Orchard"]],
     ["Connections", "/connections", ["On GitHub", "Your own tools"]],
   ];
   const at = async ([group, address, names]: (typeof all)[number]) => {
@@ -407,7 +408,7 @@ test("a command that cannot work says why, before the tap or after it", async ({
   await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name of its own.");
   await page.getByLabel("Name of check 2").fill("");
   await page.getByLabel("Command of check 2").fill("");
-  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
+  await expect(saving(page)).toHaveAccessibleDescription("Every check needs a name and a command.");
   expect(orchard.sent()).toHaveLength(1);
 });
 
@@ -1232,7 +1233,7 @@ test("a repository is chosen from the folders here, and comes with the checks th
   await page.getByRole("button", { name: "Add a check" }).click();
   await expect(add(page)).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("Name of check 2").fill("Links");
-  await expect(add(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
+  await expect(add(page)).toHaveAccessibleDescription("Every check needs a name and a command.");
   await page.getByLabel("Command of check 2").fill("npm run links");
   await add(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Door scanner");

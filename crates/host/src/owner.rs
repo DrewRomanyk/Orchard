@@ -201,6 +201,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/actions/{id}/decline", decline_action),
         tap!("/api/actions/{id}/settle", settle_action),
         tap!("/api/tasks/{id}/rollouts", let_move),
+        tap!("/api/tasks/{id}/log-readers", let_logs_go),
         tap!("/api/rollouts/{id}", move_rollout),
         tap!("/api/links/{id}", change_link),
         tap!("/api/links/{id}/unlink", unlink),
@@ -221,6 +222,18 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
         show!("/api/projects/{id}/archive", archiving, id),
+        show!("/api/needs-person", needs_person_in_space),
+        show!(
+            "/api/projects/{id}/needs-person",
+            needs_person_in_project,
+            id
+        ),
+        show!(
+            "/api/initiatives/{id}/needs-person",
+            needs_person_in_initiative,
+            id
+        ),
+        show!("/api/needs-person/{id}/goes-on", would_go_on, id),
         show!("/api/accounts/{id}/budget", allowing, id),
         show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
@@ -421,6 +434,25 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/may-create", set_may_create),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
+        change(
+            "/api/needs-person",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(body)| {
+                app.desk.keep_in_space(&by.owner, body).await.map(Json)
+            },
+        ),
+        change(
+            "/api/needs-person/end",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(body)| {
+                app.desk.end_keep_in_space(&by.owner, body).await.map(Json)
+            },
+        ),
+        tap!("/api/projects/{id}/needs-person", keep_in_project),
+        tap!("/api/projects/{id}/needs-person/end", end_keep_in_project),
+        tap!("/api/initiatives/{id}/needs-person", keep_in_initiative),
+        tap!(
+            "/api/initiatives/{id}/needs-person/end",
+            end_keep_in_initiative
+        ),
         tap!("/api/projects/{id}/archive", archive_project),
         tap!("/api/projects/{id}/bring-back", bring_project_back),
         tap!("/api/projects/{id}/delete", delete_project),

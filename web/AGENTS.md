@@ -58,6 +58,9 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 
 ## Text and looks
 
+- Let the control say what it does. Use “Queue” without “It gets this when it has finished.” Keep its full name for screen readers.
+- Keep a short line only when it affects the choice, such as “This deletes the folder”, “Everyone can read it”, “Paid by use” or “Choose a model first”. Say what failed and how to recover, for example “Could not connect. Try again.”
+
 - Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title. The one exception is an address that Orchard knows, as a chip.
 - Code in a change gets its colors from [`useColors`](src/text/colors.ts) and is drawn by `ChangedLine`, wherever its lines stand. The worker behind it says only how long each part is, so no failure can change or lose a character. It is a worker because the code is a stranger's and can hold up an expression without an end: then the page stops it. `@pierre/diffs` broke the content policy 54,125 times in a change of 10,000 lines.
 - The Host serves a strict content policy: no inline styles or scripts, no `style` props, nothing from another address.

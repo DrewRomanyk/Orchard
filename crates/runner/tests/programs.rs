@@ -43,6 +43,7 @@ fn assignment(desk: &Desk) -> Assignment {
             args: vec![],
             tools: vec![],
         },
+        only_orchard: false,
         conversation: None,
         token: None,
         model: None,

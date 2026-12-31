@@ -17,12 +17,13 @@ use orchard_core::{
     artifact::{ARRIVED, Contained, Contains, GAP, GONE, How, LEFT},
     effective::Where,
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
 };
 use orchard_store::{
-    About, Dropping, Kept, LinkIds, Linked, PauseShown, Progress, Reach::HostOnly, Refusal,
-    Replaced, Running, Saving, Seen, SendingState, Stood, TakingUp, Tapped, Waiting, WaitsFor,
-    Worker,
+    About, Dropping, Kept, LinkIds, Linked, NeedsAt, PauseShown, Progress, Reach::HostOnly,
+    Refusal, Replaced, Running, Saving, Seen, SendingState, Stood, TakingUp, Tapped, ToContinue,
+    Waiting, WaitsFor, Worker,
 };
 use outside::{Letter, Remark, followed, letter, letters, link, see, tap, task_of};
 use sqlx::Result;
@@ -1052,7 +1053,14 @@ async fn nothing_goes_on_by_itself_that_the_owner_did_not_allow() -> Result<()> 
     let pause = desk.pause(tap("home"), &project, 0, Running::MayFinish);
     done(pause.await?);
     assert_eq!(desk.to_continue("home").await?, []);
-    assert_eq!(then().await?, ready, "the end of the pause lets it go on");
+    let paused = ready.iter().cloned();
+    let paused: Vec<_> = paused
+        .map(|one| ToContinue {
+            paused: true,
+            ..one
+        })
+        .collect();
+    assert_eq!(then().await?, paused, "the end of the pause lets it go on");
     for (may, was) in [(false, true), (true, false)] {
         let set = desk.set_balanced(tap("home"), &ready[0].account, may, was);
         done(set.await?);
@@ -2106,6 +2114,66 @@ async fn a_finished_task_is_looked_at_until_its_change_is_there() -> Result<()> 
     );
     kept.await?;
     assert_eq!(looks(400 * DAY).await?, 1);
+    Ok(())
+}
+
+/// The news came, and a person starts every agent here. The wait is over and the phase waits for the owner,
+/// also after they loosen it, if they do not choose that it goes on.
+#[tokio::test]
+async fn news_start_nobody_where_a_start_needs_a_person() -> Result<()> {
+    for goes_on in [false, true] {
+        let desk = Desk::open().await?;
+        let (worker, ids) = desk.working("write").await?;
+        desk.wait(&worker, (&ids, 1), &["signed"], 0).await?;
+        let kept = desk.always_needs_person(tap("home"), NeedsAt::Space, Action::Start);
+        let number = done(kept.await?);
+        desk.see(&ids, 1, &signed()).await?;
+        assert_eq!(desk.end(MINUTE).await?, ["write"]);
+        let needs = desk.to_continue("home").await?.remove(0).needs;
+        assert_eq!(needs.unwrap().number, number);
+        let held = Err(Refusal::Handoff(Blocked::NeedsPerson));
+        assert_eq!(desk.go_on(&worker).await?, held);
+
+        let shown = desk.goes_on_then("home", number).await?.unwrap().shown();
+        assert_eq!(shown, [("write".to_owned(), "run 1".to_owned())]);
+        let lets = if goes_on { &shown[..] } else { &[] };
+        let ends = (&shown[..], lets);
+        let ended = desk.needs_no_person(tap("home"), NeedsAt::Space, number, ends);
+        done(ended.await?);
+        assert_eq!(desk.to_continue("home").await?.len(), usize::from(goes_on));
+        assert_eq!(desk.go_on(&worker).await?.is_ok(), goes_on);
+    }
+    Ok(())
+}
+
+/// The page names an agent whose news came also while its account is at its limit, because it would go on
+/// once that is over. Where the account asks first, the owner starts it anyway.
+#[tokio::test]
+async fn an_agent_at_its_limit_is_named_before_starts_need_no_person() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    desk.wait(&worker, (&ids, 1), &["signed"], 0).await?;
+    let kept = desk.always_needs_person(tap("home"), NeedsAt::Space, Action::Start);
+    let number = done(kept.await?);
+    desk.see(&ids, 1, &signed()).await?;
+    assert_eq!(desk.end(MINUTE).await?, ["write"]);
+    let file = desk.dir.path().join("orchard.db");
+    let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?;
+    let limit = "UPDATE runs SET limited_until=unixepoch()+3600";
+    sqlx::query(limit).execute(&raw).await?;
+    assert_eq!(desk.to_continue("home").await?, []);
+    let then = desk.goes_on_then("home", number).await?.unwrap();
+    assert!(then.continues[0].limited);
+    let shown = then.shown();
+    let nothing = desk.needs_no_person(tap("home"), NeedsAt::Space, number, (&[], &[]));
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(nothing.await?, outdated, "the page has to name it");
+    let ended = desk.needs_no_person(tap("home"), NeedsAt::Space, number, (&shown, &[]));
+    done(ended.await?);
+    let over = "UPDATE runs SET limited_until=NULL";
+    sqlx::query(over).execute(&raw).await?;
+    assert_eq!(desk.to_continue("home").await?, []);
+    assert!(desk.go_on(&worker).await?.is_err(), "nobody chose it");
     Ok(())
 }
 

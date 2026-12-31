@@ -11,7 +11,8 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, waitsThere } from "../ui/words.ts";
-import { isHeld, onClaudePlan } from "./facts.ts";
+import { isHeld } from "./facts.ts";
+import { billing } from "./Paid.tsx";
 import { useAccounts } from "./Limit.tsx";
 
 // In a paused project only the owner's own taps start anything. What each tap here is about comes from the Host.
@@ -159,7 +160,8 @@ type Then = Omit<Pausing["goesOn"][number], "generation"> & { at?: string };
 /** An account in a sentence. A tap that lets something start there says that it uses the owner's Claude plan. */
 function On({ accounts, id }: { accounts: Account[] | undefined; id: string }) {
   const account = accounts?.find((one) => one.id === id);
-  return <><Inert text={accountName(accounts, id)} />{account && onClaudePlan(account) && " (Claude plan)"}</>;
+  const label = account && account.billed !== "nobody" && billing(account);
+  return <><Inert text={accountName(accounts, id)} />{label && ` (${label})`}{account?.extraAccess && <> (<Inert text={account.extraAccess} />)</>}</>;
 }
 
 /** This many stand there at once. The rest is one tap away, and the button counts them all. */

@@ -64,13 +64,14 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     // What the tap means, in a few words. The rest is one tap away, and the page explains no rules.
     const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
-    await expect(starts).toContainText("2 of 3 start by themselves with Codex, which chooses the model, on your ChatGPT plan");
+    await expect(starts).toContainText("2 of 3 start by themselves with Codex, which chooses the model");
     await expect(starts).toContainText("Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
     await expect(decide(page)).toContainText("You approve the briefs of “Write a month as CSV” and “Name the kept edits in the export”. “Export button” stays a draft for later.");
     const { checks } = mock.project("prj-orchard");
     for (const words of [checks[0]!.command.join(" "), "the branch", "Changes files", "Can reach", "right after your tap"]) await expect(decide(page)).not.toContainText(words);
     await details(decide(page));
     await expect(decide(page)).toContainText("the branch next");
+    await expect(decide(page)).not.toContainText(/Can reach|AccessOnly the folder|No network/);
     for (const { name, command } of checks) await expect(decide(page)).toContainText(`${name}: ${command.join(" ")}`);
     await expect(decide(page).getByRole("listitem").filter({ hasText: "right after" })).toHaveText(["Write a month as CSV", "Name the kept edits in the export"].map((name) => `“${name}”: Build starts right after your tap. Review starts once the phase before is accepted.`));
     await expect(decide(page)).toContainText("Changes files" + "Build of “Write a month as CSV” and Build of “Name the kept edits in the export”");
@@ -241,7 +242,7 @@ test("the menu beside the button changes what it says, and only the button accep
   usual(orchard);
   await orchard.open(AT);
   const format = line(page, "Write a month as CSV");
-  await expect(decide(page)).toContainText("2 of 3 start by themselves with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(decide(page)).toContainText("2 of 3 start by themselves with Codex, which chooses the model");
   await expect(accept(page)).toHaveAccessibleDescription("");
   // Both stand inside the page, also on a phone, and side by side.
   const [button, menu] = [await accept(page).boundingBox(), await ways(page).boundingBox()];
@@ -293,7 +294,7 @@ test("a line that nobody can start says so there, and the rest is accepted and s
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
   await expect(kept).toContainText("Claude Code: Claude Code is signed out. Nothing of it starts.");
-  await expect(decide(page)).toContainText("1 of 3 starts by itself with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(decide(page)).toContainText("1 of 3 starts by itself with Codex, which chooses the model");
   await expect(accept(page)).toHaveAccessibleDescription("");
   await audit(page);
   // By the time of the tap it could start. The owner reads that first.
@@ -322,7 +323,7 @@ test("without any agent for a line the owner chooses one, or starts it later", a
   await expect(own).toContainText("Choose an agent first. Nothing of it starts.");
   await expect(accept(page)).toHaveAccessibleDescription("“Name the kept edits in the export” cannot start by itself. Choose an agent first. Or choose “Ask me first” for it.");
   await takes(own, /^Codex/);
-  await expect(decide(page)).toContainText("It starts by itself with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(decide(page)).toContainText("It starts by itself with Codex, which chooses the model");
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "kept", accountId: "acc-codex" }] });
@@ -349,7 +350,7 @@ test("another usual agent is read first, and the Host refuses a tap that did not
   mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
   usual(orchard, "acc-codex", "gpt-small");
   await orchard.open(AT);
-  await expect(decide(page)).toContainText("2 of 3 start by themselves with Codex, gpt-small, on your ChatGPT plan");
+  await expect(decide(page)).toContainText("2 of 3 start by themselves with Codex, gpt-small");
   // It changes while the tap is on its way, so the page has not heard of it.
   await page.route("**/proposals/accept", (route) => { usual(orchard, "acc-claude"); return route.fallback(); }, { times: 1 });
   await accept(page).click();
@@ -358,7 +359,7 @@ test("another usual agent is read first, and the Host refuses a tap that did not
   await expect(changed(page)).toContainText("the agent that it starts with");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
-  await expect(decide(page)).toContainText(/1 of 3 starts by itself with\s+Codex, which chooses the model, on your ChatGPT plan.*1 of 3 starts by itself with\s+Claude Code, which chooses the model, on your Claude plan/s);
+  await expect(decide(page)).toContainText(/1 of 3 starts by itself with\s+Codex, which chooses the model.*1 of 3 starts by itself with\s+Claude Code, which chooses the model, on your Claude plan/s);
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard).at(-1)!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-codex" }, { key: "kept", accountId: "acc-claude" }], usual: { agent: { accountId: "acc-claude" } } });
@@ -372,7 +373,7 @@ test("two tasks are both of them, and the way to another list keeps its words ap
   mock.proposes({ tasks: [format!, kept!], message: { n: 1, text: "A first wish" } });
   mock.proposes({ tasks: [button!, { ...button!, key: "second", title: "Import button" }], message: { n: 2, text: "Something else" } });
   await orchard.open(`${AT}?message=1`);
-  await expect(decide(page)).toContainText("Both start by themselves with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(decide(page)).toContainText("Both start by themselves with Codex, which chooses the model");
   await expect(decide(page)).toContainText("You approve the briefs of “Write a month as CSV” and “Name the kept edits in the export”.");
   const other = page.getByRole("link", { name: "2 new tasks, for “Something else”" });
   // A blank at the end of a flex item is not drawn, and only what is drawn says so.
@@ -390,7 +391,7 @@ test("while the project is paused the page says that nothing starts yet", async 
   mock.project("prj-orchard").paused = { number: 1, at: new Date().toISOString(), by: "Drew", goesOn: [] };
   mock.changed([], ["prj-orchard"]);
   await expect(changed(page)).toContainText("that the project is paused now");
-  await expect(decide(page)).toContainText("start by themselves once the project goes on, with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(decide(page)).toContainText("start by themselves once the project goes on, with Codex, which chooses the model");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
   // It goes on in another window, and the tap is faster than the news of it.
   await page.route("**/proposals/accept", (route) => { delete mock.project("prj-orchard").paused; return route.fallback(); }, { times: 1 });
@@ -580,7 +581,7 @@ test("the yes to several briefs names each task and lets an agent only design", 
   await orchard.open(AT);
   await expect(decide(page)).toContainText("Agents only design “Write a month as CSV” and “Name the kept edits in the export”. You approve each design before anything is built.");
   await expect(decide(page)).not.toContainText("You approve the brief");
-  await expect(decide(page).getByRole("group", { name: "Starts with Codex" })).toContainText("2 of 3 start by themselves with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(decide(page).getByRole("group", { name: "Starts with Codex" })).toContainText("2 of 3 start by themselves with Codex, which chooses the model");
   await expect(line(page, "Export button")).toContainText("Nothing of it starts. Its brief stays a draft, and you send it later.");
   await expect(line(page, "Write a month as CSV")).not.toContainText("Only Draft the design");
   // Every step and its model stand there before the yes, and what each may do is one tap away.
@@ -588,7 +589,7 @@ test("the yes to several briefs names each task and lets an agent only design", 
   await expect(way(format)).toHaveText(/^Build and review: Build \(Draft the design, Build, Review\) · .*Codex chooses the model/);
   await way(format).click();
   await expect(format.getByRole("list", { name: "Phases" }).getByRole("listitem").filter({ hasText: /^(Draft|Build may|Review)/ })).toHaveText([/^Draft the design reads only, changes no files, with .*Codex/, /^Build may change files, with .*Codex/, /^Review reads only, changes no files, with .*Codex/]);
-  await expect(format).toContainText("You approve the design before anything is built. The agent and the model stand there again, and you can change them.");
+  await expect(format).toContainText("You approve the design before anything is built.");
   await takes(format, "Claude");
   await expect(way(format), "another agent is another choice").toHaveText(/Claude Code chooses the model/);
   await details(decide(page));

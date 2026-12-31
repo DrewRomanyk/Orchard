@@ -9,6 +9,7 @@ use orchard_core::{
     effective::{Effective, Place},
     loose_words::{apart, seen},
     may_create::{Begins, Bound, Right, Then, Whose, Work},
+    needs_person::Action,
     point::Stage,
 };
 use orchard_runner::{Account, Held, SignIn};
@@ -78,6 +79,7 @@ fn stopped(why: Stops) -> &'static str {
         Stops::Declined => "You stopped it.",
         Stops::RuleEnded => "You took back the right that sent it, or gave another one.",
         Stops::Paused => "This project was paused.",
+        Stops::NeedsPerson => "You chose that this always needs a person here.",
         Stops::Dropped => "You dropped this task.",
         Stops::CameBack(why) => why.says(),
         Stops::Elsewhere => "This project's work goes somewhere else now.",
@@ -405,10 +407,14 @@ impl Orchard {
                     .store
                     .asks_before_opening(SPACE, &view.summary.id)
                     .await?;
+                let kept = self.store.kept_at_task(SPACE, &view.summary.id).await?;
+                let mut kept = kept.iter();
+                let is_kept = kept.any(|one| matches!(one.action, Action::Push | Action::Open));
                 wish.problem.is_empty()
                     && !rests
                     && !wish.is_left
                     && no.is_none()
+                    && !is_kept
                     && rule.is_some_and(|rule| wish.by.may(rule.right.who))
             }
         };
@@ -633,6 +639,10 @@ impl Orchard {
             .await
             .map(|(opens, _)| opens);
         let paused = view.pause.now.is_some();
+        let kept = self.kept_in(project).await?;
+        // The push comes first.
+        let kept = [Action::Push, Action::Open].map(|one| kept.get(&one).cloned());
+        let kept = kept.into_iter().flatten().next();
         let now = rule.as_ref().map(|rule| {
             let rests = match &opens {
                 Err(refusal) => Some(refusal.message.clone()),
@@ -653,6 +663,7 @@ impl Orchard {
                 by: rule.by.clone(),
                 at: show::moment(rule.at),
                 rests: rests.or_else(|| paused.then(|| "This project is paused.".into())),
+                kept: kept.clone(),
             }
         });
         let shown = |opens: &Opens, right: &Right| mark(&opens.kind, &opens.digest, &right.bound);
@@ -812,6 +823,27 @@ impl Orchard {
         if project.upstream.is_none() || task.is_some_and(only_reads) {
             return Ok(MayDraft::default());
         }
+        let kept = match task {
+            Some(view) => self
+                .store
+                .kept_at_task(SPACE, &view.summary.id)
+                .await?
+                .iter()
+                .find(|one| matches!(one.action, Action::Push | Action::Open))
+                .map(super::needs_person::kept),
+            None => {
+                let all = self.kept_in(&project.id).await?;
+                all.get(&Action::Push)
+                    .or_else(|| all.get(&Action::Open))
+                    .cloned()
+            }
+        };
+        if let Some(one) = kept {
+            return Ok(MayDraft {
+                kept: Some(one),
+                ..MayDraft::default()
+            });
+        }
         let rule = self.store.create_rule(SPACE, &project.id).await?;
         let others = rule.filter(|rule| rule.right.who == Who::ByItself);
         Ok(match self.drafts_there(&project, task).await {
@@ -820,6 +852,7 @@ impl Orchard {
                 shown: Some(drafts.shown),
                 why: None,
                 after_yes: others.map(|_| true),
+                kept: None,
             },
             Err(refusal) => MayDraft {
                 why: Some(refusal.message),
@@ -952,6 +985,9 @@ impl Orchard {
             return Ok(());
         };
         if of_design {
+            if one.needs.is_some() {
+                return Ok(());
+            }
             return self.draft_one(one, &rule).await;
         }
         let view = self.task_view(&one.task).await?;
@@ -967,6 +1003,9 @@ impl Orchard {
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
         if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
             return Ok(());
+        }
+        if let Some(needs) = &one.needs {
+            return self.ask_owner(one, &needs.says()).await;
         }
         let ready = self.ready_to_send(&one.task, Of::Accepted).await?;
         let becomes = ready.shown.sends.becomes.as_ref();
@@ -1161,7 +1200,7 @@ impl Orchard {
 
 /// Whether it leaves without a word of the owner.
 pub(super) fn covers(due: &ToCreate, task: &str) -> bool {
-    due.task == task && due.came_back.is_none()
+    due.task == task && due.came_back.is_none() && due.needs.is_none()
 }
 
 /// Of the work itself, for a question that is only about the place.

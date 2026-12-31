@@ -280,6 +280,7 @@ impl OwnerDesk for Desk {
         show bundles() -> Bundles = samples::bundles();
         show left_runs() -> Vec<LeftRun> = vec![samples::left_run()];
         show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
+        show needs_person_in_space() -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show drafts() -> Vec<Draft> = vec![samples::draft()];
@@ -289,6 +290,9 @@ impl OwnerDesk for Desk {
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
         show storage() -> Storage = samples::storage();
 
+        read needs_person_in_project(project: &str) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        read needs_person_in_initiative(initiative: &str) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        read would_go_on(number: &str) -> Vec<WouldGoOn> = vec![samples::would_go_on()];
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
         read draft(draft: &str) -> Draft = samples::draft();
@@ -366,6 +370,7 @@ impl OwnerDesk for Desk {
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap let_move(LetMove) -> Task = samples::full_task();
+        tap let_logs_go(LetLogsGo) -> Task = samples::full_task();
         tap move_rollout(MoveRollout) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
@@ -377,6 +382,10 @@ impl OwnerDesk for Desk {
         tap end_rules(EndRules) -> Rules = samples::rules();
         tap set_may_create(SetMayCreate) -> MayCreate = samples::may_create();
         tap take_result(TakeResult) -> Task = samples::full_task();
+        tap keep_in_project(AlwaysNeedsPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        tap keep_in_initiative(AlwaysNeedsPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        tap end_keep_in_project(NeedsNoPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
+        tap end_keep_in_initiative(NeedsNoPerson) -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
         tap archive_project(ArchiveProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
@@ -434,6 +443,22 @@ impl OwnerDesk for Desk {
         tap decline_wish(DeclineWish) -> Task = samples::full_task();
         tap put_wish_away(PutWishAway) -> Task = samples::full_task();
         tap let_rule_count(LetRuleCount) -> Task = samples::full_task();
+    }
+
+    async fn keep_in_space(&self, owner: &str, keep: AlwaysNeedsPerson) -> Reply<Vec<NeedsPerson>> {
+        self.note(format!(
+            "{owner} keep_in_space {}",
+            keep.request_id.as_str()
+        ));
+        Ok(vec![samples::needs_person(KeptAction::Start)])
+    }
+
+    async fn end_keep_in_space(&self, owner: &str, no: NeedsNoPerson) -> Reply<Vec<NeedsPerson>> {
+        self.note(format!(
+            "{owner} end_keep_in_space {}",
+            no.request_id.as_str()
+        ));
+        Ok(vec![samples::needs_person(KeptAction::Start)])
     }
 
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
@@ -635,6 +660,7 @@ impl WorkerDesk for Desk {
             project_files: None,
             skills: vec![],
             artifacts: vec![],
+            logs: None,
         })
     }
 
@@ -883,6 +909,11 @@ impl WorkerDesk for Desk {
             Ok(Waits { commit, left_out })
         };
         self.change(by, call, Tool::WaitFor, work).await
+    }
+
+    async fn answer_logs(&self, _: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {
+        self.note(format!("answer_logs {}", answer.words));
+        Ok(LogsAnswered { says: answer.says })
     }
 
     async fn finish(&self, by: &Worker, call: &str, finish: Finish) -> Reply<Saved> {

@@ -1,7 +1,7 @@
 import { cn } from "cn";
-import { type ComponentProps, useId } from "react";
+import { type ComponentProps, type ReactNode, useId } from "react";
 import * as paths from "../api/paths.ts";
-import type { LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, RolloutPlan, RolloutStep, Task } from "../api/types.ts";
+import type { Account, LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, RolloutPlan, RolloutStep, Task } from "../api/types.ts";
 import { Check } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -13,8 +13,11 @@ import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { KindIcon } from "./Artifact.tsx";
 import { tapped, type Opens } from "./Artifacts.tsx";
+import { sentAsks, type Takes } from "./Asks.tsx";
 import { approved } from "./facts.ts";
+import { LogsBefore, LogsNow, type LogReaders, ReadsBefore, useLogReaders } from "./LogReader.tsx";
 import { useStanding } from "./TaskHead.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 const CARD = "grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
 export const flagHeading = (id: string) => `flag-${id}`;
@@ -48,8 +51,8 @@ export const isOver = ({ state }: Rollout) => state === "replaced" || state === 
 const isUnwatched = ({ state, can }: Rollout) => state === "over" && can.includes("leave");
 
 /** One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. */
-export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Rollout } & Opens) {
-  const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused } = of;
+export function MovedFlag({ task, of, accounts, chosen, open, to }: { task: Task; of: Rollout; accounts: Account[] | undefined } & Opens) {
+  const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused, logs, nextAt } = of;
   const heading = flagHeading(id);
   const change = useChange();
   // Stopping counts whatever changed on screen since.
@@ -67,7 +70,7 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
         {!gone && <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} />}
-      <p><Inert text={now} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
+      <p><Why text={now} kept={of.kept && [of.kept]} /><Due at={nextAt} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
       {numbers.length > 0 && !over && (
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (
@@ -78,6 +81,7 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
           ))}
         </ul>
       )}
+      {logs && !gone && <LogsNow task={task} of={of} logs={logs} accounts={accounts} focus={heading} open={open} to={to} />}
       {notEnough && !over && <NotEnough why={notEnough} />}
       {(can.includes("pause") || can.includes("go_on") || can.includes("off")) && (
         <div className="flex flex-wrap items-start gap-2">
@@ -94,6 +98,7 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
               {moves.map((one) => <li key={one.actionId}><b className="font-semibold">{one.says}</b> <span className="text-muted-foreground"><When at={one.at} />{one.why && <>. <Inert text={one.why} /></>}</span></li>)}
             </ol>
           )}
+          {logs && <LogsBefore task={task} logs={logs} accounts={accounts} focus={heading} />}
           <p><Inert text={says} /> <span className="text-muted-foreground"><Inert text={by} /> agreed <When at={at} />.</span></p>
           <p className="text-muted-foreground">Cleaning up: <Inert text={cleanUp} /></p>
           {can.includes("leave") && !isUnwatched(of) && <div><p>{LEAVES}</p>{leaves}</div>}
@@ -113,6 +118,8 @@ function useFlagShown(id: string, shown: string) {
 function Rests({ of: { id, shown: mark }, ...rest }: { of: Rollout } & Omit<ComponentProps<typeof Act<{ id: string; shown: string }>>, "shown">) {
   return <Act {...rest} shown={useFlagShown(id, mark)} />;
 }
+
+const Due = ({ at }: { at: string | undefined }) => at !== undefined && <span className="text-sm text-muted-foreground"> Due <When at={at} />.</span>;
 
 const STAYS = "If you move it yourself, it stays as it is now, and Orchard does not ask about it again.";
 
@@ -146,14 +153,14 @@ export function FlagsAsk({ task, lead }: { task: Task; lead: () => void }) {
 }
 
 function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => void }) {
-  const { id, flag, now, asks, notEnough, can, shown: mark } = of;
+  const { id, flag, now, nextAt, asks, notEnough, can, shown: mark } = of;
   const change = useChange();
   const shown = useShown({ id, asks: asks?.id, now, shown: mark }, { id: "which flag this is", asks: "what is asked", now: "why it stands still", shown: HOW_FAR });
   const unwatched = isUnwatched(of);
   return (
     <div role="group" aria-label={`Flag ${flag}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p className="font-semibold"><Sign state="rollout">{unwatched ? <>Nobody watches the flag <Inert text={flag} /></> : <>The flag <Inert text={flag} /> waits for you</>}</Sign></p>
-      <p><Inert text={now} /></p>
+      <p><Why text={now} kept={of.kept && [of.kept]} /><Due at={nextAt} /></p>
       {notEnough && <NotEnough why={notEnough} />}
       {unwatched ? <p>{STAYS} {task.stage === "dropped" && "Take the task up again if Orchard shall move it."}</p> : !asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">
@@ -166,11 +173,11 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
 }
 
 /** What a design asks for, in Orchard's words and not in those of whoever wrote it. */
-export function Plans({ plans }: { plans: RolloutPlan[] }) {
-  return plans.map((plan) => <PlanOf key={plan.flag} plan={plan} />);
+export function Plans({ task, plans, readers, decided = false }: { task: Task; plans: RolloutPlan[]; readers: LogReaders; /** The owner moves them themselves, so nobody has to read. */ decided?: boolean }) {
+  return plans.map((plan, i) => <PlanOf key={plan.flag} plan={plan}>{plan.logs && !decided && plan.missing.length === 0 && <ReadsBefore task={task} flag={plan.flag} logs={plan.logs} agent={readers.agents[i]} takes={readers.takes[i]} of={readers} />}</PlanOf>);
 }
 
-function PlanOf({ plan: { flag, steps, says, missing, cleanUp, notEnough } }: { plan: RolloutPlan }) {
+function PlanOf({ plan: { flag, steps, says, missing, cleanUp, notEnough }, children }: { plan: RolloutPlan; children: ReactNode }) {
   const heading = useId();
   return (
     <div role="group" aria-labelledby={heading} className={CARD}>
@@ -185,12 +192,16 @@ function PlanOf({ plan: { flag, steps, says, missing, cleanUp, notEnough } }: { 
           <ul className="pl-4.5">{missing.map((one) => <li key={one}><Inert text={one} /></li>)}</ul>
         </div>
       )}
+      {children}
     </div>
   );
 }
 
 /** What the owner read of each. What its kind does is known once nothing is missing, and only then there is a yes. */
-export const readPlans = (plans: { says: string; shown?: string | undefined; before?: string | undefined }[]): ReadPlan[] => plans.map(({ says, shown, before }) => ({ says, shown: shown ?? "", ...(before !== undefined && { before }) }));
+export const readPlans = (plans: { says: string; shown?: string | undefined; before?: string | undefined }[], readers: (Takes | undefined)[] = []): ReadPlan[] => plans.map(({ says, shown, before }, i) => {
+  const reader = readers[i];
+  return { says, shown: shown ?? "", ...(before !== undefined && { before }), ...(reader && { reader: { accountId: reader.accountId, ...sentAsks(reader) } }) };
+});
 
 /** Before nothing is missing any more nobody knows what its kind does. That is what the owner waits for, and no news. */
 const whatItDoes = (was: ReadPlan[], now: ReadPlan[]) =>
@@ -203,18 +214,19 @@ export const mayLetMove = ({ stage, design, rolloutPlans }: Task) =>
   stage !== "dropped" && design.publication !== undefined && design.edit === undefined && (rolloutPlans?.plans.length ?? 0) > 0;
 
 /** The yes for a design that is approved already, such as when its flag was made only with the change. */
-export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) {
+export function LetMoves({ task, plans, accounts }: { task: Task; plans: RolloutPlan[]; accounts: Account[] | undefined }) {
   const change = useChange();
   const publication = approved(task);
   const read = readPlans(plans);
-  const shown = useShown(publication && { publication: publication.number, revision: publication.revision, read }, {
-    publication: `the approval of the ${textAt(task, "design").word}`, revision: "the approved revision", read: whatItDoes,
+  const readers = useLogReaders(task, plans, accounts);
+  const shown = useShown(publication && { publication: publication.number, revision: publication.revision, read, readers: readers.takes }, {
+    publication: `the approval of the ${textAt(task, "design").word}`, revision: "the approved revision", read: whatItDoes, readers: readers.news,
   });
   return (
     <>
-      <Plans plans={plans} />
-      <div><Act look="first" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.read }, {
-        say: "Orchard moves it from now on", shows: paths.read.task(task.id), focus: "rollout",
+      <Plans task={task} plans={plans} readers={readers} />
+      <div><Act look="first" change={change} shown={shown} off={isReady(plans) ? readers.off : "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: readPlans(was.read, was.readers) }, {
+        say: "Orchard moves it from now on", shows: paths.read.task(task.id), focus: "rollout", done: readers.drop,
       })}>{plans.every(({ again }) => again !== undefined) ? "Allow it again" : "Let Orchard move it"}</Act></div>
     </>
   );

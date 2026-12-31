@@ -19,13 +19,12 @@ import { LeftRuns } from "./LeftRuns.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
 import { atOnce, newStarts, ThatStarts } from "./Pause.tsx";
-import { hasBill, PaidBy, payRow, reachRow } from "./Paid.tsx";
+import { hasBill, PaidBy } from "./Paid.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 export function AccountsSection() {
   return (
     <div className="page max-w-none p-0">
-      <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
       <LeftRuns />
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
@@ -81,9 +80,9 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
   const shown = useShown({ ...rests, payer: { pays, billed }, now: allowing.starts, goesOn: allowing.goesOn, later: allowing.later }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
     id: "the account", name: "the name",
-    // The first answer of its tool only says that the plan is there, which the text beside it named already.
-    payer: (was, now) => (was.pays === now.pays && was.billed === "unknown" && now.billed === "plan" ? undefined : "who pays"),
-    reach: "what it can reach", budget: "the budget",
+    // The first answer may confirm the same terms while a budget choice is open.
+    payer: (was, now) => (was.pays === now.pays && was.billed === "unknown" && now.billed === "plan" ? undefined : "billing"),
+    reach: "access", budget: "the budget",
     later: (_, now) => (now ? "what goes on later" : undefined),
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, signedIn: () => undefined, runsAs: () => undefined,
@@ -104,15 +103,14 @@ function StartsItself({ account }: { account: Account }) {
   const change = useChange();
   const { id, name, pays, starts, budget, byUse } = account;
   const shown = useShown({ id, name, pays, starts, byUse }, {
-    id: "the account", name: "the name", pays: "who pays", starts: "how it starts", byUse: "the settings of the account",
+    id: "the account", name: "the name", pays: "billing", starts: "how it starts", byUse: "the settings of the account",
   });
   const may = starts === "balanced";
   return (
     <>
       <p className="quiet">
-        {may ? "You let this account start by itself. A worker’s question, or a result that you let the Lead accept, may start the Lead of a project on it"
-          : "This account asks you first. If you let it start by itself, a worker’s question, or a result that you let the Lead accept, may start the Lead of a project on it"}, but
-        only where you also allow that in the project. <b>Each run costs money, and Orchard does not count it.</b>
+        {may ? "You let this account start by itself." : "This account asks you first."} If you allow it here and in the project,
+        worker questions and results you let the Lead accept can start the Lead. <b>Each run costs money, and Orchard does not count it.</b>
       </p>
       {budget === "not_set" && <p className="note">Nothing {may ? "starts" : "would start"} by itself yet, because you did not allow this account without a limit.</p>}
       <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetStarts>(paths.account(was.id) + "/starts", {
@@ -129,12 +127,13 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
   const backs = accounts.filter(({ atLimit }) => atLimit?.holds && atLimit.step === "backup" && atLimit.accountId === account.id
     && atLimit.backups.some(({ accountId, taps }) => accountId === account.id && !taps));
   // Who gets a bill, and where the account leads, stands in front of the yes to it.
-  const bill = [payRow(account), reachRow(account)], shows = hasBill(account) || (account.billed === "unknown" && account.budget === "not_set");
+  const access: [string, ReactNode] = ["Access", <Inert text={account.reach} />];
+  const shows = hasBill(account) || (account.billed === "unknown" && account.budget === "not_set");
   return (
     <li>
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
-        <span className="text-muted-foreground"><PaidBy account={account} /></span>
+        {account.billed !== "plan" && <PaidBy account={account} className="text-muted-foreground" />}
       </div>
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
@@ -145,20 +144,21 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
         <>
           <RunsAs account={account} />
           <Facts rows={[
-            ...(shows ? bill : []),
+            ...(hasBill(account) || account.kind === "antigravity" ? [["Billing", <Inert text={account.pays} />] as [string, ReactNode]] : []),
+            ...(shows ? [access] : []),
             ["Budget", budgetWord[account.budget]],
             // A tool that is not ready is not asked.
             ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
           ]} />
           {backs.length > 0 && <p>It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</p>}
-          <More title="Access and billing">{() => (
+          <More title={shows ? "Automatic starts" : "Access and automatic starts"}>{() => (
             <Facts rows={[
-              ...(shows ? [] : bill),
-              ["Starts", account.starts === "ask" && account.byUse !== undefined
-                ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
+              ...(shows ? [] : [access]),
+              ["Automatic Lead starts", account.starts === "ask" && account.byUse !== undefined
+                ? "Off until you allow them below and in the project."
                 : account.starts === "ask"
-                ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
-                : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
+                ? "Never."
+                : "Only if the project allows it."],
             ]} />
           )}</More>
         </>
@@ -167,7 +167,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
       {account.pays !== "" && account.budget === "not_set" && (
         <>
           <p className="quiet">
-            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you turned off automatic starts does not come back.
+            You can still start work yourself. Automatic starts need an unlimited budget. Turning them back on does not restore past approvals.
           </p>
           <AllowIt account={account} />
         </>

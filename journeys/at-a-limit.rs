@@ -14,14 +14,15 @@ use orchard_core::{
     AccountKind, Budget,
     handoff::{Asker, Blocked},
     limit::{Asks as Rule, Over, Step},
+    needs_person::Action,
     phase::Status,
     same_agent::Agent,
 };
 use orchard_store::{
-    Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView, NO_RESET,
-    Named, NewLimitChoice, NextAfterLimit, Now, Order, Over as After, Reach, ReachedLimit,
-    Receiver, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until,
-    WhyAsks, Worker,
+    Aim, Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView,
+    NO_RESET, Named, NeedsAt, NewLimitChoice, NextAfterLimit, Now, Order, Over as After, Reach,
+    ReachedLimit, Receiver, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn,
+    Until, WhyAsks, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 use std::time::Duration;
@@ -1148,6 +1149,8 @@ async fn a_claude_plan_as_the_backup_waits_for_a_tap() -> Result<()> {
         known: KnownAs::default(),
         at: 0,
         waits: false,
+        paused: false,
+        away: false,
     };
     let refused = desk.go_on_as(&wrong, BOTH).await?;
     assert_eq!(refused, Err(Refusal::Outdated));
@@ -1509,6 +1512,11 @@ async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Resu
         asks(WhyAsks::Changed),
         "it asks the owner"
     );
+    // So the page of a setting that keeps starts for a person does not name it either.
+    let kept = (desk.store).always_needs_person(tap(), NeedsAt::Space, Action::Start);
+    let number = done(kept.await?);
+    let then = desk.store.goes_on_then("home", number).await?.unwrap();
+    assert_eq!(then.shown(), []);
     Ok(())
 }
 
@@ -1566,6 +1574,146 @@ async fn a_paused_project_waits_and_names_what_goes_on_then() -> Result<()> {
     done(desk.store.go_on(tap(), &desk.project, number, &[]).await?);
     assert_eq!(desk.go_on().await?.len(), 1);
     assert_eq!(desk.phases(&task).await?[0].1, Status::Working);
+    Ok(())
+}
+
+/// The owner keeps every start for a person. What else is in the way does not matter, because it can pass
+/// after that ended, and then nobody would name this.
+#[tokio::test]
+async fn where_a_start_needs_a_person_it_rests_and_is_named() -> Result<()> {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Too {
+        Nothing,
+        Reset,
+        Pause,
+        Archive,
+    }
+    for (too, chosen) in [
+        (Too::Nothing, false),
+        (Too::Nothing, true),
+        (Too::Reset, false),
+        (Too::Reset, true),
+        (Too::Pause, false),
+        (Too::Pause, true),
+        (Too::Archive, false),
+        (Too::Archive, true),
+    ] {
+        let how = format!("{too:?}, chosen {chosen}");
+        let desk = desk().await?;
+        let new = if too == Too::Reset {
+            reset()
+        } else {
+            lighter()
+        };
+        done(desk.choose(Some(new)).await?);
+        let task = desk.ready("One").await?;
+        let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+        desk.hits(&worker, desk.soon().await?).await?;
+        let found = desk.store.to_go_on("home").await?;
+        let kept = (desk.store).always_needs_person(tap(), NeedsAt::Space, Action::Start);
+        let number = done(kept.await?);
+        assert_eq!(desk.next(&task).await?, Some(NextAfterLimit::Taps), "{how}");
+        assert_eq!(desk.go_on().await?, []);
+        // One that looked a moment ago.
+        for one in &found {
+            let refused = desk.go_on_as(one, BOTH).await?;
+            assert_eq!(refused, Err(Refusal::Handoff(Blocked::NeedsPerson)));
+        }
+        match too {
+            Too::Nothing | Too::Reset => {}
+            Too::Pause => {
+                let paused = (desk.store).pause(tap(), &desk.project, 0, Running::MayFinish);
+                done(paused.await?);
+            }
+            Too::Archive => desk.goes_to_the_archive().await?,
+        }
+        let pauses = matches!(too, Too::Pause | Too::Archive);
+        if pauses {
+            let names = desk.store.goes_on_after_pause("home", &desk.project);
+            assert_eq!(names.await?, [], "that pause is not all");
+        }
+
+        let then = desk.store.goes_on_then("home", number).await?.unwrap();
+        let [one] = &then.limited[..] else {
+            panic!("{how}: {then:?}")
+        };
+        assert_eq!((one.paused, one.waits), (pauses, too == Too::Reset));
+        let shown = then.shown();
+        let lets = if chosen { &shown[..] } else { &[] };
+        let end = async |shown: &[_], lets: &[_]| {
+            (desk.store)
+                .needs_no_person(tap(), NeedsAt::Space, number, (shown, lets))
+                .await
+        };
+        assert_eq!(end(&[], &[]).await?, Tapped::Refused(Refusal::Outdated));
+        done(end(&shown, lets).await?);
+        if too == Too::Archive {
+            desk.comes_back().await?;
+        }
+        if pauses {
+            let pause = desk.sees(&task).await?.number;
+            done(desk.store.go_on(tap(), &desk.project, pause, &[]).await?);
+        }
+        if too == Too::Reset {
+            desk.time_goes_by().await?;
+        }
+        assert_eq!(desk.go_on().await?.len(), usize::from(chosen), "{how}");
+        if !chosen {
+            assert_eq!(desk.next(&task).await?, asks(WhyAsks::Wanted), "{how}");
+        }
+    }
+    Ok(())
+}
+
+/// It is no way around the list that names what would go on.
+#[tokio::test]
+async fn a_task_that_leaves_what_held_it_does_not_go_on_after_its_limit() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let aim = Aim {
+        name: "Install in one step",
+        goal: "One command.",
+        reached_when: "Somebody did that.",
+        wanted_by: None,
+    };
+    let made = desk.store.create_initiative(tap(), &desk.project, aim);
+    let strict = done(made.await?);
+    let at = NeedsAt::Initiative(&strict);
+    done((desk.store.always_needs_person(tap(), at, Action::Start)).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let to = async |was, to| desk.store.move_task(tap(), &task, was, to).await;
+    done(to(None, Some(&*strict)).await?);
+    assert_eq!(desk.go_on().await?, []);
+    done(to(Some(&*strict), None).await?);
+    assert_eq!(desk.next(&task).await?, asks(WhyAsks::Wanted));
+    assert_eq!(desk.go_on().await?, []);
+    Ok(())
+}
+
+/// Preparing it can take hours. What the owner tapped for begins all the same.
+#[tokio::test]
+async fn a_run_that_did_not_begin_yet_asks_again() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("One").await?;
+    let tapped = desk.starts_as(&task, BOTH.own.unwrap()).await?;
+    let keeps = async || {
+        (desk.store)
+            .always_needs_person(tap(), NeedsAt::Space, Action::Start)
+            .await
+    };
+    let first = done(keeps().await?);
+    assert_eq!(desk.store.start_is_kept(&tapped).await?, None);
+    let ended = (desk.store).needs_no_person(tap(), NeedsAt::Space, first, (&[], &[]));
+    done(ended.await?);
+    desk.hits(&tapped, desk.soon().await?).await?;
+    let by_itself = desk.go_on().await?.remove(0).worker;
+    assert_eq!(desk.store.start_is_kept(&by_itself).await?, None);
+    let second = done(keeps().await?);
+    let kept = desk.store.start_is_kept(&by_itself).await?;
+    assert_eq!(kept.map(|one| one.number), Some(second));
     Ok(())
 }
 
@@ -1774,7 +1922,8 @@ async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
     assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
     assert_eq!(desk.go_on().await?, []);
     // An older Host left the return to the first account ready to start.
-    for version in [75, 77, 78, 79, 80] {
+    // The first builds with person settings and log readers also predated the switch history.
+    for version in [75, 77, 78, 79, 80, 81, 82] {
         sqlx::raw_sql(&format!(
             "UPDATE after_limits SET asks=NULL,
             choice=(SELECT number FROM limit_choices WHERE account='google') WHERE generation=3;
@@ -1865,8 +2014,8 @@ async fn an_approved_start_after_news_is_a_new_beginning() -> Result<()> {
             revision: 1,
             newest: 1,
             publication: 1,
-            plan: desk.plan(&task).await?.version,
             accepted: 0,
+            plan: desk.plan(&task).await?.version,
             closes: &[],
             stops: &[],
             outdates: &[],

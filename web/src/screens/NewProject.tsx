@@ -170,7 +170,7 @@ export function useProjectForm(key: string, fresh: boolean, start: ProjectDraft,
                 </Field>
               </div>
               <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-9">
-                <Group id="checks" name="Checks" says={value.checks.length ? "Found in the repository. You can change all of this later." : "Orchard runs these on every saved commit. It found none here, and without one nothing backs up a result."}>
+                <Group id="checks" name="Checks" says={value.checks.length ? "Found in the repository." : "Orchard runs these on every saved commit. It found none here, and without one nothing backs up a result."}>
                   {checks.map((check, i) => (
                     <CheckRow key={check.id} n={i + 1} check={check} written={!value.checks.some((one) => alike([one], [commandOf(check)]))}
                       edit={(next) => update(checks.map((one) => (one.id === check.id ? { ...one, ...next } : one)))}
