@@ -237,8 +237,8 @@ macro_rules! needed {
 
 pub(crate) use needed;
 
-// Answers take precedence over requests. Only a request with no answer can have
-// two names (the tool's own choice, NULL, and its recorded default).
+// A substitute never proves a requested name. A success on the tool's own
+// choice proves that choice (NULL) as well as each model that answered.
 macro_rules! recoveries {
     () => {
         concat!(
@@ -246,7 +246,9 @@ macro_rules! recoveries {
             ", tried AS MATERIALIZED (SELECT h.*,
                 coalesce(nullif(h.models,'[]'),json_array(h.asked_model)) AS hit_models,
                 (SELECT json_group_array(DISTINCT m.value)
-                    FROM worked w, json_each(coalesce(nullif(w.models,'[]'),json_array(w.asked_model))) m
+                    FROM worked w, json_each(CASE WHEN w.asked_model IS NULL
+                        THEN json_insert(coalesce(w.models,'[]'),'$[#]',NULL)
+                        ELSE coalesce(nullif(w.models,'[]'),json_array(w.asked_model)) END) m
                     WHERE w.account=h.account AND w.person IS h.person AND w.started_at>h.ended_at
                     AND (h.person IS NOT NULL OR h.account NOT IN plans)) AS proven
                 FROM needed h),

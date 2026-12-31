@@ -2600,3 +2600,73 @@ async fn a_lead_waits_for_its_own_model() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_success_on_the_tools_own_choice_releases_that_choice_and_the_answering_model()
+-> Result<()> {
+    for before in [Some(true), None, Some(false)] {
+        for after in [Some("large"), None, Some(SMALL)] {
+            let desk = desk().await?;
+            let hit = manual_run(&desk, order()).await?;
+            if let Some(answered) = before {
+                let named = Named {
+                    model: "large".into(),
+                    answered,
+                };
+                assert!(desk.store.name_model(&hit.worker, &named).await?);
+            }
+            desk.hits(&hit.worker, desk.soon().await?).await?;
+            desk.minutes_go_by(1).await?;
+            let retry = manual_run(&desk, order()).await?;
+            if let Some(name) = after {
+                answered(&desk, &retry, name).await?;
+            }
+            desk.finish(&retry).await?;
+
+            let large_still_hit = before == Some(true) && after != Some("large");
+            assert_eq!(
+                is_limited(&desk).await?,
+                large_still_hit,
+                "{before:?} then {after:?}"
+            );
+            let work = manual_run(&desk, order()).await?;
+            interrupted(&desk, &work.worker, "team").await?;
+            check_approval(&desk, order(), false).await?;
+            let large = Order {
+                asks: &model("large"),
+                ..order()
+            };
+            check_approval(
+                &desk,
+                large,
+                after != Some("large") && before != Some(false),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_named_success_releases_only_a_default_recorded_for_that_name() -> Result<()> {
+    for known in [false, true] {
+        let desk = desk().await?;
+        let hit = manual_run(&desk, order()).await?;
+        if known {
+            large(&desk, &hit.worker).await?;
+        }
+        desk.hits(&hit.worker, desk.soon().await?).await?;
+        desk.minutes_go_by(1).await?;
+        let large = Order {
+            asks: &model("large"),
+            ..order()
+        };
+        let retry = manual_run(&desk, large).await?;
+        answered(&desk, &retry, "large").await?;
+        desk.finish(&retry).await?;
+        assert_eq!(is_limited(&desk).await?, !known);
+        check_approval(&desk, order(), !known).await?;
+        check_approval(&desk, large, false).await?;
+    }
+    Ok(())
+}
