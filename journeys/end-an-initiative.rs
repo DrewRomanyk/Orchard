@@ -1140,6 +1140,7 @@ const STILL: &[(&str, &str)] = &[
     ("finish_lead", "about the Lead's own run"),
     ("news_for_lead", "about the Lead's own run"),
     ("talk_for_lead", "about the Lead's own run"),
+    ("prior_reply", "only a receipt and the run's deadline"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
     ("interrupt_lead", "a word to the project's Lead"),
