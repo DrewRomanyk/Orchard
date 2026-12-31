@@ -1,3 +1,4 @@
+// Guards rights, tap, data: no phase starts before what it waits for, and no work is lost on the way
 //! One task builds on another one, from waiting to a complete initiative. The real program, git and
 //! the owner's repository. The agents follow scripts, and the owner merges by hand, as they would.
 
@@ -855,7 +856,7 @@ fn the_owner_goes_on_without_the_phases_that_only_read() {
     // It was for this design. Another one asks again.
     let leave = json!({ "rest": back["rest"] });
     let left = orchard.tap(&at("leave-out"), &leave);
-    let edit = json!({ "text": "## Scope\n\nStay silent.\n", "after": 1 });
+    let edit = json!({ "text": DESIGN.replace("New cases live beside the code.", "Stay silent."), "after": 1 });
     let edited = orchard.tap(&at("design"), &edit);
     assert_eq!(edited["leftOut"], left["leftOut"]);
     let mut unseen = approval(&edited);
@@ -1074,9 +1075,10 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
 /// The data as version 16 had it, when a task could have only one pull request.
 const ONE_FOR_EACH_TASK: &str = "DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out;
     DROP TRIGGER drafts_insert; DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
-    DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_sent; DROP TRIGGER drafts_marked_known;
+    DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design; DROP TRIGGER draft_yes_brought_back;
     DROP TRIGGER draft_yes_dropped; DROP TRIGGER draft_yes_not_happened;
+    DROP TRIGGER artifacts_newest_sent;
     DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent; DROP VIEW artifacts_sent_as_drafts;
     DROP VIEW drafts_sent; ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
     ALTER TABLE sendings DROP COLUMN joined;
@@ -2954,6 +2956,63 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     until_it_starts(&orchard, "Doors starts", &doors);
 }
 
+/// The page keeps Start off until it is known which commit the work starts at. It loads everything again with each
+/// message, so one that says nothing new would have slow repositories read for ever.
+#[test]
+fn a_page_hears_of_a_commit_from_a_slow_repository_and_only_if_it_is_new() {
+    let place = Place::new();
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.stop();
+    let (slow, asked) = (place.path("slow"), place.path("asked"));
+    before_fetch(
+        &place,
+        &project,
+        &format!(
+            "echo >> '{}'; while [ -e '{}' ]; do sleep 0.1; done",
+            asked.display(),
+            slow.display()
+        ),
+    );
+    std::fs::write(&slow, "").unwrap();
+    // This one has not read it yet.
+    let orchard = Orchard::start(&place);
+    let base = || phase(&orchard.task(&task), "Implement")["baseCommit"].clone();
+    assert_eq!(base(), Value::Null);
+    let news = orchard.events();
+    let its = format!("\"projects\":[\"{project}\"]");
+    let hears = || news.try_iter().any(|line| line.contains(&its));
+    std::fs::remove_file(&slow).unwrap();
+    until("the page is told to look again", hears);
+    let first = place.git(&["rev-parse", "main"]);
+    assert_eq!(base(), first);
+
+    // The next read takes as long. Until it ends, what was known is shown.
+    let read_again = || {
+        std::fs::write(&slow, "").unwrap();
+        let _ = std::fs::remove_file(&asked);
+        until("git is asked again", || {
+            assert_eq!(base(), first);
+            asked.exists()
+        });
+    };
+    read_again();
+    hears();
+    std::fs::remove_file(&slow).unwrap();
+    // The answer comes once that read has ended.
+    assert_eq!(base(), first);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!hears(), "nothing is new");
+
+    read_again();
+    place.add_to_main("bells.txt", "At night nothing rings.\n");
+    std::fs::remove_file(&slow).unwrap();
+    until("the page is told of the new commit", hears);
+    assert_eq!(base(), place.git(&["rev-parse", "main"]));
+}
+
 /// Bells waits until Alarms is merged, and it is. Each read of the repository of Alarms takes longer
 /// than a start waits for it.
 struct Slow {
@@ -3094,7 +3153,7 @@ fn a_look_at_another_branch_does_not_count_later() {
 fn a_slow_repository_does_not_stop_what_starts_by_itself() {
     let place = Place::new();
     let slow = Slow::new(&place, None, |orchard, bells| {
-        let budget = json!({ "budget": "no_limit", "was": "not_set" });
+        let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &budget);
         let (path, body) = by_itself(orchard, &orchard.task(bells), STAND_IN, &["Implement"]);
         orchard.tap(&path, &body);
@@ -3440,7 +3499,7 @@ fn what_was_approved_starts_only_on_the_sign_in_that_was_approved() {
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let ask =
         |orchard: &Orchard| orchard.tap("/api/accounts/codex/ask", &json!({}))["account"].clone();
@@ -3524,7 +3583,7 @@ fn a_paused_project_asks_no_tool_in_the_background() {
     // It asks before each start, however short ago the last answer was.
     let orchard = Orchard::start_with_old_answers(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let asks = json!({ "model": "six" });
     let lead = json!({ "accountId": "codex", "startsItself": true, "asks": asks });
@@ -3582,7 +3641,7 @@ fn the_list_before_going_on_says_what_cannot_start_and_why() {
     let says = made_up_codex(&place);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}));
     let task = orchard.add_task(&project, "Alarms");
@@ -3638,7 +3697,7 @@ fn what_was_approved_asks_for_exactly_the_model_that_was_approved() {
     offers(&["six", "five"]);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/codex/budget", &budget);
     let [alarms, bells, chimes] = ["Alarms", "Bells", "Chimes"].map(|title| {
         let task = orchard.add_task(&project, title);
@@ -3727,7 +3786,7 @@ fn what_a_tap_refuses_does_not_start_by_itself() {
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Alarms");
     let budget = |to: &str, was: &str| {
-        let body = json!({ "budget": to, "was": was });
+        let body = json!({ "budget": to, "was": was, "later": true });
         orchard.tap("/api/accounts/stand-in/budget", &body);
     };
     budget("no_limit", "not_set");
@@ -3786,7 +3845,7 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     is("anna");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/claude/budget", &budget);
     let shown = orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(shown["available"], true, "{shown}");
@@ -3878,7 +3937,7 @@ fn no_agent_starts_for_whoever_signed_in_after_the_store_looked() {
     is("anna");
     let (orchard, hold) = Orchard::start_and_hold_at(&place, "start recorded");
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/claude/budget", &budget);
     let ask = || orchard.tap("/api/accounts/claude/ask", &json!({}))["account"].clone();
     assert_eq!(ask()["available"], true);
@@ -3988,7 +4047,7 @@ fn many_tasks_read_a_slow_repository_only_a_few_times() {
     place.before_git("");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
     orchard.tap("/api/accounts/stand-in/budget", &budget);
     let first = orchard.add_task(&project, "First");
     let tasks = ["A", "B", "C", "D", "E", "F"].map(|title| {

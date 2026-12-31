@@ -56,9 +56,15 @@ export function newerIn({ design, designing }: Texts): TextAt | undefined {
 export function reviewOf({ designing }: Pick<Task, "designing">, revision: number): { of: DesignVersion; review: DesignReview } | undefined {
   const all = designing?.versions ?? [];
   const at = all.findIndex((one) => one.revision === revision);
-  const of = all.slice(0, at + 1).findLast((one) => one.review && one.forBrief === all[at]!.forBrief);
+  const of = all.slice(0, at + 1).findLast((one) => one.review && one.accepted === all[at]!.accepted);
   return of && { of, review: of.review! };
 }
+
+/** Somebody reviewed a design for this brief, and this version came after that. */
+export const isUnreviewed = (task: Pick<Task, "designing">, revision: number): boolean => {
+  const found = reviewOf(task, revision);
+  return found !== undefined && found.of.revision !== revision;
+};
 
 /** A finding with the number that the agents know it by. */
 export interface Found { number: number; finding: DesignFinding }
@@ -69,3 +75,7 @@ export function answersIn({ findings }: DesignReview): Record<"open" | "notFollo
   const are = (became: string | undefined) => all.filter(({ finding }) => finding.answer?.became === became);
   return { open: are(undefined), notFollowed: are("not_followed"), repaired: are("repaired") };
 }
+
+/** The brief that a design was written for. The Host says only whether that is the one that has the owner's yes now. */
+export const madeFrom = (task: Pick<Task, "designing">, revision: number): string =>
+  (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you sent");

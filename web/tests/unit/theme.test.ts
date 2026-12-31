@@ -1,6 +1,8 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { KINDS } from "../../src/text/colors.ts";
 import { LOOKS } from "../../src/ui/look.ts";
 
 const css = readFileSync(new URL("../../src/theme.css", import.meta.url), "utf8");
@@ -96,6 +98,27 @@ for (const [states, colorsOf] of Object.entries(STATES)) test(`every theme can b
       check("needs-foreground", "needs-fill", 4.5);
       check("foreground", "border", 4.5);
       check("border", "background", 1.3);
+    }
+  }
+});
+
+test("the colors of code can be read on every ground of a change, and none looks like the text of a state", () => {
+  const code = [...meaning.keys()].filter((name) => name.startsWith("code-"));
+  assert.deepEqual(code, KINDS.slice(1).map((kind) => `code-${kind}`), "each kind but the plain one has a color");
+  for (const own of [other, ...Object.values(THEMES)]) assert.ok(![...own.keys()].some((name) => name.startsWith("code-")), "nothing gives them other colors");
+  for (const [i, scheme] of ["light", "dark"].entries()) for (const name of code) {
+    const color = meaning.get(name)![i]!;
+    for (const [theme, its] of Object.entries(THEMES)) for (const ground of ["background", "popover", "muted", "accent"]) {
+      const has = contrast(color, its.get(ground)![i]!);
+      assert.ok(has >= 4.5, `${theme}, ${scheme}: ${name} on ${ground} has ${has.toFixed(2)}`);
+    }
+    for (const [states, its] of Object.entries(STATES)) for (const state of ["done", "destructive"]) {
+      const has = contrast(color, its.get(`${state}-soft`)![i]!);
+      assert.ok(has >= 4.5, `${states}, ${scheme}: ${name} on ${state}-soft has ${has.toFixed(2)}`);
+    }
+    for (const [states, its] of Object.entries(STATES)) for (const state of ["done", "destructive", "needs", "working"]) {
+      const far = apart(color, its.get(state)![i]!, EYES.usual!);
+      assert.ok(far >= 6, `${states}, ${scheme}: ${name} and ${state} are ${far.toFixed(1)} apart`);
     }
   }
 });

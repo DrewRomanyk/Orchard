@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use orchard_runner::{Attempt, Name, contract::StartMark, halves};
+use orchard_runner::{Attempt, Name, halves};
 use orchard_store::Worker;
 
 use crate::{
@@ -36,8 +36,6 @@ impl Places {
     pub fn open(root: &Path) -> io::Result<Self> {
         let places = Self { root: root.into() };
         crate::data::private_folder(&places.private())?;
-        crate::data::private_folder(&places.plugin_notes())?;
-        crate::data::private_folder(&places.private().join("plugins"))?;
         crate::data::private_folder(&places.readers())?;
         crate::data::private_folder(&places.evidence())?;
         Ok(places)
@@ -79,26 +77,16 @@ impl Places {
 
     /// Orchard's own copy of a repository that threads read. `git` is where its branches really are.
     pub fn read_by_threads(&self, git: &str) -> PathBuf {
-        let name = format!("{}.git", secret::hash(git));
-        self.private().join("folders").join(name)
+        self.read_copy(&secret::hash(git))
+    }
+
+    /// The same by the name that it has there.
+    pub fn read_copy(&self, name: &str) -> PathBuf {
+        self.private().join("folders").join(format!("{name}.git"))
     }
 
     pub fn runs(&self) -> PathBuf {
         self.private().join("runs")
-    }
-
-    /// There while an agent of this run can have got away from the call that started it, so that nobody
-    /// has a note about it.
-    pub fn start_mark(&self, worker: &Worker) -> PathBuf {
-        self.mark_of(run_name(worker).as_ref()).file
-    }
-
-    /// `run` is a [`run_name`].
-    pub fn mark_of(&self, run: &OsStr) -> StartMark {
-        StartMark {
-            file: self.runs().join(run).join("start"),
-            folder: self.root.join("work").join(run),
-        }
     }
 
     /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the
@@ -112,9 +100,10 @@ impl Places {
         self.private().join("tool-logs")
     }
 
-    /// What a plugin writes down about its run. A plugin can take a missing folder as the sign to
-    /// remove what it made in its product, but only while the folder around it stays the same one.
-    /// So that one is for these notes alone, and is never removed.
+    /// What a plugin wrote down about its run, before Orchard started agents only by itself. An older Orchard
+    /// needs it after `orchard go-back`: a plugin can take a missing folder as the sign to remove what it
+    /// made in its product, but only while the folder around it stays the same one. And it can name the
+    /// agent that the owner has to look for. So none of it goes before its project is deleted.
     pub fn plugin_notes(&self) -> PathBuf {
         self.private().join("plugin-notes")
     }
@@ -127,11 +116,6 @@ impl Places {
     /// One file for each connected tool.
     pub fn readers(&self) -> PathBuf {
         self.private().join("readers")
-    }
-
-    /// The plugin's own folder for good, with its sign-in.
-    pub fn plugin(&self, id: &str) -> PathBuf {
-        self.private().join("plugins").join(id)
     }
 
     /// That this run waits for room on the disk, and nothing of it was made.
@@ -231,6 +215,28 @@ impl Places {
         entries.flatten().flatten().map(|one| one.path()).collect()
     }
 
+    /// Whatever a crash left half made or half removed where that can be, see
+    /// [`orchard_runner::halves`]. Of a project's own copy and the Lead's notes only a deletion moves
+    /// something away, and it finds that itself.
+    pub fn halves(&self) -> Vec<orchard_runner::Leftover> {
+        let runs = |name: &str| run_named(name).is_some_and(|(phase, _)| numbered(&phase, 'p'));
+        let mut found = Vec::new();
+        let mut take = |folder: PathBuf, ours: fn(&str) -> bool| {
+            found.extend(halves(&folder).into_iter().filter(|half| ours(&half.of)));
+        };
+        for folder in self.of_runs() {
+            take(folder, runs);
+        }
+        // Finish a removal that was already under way, but leave the notes of every run for go-back.
+        take(self.plugin_notes(), runs);
+        take(self.private().join("conversations"), runs);
+        take(self.checks(), orchard_runner::is_a_try);
+        take(self.root().join("prepared"), super::downloads::is_prepared);
+        take(self.private().join("folders"), is_read_copy);
+        take(self.private().join("projects"), is_trial);
+        found
+    }
+
     /// Copies for trials that a dead Host left, and what it had half made or half removed.
     pub fn unused(&self) -> Vec<PathBuf> {
         let projects = self.inside(&self.private().join("projects")).into_iter();
@@ -244,11 +250,11 @@ impl Places {
         trials.chain(evidence).chain(halves).collect()
     }
 
-    /// The folders that hold one of each run.
-    fn of_runs(&self) -> [PathBuf; 5] {
+    /// The folders that hold one of each run, until that run is over.
+    fn of_runs(&self) -> [PathBuf; 4] {
         let [work, scratch, readable] =
             ["work", "scratch", "readable"].map(|name| self.root.join(name));
-        [work, scratch, readable, self.runs(), self.plugin_notes()]
+        [work, scratch, readable, self.runs()]
     }
 
     /// Every run that left a folder of any kind, by the name of that folder. Only the store knows
@@ -292,7 +298,24 @@ impl Places {
         let of_copies = of_copies.filter(|half| is_copy(&half.of));
         let halves = self.halves().into_iter().chain(of_copies);
         let halves: Vec<_> = halves.map(|half| half.place).collect();
-        let all = runs.chain(checks).chain(copies);
+        let prepared = self.root.join("prepared");
+        let others = [
+            self.plugin_notes(),
+            self.private().join("folders"),
+            self.private().join("conversations"),
+            prepared.clone(),
+        ];
+        let uncertain = others
+            .iter()
+            .flat_map(|folder| self.inside(folder))
+            .filter(|one| {
+                let name = name_of(one);
+                (name.starts_with('.') && (name.ends_with(".old") || name.ends_with(".new")))
+                    || (one.parent() == Some(prepared.as_path())
+                        && name.ends_with(".aside")
+                        && !super::downloads::is_prepared(name))
+            });
+        let all = runs.chain(checks).chain(copies).chain(uncertain);
         all.filter(|one| !halves.contains(one)).collect()
     }
 }
@@ -316,8 +339,18 @@ pub fn run_named(name: &str) -> Option<(String, i64)> {
     let (phase, generation) = name.rsplit_once('-')?;
     let generation: i64 = generation.parse().ok()?;
     // `p1-01` is not the folder of `p1-1`.
-    let is_run = !phase.is_empty() && !phase.starts_with('.');
+    let is_run = generation > 0 && !phase.is_empty() && !phase.starts_with('.');
     (is_run && name == format!("{phase}-{generation}")).then(|| (phase.into(), generation))
+}
+
+/// The spelling that the store gives the next ID.
+pub(super) fn numbered(name: &str, prefix: char) -> bool {
+    let Some(number) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    number
+        .parse::<i64>()
+        .is_ok_and(|n| n > 0 && n.to_string() == number)
 }
 
 /// The name of a copy that a repository is tried in, before it is a project.
@@ -336,7 +369,7 @@ pub fn is_trial(name: &str) -> bool {
 }
 
 /// Whether Orchard gives a copy of a repository this name, for a project or for a trial.
-fn is_copy(name: &str) -> bool {
+pub fn is_copy(name: &str) -> bool {
     let is_id = |id: &str| {
         let number = id.strip_prefix(|letter: char| letter.is_ascii_lowercase());
         number.is_some_and(|number| {
@@ -344,4 +377,10 @@ fn is_copy(name: &str) -> bool {
         })
     };
     is_trial(name) || name.strip_suffix(".git").is_some_and(is_id)
+}
+
+/// The same for what [`Places::read_by_threads`] gives.
+pub fn is_read_copy(name: &str) -> bool {
+    let hash = name.strip_suffix(".git").and_then(secret::from_hex);
+    hash.is_some_and(|hash| hash.len() == 32)
 }

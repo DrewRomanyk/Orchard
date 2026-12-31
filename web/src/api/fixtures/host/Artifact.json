@@ -71,7 +71,6 @@
         },
         {
           "action": "merge",
-          "asks": true,
           "shown": "c04d",
           "title": "Merge",
           "who": "lead"
@@ -365,6 +364,24 @@
         "who": "by_itself"
       }
     ],
+    "rulesRest": [
+      {
+        "because": "You took this task up again, so your rules ask you first.",
+        "since": 7,
+        "taskId": "t-1",
+        "then": [
+          {
+            "artifactId": "a-1",
+            "changes": "The pull request is merged.",
+            "id": "x-1",
+            "on": "Quiet hours",
+            "stillAsks": true,
+            "title": "Merge"
+          }
+        ],
+        "title": "Quiet hours"
+      }
+    ],
     "state": "known",
     "steps": [
       {
@@ -373,6 +390,7 @@
         "title": "Tested"
       }
     ],
+    "theirs": "/home/kim/shop/new-menu.switch.json",
     "title": "New menu",
     "unseen": 2,
     "version": "9c1d",
@@ -698,6 +716,24 @@
         "who": "by_itself"
       }
     ],
+    "rulesRest": [
+      {
+        "because": "You took this task up again, so your rules ask you first.",
+        "since": 7,
+        "taskId": "t-1",
+        "then": [
+          {
+            "artifactId": "a-1",
+            "changes": "The pull request is merged.",
+            "id": "x-1",
+            "on": "Quiet hours",
+            "stillAsks": true,
+            "title": "Merge"
+          }
+        ],
+        "title": "Quiet hours"
+      }
+    ],
     "state": "new",
     "steps": [
       {
@@ -706,6 +742,7 @@
         "title": "Tested"
       }
     ],
+    "theirs": "/home/kim/shop/new-menu.switch.json",
     "title": "New menu",
     "unseen": 2
   }

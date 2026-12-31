@@ -11,7 +11,7 @@ use std::{
 
 use orchard_store::RunThere;
 
-use super::{attached::quoted, fault, places};
+use super::{fault, places, quoted};
 
 /// The name of that list in a copy.
 pub(super) const FOLDERS: &str = "folders";

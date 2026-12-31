@@ -7,7 +7,10 @@ pub mod comes_first;
 #[cfg(target_os = "linux")]
 pub mod lookups;
 pub mod own_program;
+#[cfg(target_os = "macos")]
+pub mod protection;
 pub mod room;
+pub mod written_program;
 
 use std::{
     fs,

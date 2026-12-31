@@ -55,6 +55,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "question",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -68,6 +69,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -76,6 +78,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "result",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -89,6 +92,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -97,6 +101,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "stopped",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -110,6 +115,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -118,6 +124,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "continue",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -131,6 +138,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -139,6 +147,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "accept_brief",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -152,6 +161,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -160,6 +170,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "approve_design",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -173,6 +184,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -181,6 +193,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "start",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -194,6 +207,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -202,6 +216,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "working",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -215,6 +230,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -223,6 +239,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "waiting",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -236,6 +253,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -244,6 +262,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "lead_answered",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -257,6 +276,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -265,6 +285,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "done",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -278,6 +299,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -286,6 +308,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "branch",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -299,6 +322,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -307,6 +331,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "pull_request",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -320,6 +345,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -328,27 +354,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
-    "kind": "unseen",
-    "phaseId": "p-1",
-    "project": "Orchard",
-    "questions": 3,
-    "requestId": "q-1",
-    "section": "needs_you",
-    "step": {
-      "at": "2026-12-21T22:20:00Z",
-      "kind": "ran",
-      "text": "cargo test alarm"
-    },
-    "taskId": "t-1",
-    "title": "Wake a snoozed task?",
-    "why": "The test passed."
-  },
-  {
-    "actionId": "action-1",
-    "artifactId": "artifact-1",
-    "at": "2026-12-21T22:20:00Z",
-    "detail": "Build",
-    "id": "i-1",
+    "isDesign": true,
     "kind": "action",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -362,6 +368,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -370,6 +377,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "news",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -383,6 +391,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -391,6 +400,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "wish",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -404,6 +414,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -412,6 +423,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "to_open",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -425,6 +437,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -433,6 +446,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "rollout",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -446,6 +460,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   },
   {
@@ -454,6 +469,7 @@
     "at": "2026-12-21T22:20:00Z",
     "detail": "Build",
     "id": "i-1",
+    "isDesign": true,
     "kind": "to_settle",
     "phaseId": "p-1",
     "project": "Orchard",
@@ -467,6 +483,7 @@
     },
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
+    "unreviewed": "changed",
     "why": "The test passed."
   }
 ]

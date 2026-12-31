@@ -57,6 +57,7 @@ fn reading(json: &Json) -> Reading {
     let entries = json["entries"].as_object().into_iter().flatten();
     Reading {
         version: text(&json["version"]),
+        source_at: json["changedAt"].as_i64(),
         fields: values(&json["fields"]),
         entries: entries
             .map(|(id, one)| Entry {
@@ -95,6 +96,10 @@ fn two_looks_make_the_news_that_the_contract_says() {
         let mut news = vec![];
         for look in case["looks"].as_array().unwrap() {
             let (now, anew) = (reading(look), look["newStart"] == true);
+            if !anew && (known.as_ref()).is_some_and(|known| known.may_be_after(&now)) {
+                news = vec![];
+                continue;
+            }
             let (next, brought) = Known::compare(known.as_ref(), anew, &fields, &events, &now);
             (known, news) = (Some(next), brought);
         }
@@ -886,6 +891,7 @@ fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
         data: String::new(),
         contains: None,
         measured: None,
+        logs: None,
         parts,
     };
     let of_version = |version: &str, runs: Option<Vec<Part>>| {

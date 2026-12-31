@@ -1,19 +1,22 @@
+// Guards rights, tap: a phase is off until the owner switches it on, and later only by another approval
 import { fileURLToPath } from "node:url";
-import { newTask, startLater } from "../browser/orchard.ts";
+import { useRepository, newTask, startLater } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
 
 test("a phase of the owner’s own workflow is off until they switch it on, and later only by another approval", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page).toHaveURL(/#\/projects\/(?!new)/);
   const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
   await page.goto(`${orchard.url}#/packs`);
-  await page.getByRole("button", { name: "Ship it" }).click();
-  await expect(page.getByRole("list", { name: "Phases of Ship it" }).getByRole("listitem").filter({ hasText: /^Rollout/ })).toContainText("Off until you switch it on for a task.");
+  await page.getByRole("link", { name: /^Ship it/ }).click();
+  await page.getByRole("list", { name: "Phases of Ship it" }).getByRole("link", { name: /^“Rollout”/ }).click();
+  await expect(page.getByText("Off until you switch it on for a task.")).toBeVisible();
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Ship it" });
 
   const way = page.getByRole("list", { name: "The way of this task" });

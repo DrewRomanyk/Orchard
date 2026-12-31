@@ -84,6 +84,7 @@ struct Goal {
 struct ToDo {
     title: String,
     outcome: String,
+    approach: String,
     acceptance: Vec<String>,
     scope: String,
     initiative: Option<String>,
@@ -213,8 +214,9 @@ impl ToDo {
             lines => format!("\n## Rollout\n\n```rollout\n{}\n```\n", lines.join("\n")),
         };
         format!(
-            "## Outcome\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n{rollout}",
+            "## Outcome\n\n{}\n\n## Approach\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n{rollout}",
             self.outcome,
+            self.approach,
             cases.join("\n"),
             self.scope
         )
@@ -413,6 +415,9 @@ impl Visitor {
             request_id: Self::tap(),
             budget: BudgetChoice::NoLimit,
             was: Budget::NotSet,
+            starts: None,
+            goes_on: None,
+            later: Some(true),
         };
         let done = self.orchard.set_budget(&self.owner, account, budget).await;
         done.map(drop)
@@ -564,6 +569,20 @@ impl Visitor {
 
     /// Takes the task as far as the story wants it.
     async fn bring(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
+        // Polling all the phases and sending a pull request in the same frame overflows
+        // a worker's stack in a debug build. Finish the phases before polling the send.
+        Box::pin(self.play_phases(task, told, to)).await?;
+        if to > Stand::Accepted {
+            let pull = self.send(task).await?;
+            if to == Stand::Merged {
+                self.merge(&pull).await?;
+                self.until_merged(task).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn play_phases(&self, task: &Task, told: &ToDo, to: Stand) -> Reply<()> {
         if to == Stand::Design {
             return Ok(());
         }
@@ -632,14 +651,6 @@ impl Visitor {
                 break;
             }
         }
-        if to == Stand::Accepted {
-            return Ok(());
-        }
-        let pull = self.send(&task).await?;
-        if to == Stand::Merged {
-            self.merge(&pull).await?;
-            self.until_merged(&task).await?;
-        }
         Ok(())
     }
 
@@ -680,11 +691,14 @@ impl Visitor {
             revision: 1,
             newest: 1,
             publication: 0,
+            accepted: None,
             plan: task.plan.version,
             closes: vec![],
             stops: vec![],
             outdates: vec![],
             left_out: None,
+            review: None,
+            without_review: None,
             starts_itself: by_itself.then_some(first),
             drafts: None,
             optional: None,
@@ -721,6 +735,7 @@ impl Visitor {
                 pace: None,
                 asks: asks.clone(),
                 keep: None,
+                design: None,
             };
             begun = self.orchard.start(&self.owner, &phase.id, start).await;
             match &begun {
@@ -756,6 +771,7 @@ impl Visitor {
             pace: None,
             asks: asks.clone(),
             newer_base: None,
+            design: None,
         };
         self.orchard.resume(&self.owner, &phase.id, resume).await?;
         Ok(())
@@ -886,6 +902,7 @@ impl Visitor {
                 thread: None,
                 about: None,
                 initiative: None,
+                new_initiative: None,
                 draft: None,
                 account_id: LEAD.into(),
                 signed_in: desk.tools.who(LEAD),
@@ -897,6 +914,8 @@ impl Visitor {
                     .and_then(|one| one.marks.last())
                     .map(|mark| mark.n),
                 pause: None,
+                interrupt: None,
+                steer: None,
             };
             match desk.write_to_lead(&self.owner, project, write).await {
                 Err(refusal) if is_for_now(&refusal) => sleep(BETWEEN).await,
@@ -937,6 +956,8 @@ impl Visitor {
                         generation: before.run.generation,
                         working: false,
                         newest: before.newest,
+                        interrupt: None,
+                        steer: None,
                     };
                     let id = &before.id;
                     desk.write_in_thread(owner, id, write).await?
@@ -995,6 +1016,8 @@ impl Visitor {
         let then = then.await?;
         let link = LinkArtifact {
             by_itself: Some(then.by_itself),
+            lead: Some(then.lead),
+            worker: Some(then.worker),
             request_id: Self::tap(),
             kind_id: one.kind_id,
             theirs: one.theirs,
@@ -1026,6 +1049,7 @@ impl Visitor {
                             says: plan.says.clone(),
                             shown: plan.shown.clone().unwrap_or_default(),
                             before: plan.before.clone(),
+                            reader: None,
                         })
                         .collect(),
                 };

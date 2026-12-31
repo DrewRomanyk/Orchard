@@ -14,11 +14,10 @@ Somebody may need things that can never be in this repository: links to internal
 |---|---|
 | Pack: skills and workflows | Counts as soon as the bundle is attached |
 | [Kind of artifact](../../contracts/artifact/README.md) | Works from [a folder of its own](../../kinds/README.md), not yet from a bundle |
-| [Runner](../../contracts/runner/README.md) | Works with `--runner <folder>`, not yet from a bundle |
 | [Extension](../../contracts/extension/README.md) | Checked in a bundle and never started |
 
 - **Attach.** `orchard serve --bundle <folder>`, as `--packs`. Text counts from then on, because it runs nothing.
-- **Attached is not allowed.** No program starts because its folder is there. The owner allows it on the page, and the yes counts for exactly the files that they saw, as for [a kind](018-artifacts.md) and [a runner](008-runner-contract.md#what-the-owner-agrees-to). A bundle will add no second way to say yes.
+- **Attached is not allowed.** No program starts because its folder is there. The owner allows it on the page, and the yes counts for exactly the files that they saw, as for [a kind](018-artifacts.md). A bundle will add no second way to say yes.
 - **Update.** Each file carries the number of its format, and nothing names a version of Orchard. A bundle with a newer format, an unknown field or parts that do not fit each other is refused as a whole, with one sentence that says what to do. If a format changes, Orchard reads the old one for at least one more release.
 - **After a refusal or a removal,** what exists stays. A task has its copy of the workflow.
 

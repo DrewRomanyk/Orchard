@@ -32,6 +32,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 | `asked_without_approval` | How many people and teams were asked for a review and have not approved the newest commit since. See [below](#who-was-asked-and-has-not-approved). |
 | `on_hold`, `held_by` | Whether a label says that nobody should merge it, and who set that. See [below](#on-hold). |
 | `in_queue` | The merge queue. It has a way to merge of its own, whatever was chosen. |
+| `changedAt` | `updatedAt`. A push moves it, also one that brings an earlier commit back. An answer with an earlier one than the last is [an old answer](../../contracts/artifact/README.md#an-old-answer). |
 
 ## Who was asked and has not approved
 

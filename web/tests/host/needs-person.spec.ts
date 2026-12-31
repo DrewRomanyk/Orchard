@@ -1,5 +1,6 @@
+// Guards rights, tap: what the owner keeps for a person, what loosening it would start, and that nothing starts unasked
 import type { Page } from "@playwright/test";
-import { dock } from "../browser/orchard.ts";
+import { dock, takes } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";
 
 // What the owner keeps for a person, from the switch in the settings to the start that waits for it.
@@ -84,10 +85,14 @@ test("an initiative has the same switches below its aim", async ({ page, orchard
   await toApprove(page, orchard, [SCRIPT]);
   const project = await projectOf(page);
   await page.goto(`${orchard.url}#/projects/${project}/new-initiative`);
-  await page.getByLabel("Name", { exact: true }).fill("Quiet nights");
-  await page.getByLabel("What is it about?").fill("Nothing rings at night.");
-  await page.getByRole("button", { name: "Create initiative" }).click();
-  await expect(page.locator("h1")).toHaveText("Quiet nights");
+  // The words go to the project's Lead, which starts with them.
+  orchard.script("lead", 'call take_messages {}\ncall reply_to_owner {"answers": 1, "text": "When does the night begin?"}\ncall finish {"note": "Answered"}\nfinish\n');
+  await page.getByLabel("What do you want to reach?").fill("Quiet nights");
+  await takes(page, /^Stand-in/);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page).toHaveURL(/#\/initiatives\/[^/?]+\?panel=lead\./);
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Quiet nights" })).toBeVisible();
   const id = /initiatives\/([^/?]+)/.exec(page.url())![1]!;
   await page.goto(`${orchard.url}#/initiatives/${id}/change`);
   const push = setting(page, "Push a commit");

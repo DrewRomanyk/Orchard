@@ -1,0 +1,8 @@
+{
+  "why": "One without an entry says so, and one that nobody can read is unknown",
+  "steps": [
+    {"files": {"shop.log": "a line without a time\n"}, "ask": {"question": "look", "artifacts": [{"id": "{folder}/shop.log", "settings": {"minutes_quiet": 60}, "logs": {"from": "2026-12-25T08:00:00Z", "until": "2026-12-25T08:05:00Z", "most": 200000}}]}, "answers": [{"id": "{folder}/shop.log", "reading": {"title": "shop.log", "version": "empty", "entries": [], "place": "{folder}/shop.log", "fields": {"at": null}}}]},
+    {"files": {"shop.log": null}, "ask": {"question": "look", "artifacts": [{"id": "{folder}/shop.log", "settings": {"minutes_quiet": 60}}]}, "answers": [{"id": "{folder}/shop.log", "gone": "The file is absent at this path."}], "events": ["gone"]},
+    {"ask": {"question": "look", "artifacts": [{"id": "{folder}", "settings": {"minutes_quiet": 60}}]}, "answers": [{"id": "{folder}", "unknown": "Cannot read this file as a log."}]}
+  ]
+}

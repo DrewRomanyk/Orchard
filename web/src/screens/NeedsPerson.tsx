@@ -29,23 +29,25 @@ const toKept = ({ level, id, action }: KeptForPerson): string =>
 /** Why something rests or waits, in the Host's words. If a setting keeps it for a person, the way there stands with it. */
 export function Why({ text, kept }: { text: string; kept: KeptForPerson[] | undefined }) {
   const by = kept?.find(({ says }) => text.includes(says));
-  return <><Inert text={text} />{by && <> <a className="text-primary" href={toKept(by)}>Change this setting</a></>}</>;
+  return <><Inert text={text} />{by && <> <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(by)}>Change this setting</a></>}</>;
 }
 
 const pathOf = (at: At): Read<NeedsPerson[]> => ("project" in at ? paths.read.needsPersonInProject(at.project) : "initiative" in at ? paths.read.needsPersonInInitiative(at.initiative) : paths.read.needsPerson);
 
-const SAYS = "Turn on what Orchard, a Lead or an agent may never do here without your tap. It only takes away: no workflow, task or Lead can give it back.";
+const SAYS = "These actions need your tap. Agents already at work can finish.";
 
 /** The same group for the space, a project and an initiative. `named` says that something above it shows its name already. */
 export function NeedsPersonGroup({ at, named = false }: { at: At; named?: boolean }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {named && <p className="text-sm text-muted-foreground">{SAYS}</p>}
-      <Group id="needs-person" name={NEEDS_PERSON} says={!named && SAYS} named={named}>
+      <p>{SAYS}</p>
+      <Group id="needs-person" name={NEEDS_PERSON} named={named}>
         <Wait of={useRead(pathOf(at))} what="what always needs a person">
           {(all) => all.map((one) => <OneAction key={one.action} at={at} of={one} />)}
         </Wait>
       </Group>
+      <p>Turning a flag off after a crossed limit always works by itself.</p>
+      <p>For bots that merge on a comment, also turn on “Answer on a pull request”. For custom artifact types, turn on “Change anything else outside Orchard”.</p>
     </div>
   );
 }
@@ -64,16 +66,10 @@ function OneAction({ at, of: { action, title, here, above } }: { at: At; of: Nee
   const keep = () => {
     if (online && !change.busy) void change.send<NeedsPerson[], AlwaysNeedsPerson>(path, { action }, { say: `${title}: always needs a person`, shows: path });
   };
-  const says = [
-    action === "flag" && "Turning a flag off after a crossed limit always works by itself.",
-    action === "merge" && "Orchard knows words such as /merge or /ship. If others make a bot merge, turn on “Answer on a pull request” too, and for a kind of your own “Change anything else outside Orchard”.",
-    action === "start" && "What you tap yourself still starts, and an agent that runs goes on.",
-  ].filter((one) => one !== false).join(" ");
   return (
-    <Setting id={id} name={title} says={<>
-      {says}{says && " "}
-      {above ? <>{WIDER[above.level]} <a className="text-primary" href={toKept(above)}>Change it there</a>{here && " It is on here too."}</>
-        : here && <>You turned this on <When at={here.at} />.</>}
+    <Setting id={id} name={<>{title}
+      {above ? <> · {WIDER[above.level]} <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(above)}>Change it there</a>{here && " It is on here too."}</>
+        : here && <> · You turned this on <When at={here.at} />.</>}
     </>} end={(!above || here) && (
       <Segmented aria-label={`${title}: ${NEEDS_PERSON.toLowerCase()}`} options={SWITCH} value={here ? "on" : "off"} onValueChange={(to) => {
         if (to === "on") return keep();
@@ -96,7 +92,7 @@ function Ends({ at, id, title, number, above, close }: { at: At; id: string; tit
   const path = pathOf(at);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pb-2">
-      <p id={`${id}-end`} tabIndex={-1} className="text-sm">{above ? "It stays on through the wider setting." : "Orchard can do this by itself again where a rule of yours, the Lead or something you approved lets it. Nothing that waits for you goes on by that."}</p>
+      <p id={`${id}-end`} tabIndex={-1} className="text-sm">{above ? "It stays on through the wider setting." : "Only what you already allowed can go on."}</p>
       <Wait of={read} what="what would go on">{(then) => <Choose key={shown.round} {...{ then, shown, title, change, close }} send={(was, lets) =>
         void change.send<NeedsPerson[], NeedsNoPerson>(`${path}/end`, { number: was.number, shown: was.then.map(sent), lets: lets.map(sent) }, { say: `${title}: no person needed any more`, shows: path, focus: id })} />}</Wait>
     </div>
@@ -121,7 +117,7 @@ function Choose({ then, shown, title, change, close, send }: { then: WouldGoOn[]
                 <Tick checked={lets.has(one.id)} disabled={shown.changed.length > 0} onTick={(yes) => choose((was) => { const now = new Set(was); if (yes) now.add(one.id); else now.delete(one.id); return now; })}>
                   <Inert text={one.says} />
                 </Tick>
-                <a className="text-sm text-primary" href={href(["tasks", one.taskId])}><Inert text={one.title} /></a>
+                <a className="text-sm text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={href(["tasks", one.taskId])}><Inert text={one.title} /></a>
               </li>
             ))}
           </ul>

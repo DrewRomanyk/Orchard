@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { more } from "../browser/orchard.ts";
+import { more, newTask, useRepository } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const EXAMPLE = fileURLToPath(new URL("../../../contracts/artifact/example", import.meta.url));
@@ -46,16 +46,14 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await expect(page.getByRole("region", { name: "What is different for you now" })).toBeVisible();
 
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
   const project = page.url().split("/projects/")[1]!;
-  await page.goto(`${orchard.url}#/projects/${project}/write`);
-  await page.getByLabel("Title").fill("New menu");
-  await page.getByLabel("Outcome").fill("Half of them see it.");
-  await page.getByRole("button", { name: "Create task" }).click();
+  await newTask(page, project, { title: "New menu", outcome: "Half of them see it.", workflow: "Small change" });
   await more(page, "Add an artifact…");
   await page.getByLabel("Paste a link or a path").fill(join(orchard.dir, "menu.switch.json"));
   await page.getByRole("button", { name: "Look what it is" }).click();
@@ -87,7 +85,8 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await ask.getByRole("button", { name: "Make it ready", exact: true }).click();
   await expect(ask).toBeHidden();
   expect(there().draft).toBe(false);
-  await expect(page.getByText(/It rests: /)).toHaveCount(0);
+  // Its version is the same as before, so the rule has nothing left to do there.
+  await expect(rests("It was done or tried for this version already.")).toBeVisible();
   await expect(card).toHaveCount(0);
   const taps = orchard.sent().filter(({ path }) => /\/(act|after-draft)$/.test(path));
   expect(taps).toMatchObject(["after-draft", "act"].map(() => ({ body: { byItself: [{ action: "set_percent" }] } })));

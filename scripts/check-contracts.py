@@ -1,30 +1,21 @@
+# Guards rights, room, leaves: what every contract refuses
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["jsonschema==4.25.1"]
 # ///
-import importlib
 import json
-import math
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest import mock
 
-from jsonschema import Draft202012Validator, ValidationError
+from jsonschema import Draft202012Validator
 
 sys.dont_write_bytecode = True
 import bundle_rules  # noqa: E402
-import runner_cases  # noqa: E402
-import runner_rules  # noqa: E402
-from runner_cases import FAKE, RunnerCases  # noqa: E402
-from runner_rules import (  # noqa: E402
-    ANSWER, EACH_ASKED, LONGEST_LINE, MOST_ACCOUNTS, MOST_ASKED, REQUEST, Contradiction, Talk,
-    check_room, read,
-)
-from runner_tests import side_by_side  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -42,87 +33,6 @@ SIZED = {
     "questions": lambda size: [{"kind": "clarification", "goal": "g", "situation": "s", "ask": f"{n}",
                                 "blocking": True, "safeDefault": "d"} for n in range(size)],
     "number": lambda size: size,
-}
-
-# Each broken runner in contracts/runner/fake, and the case that has to notice.
-SAME_PROFILE = "who_signs_in_who_pays_and_where_it_goes_are_looked_at_again_at_the_start"
-ROOM = "a_room_holds_only_what_it_may_and_stays_the_one_that_was_confirmed"
-LIST = "what_it_lists_can_be_asked_for_and_the_list_starts_nothing"
-GOES_ON = "a_product_that_goes_on_by_itself_is_still_one_run_and_one_agent"
-CAUGHT = {
-    "Accepts": "what_it_cannot_promise_is_refused_before_the_start",
-    "Trusts_who_pays": "what_it_cannot_promise_is_refused_before_the_start",
-    "Lists_what_it_refuses": LIST,
-    "Lists_for_anybody": LIST,
-    "Eager": "one_run_is_prepared_for_one_thing_and_starts_nothing",
-    "Prepares_anew": "one_run_starts_once_whatever_is_repeated",
-    "Starts_twice": "one_run_starts_once_whatever_is_repeated",
-    "Says_all_the_right_words": "one_run_starts_once_whatever_is_repeated",
-    "Rechecks_nothing": SAME_PROFILE,
-    "Same_name_elsewhere": SAME_PROFILE,
-    "Trusts_any_notes": "notes_that_do_not_fit_lead_nowhere",
-    "No_notes_is_nothing": "notes_that_do_not_fit_lead_nowhere",
-    "Shares_the_tools": "only_this_agent_gets_the_tools_and_nobody_the_token",
-    "Shows_the_token": "only_this_agent_gets_the_tools_and_nobody_the_token",
-    "Stops_only_now": "a_start_that_comes_late_cannot_follow_a_stop",
-    "Holds_while_it_waits": "a_stop_gets_past_a_look_that_waits",
-    "Prepares_what_is_closed": "it_may_die_before_and_after_every_effect",
-    "Notes_too_late": "it_may_die_before_and_after_every_effect",
-    "Forgets_what_got_away": "it_may_die_before_and_after_every_effect",
-    "Always_done": "what_is_left_is_told_until_it_is_gone",
-    "Always_detached": "what_is_left_is_told_until_it_is_gone",
-    "Away_is_over": "lost_contact_is_not_the_end",
-    "Hides_gaps": "every_line_arrives_or_the_gap_is_told",
-    "Drops_what_was_sent": "every_line_arrives_or_the_gap_is_told",
-    "Forgets_before_it_was_stored": "every_line_arrives_or_the_gap_is_told",
-    "Zero_is_unknown": "what_nobody_reported_is_unknown_and_not_zero",
-    "Asked_is_answered": "what_nobody_reported_is_unknown_and_not_zero",
-    "Never_heard_of_people": "words_of_a_person_are_never_denied",
-    "Takes_orchard_for_somebody": "what_orchard_sends_is_never_a_person",
-    "Idle_is_over": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
-    "Takes_any_yes": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
-    "Calls_it_a_question": "waiting_is_not_the_end_and_a_yes_counts_for_what_was_shown",
-    "Allows_the_first": "a_yes_to_one_of_two_allows_that_one_and_only_once",
-    "Answers_whatever_is_open": "an_answer_belongs_to_the_question_that_was_shown_and_counts_once",
-    "Just_says_it": "a_hint_answers_no_question",
-    "Hangs": "each_end_says_how",
-    "Shows_its_sign_in": "nobody_sees_what_it_signs_in_with",
-    "Prints_its_sign_in": "nobody_sees_what_it_signs_in_with",
-    "Starts_without_a_sign_in": "signed_out_nothing_starts",
-    "Never_says_that_it_goes_on": GOES_ON,
-    "Goes_on_in_silence": GOES_ON,
-    "Has_said_it_before": GOES_ON,
-    "Helps_it_go_on": GOES_ON,
-    "Over_but_open": "what_is_over_never_goes_on",
-    "Thinks_it_was_stopped": "a_stop_ends_what_went_on_while_nobody_could_reach_it",
-    "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
-    "Says_more_than_its_answer": "each_end_says_how",
-    "Fails_after_its_answer": "each_end_says_how",
-    "Goes_without_its_room": "an_orchard_that_has_no_rooms_starts_nothing",
-    "Does_not_wait_for_its_room": "a_go_waits_until_its_room_is_ready",
-}
-# Each of these is wrong in one thing only, and has to be caught for just that.
-ROOMS = {
-    "Room_with_the_home_folder": "It is the home folder, or that is in it",
-    "Room_around_the_home_folder": "It is the home folder, or that is in it",
-    "Room_with_its_own_sign_in": "It reaches into a folder of Orchard or of another plugin",
-    "Room_with_another_plugin": "It reaches into a folder of Orchard or of another plugin",
-    "Room_with_a_service": "It reaches into the running system",
-    "Room_through_a_link": "It goes through a link",
-    "Room_with_a_file_to_write": "This is no room",
-    "Room_with_one_more_server": "The owner confirmed another room",
-}
-# One mistake, and each order in which it does harm.
-IN_EACH_ORDER = {
-    "Lets_calls_overlap": [
-        "a_slow_prepare_replaces_no_newer_one", "a_slow_go_starts_no_second_agent",
-        "a_slow_stop_forgets_nothing_that_a_newer_one_found",
-    ],
-    "Takes_its_notes_for_the_product": [
-        "a_stop_that_never_arrived_makes_nothing_over",
-        "a_stop_that_never_arrived_does_not_hold_back_a_late_start",
-        "a_death_on_the_way_to_over_makes_nothing_over",
-    ],
 }
 
 
@@ -463,14 +373,6 @@ class ContractTests(unittest.TestCase):
             "report": (report, load("extension", "example/report.json")),
         })
 
-    def test_runner_plugins(self):
-        plugin, example = validator("runner", "plugin.schema.json"), load("runner", "fake/runner.json")
-        plugin.validate(example)
-        self.assert_strict(plugin, example, optional=())
-        for case in load("runner", "refused-plugins.json"):
-            with self.subTest(why=case["why"]), self.assertRaises((Contradiction, ValidationError)):
-                plugin.validate(read(json.dumps({**example, **case["change"]}).encode()))
-
     def test_the_example_bundle_fits(self):
         """How its files fit each other is checked by the program, in crates/packs."""
         example = CONTRACTS / "bundle/example"
@@ -599,205 +501,33 @@ class ContractTests(unittest.TestCase):
         bundle_rules.CONNECTOR.validate(acts)
         self.assertFalse(bundle_rules.CONNECTOR.is_valid({**acts, "acts": []}))
 
-    def test_runner_examples(self):
-        """What is said fits the schemas, the rules and what was said before."""
-        files = [
-            path.name for path in (CONTRACTS / "runner").glob("*.json")
-            if "schema" not in path.name and "refused" not in path.name
-        ]
-        self.assertGreaterEqual(len(files), 4)
-        for filename in files:
-            with self.subTest(filename=filename):
-                # Calls can overlap, so each request keeps the moment at which it was sent.
-                talk, asked = Talk(), {}
-                for step in load("runner", filename)["steps"]:
-                    if "orchard" in step:
-                        request = read(json.dumps(step["orchard"]).encode())
-                        REQUEST.validate(request)
-                        self.assertNotIn(request["call"], asked)
-                        asked[request["call"]] = request, talk.now()
-                    elif "runner" in step:
-                        answer = read(json.dumps(step["runner"]).encode())
-                        request, sent = asked.pop(answer["call"])
-                        talk.exchange(request, answer, sent)
-                    elif "lost" in step:
-                        asked.popitem()
-                    else:
-                        self.assertTrue(step["then"])
-                self.assertFalse(asked)
 
-    def said(self, call, changes):
-        """The first exchange of this call in the example, with some of it changed."""
-        lines = [
-            step.get("orchard") or step["runner"] for step in load("runner", "example.json")["steps"]
-            if step.keys() & {"orchard", "runner"}
-        ]
-        request, answer = next(p for p in zip(lines[::2], lines[1::2]) if p[0]["call"] == call)
-        return request | changes.get("request", {}), answer | changes.get("answer", {})
-
-    def test_runner_refusals(self):
-        """One changed line is enough to see that it is wrong, by a schema or by a rule."""
-        for case in load("runner", "refused.json"):
-            (side,) = {"request", "answer"} & case.keys()
-            request, answer = self.said(case[side], {side: case["change"]})
-            with self.subTest(why=case["why"]):
-                fits = REQUEST.is_valid(request) and ANSWER.is_valid(answer)
-                self.assertEqual(fits, case.get("rule", False), "only a rule can refuse it")
-                if fits:
-                    with self.assertRaises(Contradiction):
-                        Talk().exchange(request, answer)
-
-    def without(self, rule):
-        """The rules as they would be without this one."""
-        ensure = runner_rules.ensure
-        return mock.patch.object(
-            runner_rules, "ensure", lambda fits, why: ensure(fits or why == rule, why),
-        )
-
-    def test_runner_rooms(self):
-        """Each change alone is refused, for its own reason and for no other."""
-        rooms = load("runner", "refused-rooms.json")
-        room, where = rooms["room"], (rooms["home"], rooms["closed"])
-        ANSWER.validate(room)
-        check_room(room, *where, confirmed=room)
-        check_room(room | rooms["same"], *where, confirmed=room)
-        shape = ANSWER.evolve(schema=ANSWER.schema["$defs"]["room"])
-        for case in rooms["refused"]:
-            with self.subTest(why=case["why"]):
-                changed, because = room | case["change"], case.get("because")
-                self.assertEqual(ANSWER.is_valid(changed), bool(because))
-                if not because:
-                    self.assertEqual(len(list(shape.iter_errors(changed))), 1)
-                    continue
-                with self.assertRaisesRegex(Contradiction, because):
-                    check_room(changed, *where)
-                with self.without(because):
-                    check_room(changed, *where)
-        self.assertEqual(rooms["changed"].keys(), room.keys() - {"call", "is"})
-        for key, value in rooms["changed"].items():
-            with self.subTest(changed=key):
-                check_room(room | {key: value}, *where)
-                with self.assertRaises(Contradiction):
-                    check_room(room | {key: value}, *where, confirmed=room)
-
-    def test_a_broken_room_is_caught_for_its_own_reason(self):
-        for name, because in ROOMS.items():
-            with self.subTest(broken=name):
-                ((*_, result),) = self.play([(["broken.py", name], ROOM)])
-                ((_, why),) = result.failures
-                self.assertIn(because, why.strip().splitlines()[-1])
-                if because == "This is no room":
-                    continue  # The schema has only one error for it, as above.
-                with self.without(because):
-                    ((*_, result),) = self.play([(["broken.py", name], ROOM)])
-                self.assertEqual((result.failures, result.errors, result.skipped), ([], [], []))
-
-    def test_runner_stories(self):
-        """Each line fits by itself, and the last one does not fit what was said before."""
-        for story in load("runner", "refused-stories.json"):
-            with self.subTest(why=story["why"]):
-                talk = Talk()
-                *before, last = [self.said(step["call"], step) for step in story["steps"]]
-                for exchange in before:
-                    talk.exchange(*exchange)
-                with self.assertRaises(Contradiction):
-                    talk.exchange(*last)
-
-                # Nobody can hold something against an answer that was not known when it was asked.
-                talk = Talk()
-                for exchange in before:
-                    talk.exchange(*exchange)
-                try:
-                    talk.exchange(*last, sent=0)
-                    older = "fits"
-                except Contradiction:
-                    older = "refused"
-                self.assertEqual(older, story["older"])
-
-    def test_runner_lines_that_languages_read_differently(self):
-        for case in load("runner", "refused-lines.json"):
-            (side,) = {"request", "answer"} & case.keys()
-            with self.subTest(why=case["why"]):
-                try:
-                    line = read(case[side].encode("utf-8", "surrogatepass"))
-                except Contradiction:
-                    continue
-                self.assertFalse({"request": REQUEST, "answer": ANSWER}[side].is_valid(line))
-        for number in (b"NaN", b"Infinity", b"-Infinity"):
-            with self.subTest(number=number), self.assertRaises(Contradiction):
-                read(b'{"wait": %s}' % number)
-        line = b'{"call": "stop", "left": "nothing"}'
-        self.assertTrue(ANSWER.is_valid(read(line.ljust(LONGEST_LINE))))
-        with self.assertRaises(Contradiction):
-            read(line.ljust(LONGEST_LINE + 1))
-
-    def test_what_one_run_asks_is_not_endless(self):
-        """Forgetting an old ID would make it usable again, so there is an end instead."""
-        def ask(talk, number, size):
-            wish = {"id": f"{number:03}", "for": "permission", "text": "x" * size}
-            talk.exchange(*self.said("look", {"answer": {
-                "lines": [], "state": {"is": "waiting", "turn": None, "on": [wish]},
-            }}))
-
-        each = 4000 + 3 + EACH_ASKED
-        full, rest = divmod(MOST_ASKED, each)
-        for more, fits in ((0, True), (1, False)):
-            talk = Talk()
-            for number in range(full):
-                ask(talk, number, 4000)
-            ask(talk, 0, 4000)  # The same one again costs nothing.
-            if fits:
-                ask(talk, 999, rest - 3 - EACH_ASKED + more)
-            else:
-                with self.assertRaises(Contradiction):
-                    ask(talk, 999, rest - 3 - EACH_ASKED + more)
-
-    def test_a_runner_has_only_so_many_accounts(self):
-        talk, (request, answer) = Talk(), self.said("describe", {})
-        for number in range(MOST_ACCOUNTS):
-            talk.describe([answer["accounts"][0] | {"id": f"account-{number}"}])
-        talk.exchange(request, answer | {"accounts": [answer["accounts"][0] | {"id": "account-0"}]})
-        with self.assertRaises(Contradiction):
-            talk.exchange(request, answer)
-
-    def play(self, pairs):
-        """Runs one case with one version of the fake runner each, a few at the same time. All but one answer some
-        time, and only the answer says something about them. A limit would say how slow the computer is."""
-        fake = runner_cases.load(FAKE)
-
-        def one(pair):
-            program, case = pair
-            silence = 3 if "Hangs" in program else math.inf
-            bench = type("Changed", (fake,), {"program": program, "patience": 3, "silence": silence})
-            result = unittest.TestResult()
-            type("Case", (RunnerCases,), {"bench": bench})(f"test_{case}").run(result)
-            return *pair, result
-
-        with ThreadPoolExecutor(4) as pool:
-            return list(pool.map(one, pairs))
-
-    def test_a_runner_that_breaks_a_rule_is_caught(self):
-        """Without this, a case that can never fail would look like a proof."""
-        runner_cases.load(FAKE)
-        broken = set(importlib.import_module("broken").BROKEN)
-        pairs = [*CAUGHT.items(), *((name, case) for name, cases in IN_EACH_ORDER.items() for case in cases)]
-        self.assertEqual({name for name, _ in pairs} | ROOMS.keys(), broken, "each needs a case")
-        for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
-            with self.subTest(broken=name, case=case):
-                self.assertEqual((bool(result.failures), result.errors, result.skipped), (True, [], []))
-                is_silent = any("does not answer" in why for _, why in result.failures)
-                self.assertEqual(is_silent, name == "Hangs", "Only silence shows that one hangs, and nothing else")
-
-    def test_an_honest_runner_with_a_limit_or_a_room_passes(self):
-        cases = [c.removeprefix("test_") for c in unittest.TestLoader().getTestCaseNames(RunnerCases)]
-        pairs = [(["limited.py"], case) for case in cases if "room" not in case]
-        pairs += [(["roomy.py"], case) for case in cases]
-        for _, case, result in self.play(pairs):
-            with self.subTest(case=case):
-                self.assertEqual((result.failures, result.errors, result.skipped), ([], [], []))
+def play_all(suite):
+    """Returns whether something is wrong, for `sys.exit`. No test at all is wrong too."""
+    began, result, passed = time.monotonic(), unittest.TestResult(), []
+    for test in (test for group in suite for test in group):
+        before = len(result.failures), len(result.errors), len(result.skipped)
+        test.run(result)
+        if before == (len(result.failures), len(result.errors), len(result.skipped)):
+            passed.append(test)
+    for test, why in result.failures + result.errors:
+        print(f"FAIL: {test}\n{why}", file=sys.stderr)
+    for test, why in result.skipped:
+        print(f"skipped {test}: {why}")
+    # Only for the whole of `main`, because an agent pays for each line that it reads. A test that failed says so above.
+    if os.environ.get("ORCHARD_NAME_TESTS"):
+        for test in passed:
+            print(f"passed {test}")
+    # The words of unittest, here and for what failed, because scripts/what-ran.mjs reads them.
+    print(f"Ran {result.testsRun} tests in {time.monotonic() - began:.3f}s\n")
+    numbers = {"failures": len(result.failures), "errors": len(result.errors), "skipped": len(result.skipped)}
+    is_wrong = not result.wasSuccessful()
+    print("FAILED" if is_wrong else "OK", f"({', '.join(f'{name}={n}' for name, n in numbers.items())})")
+    return is_wrong or not result.testsRun
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["RunnerCases"] and (at_once := runner_cases.load(RunnerCases.bench).at_once) > 1:
-        sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromTestCase(RunnerCases), at_once))
-    unittest.main()
+    # With names of tests, or -v, unittest itself plays them.
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(play_all(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])))

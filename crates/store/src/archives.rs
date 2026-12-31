@@ -21,8 +21,8 @@ use crate::{
     needs_person::{keep_resting, resting_outside},
     pauses,
     read::{open_tasks, settled},
-    rollouts::{RolloutsOf, watched},
-    runs::{AtWork, Of, at_work, cut_off},
+    rollouts::{RolloutsOf, WatchedFlag, blocking_flags, watched},
+    runs::{AtWork, Of, at_work, cut_off, workers},
     values::{from_json, json},
 };
 
@@ -40,7 +40,17 @@ pub struct Archiving {
     pub waited_for_by: Vec<(String, String)>,
     /// The tasks with a pull request of which only a part is outside. As long as there is one, the
     /// project cannot be archived.
-    pub half_sent: Vec<(String, String)>,
+    pub half_sent: Vec<UnfinishedRequest>,
+    pub flags: Vec<WatchedFlag>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnfinishedRequest {
+    pub task: String,
+    pub title: String,
+    pub id: String,
+    pub tries: i64,
+    pub sending: bool,
 }
 
 /// A project that is gone, and what of it can still be there.
@@ -85,8 +95,7 @@ pub struct ArchivedProject {
     pub open_tasks: i64,
     /// All of them, which is what a deletion takes.
     pub tasks: i64,
-    /// Those with work that is in no branch of the owner's repository. A deletion loses it.
-    pub only_here: i64,
+    work: Work,
     /// The pause that began with that tap. It goes on when the project is back.
     pub pause: i64,
     /// In Unix milliseconds.
@@ -94,24 +103,70 @@ pub struct ArchivedProject {
     pub by: String,
 }
 
-/// How many tasks of a project `j` have work of which Orchard's copy is the only one: a save later than what
-/// last got to the owner's repository, or anything that was set or moved aside. No later run gets that, so
-/// no result has it.
-macro_rules! only_here {
-    () => {
-        "(SELECT count(*) FROM tasks t WHERE t.space=j.space AND t.project=j.id AND EXISTS (
-            SELECT 1 FROM phases p LEFT JOIN (SELECT r.space, r.phase, max(r.save) AS save FROM results r
-                JOIN given g ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
-                GROUP BY r.space, r.phase) there ON there.space=p.space AND there.phase=p.id
-            WHERE p.space=t.space AND p.task=t.id AND (
-                p.read_only=0 AND EXISTS (SELECT 1 FROM saves s LEFT JOIN runs n ON n.space=s.space
-                        AND n.phase=s.phase AND n.generation=s.generation
-                    WHERE s.space=p.space AND s.phase=p.id AND s.files IS NOT n.base
-                    AND s.number>coalesce(there.save,0))
-                OR EXISTS (SELECT 1 FROM runs n WHERE n.space=p.space AND n.phase=p.id
-                    AND n.aside_ref IS NOT NULL)
-                OR EXISTS (SELECT 1 FROM kept k WHERE k.space=p.space AND k.phase=p.id))))"
-    };
+/// What the Host has just checked while it holds the project's folders for deletion.
+#[derive(Default)]
+pub struct Deleting<'a> {
+    pub on_branches: BTreeSet<String>,
+    pub ending: &'a [String],
+}
+
+impl ArchivedProject {
+    /// The commits whose delivery could cover a phase's last changed save.
+    pub fn delivered(&self) -> BTreeSet<&str> {
+        self.work
+            .0
+            .iter()
+            .filter_map(|(_, commit)| commit.as_deref())
+            .collect()
+    }
+
+    /// How many tasks would lose work without another copy on a confirmed local branch.
+    pub fn only_here(&self, on_branches: &BTreeSet<String>) -> i64 {
+        self.work.only_here(on_branches)
+    }
+}
+
+/// Each phase with changed saves and the delivery that could cover them. Nothing delivered
+/// covers edits set aside or moved away, even by a worker from before that delivery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Work(Vec<(String, Option<String>)>);
+
+impl Work {
+    async fn read(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<Self> {
+        let rows = sqlx::query_as(
+            "WITH own AS (
+                SELECT p.task, p.id, p.read_only FROM phases p JOIN tasks t
+                    ON t.space=p.space AND t.id=p.task WHERE p.space=?1 AND t.project=?2
+            ), changed AS (
+                SELECT p.task, p.id, max(s.number) AS last FROM own p
+                JOIN saves s ON s.space=?1 AND s.phase=p.id
+                LEFT JOIN runs n ON n.space=s.space AND n.phase=s.phase AND n.generation=s.generation
+                WHERE p.read_only=0 AND s.files IS NOT n.base GROUP BY p.task, p.id
+            )
+            SELECT c.task, (SELECT r.files FROM results r JOIN given g
+                ON g.space=r.space AND g.result=r.id AND g.at IS NOT NULL
+                WHERE r.space=?1 AND r.phase=c.id AND r.save>=c.last
+                ORDER BY r.save DESC LIMIT 1)
+            FROM changed c
+            UNION ALL
+            SELECT p.task, NULL FROM own p
+            WHERE EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.phase=p.id AND n.aside_ref IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM kept k WHERE k.space=?1 AND k.phase=p.id)"
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(tx)
+        .await?;
+        Ok(Self(rows))
+    }
+
+    fn only_here(&self, on_branches: &BTreeSet<String>) -> i64 {
+        let lost = self
+            .0
+            .iter()
+            .filter(|(_, commit)| commit.as_ref().is_none_or(|id| !on_branches.contains(id)));
+        lost.map(|(task, _)| task).collect::<BTreeSet<_>>().len() as i64
+    }
 }
 
 impl Store {
@@ -147,8 +202,12 @@ impl Store {
             return Ok(Refusal::Missing.into());
         }
         let now = read(&mut tx, space, project, Vec::new()).await?;
-        if let Some((_, title)) = now.half_sent.into_iter().next() {
-            return Ok(Refusal::HalfSent(title).into());
+        if !now.half_sent.is_empty() || !now.flags.is_empty() {
+            return Ok(Refusal::ArchiveBlocked {
+                half_sent: now.half_sent,
+                flags: now.flags,
+            }
+            .into());
         }
         let open = now.pull_requests.iter();
         let open: BTreeSet<_> = open.map(|one| (&*one.task, one.number)).collect();
@@ -159,9 +218,6 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
 
-        if let Some(title) = watched(&mut tx, space, RolloutsOf::Project(project)).await? {
-            return Ok(Refusal::FlagIsOpen(title).into());
-        }
         // A pause of its own, because in the one before the owner may have let tasks go on.
         let at = tick(&mut tx).await?;
         sqlx::query(
@@ -245,19 +301,19 @@ impl Store {
             "SELECT j.id, j.name, j.repo, j.git, j.base, r.pause, r.at, r.by, ",
             open_tasks!(),
             " AS open_tasks, (SELECT count(*) FROM tasks t WHERE t.space=j.space
-                AND t.project=j.id) AS tasks, ",
-            only_here!(),
-            " AS only_here FROM archived_projects r
+                AND t.project=j.id) AS tasks FROM archived_projects r
             JOIN projects j ON j.space=r.space AND j.id=r.project
             WHERE r.space=? ORDER BY r.pause DESC"
         ))
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        let archived = rows.iter().map(|row| {
+        let mut archived = Vec::with_capacity(rows.len());
+        for row in rows {
             let id: String = row.try_get("id")?;
             let (identity, earlier_keys) = identities::of(&identities, &id)?;
-            Ok(ArchivedProject {
+            archived.push(ArchivedProject {
+                work: Work::read(&mut tx, space, &id).await?,
                 id,
                 identity,
                 earlier_keys,
@@ -267,18 +323,17 @@ impl Store {
                 base: row.try_get("base")?,
                 open_tasks: row.try_get("open_tasks")?,
                 tasks: row.try_get("tasks")?,
-                only_here: row.try_get("only_here")?,
                 pause: row.try_get("pause")?,
                 at: row.try_get("at")?,
                 by: row.try_get("by")?,
-            })
-        });
-        archived.collect()
+            });
+        }
+        Ok(archived)
     }
 
     /// Delete everything that Orchard knows of an archived project. `name` is what the owner typed,
-    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen, and the Host still puts the
-    /// folders of a run in order for each phase of `ending`.
+    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen. The Host checks the
+    /// branches again before this tap, and the transaction counts the work again here.
     /// Afterwards the Host removes the folders in [`Store::deletions`], also after a crash.
     pub async fn delete_project(
         &self,
@@ -287,7 +342,7 @@ impl Store {
         pause: i64,
         name: &str,
         only_here: i64,
-        ending: &[String],
+        deleting: Deleting<'_>,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let what = json(&("delete", project, pause, only_here));
@@ -295,21 +350,24 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let archived: Option<(i64, String, i64)> = sqlx::query_as(concat!(
-            "SELECT r.pause, j.name, ",
-            only_here!(),
-            " FROM archived_projects r
-            JOIN projects j ON j.space=r.space AND j.id=r.project WHERE r.space=? AND r.project=?"
-        ))
+        let archived: Option<(i64, String)> = sqlx::query_as(
+            "SELECT r.pause, j.name FROM archived_projects r
+            JOIN projects j ON j.space=r.space AND j.id=r.project WHERE r.space=? AND r.project=?",
+        )
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
         match archived {
             None if !exists(&mut *tx, space, project).await? => return Ok(Refusal::Missing.into()),
-            Some((now, own, lost)) if now == pause && own == name && lost == only_here => {}
+            Some((now, own)) if now == pause && own == name => {}
             _ => return Ok(Refusal::Outdated.into()),
         }
+        let work = Work::read(&mut tx, space, project).await?;
+        if work.only_here(&deleting.on_branches) != only_here {
+            return Ok(Refusal::Outdated.into());
+        }
+        let ending = deleting.ending;
         // Until a worker is proven to have stopped, its agent can still write. And until its edits are
         // kept, nobody knows whether there are any.
         let runs: Vec<(String, i64, bool, bool)> = sqlx::query_as(concat!(
@@ -317,9 +375,9 @@ impl Store {
                 WHERE l.space=w.space AND l.phase=w.phase AND l.generation=w.generation),
             coalesce(",
             settled!(),
-            ",r.phase IS NULL) FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
-            LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
-            LEFT JOIN runs r USING (space,phase,generation)
+            ",r.phase IS NULL) FROM ",
+            workers!(),
+            " LEFT JOIN runs r USING (space,phase,generation)
             WHERE w.space=? AND coalesce(p.project,t.project)=?"
         ))
         .bind(space)
@@ -349,6 +407,9 @@ impl Store {
         if let Some(one) = board.look(&words).waiters_elsewhere(project).next() {
             return Ok(Refusal::WaitedFor(one.title.clone()).into());
         }
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Deleted(project)).await? {
+            return Ok(Refusal::FlagIsOpen(title).into());
+        }
         let runs: Vec<_> = runs.iter().map(|(id, n, ..)| (id, n)).collect();
         let conversations = left_of(&mut tx, space, project).await?;
         forget(&mut tx, space, project).await?;
@@ -369,10 +430,9 @@ impl Store {
         let runs: Vec<(String, i64, bool)> = sqlx::query_as(concat!(
             "SELECT w.phase, w.generation, coalesce(",
             settled!(),
-            ",0) FROM workers w
-            JOIN phases p ON p.space=w.space AND p.id=w.phase
-            LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
-            JOIN runs r USING (space,phase,generation)
+            ",0) FROM ",
+            workers!(),
+            " JOIN runs r USING (space,phase,generation)
             WHERE w.space=? AND coalesce(p.project,t.project)=? AND w.stopped=1
             ORDER BY w.phase, w.generation"
         ))
@@ -467,7 +527,8 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     let rests = resting_outside(tx, space).await?;
     let ids: String = sqlx::query_scalar(
         "WITH own(id) AS (SELECT id FROM tasks WHERE space=?1 AND project=?2),
-        steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own))
+        steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own
+            OR rollout IN (SELECT id FROM rollouts WHERE space=?1 AND task IN own)))
         SELECT json_group_array(id) FROM (SELECT ?2 AS id UNION SELECT id FROM own
             UNION SELECT id FROM steps
             UNION SELECT id FROM results WHERE space=?1 AND phase IN steps
@@ -479,6 +540,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .bind(project)
     .fetch_one(&mut *tx)
     .await?;
+    crate::limits::keep(tx, space, &ids).await?;
     let lists: String = sqlx::query_scalar(
         "SELECT json_group_array(CAST(number AS TEXT)) FROM proposals WHERE space=? AND project=?",
     )
@@ -565,6 +627,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             &ids,
         ),
         ("DELETE FROM projects WHERE space=? AND id IN ", &ids),
+        ("DELETE FROM phases WHERE space=? AND id IN ", &ids),
         // One that no worker took names none.
         ("DELETE FROM deliveries WHERE space=? AND phase IN ", &ids),
         ("DELETE FROM artifacts WHERE space=? AND id IN ", &artifacts),
@@ -582,7 +645,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     )
     .fetch_all(&mut *tx)
     .await?;
-    let mut shrunk = ["projects", "artifacts", "drafts"]
+    let mut shrunk = ["projects", "phases", "artifacts", "drafts"]
         .map(str::to_owned)
         .to_vec();
     while let Some(parent) = shrunk.pop() {
@@ -688,8 +751,9 @@ async fn read(
     .fetch_all(&mut *tx)
     .await?;
     // One that the owner left as it is asks for nothing any more.
-    let half_sent = sqlx::query_as(
-        "SELECT t.id, t.title FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+    let half_sent: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
+        "SELECT t.id, t.title, s.id, s.tries, s.state='sending' FROM sendings s
+        JOIN tasks t ON t.space=s.space AND t.id=s.task
         WHERE s.space=? AND t.project=? AND (s.state='sending' OR s.state='half' AND s.let_be=0)
         ORDER BY s.rowid",
     )
@@ -719,6 +783,16 @@ async fn read(
         waited_for_by: waiters
             .map(|known| (known.id.clone(), known.title.clone()))
             .collect(),
-        half_sent,
+        half_sent: half_sent
+            .into_iter()
+            .map(|(task, title, id, tries, sending)| UnfinishedRequest {
+                task,
+                title,
+                id,
+                tries,
+                sending,
+            })
+            .collect(),
+        flags: blocking_flags(tx, space, project).await?,
     })
 }

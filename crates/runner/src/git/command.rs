@@ -375,6 +375,7 @@ mod tests {
         assert!(!is_for_room(named));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It has other programs to start")]
     #[test]
     fn a_program_is_found_where_the_system_would_find_it() {
         use std::{fs, os::unix::fs::PermissionsExt};
@@ -433,6 +434,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "What git leaves is found in another way")]
     #[test]
     fn a_git_that_never_ends_is_ended() {
         let dir = tempfile::tempdir().unwrap();
@@ -452,6 +454,7 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "What git leaves is found in another way")]
     #[test]
     fn nothing_that_is_left_behind_holds_this_up() {
         let sh = |script: &str| {

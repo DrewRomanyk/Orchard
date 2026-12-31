@@ -137,7 +137,6 @@
         "byItself": [
           {
             "action": "merge",
-            "asks": true,
             "shown": "c04d",
             "title": "Merge"
           }
@@ -230,7 +229,6 @@
         "byItself": [
           {
             "action": "merge",
-            "asks": true,
             "shown": "c04d",
             "title": "Merge"
           }

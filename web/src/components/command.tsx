@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { missOf, UNCLEAR, type Miss } from "../ui/moved.ts";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./dialog.tsx";
@@ -115,7 +116,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
   const stands = here && JSON.stringify(found.flatMap((one) => one.items.map((item) => [item.id, item.off])));
   const was = useRef({ query, stands });
   const [opened] = useState(() => performance.now());
-  const [missed, miss] = useState(false);
+  const [missed, miss] = useState<Miss>();
   // An arrow key that comes before the rows is not lost: it marks the first one once they are there.
   const [ahead, setAhead] = useState(false);
   const blind = useRef(false);
@@ -130,15 +131,16 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
     const timer = setTimeout(() => delete own.dataset["moved"], SETTLES);
     return () => clearTimeout(timer);
   }, [query, stands, opened]);
-  const pick = (item: Found, taps: number) => {
+  const pick = (item: Found, { detail: taps, currentTarget }: { detail: number; currentTarget: HTMLElement }) => {
     // The second tap of a double tap was meant for what stood here before. A key was not.
     if (off && !item.opens || item.off !== undefined || decides && taps > 1) return;
-    const early = decides && (taps > 0 ? list.current?.dataset["moved"] !== undefined : blind.current && performance.now() - came.current < SETTLES);
-    miss(early);
-    if (!early) onPick(item);
+    const early = taps > 0 ? list.current?.dataset["moved"] !== undefined : blind.current && performance.now() - came.current < SETTLES;
+    const why = !decides ? undefined : early ? "changed" : taps > 0 ? missOf(currentTarget) : undefined;
+    miss(why);
+    if (!why) onPick(item);
   };
   const draw = (item: Found) => (
-    <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event.detail)}>
+    <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event)}>
       {item.icon}
       {item.before}{item.before && " "}
       <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={item.label} />{item.off && <> <span className="text-sm wrap-anywhere"><Inert text={item.off} /></span></>}</span>{" "}
@@ -194,7 +196,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
         {/* Always in sight, however many there are above. Where even that does not fit with the text below, the menu itself scrolls. */}
         {last && here && <Autocomplete.Group items={last} className={cn("shrink-0 p-1", found.length > 0 && "border-t border-border")}>{last.map(draw)}</Autocomplete.Group>}
       </Autocomplete.List>
-      {missed && <p role="status" className="shrink-0 border-t border-border px-3.5 py-2.5 text-sm">The list had just moved, so nothing was sent.</p>}
+      {missed && <p role="status" className="shrink-0 border-t border-border px-3.5 py-2.5 text-sm">{missed === "changed" ? "The list had just moved, so nothing was sent." : UNCLEAR}</p>}
       {foot && <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-3.5 py-2.5 text-sm">{foot}</div>}
     </Autocomplete.Root>
   );

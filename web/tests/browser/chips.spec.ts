@@ -1,5 +1,6 @@
+// Guards tap, leaves: words of others never pass for what Orchard says, and a menu archives nothing that was not asked for
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, reads, sidebar, tapRow, tapsBeside, test, type Orchard } from "./orchard.ts";
 
 // A thing that Orchard knows is one chip everywhere, and one menu belongs to it, to a task, a thread and a project.
 
@@ -182,6 +183,43 @@ test("a task, a thread and a project have the same menu in the sidebar", async (
   await tapRow(entry(page, "Open in the panel"));
   await expect(page).toHaveURL(/#\/settings.*panel=task\.t-late$/);
   expect(orchard.sent()).toEqual([]);
+});
+
+test("a finger that went down on the button of another row opens no menu", async ({ page, orchard }) => {
+  test.skip(!phone(), "Only a touch screen has these buttons.");
+  await orchard.open("settings");
+  const more = (await sidebar(page)).locator('[data-more^="thread."]');
+  const [gone, next] = await more.evaluateAll((all) => all.slice(0, 2).map((one) => (one as HTMLElement).dataset["more"]!.slice("thread.".length)));
+  await more.first().scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await more.first().boundingBox())!;
+  const at = { x: x + width / 2, y: y + height / 2 };
+  const lift = await presses(page, at);
+  const { threads } = orchard.mock.world;
+  threads.splice(threads.findIndex(({ id }) => id === gone), 1);
+  orchard.mock.changed([], [], [gone!]);
+  const under = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-more]")?.dataset["more"], at);
+  await expect.poll(under).toBe(`thread.${next}`);
+  await lift();
+  await noMenu(page);
+  await page.touchscreen.tap(at.x, at.y);
+  await expect(menu(page)).toBeVisible();
+  // Before it has the keyboard, that would close the drawer too.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[role=menu]") !== null)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  // Right beside it is near enough, but not on something else that takes a tap. At its left the row itself is as near.
+  const near = (takes: boolean) => more.first().evaluate((el, takes) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    for (let x = right + 6; x >= left - 6; x--) for (let y = (top + bottom) / 2; y <= bottom + 6; y++) {
+      const there = document.elementFromPoint(x, y);
+      if (there && !el.contains(there) && (there.closest("a, button, input, summary") !== null) === takes) return { x, y };
+    }
+    throw new Error("nothing like that is beside it");
+  }, takes);
+  await tapsBeside(page, await near(true), more.first());
+  await noMenu(page);
+  await tapsBeside(page, await near(false), more.first());
+  await expect(menu(page)).toBeVisible();
 });
 
 test("the keys for a menu open it, and Escape gives the focus back", async ({ page, orchard }) => {
@@ -367,4 +405,19 @@ test("a project archives with the same question as on its page", async ({ page, 
   await openMenu(page, await row("prj-pack"));
   await tapRow(entry(page, "Archive"));
   await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-pack/archive"]);
+});
+
+test("a blocked archive in the project menu offers the same flag and Cancel", async ({ page, orchard }) => {
+  orchard.mock.rolls(orchard.mock.task("t-council"));
+  await orchard.open("settings");
+  await openMenu(page, (await sidebar(page)).locator('[data-project="prj-pack"]'));
+  await tapRow(entry(page, "Archive"));
+  const asks = page.getByRole("dialog").filter({ hasText: "Archive Engineering pack?" }).last();
+  await expect(asks.getByRole("link", { name: "who-pays" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-t-council");
+  await expect(asks.getByRole("button", { name: "Turn off for everyone" })).toBeEnabled();
+  await expect(asks.getByRole("button", { name: "Move it myself" })).toBeEnabled();
+  await audit(page);
+  await asks.getByRole("button", { name: "Cancel" }).click();
+  await expect(asks).toHaveCount(0);
+  expect(orchard.sent()).toEqual([]);
 });

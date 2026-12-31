@@ -133,7 +133,7 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
           <legend className="mb-1 font-semibold">When?</legend>
           <Choices>
             {action.choices.map(({ name, title, says }) => <Choice key={name} group={`${group} when`} checked={chosen.when === name} onChoose={() => set({ when: name, conditions: [] })} title={title}><Inert text={says} /></Choice>)}
-            <Choice group={`${group} when`} checked={chosen.when === undefined} onChoose={() => set({ when: undefined, conditions: others(action.suggests) })} title="My own conditions">You put them together below.</Choice>
+            <Choice group={`${group} when`} checked={chosen.when === undefined} onChoose={() => set({ when: undefined, conditions: others(action.suggests) })} title="My own conditions" />
           </Choices>
         </fieldset>
       )}

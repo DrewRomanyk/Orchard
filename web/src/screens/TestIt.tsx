@@ -34,7 +34,7 @@ export function TestIt({ result, how, phase, open, onOpen }: { result: PhaseResu
       <CollapsibleContent>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
           <p>
-            For tests that no check can run, such as those in a browser. This puts commit <code>{short(result.commit)}</code> into
+            This puts commit <code>{short(result.commit)}</code> into
             a folder of its own beside yours. It decides nothing, and nothing of yours changes.
           </p>
           <p><b>An agent wrote this.</b> Whatever you run in that folder, also git, can reach everything that you can.</p>

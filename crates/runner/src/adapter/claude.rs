@@ -9,20 +9,23 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
-    LineKind, LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
-    environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model, is_an_id,
-    models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
+    LineKind, LogLine, Model, Reader, Reset, Stream, Talks, Trouble, WhyNot, answer_in, at, called,
+    check, environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model,
+    is_an_id, models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
 };
 use crate::{
     claude_names::STEERS,
     error::{Result, refused},
     run::Launch,
+    short_way,
     step::{Does, Edit, Step, StepState, Todo, Words},
     toolbox::tool_folders,
 };
 
-/// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
-/// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
+mod talk;
+
+/// Anthropic's Claude Code, checked against 2.1.354. Where nothing else is said, the limits below are what
+/// its documentation says. The owner's tap that every run needs is the Host's to enforce.
 pub struct Claude {
     pub program: PathBuf,
     /// `None` for the owner's own plan.
@@ -33,6 +36,10 @@ const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
 /// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
 const TOOLS: &str = "Bash,Read,Edit,Write";
+
+/// Both allowed and to be asked about. Its sandbox lets commands pass the second rule, so only those
+/// inside run. Outside it would ask, and [`ALONE`] makes that a no.
+const COMMANDS: &str = "Bash";
 
 const KEEPS_NOTHING: &str = "--no-session-persistence";
 
@@ -98,8 +105,10 @@ const QUIET: &[(&str, &str)] = &[
 impl Claude {
     pub fn installed(path: &str) -> Self {
         let program = installed("claude", path);
-        let by_use = None;
-        Self { program, by_use }
+        Self {
+            program,
+            by_use: None,
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -216,7 +225,8 @@ impl Claude {
         Ok(fs::rename(new, info.join("exclude"))?)
     }
 
-    fn settings(&self, assignment: &Assignment) -> Result<Value> {
+    /// `temporary` is the run's scratch folder by the path that its commands get.
+    fn settings(&self, assignment: &Assignment, temporary: &Path) -> Result<Value> {
         // Two slashes start an absolute path in a permission rule.
         let rule = |tool: &str, path| format!("{tool}(/{}/**)", text(path));
         let private = &assignment.private;
@@ -225,16 +235,30 @@ impl Claude {
         let folder = text(&assignment.folder);
         let tools = assignment.mcp.tools.iter();
         let mut allow: Vec<String> = tools.map(|t| format!("mcp__orchard__{t}")).collect();
-        allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+        if !assignment.only_orchard {
+            allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+            // Without this it asks about some commands in the sandbox, such as a loop, and nobody answers.
+            allow.push(COMMANDS.into());
+        }
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
-        open.extend(assignment.readable.iter().map(|p| text(p)));
+        if temporary != assignment.scratch {
+            open.push(text(temporary));
+        }
+        if !assignment.only_orchard {
+            open.extend(assignment.readable.iter().map(|p| text(p)));
+        }
         // Whoever can write into the private folder can sign in as the owner.
         let mut deny_write = vec![text(private)];
         deny_write.extend(assignment.readable.iter().map(|p| text(p)));
-        // Its sandbox opens this again if it is there, whatever else is closed.
+        // Its sandbox opens these again if they are there, whatever else is closed.
         #[cfg(target_os = "linux")]
         deny_write.push("/tmp/claude".into());
+        #[cfg(not(target_os = "linux"))]
+        deny_write.extend([
+            "/private/tmp/claude".into(),
+            format!("/private/tmp/claude-{}", short_way::me()),
+        ]);
         // Each name that is not there gets an empty file on Linux while a command runs, so there are
         // no more names than the disk needs.
         let any_case = takes_any_case(&assignment.folder);
@@ -256,6 +280,7 @@ impl Claude {
             "permissions": {
                 "allow": allow,
                 "deny": deny,
+                "ask": [COMMANDS],
                 "blockReadsOutsideWorkingDirectories": true,
                 "blockWritesOutsideWorkingDirectories": true,
                 "disableBypassPermissionsMode": "disable",
@@ -381,11 +406,11 @@ impl Adapter for Claude {
         Self::let_git_pass(&assignment.folder)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
         let tools = tool_folders(&env::home_dir().unwrap_or_default());
-        let others = assignment
+        let projects = assignment
             .readable
             .iter()
             .filter(|path| !tools.contains(path));
-        for folder in others.filter(|path| path.is_dir()) {
+        for folder in projects.clone().filter(|path| path.is_dir()) {
             instructions_stay_inside(folder, steers::CLAUDE)?;
         }
         let kept = assignment.conversation.as_ref();
@@ -397,7 +422,8 @@ impl Adapter for Claude {
             "args": assignment.mcp.args,
         }}});
         let mcp = run.write("claude-mcp.json", mcp.to_string().as_bytes())?;
-        let mut settings = self.settings(assignment)?;
+        let temporary = short_way::to(&assignment.scratch)?;
+        let mut settings = self.settings(assignment, &temporary)?;
         let mut env = match &self.by_use {
             None => environment(assignment, OWN),
             Some(by_use) => {
@@ -425,13 +451,21 @@ impl Adapter for Claude {
         });
         // Its words come while it writes them.
         args.push("--include-partial-messages".into());
-        args.extend(["--tools".into(), TOOLS.into()]);
+        // Its help says that nothing at all turns off every tool of its own.
+        let tools = if assignment.only_orchard { "" } else { TOOLS };
+        args.extend(["--tools".into(), tools.into()]);
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
-        // It says of this flag that each one has to be a folder. Its commands read the single files,
-        // such as mise, through its sandbox, like its own program.
-        for path in assignment.readable.iter().filter(|path| path.is_dir()) {
+        // On Linux Claude Code can create .claude/.cc-writes in each --add-dir even with denyWrite.
+        // Two runs can then block each other in a shared tool folder. Commands read it through
+        // the sandbox like single files, until Claude Code leaves read-only folders alone.
+        // https://github.com/Zulbi-Labs/Orchard/actions/runs/52834471361/job/163555396574
+        #[cfg(target_os = "linux")]
+        let folders = projects;
+        #[cfg(not(target_os = "linux"))]
+        let folders = assignment.readable.iter();
+        for path in folders.filter(|path| !assignment.only_orchard && path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
         let first = self.by_use.as_ref().map(|by_use| &by_use.model);
@@ -442,7 +476,7 @@ impl Adapter for Claude {
             args.extend(["--effort".into(), effort.clone()]);
         }
         // Otherwise its own temporary files are in /tmp, which its commands cannot read then.
-        env.push(("CLAUDE_CODE_TMPDIR".into(), text(&assignment.scratch)));
+        env.push(("CLAUDE_CODE_TMPDIR".into(), text(&temporary)));
         env.extend(QUIET.iter().map(|(k, v)| ((*k).into(), (*v).into())));
         Ok(Launch {
             program: self.program.clone(),
@@ -450,11 +484,26 @@ impl Adapter for Claude {
             env,
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", assignment.task.as_bytes())?),
+            talks: false,
         })
     }
 
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(ClaudeReader::default())
+    }
+
+    fn why_deaf(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Only the input is another one, so the run is as closed as every other.
+    fn talks(&self, assignment: &Assignment) -> Result<Talks> {
+        let mut launch = self.prepare(assignment)?;
+        launch.args.extend(talk::HEARS.map(Into::into));
+        launch.stdin = Some(assignment.run.pipe()?);
+        launch.talks = true;
+        let reader = talk::TalkReader::new(&assignment.task);
+        Ok(Talks::Yes(launch, Box::new(reader)))
     }
 }
 
@@ -504,6 +553,8 @@ struct ClaudeReader {
     ending: Option<Ending>,
     /// The category Claude Code gave the last failed request.
     category: String,
+    /// What it said about that request, unless it went on.
+    failed: Option<String>,
     resets: Option<Reset>,
     trouble: Trouble,
     /// The full name of the model that it asks for, until that one answered.
@@ -552,6 +603,10 @@ impl Reader for ClaudeReader {
                     self.trouble.went_on();
                 }
                 let within = event["parent_tool_use_id"].as_str();
+                if within.is_none() {
+                    let said = blocks(&event).filter_map(|block| block["text"].as_str());
+                    self.failed = (!self.category.is_empty()).then(|| said.collect());
+                }
                 // A helper can have a smaller one, and the run is not made by that.
                 if within.is_none() {
                     self.name(at(&event, "/message/model"));
@@ -609,6 +664,12 @@ impl Reader for ClaudeReader {
         !self.may_have_asked && !matches!(self.ending, Some(Ending::Finished))
     }
 
+    fn limit(&self) -> Option<Ending> {
+        // Not the event alone. After that it can still go on, for example with what is paid besides the plan.
+        let said = self.failed.as_deref().and_then(|said| self.at_limit(said));
+        said.or_else(|| self.trouble.limit())
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
     }
@@ -627,6 +688,25 @@ impl ClaudeReader {
         }
         if named.is_some() && named != self.model {
             (self.model, self.is_news) = (named, true);
+        }
+    }
+
+    /// The last failed request, if a usage limit was the reason.
+    fn at_limit(&self, detail: &str) -> Option<Ending> {
+        match (&*self.category, &self.resets) {
+            // A 429 can also be a short pause. Only a limit has a reset time or says so.
+            ("rate_limit", None) => {
+                let is_limit = matches!(failure(detail), Failure::UsageLimit { .. });
+                is_limit.then(|| Ending::said(detail))
+            }
+            ("rate_limit", resets) => {
+                let resets = resets.clone();
+                Some(Ending::failed(Failure::UsageLimit { resets }, detail))
+            }
+            ("billing_error", _) => {
+                Some(Ending::failed(Failure::UsageLimit { resets: None }, detail))
+            }
+            _ => None,
         }
     }
 
@@ -653,14 +733,11 @@ impl ClaudeReader {
         if detail.starts_with("Your apiKeyHelper script is failing") {
             return Ending::failed(Failure::SignedOut, "Claude Code got no token");
         }
+        if let Some(limit) = self.at_limit(detail) {
+            return limit;
+        }
         let failure = match self.category.as_str() {
-            // A 429 can also be a short pause. Only a limit has a reset time or says so.
-            "rate_limit" => match (self.resets.take(), failure(detail)) {
-                (Some(at), _) => Failure::UsageLimit { resets: Some(at) },
-                (None, Failure::UsageLimit { .. }) => return Ending::said(detail),
-                (None, _) => return Ending::unsure(Failure::Connection, detail),
-            },
-            "billing_error" => Failure::UsageLimit { resets: None },
+            "rate_limit" => return Ending::unsure(Failure::Connection, detail),
             // It gives this code also if the account may not do it. Then it goes on: "if your
             // sign-in is current, ask your admin about your access".
             "authentication_failed"

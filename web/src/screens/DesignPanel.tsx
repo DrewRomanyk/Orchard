@@ -33,14 +33,14 @@ function Reads({ task, at, wanted }: { task: Task; at: TextAt; wanted: number | 
   const older = useRead(shown === undefined || shown === newest?.number ? undefined : paths.read.revision(task.id, shown));
   if (!newest || shown === undefined) return <p className="text-muted-foreground">Nobody wrote a design yet.</p>;
   const text = shown === newest.number ? newest.text : older.value?.text;
-  const done = at === "brief" ? "accepted" : "approved";
+  const done = at === "brief" ? "sent" : "approved";
   // The other one that the owner may look for: the newest, or else the one that work goes by.
   const other = shown !== newest.number ? newest.number : yes && yes.revision !== shown ? yes.revision : undefined;
   const named = (revision: number) => nameOf(task, revision);
   return (
     <>
       <p className="text-sm text-muted-foreground">
-        {yes?.revision === shown ? <><b className="font-semibold text-done">{at === "brief" ? "Accepted" : "Approved"} {named(shown)}</b> by you, <When at={yes.at} /></> : <b className="font-semibold">{named(shown)}, {shown === newest.number ? `not ${done} yet` : "an older revision"}</b>}
+        {yes?.revision === shown ? <><b className="font-semibold text-done">{at === "brief" ? "Sent" : "Approved"} {named(shown)}</b> by you, <When at={yes.at} /></> : <b className="font-semibold">{named(shown)}, {shown === newest.number ? `not ${done} yet` : "an older revision"}</b>}
         {other !== undefined && <>. <PanelLink panel={designPanel(task, at, other === newest.number ? undefined : other)} className="text-primary">Read {named(other)}, {other === newest.number ? "the newest" : `which you ${done}`}</PanelLink></>}
       </p>
       {text === undefined ? <Wait of={older} what={named(shown)}>{() => null}</Wait> : <div className="text-[.9375rem]/[1.6] [&_*]:max-w-none"><WithChips><Doc text={text} top={2} /></WithChips></div>}

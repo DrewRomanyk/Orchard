@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { BarEnd } from "./frame/Bar.tsx";
@@ -6,7 +6,7 @@ import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
 import { useWalk } from "./frame/lines.ts";
 import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
-import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
+import { Body, SidePanel, usePanelFocus, type Panel } from "./frame/SidePanel.tsx";
 import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { wayComes, whereIs } from "./frame/where.ts";
@@ -46,7 +46,7 @@ function Gate({ pages }: { pages: ReactNode }) {
 }
 
 /** What stands around every page. `panel` is open at its right, or in its place where there is no room. */
-export function Shell({ panel, children }: { panel: Panel | undefined; children: ReactNode }) {
+export function Shell({ panel, room, children }: { panel: Panel | undefined; room: boolean; children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
   const { hash, path } = usePlace();
@@ -57,22 +57,34 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
   const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
-  const steps = whereIs(path, work, kinds?.attached);
+  const packs = useRead(path[0] === "packs" && path[1] !== undefined ? read.packs : undefined).value;
+  const steps = whereIs(path, work, kinds?.attached, packs?.flatMap(({ workflows }) => workflows));
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
   useEffect(() => setSearching(false), [hash]);
   useCommandKey("k", search);
   useNewTaskKey(target, place);
-  const folded = useSettings().sidebar === "folded";
+  const { sidebar, text } = useSettings();
+  // The browser measures the window without the larger text, which needs more of it.
+  const usual = !useWide(text === "large" ? "(min-width: 101.25rem)" : "(min-width: 90rem)");
+  // It folds for the page only as long as the panel is there. The owner can unfold it meanwhile. What they chose for all pages stays as it is.
+  const spreads = room && usual && panel?.spreads === true;
+  const [anyway, setAnyway] = useState(false);
+  useEffect(() => { if (!spreads) setAnyway(false); }, [spreads]);
+  const folded = spreads ? !anyway : sidebar === "folded";
+  useLayoutEffect(() => {
+    if (spreads) document.documentElement.dataset.spread = folded ? "folded" : "open";
+    return () => { delete document.documentElement.dataset.spread; };
+  }, [spreads, folded]);
   const fold = useCallback(() => {
     // What had the focus in there goes with it.
     const inside = document.activeElement?.closest("[data-frame]");
-    choose({ sidebar: folded ? undefined : "folded" });
+    if (spreads) setAnyway(folded);
+    else choose({ sidebar: folded ? undefined : "folded" });
     if (inside) focusOn("fold");
-  }, [folded]);
+  }, [folded, spreads]);
   useCommandKey("b", fold, wide);
-  const room = useRoomForPanel();
   // The page stays there behind it, as it is.
   const full = room && panel?.full === true;
   usePanelFocus(panel, place, room);
@@ -99,6 +111,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
         {panel && room && <SidePanel panel={panel} walk={walk} above={full && <><Offline /><Old /></>} />}
+        {panel && <Body panel={panel} room={room} />}
       </div></MenuArea>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <JustArchived />
@@ -165,14 +178,15 @@ function Needs({ count, say }: { count: number | undefined; say: (text: string) 
 }
 
 function Offline() {
-  const { online, heardAt } = useStatus();
+  const { online, heardAt, failedAt } = useStatus();
   const clock = useClock();
   return (
     <div role="status">
-      {!online && heardAt && (
+      {/* A page that still loads for the first time has lost nothing, however long that takes. */}
+      {!online && (heardAt ?? failedAt) && (
         <div className="offline">
-          <b>Orchard is not answering.</b> This is how things were at {clock(heardAt)}. You can read, but nothing can be
-          sent or kept to send later. It reconnects by itself.
+          <b>Orchard is not answering.</b> {heardAt ? `This is how things were at ${clock(heardAt)}.` : "Not everything here has loaded."}{" "}
+          You can read, but nothing can be sent or kept to send later. It reconnects by itself.
         </div>
       )}
     </div>

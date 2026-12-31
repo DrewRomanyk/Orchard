@@ -1,6 +1,6 @@
+// Guards room, rights: a hostile program of a kind gets nothing and ends, and a run that ends badly is never a pass
 //! Real programs, most of them hostile.
 #![cfg(unix)]
-#![cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 
 use std::{
     fs,
@@ -330,6 +330,7 @@ fn a_flood_is_cut_off() {
     assert!(log.len() <= 64 * 1024 && log.ends_with("x[2J end"));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn nothing_it_started_survives_it() {
     let child = "sleep 300 & echo $! > child\n";
@@ -358,6 +359,7 @@ fn nothing_it_started_survives_it() {
 }
 
 /// A wrapper such as Orchard's leash has to end processes that only it knows.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_program_that_is_ended_early_may_clean_up_first() {
     let script = Script::new(
@@ -370,6 +372,7 @@ fn a_program_that_is_ended_early_may_clean_up_first() {
 }
 
 /// The group cannot reach it, so its open output is the only sign of it.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_process_that_left_the_group_is_a_problem() {
     let escape = r#"node -e '
@@ -381,6 +384,7 @@ fn a_process_that_left_the_group_is_a_problem() {
     assert_eq!(script.run().unwrap_err().why, Why::LeftRunning);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn the_caller_can_end_a_run() {
     let script = Script::new(60, "sleep 60");
@@ -407,6 +411,7 @@ fn the_caller_can_end_a_run() {
 }
 
 /// A program that has much to say while it cleans up would wait for a reader.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_stopped_program_can_say_everything_and_end() {
     let much = "trap 'yes ending | head -c 1000000 >&2; yes | head -c 1000000; exit 0' TERM\n\
@@ -784,6 +789,7 @@ fn run_checks_refuses_a_submodule_with_files() {
 }
 
 /// Whatever a check does to git's own files, an edit is found.
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn run_checks_finds_an_edit_that_git_was_told_to_hide() {
     let assume = "git update-index --assume-unchanged first";
@@ -884,6 +890,7 @@ fn run_checks_tells_the_end_of_the_output_while_a_check_runs() {
     assert_eq!(told("sleep 300"), Vec::<String>::new());
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn run_checks_ends_everything_a_check_started_before_going_on() {
     let repo = Repo::new();
@@ -912,6 +919,7 @@ fn run_checks_ends_everything_a_check_started_before_going_on() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_check_does_not_outlive_run_checks() {
     let repo = Repo::new();
@@ -955,6 +963,7 @@ fn a_check_does_not_outlive_run_checks() {
 }
 
 /// Stopped while the check is only just starting.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_check_does_not_begin_after_run_checks_was_stopped() {
     let extension = Extension::load(&repository().join("extensions/run-checks")).unwrap();
@@ -976,6 +985,7 @@ fn a_check_does_not_begin_after_run_checks_was_stopped() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn run_checks_survives_a_check_that_signals_its_group_and_reports_one_that_escapes() {
     let repo = Repo::new();

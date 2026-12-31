@@ -372,6 +372,13 @@ impl Orchard {
                 }
                 Ok(())
             };
+            // A kind that never asks can write as soon as it starts.
+            if matches!(asked.last, Last::Rollout)
+                && !kind.asks_before.contains(&asked.runs)
+                && let Err(why) = decide()
+            {
+                return (id, Acted::Refused(why), decision);
+            }
             let (acted, _) =
                 kind.act_checked(
                 Ask {

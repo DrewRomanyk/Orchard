@@ -22,7 +22,7 @@ use crate::{
     Invalid, ensure,
     kind::{
         Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
-        Moment, Seen, ToLook, values_of,
+        MOST_LOGS, Moment, Seen, ToLook, values_of,
     },
     outside::{Exchange, Outside},
     program::inert,
@@ -110,6 +110,7 @@ struct Asked {
     #[serde(default)]
     contains: Vec<String>,
     measure: Option<Between>,
+    logs: Option<Read>,
 }
 
 #[derive(Deserialize)]
@@ -121,10 +122,31 @@ struct Between {
 
 impl Between {
     fn moments(&self) -> Result<(i64, i64), String> {
-        let (from, until) = (moment_of(&self.from), moment_of(&self.until));
-        let both = from.zip(until).filter(|(from, until)| from <= until);
-        both.ok_or_else(|| "measure needs from and until, in this order".into())
+        moments("measure", &self.from, &self.until)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    from: String,
+    until: String,
+    most: usize,
+}
+
+impl Read {
+    fn moments(&self) -> Result<(i64, i64), String> {
+        ensure(self.most == MOST_LOGS, || {
+            format!("logs needs {MOST_LOGS} as most, because Orchard always asks for that")
+        })?;
+        moments("logs", &self.from, &self.until)
+    }
+}
+
+fn moments(name: &str, from: &str, until: &str) -> Result<(i64, i64), String> {
+    let both = moment_of(from).zip(moment_of(until));
+    let both = both.filter(|(from, until)| from <= until);
+    both.ok_or_else(|| format!("{name} needs from and until, in this order"))
 }
 
 #[derive(Deserialize)]
@@ -262,6 +284,9 @@ struct Shown {
     contains: BTreeSet<&'static str>,
     measured: bool,
     not_measured: bool,
+    logs: bool,
+    not_whole: bool,
+    no_logs: bool,
     did: BTreeSet<String>,
     asked: BTreeSet<String>,
     refused: BTreeSet<String>,
@@ -301,6 +326,12 @@ impl Shown {
             need(self.measured, "how a number was in a time".into());
             let not = "a time of which it knows no number, without `measured`";
             need(self.not_measured, not.into());
+        }
+        if kind.logs {
+            need(self.logs, "the whole log of a time".into());
+            need(self.not_whole, "a log that is not whole".into());
+            let not = "a time of which it knows no log, without `logs`";
+            need(self.no_logs, not.into());
         }
         for action in &kind.actions {
             let name = &action.name;
@@ -518,6 +549,10 @@ impl<'a> Play<'a> {
                         "measure needs measures in kind.json".into()
                     })?;
                 }
+                for asked in artifacts.iter().filter_map(|one| one.logs.as_ref()) {
+                    asked.moments()?;
+                    ensure(self.kind.logs, || "logs needs logs in kind.json".into())?;
+                }
                 Ok(())
             }
             Question::Act(act) | Question::DidIt(act) => {
@@ -661,6 +696,7 @@ impl<'a> Play<'a> {
                     .collect(),
                 contains: one.contains.clone(),
                 measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
+                logs: one.logs.as_ref().and_then(|one| one.moments().ok()),
             })
             .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
@@ -673,10 +709,19 @@ impl<'a> Play<'a> {
             let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
                 Seen::Reading(mut look) => {
+                    if (known.as_ref()).is_some_and(|known| known.may_be_after(&look.reading)) {
+                        continue;
+                    }
                     let asked = artifacts.iter().find(|one| one.id == id);
                     if asked.is_some_and(|one| one.measure.is_some()) {
                         shown.measured |= look.measured.is_some();
                         shown.not_measured |= look.measured.is_none();
+                    }
+                    if asked.is_some_and(|one| one.logs.is_some()) {
+                        let whole = look.logs.take().map(|logs| logs.whole);
+                        shown.logs |= whole == Some(true);
+                        shown.not_whole |= whole == Some(false);
+                        shown.no_logs |= whole.is_none();
                     }
                     let mut contains = look.contains.take().unwrap_or_default();
                     shown

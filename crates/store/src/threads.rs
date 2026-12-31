@@ -12,6 +12,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    interrupts::{InterruptView, Interrupting, give, interrupt},
     leads::{Newest, end_overdue, next_run},
     pauses::For,
     projects::dispatch,
@@ -149,14 +150,18 @@ pub struct CameFrom {
 }
 
 impl Store {
-    /// Every folder that a thread ever read, by where its branches are.
+    /// Every folder that a thread ever read, by where its branches are. It is in use as long as anything
+    /// of a run can be there, and while an interrupted one is to go on with what it read.
     pub async fn folders_used(&self, space: &str) -> Result<Vec<FolderUsed>> {
         let found: Vec<(String, String, bool)> = sqlx::query_as(
             "SELECT max(f.folder), f.git, max(EXISTS (SELECT 1 FROM thread_reads a
                 JOIN workers w USING(space,phase,generation)
                 JOIN runs r USING(space,phase,generation)
                 WHERE a.space=f.space AND a.phase=f.phase
-                AND (w.state='active' OR w.stopped=0 OR r.ending IS NULL)))
+                AND (w.state='active' OR w.stopped=0 OR r.ending IS NULL
+                    OR EXISTS (SELECT 1 FROM interrupts i WHERE i.space=a.space
+                        AND i.phase=a.phase AND i.generation=a.generation
+                        AND i.started IS NULL AND i.ended IS NULL))))
             FROM thread_folders f WHERE f.space=? GROUP BY f.git ORDER BY f.git",
         )
         .bind(space)
@@ -249,14 +254,53 @@ impl Store {
         thread: &str,
         says: Option<&str>,
         shown: TalkShown,
-        Finds { base, reads }: Finds<'_>,
+        finds: Finds<'_>,
         order: Order<'_>,
     ) -> Result<Tapped<Option<Handed>>> {
+        let told = self.tell_thread(tap, thread, says, shown, (finds, order), None);
+        Ok(told.await?.map(|(handed, _)| handed))
+    }
+
+    /// The same for an agent at work, which ends here and goes on once with these words, see
+    /// [`Store::start_interrupted`]. The Host still has to end its process, as with [`Store::stop`].
+    pub async fn interrupt_thread(
+        &self,
+        tap: Tap<'_>,
+        thread: &str,
+        says: &str,
+        shown: TalkShown,
+        order: Order<'_>,
+        interrupts: Interrupting<'_>,
+    ) -> Result<Tapped<Worker>> {
+        let finds = Finds {
+            base: "",
+            reads: None,
+        };
+        let starts = (finds, order);
+        let told = self.tell_thread(tap, thread, Some(says), shown, starts, Some(interrupts));
+        Ok(told
+            .await?
+            .map(|(_, stopped)| stopped.expect("it was at work")))
+    }
+
+    async fn tell_thread(
+        &self,
+        tap: Tap<'_>,
+        thread: &str,
+        says: Option<&str>,
+        shown: TalkShown,
+        (Finds { base, reads }, order): (Finds<'_>, Order<'_>),
+        interrupts: Option<Interrupting<'_>>,
+    ) -> Result<Tapped<(Option<Handed>, Option<Worker>)>> {
         let says = says.map(str::trim).filter(|says| !says.is_empty());
         let what = json(&(
             ("write-in-thread", thread, says, order.account, order.asks),
             (shown.generation, shown.working, LOOKED, shown.newest),
         ));
+        let what = match interrupts {
+            None => what,
+            Some(_) => json(&(what, "interrupt")),
+        };
         let space = tap.space;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -284,7 +328,8 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         // The agent at work gets the words, so the owner has to have named its account.
-        if working && run.ran_on.as_deref() != Some(order.account) {
+        let is_theirs = run.ran_on.as_deref() == Some(order.account);
+        if working && !is_theirs || interrupts.is_some() && !working {
             return Ok(Refusal::Outdated.into());
         }
         if says.is_none() && (working || !waits) {
@@ -295,8 +340,15 @@ impl Store {
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
-        if let Some(says) = says {
-            keep(&mut tx, tap, &phase, says).await?;
+        let kept = match says {
+            Some(says) => Some(keep(&mut tx, tap, &phase, says).await?),
+            None => None,
+        };
+        let stopped = run.worker.clone().filter(|_| interrupts.is_some());
+        if let (Some(worker), Some(message), Some(now)) = (&stopped, kept, interrupts)
+            && let Err(why) = give(&mut tx, tap, worker, message, For::Thread, now).await?
+        {
+            return Ok(why.into());
         }
         let mut handed = None;
         if !working {
@@ -325,7 +377,7 @@ impl Store {
         }
         tap.record(&mut tx, &what, thread, None).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(handed))
+        Ok(Tapped::Done((handed, stopped)))
     }
 
     /// The owner had the thread on screen up to this message, and nothing that came after it. That
@@ -394,7 +446,9 @@ impl Store {
         let view = ThreadView::from(&row)?;
         let working = view.status == LeadStatus::Working;
         let now = (view.run.generation, working, view.newest);
-        if now != (shown.generation, shown.working, shown.newest) || away.is_some() && working {
+        // Also not while an interrupted agent is about to go on.
+        let rests = !working && view.run.interrupt != Some(InterruptView::GoesOn);
+        if now != (shown.generation, shown.working, shown.newest) || away.is_some() && !rests {
             return Ok(Refusal::Outdated.into());
         }
         if away != view.away {
@@ -495,19 +549,18 @@ async fn may_start(
     dispatch(tx, space, account, order.policy, by, For::Thread).await
 }
 
-/// Writes down what the owner says.
-async fn keep(tx: &mut SqliteConnection, tap: Tap<'_>, phase: &str, says: &str) -> Result<()> {
-    sqlx::query(
+/// Writes down what the owner says, and gives the number of that.
+async fn keep(tx: &mut SqliteConnection, tap: Tap<'_>, phase: &str, says: &str) -> Result<i64> {
+    sqlx::query_scalar(
         "INSERT INTO thread_messages(space,phase,speaker,written_by,says)
-        VALUES (?,?,'owner',?,?)",
+        VALUES (?,?,'owner',?,?) RETURNING seq",
     )
     .bind(tap.space)
     .bind(phase)
     .bind(tap.owner)
     .bind(says)
-    .execute(tx)
-    .await?;
-    Ok(())
+    .fetch_one(tx)
+    .await
 }
 
 async fn reads_at(tx: &mut SqliteConnection, worker: &Worker, at: &ReadAt) -> Result<()> {
@@ -732,6 +785,8 @@ const THREADS: &str = concat!(
                 AND (y.newest,l.seq)>(x.newest,m.seq))) AS handed_to,
         f.folder, f.git, a.branch, a.version, ",
     models!(),
+    ", ",
+    interrupt!(),
     "
     FROM threads t JOIN runs r ON r.space=t.space AND r.phase=t.phase AND r.generation=
         (SELECT max(generation) FROM runs o WHERE o.space=t.space AND o.phase=t.phase)
@@ -767,7 +822,11 @@ impl ThreadView {
     /// At `now`, in milliseconds since 1970.
     pub fn place(&self, now: i64) -> Place {
         match self.away {
-            _ if self.status == LeadStatus::Working => Place::Working,
+            _ if self.status == LeadStatus::Working
+                || self.run.interrupt == Some(InterruptView::GoesOn) =>
+            {
+                Place::Working
+            }
             Some(Away::Settled) => Place::Settled,
             Some(Away::Snoozed(until)) if until > now => Place::Snoozed(until),
             _ => Place::Yours,
