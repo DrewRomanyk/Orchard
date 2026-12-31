@@ -236,6 +236,7 @@ A field says how a number is now. Whoever rests something on it needs to know ho
 
 - **`highest`, `lowest` and `samples` are about the whole time that was asked for,** with everything that is known of it. `samples` is how much was measured, such as requests, because 0 errors of 3 requests say nothing.
 - **`from` and `until` are the last part of it in which nothing is missing.** If the source writes a number each minute, a missing minute is a gap, and the part begins after it. `until` is the end of what the source knows, and not the time of now.
+- If the source reported no traffic and no values, it can instead say `"measured":{"emptyUntil":"2026-12-25T08:59:00Z"}`. Give the time of its last such report inside the requested interval, after the start and at or before the end. This keeps the source current. It supplies no value, count or time for opening further.
 - **Leave `measured` out if you do not know it for sure.** That is unknown and never good.
 - Whether a number is good is no matter of the kind. It never hears of a limit.
 - Orchard keeps none of it with the reading. A look without `measure` has no `measured`.

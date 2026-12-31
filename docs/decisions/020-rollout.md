@@ -64,7 +64,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
 
-**Each missing number gets 15 minutes once.** While somebody can have the flag, a pause, a new step or a restart does not start that time again. A fresh reading ends it for that number. Seeing the flag off for everyone ends it for all of them.
+**Each missing number gets 15 minutes once.** While somebody can have the flag, a pause, a new step or a restart does not start that time again. Count from when the flag opened or the last line for that number, whichever came later. A report that nobody came counts as a line. It supplies no good value for the step. Seeing the flag off for everyone ends it for all of them.
 
 **Where a person opens every flag** ([021](021-needs-a-person.md)), it goes on looking and asks before each step. Off still happens by itself.
 

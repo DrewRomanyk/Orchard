@@ -40,7 +40,8 @@ async function measured(path) {
 function between(all, from, until, apart) {
   const inside = all.filter(({ at }) => at > from && at <= until);
   const values = inside.filter(({ value }) => value !== null).map(({ value }) => value);
-  if (values.length === 0) return undefined;
+  if (!inside.length) return undefined;
+  if (!values.length) return { emptyUntil: new Date(inside.at(-1).at).toISOString() };
   let begins = inside.length - 1;
   while (begins > 0 && inside[begins].at - inside[begins - 1].at <= apart) begins--;
   const before = all[all.indexOf(inside[begins]) - 1];

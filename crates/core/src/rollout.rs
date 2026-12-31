@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::artifact::Measured;
+use crate::artifact::{Measured, Measurement};
 
 /// How a block of a design begins that names a flag, and how it ends.
 const BEGINS: &str = "```rollout";
@@ -773,14 +773,16 @@ pub fn overdue(since: i64, now: i64) -> bool {
     now.saturating_sub(since) > FRESH
 }
 
-/// The first missed reading of each number. The watch continues during a pause and across
-/// changes of step. A source still returning an old reading has been silent since that reading.
-pub fn missing_since(previous: Option<i64>, measured: Option<Measured>, now: i64) -> Option<i64> {
-    match measured {
-        Some(last) if !overdue(last.until, now) => None,
-        Some(last) => Some(previous.map_or(last.until, |since| since.min(last.until))),
-        None => Some(previous.unwrap_or(now).min(now)),
-    }
+/// Silence starts when the flag can first be open or at the last report, including a
+/// report of no traffic. An older answer or a change of step cannot restart the allowance.
+pub fn last_report(previous: Option<i64>, report: Option<Measurement>, now: i64) -> i64 {
+    let since = previous.unwrap_or(now);
+    let heard = match report {
+        Some(Measurement::Values(value)) => value.until,
+        Some(Measurement::EmptyUntil(at)) => at,
+        None => since,
+    };
+    heard.max(since).min(now)
 }
 
 /// Where the rollout is then, and what comes next. Whoever keeps the first does it in one step with
