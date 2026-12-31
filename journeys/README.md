@@ -52,7 +52,6 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 |---|---|
 | Sign in, and keep other pages and programs out | [`sign-in`](sign-in.rs) |
 | Let a model work, ask and finish through MCP | [`worker-tools`](worker-tools.rs), with the real `orchard mcp` |
-| Keep an agent in a closed room | [`closed-room`](closed-room.rs). Linux only. |
 
 **In the store,** over two connections to one SQLite file, with restarts and cut writes. Everything around the store is a stand-in: the Host, the Lead, workers, git, checks and services.
 

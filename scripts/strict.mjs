@@ -1,5 +1,5 @@
 // Which changes get a strict review and every test of their area before they merge: those of the data, of who may do what,
-// and of what starts an agent, and its room. docs/decisions/005-join.md says why.
+// and of what starts an agent, and its sandbox. docs/decisions/005-join.md says why.
 //
 // The table names only the files that hold the rules themselves, and of a few the functions that do. It can only be widened, never narrowed: a line `Strict: rights` in the
 // text of a pull request or in a review adds an area, and nothing takes one away. In crates/ a file that stands in neither
@@ -62,7 +62,7 @@ const DECIDES = [
     store("artifact_links|beforehand|begin|board|briefs|checks|conversations|host|interrupts|leads|limits|log_readers|needs_person|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|without_plugins|workers"),
     host("by_use|worker|orchard/(accounts|asks|beforehand|begin|checks|conversations|disk_room|fault|first|interrupts|lead|left_by_plugins|limits|log_readers|merges|mod|needs_person|optional|owner|places|previews|programs|repair|runs|steering|threads|trials|worker)"),
     /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/,
-    // A release without a profile of its own has no points where it fails on purpose, and those can keep a closed room off.
+    // A release without a profile of its own has no points where it fails on purpose that could alter a start.
     /^Cargo\.toml$/],
 ];
 /** The other files of crates/. Whoever gives a new one its place here says that it decides none of this, in a strict review. strict.test.mjs refuses one with the words of a decision. */
