@@ -2,9 +2,11 @@
 //! decision 012. The Lead only says yes or gives it to the owner. Whether it may is looked at again
 //! in the step that stores its yes.
 
+use std::collections::BTreeSet;
+
 use orchard_core::{
     RoutePolicy,
-    accept::{Checks, Seen, Who, doubts},
+    accept::{Checks, Doubt, Seen, Who, doubts},
     delivery::RESULT,
     document::Mentions,
     lead::MINUTES,
@@ -77,6 +79,26 @@ pub enum LeadAnswer {
     /// It has to say why.
     NoReason,
     Fenced,
+}
+
+/// Before the scope column, every review of a change left this question open. The Lead may
+/// already have read the offer, so give it back during the upgrade, before it can answer.
+pub(crate) async fn before_scope(tx: &mut SqliteConnection) -> Result<()> {
+    sqlx::query(
+        "UPDATE result_offers SET owner_because=? WHERE (space,result) IN (
+            SELECT q.space,q.result FROM lead_queue q
+            JOIN results r ON r.space=q.space AND r.id=q.result
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE p.designs=0 AND NOT EXISTS (SELECT 1 FROM reviews v
+                WHERE v.space=p.space AND v.task=p.task)
+            AND EXISTS (SELECT 1 FROM phases y JOIN results x ON x.space=y.space AND x.phase=y.id
+                WHERE y.space=p.space AND y.task=p.task AND y.designs=0 AND x.review IS NOT NULL
+                AND x.files=r.files AND x.publication=r.publication))",
+    )
+    .bind(Doubt::ScopeUnknown.words())
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Which of the results that are with a Lead.
@@ -669,10 +691,19 @@ async fn why_owner(
     .await?;
     let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
     let review = newest.and_then(|(_, word, ..)| Word::named(word));
-    let mut scopes = Vec::with_capacity(reviews.len());
-    for (_, _, counts, outside) in &reviews {
+    let mut unanswered = BTreeSet::new();
+    let mut outside_design = false;
+    for (phase, _, _, outside) in &reviews {
         let outside: Option<Vec<String>> = outside.as_deref().map(from_json).transpose()?;
-        scopes.push((Scope::of(outside.as_deref()), *counts));
+        match Scope::of(outside.as_deref()) {
+            Scope::Unknown => {
+                unanswered.insert(phase);
+            }
+            Scope::Inside => {
+                unanswered.remove(phase);
+            }
+            Scope::Outside => outside_design = true,
+        }
     }
     let of_pull_request = is_of_pull_request(tx, space, found.task()).await?;
     let review_steered = match newest {
@@ -695,9 +726,9 @@ async fn why_owner(
         checks,
         review,
         found_something: (reviews.iter()).any(|(_, word, ..)| word == Word::Findings.name()),
-        outside_design: scopes.iter().any(|(says, _)| *says == Scope::Outside),
+        outside_design,
         // Nobody approved the design of somebody else's change, so its reviewer is not asked.
-        scope_unknown: !of_pull_request && scopes.contains(&(Scope::Unknown, true)),
+        scope_unknown: !of_pull_request && !unanswered.is_empty(),
         review_steered,
         names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
         lead_answered: lead_answered(tx, space, &found.phase).await?,

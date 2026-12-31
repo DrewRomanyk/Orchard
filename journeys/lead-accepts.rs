@@ -1,5 +1,5 @@
 // Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
-// Runs with: rights
+// Runs with: rights, data
 // In Orchard: yes
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
@@ -968,6 +968,29 @@ async fn one_review_among_several_is_enough_to_ask_the_owner() -> Result<()> {
     Ok(())
 }
 
+/// A replacement in another step cannot speak for the reviewer who left the question open.
+#[tokio::test]
+async fn a_missing_scope_waits_for_the_same_review_step() -> Result<()> {
+    for replaced in [false, true] {
+        let trial = Trial::open().await?;
+        let (task, reviewer) = trial.in_review().await?;
+        let review = trial.end(&reviewer, &task, &[], Word::Clear).await?;
+        let lead = trial.lead_with(&review).await?;
+        trial.also_reviewed(&task, "Second", None).await?;
+        let change = if replaced {
+            "UPDATE results SET superseded=1 WHERE phase='Second'"
+        } else {
+            "UPDATE results SET decision='sent_back', decided_by='owner', decided_at=at,
+                note='Look again' WHERE phase='Second'"
+        };
+        let changed = sqlx::query(change).execute(&trial.desk.raw).await?;
+        assert_eq!(changed.rows_affected(), 1);
+        trial.also_reviewed(&task, "Third", Some("[]")).await?;
+        trial.refused(&lead, &review, owner_has(UNKNOWN)).await?;
+    }
+    Ok(())
+}
+
 /// The Lead had such a review when Orchard was updated. Nobody knows what it would have said.
 #[tokio::test]
 async fn a_review_from_before_it_was_asked_about_the_scope_is_unknown() -> Result<()> {
@@ -975,12 +998,36 @@ async fn a_review_from_before_it_was_asked_about_the_scope_is_unknown() -> Resul
     let (task, reviewer) = trial.in_review().await?;
     let review = trial.end(&reviewer, &task, &[], Word::Clear).await?;
     let lead = trial.lead_with(&review).await?;
+    let db = &trial.desk.raw;
+    let taken: bool = sqlx::query_scalar("SELECT taken FROM lead_queue WHERE result=?")
+        .bind(&review)
+        .fetch_one(db)
+        .await?;
+    assert!(taken);
+    let (other, pending) = trial.in_review().await?;
+    let waiting = trial.end(&pending, &other, &[], Word::Clear).await?;
+    assert!(trial.offer(&waiting, &nothing()).await?);
+    let (_, unreviewed) = trial.built().await?;
+    assert!(trial.offer(&unreviewed, &nothing()).await?);
     let before = format!(
         "ALTER TABLE results DROP COLUMN outside; PRAGMA user_version = {};",
         orchard_store::VERSION - 1
     );
     sqlx::raw_sql(&before).execute(&trial.desk.raw).await?;
-    Store::open(&trial.desk.file).await?;
+    Store::open(&trial.desk.file).await?.close().await;
+    let offer = trial.view(&review).await?;
+    assert_eq!(offer.because, UNKNOWN);
+    assert!(!offer.with_lead);
+    assert_eq!(trial.view(&waiting).await?.because, UNKNOWN);
+    assert!(trial.view(&unreviewed).await?.with_lead);
+    sqlx::query(
+        "CREATE TRIGGER only_once BEFORE UPDATE OF owner_because ON result_offers
+        WHEN old.owner_because IS NOT NULL BEGIN SELECT RAISE(ABORT, 'already handed over'); END",
+    )
+    .execute(db)
+    .await?;
+    Store::open(&trial.desk.file).await?.close().await;
+    assert_eq!(trial.view(&review).await?, offer);
     trial.refused(&lead, &review, owner_has(UNKNOWN)).await?;
     let accept = Verdict::Accept {
         despite_checks: false,

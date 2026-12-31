@@ -837,6 +837,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_scope = known
+        .get("results")
+        .is_some_and(|columns| !columns.contains("outside"));
     for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
         if let Some(there) = known.get_mut(table)
@@ -978,6 +981,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     if version < DESIGN_REVIEW {
         briefs::open_older_reviews(&mut tx).await?;
+    }
+    if before_scope {
+        lead_accepts::before_scope(&mut tx).await?;
     }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

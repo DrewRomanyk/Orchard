@@ -106,7 +106,7 @@ pub struct Seen<'a> {
     /// Any review of this commit says so, also one that counts no more. A no is stronger than a
     /// later yes.
     pub outside_design: bool,
-    /// Any review that counts did not say whether the change stayed inside the approved design.
+    /// A review step left the scope unknown and has not since said it was inside.
     pub scope_unknown: bool,
     /// The Lead answered a question of that review or wrote to it.
     pub review_steered: bool,

@@ -66,10 +66,10 @@ The review of a change also says `inside`, or `outside` with each part that the 
 
 - **It is another question than `clear`.** A part can be good and still be something that nobody approved.
 - **Outside goes to the owner, and so does no word.** It holds whatever conditions were named, and the Lead cannot overrule it. A reviewer that cannot tell leaves it out, because one that is made to answer would guess.
-- **One among several is enough.** If any review of the commit says outside, a later or another `inside` changes nothing until there is another commit or approval. If one that counts did not say, that is unknown. The same step can still say it when it runs again.
+- **One among several is enough.** If any review of the commit says outside, a later or another `inside` changes nothing until there is another commit or approval. Sending back or replacing a review leaves its unanswered question open. Only a later `inside` from that same step on the same commit and approval settles it.
 - **A review only claims it.** The owner sees the parts in the reviewer's words beside the result, with who said it, and Orchard compares nothing itself. No review widens a design. If the owner accepts the result, the design stays as it is.
 - **It is asked only about an approved design.** The review of a design comes before there is one, and nobody approved one for [somebody else's pull request](016-review-of-others.md). A result that nobody reviewed yet, such as that of Implement, is not held up by this, because [accepting comes before the review](#012--who-decides-at-a-checkpoint).
-- **A review from before Orchard asked is unknown.** If it is with the Lead during that update, the Lead's yes is refused and the owner has it. The results of later steps on the same commit go to the owner too, unless the review ran again.
+- **A review from before Orchard asked is unknown.** During the update, a result with such a review goes to the owner even if the Lead already read it. A late yes from the Lead is refused. The results of later steps on the same commit go to the owner too, unless the review ran again.
 - **The [text proposed for a pull request](014-publishing.md) leaves these parts out,** because they say what the owner approved and nothing is missing.
 
 ### What becomes of a finding in a change
