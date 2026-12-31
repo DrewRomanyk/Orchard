@@ -97,6 +97,8 @@ export type AcceptProposal = {
   pause?: number,
   /** As in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
+  /** Only the tasks and steps named at the tick, in list and workflow order. */
+  checksAccept?: Array<CheckedStep>,
   /**
    * With the same tap: Orchard may open the work of each task as a draft whose design this
    * approves.
@@ -1140,6 +1142,11 @@ export type Bundles = {
   attached: Array<Bundle>,
 };
 
+export type ByChecks = {
+  /** Changed tests, fixtures and snapshots recognized by name. */
+  tests: Array<string>,
+};
+
 /**
  * The phases that start by themselves, and the account for that. One that had a worker goes on
  * from its save.
@@ -1162,6 +1169,13 @@ export type ByItself = {
   startsFrom: string,
   /** `StartsItself.tries` that the owner chose, at most 3. Absent is 0. */
   tries?: number,
+  /**
+   * Orchard may accept a step by itself if every check passes on it, but never a review or the
+   * last step. Absent is false, and then the owner accepts each one.
+   */
+  checksAccept?: boolean,
+  /** The exact commands beside the tap. Required when checks may accept. */
+  checksShown?: Array<CheckCommand>,
 };
 
 export type CameFrom = {
@@ -1390,6 +1404,11 @@ export type CheckThen = {
   name: string,
   state: CheckState,
   attempt: number,
+};
+
+export type CheckedStep = {
+  key: string,
+  step: string,
 };
 
 /** An existing repository, with the same settings as NewProject. */
@@ -1627,6 +1646,11 @@ export type Decided = {
   receipt?: string,
   /** Present if the Lead accepted it by the owner's setting. This is its own reason. */
   leadSaid?: string,
+  /**
+   * Present if nobody decided it: every check had passed, and the owner allows that with
+   * “Approve and start”.
+   */
+  byChecks?: ByChecks,
   /**
    * Every required check as it was at that moment, by name. One can run again later. Absent
    * for a decision from before Orchard kept this.
@@ -4006,6 +4030,21 @@ export type PhaseResult = {
   decision?: Decided,
   /** Present if the owner lets the Lead accept such results and Orchard looked at this one. */
   offer?: LeadOffer,
+  /**
+   * Present if the owner lets the checks accept such results and Orchard looks at this one before
+   * the owner has to. They may decide it in any case.
+   */
+  checksFirst?: boolean,
+  /** Why the owner has it although they let the checks accept such results. */
+  checksLeft?: string,
+  /** Changed tests recognized by name on a step the checks left to the owner. */
+  testsTouched?: Array<string>,
+  /** Other changed files the checks may use. */
+  checksTouched?: Array<string>,
+  /** Orchard could only name part of what the checks might use. */
+  filesIncomplete?: boolean,
+  /** Orchard could read the change, but not tell which files a check uses. */
+  checkUncertain?: boolean,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
@@ -4333,6 +4372,10 @@ export type ProposalWorkflow = {
   pack: string,
   /** As they were when the Lead sent the list. The tap is refused if they are others now. */
   phases: Array<WorkflowPhase>,
+  /** The Lead may accept these steps if started by hand, including those already underway. */
+  leadByHand?: Array<string>,
+  /** The checks may accept these steps if this approval starts both the step and its successor. */
+  checksTogether?: Array<string>,
   /** Absent if the pack is not there any more. */
   packFrom?: PackFrom,
 };
@@ -4563,6 +4606,8 @@ export type RenewChecks = {
   requestId: string,
   /** `Project.checks` as on screen. */
   checks: Array<CheckCommand>,
+  /** The number of the continuing approval if the owner ticked the choice again. */
+  acceptUnder?: number,
   /** `OlderChecks.checks` as on screen. */
   was: Array<CheckCommand>,
 };
@@ -5666,9 +5711,12 @@ export type StartByItself = {
   /** `Task.plan.version` on screen. */
   plan: number,
   asks?: Asks,
-  /** Both as in `ByItself`. */
+  /** These as in `ByItself`. */
   startsFrom: string,
   tries?: number,
+  checksAccept?: boolean,
+  /** The exact commands beside the tap. Required when checks may accept. */
+  checksShown?: Array<CheckCommand>,
 };
 
 /**
@@ -5950,6 +5998,14 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
+  /** The Lead may accept these steps if started by hand, including those already underway. */
+  leadByHand?: Array<string>,
+  /** The checks may accept these steps if this approval starts both the step and its successor. */
+  checksTogether?: Array<string>,
+  /** Only the initial choice beside “Use the new checks”. Absent where it cannot apply. */
+  checksChoice?: boolean,
+  /** The steps of the existing approval to which this choice applies. */
+  checksUnder?: Array<string>,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
   /**
@@ -6813,7 +6869,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptBrief: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
-  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", checksAccept: "CheckedStep", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
   AcceptanceAction: { conditions: "Condition" },
@@ -6866,7 +6922,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
@@ -6896,7 +6952,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Continues: { asks: "Asks" },
   CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
-  Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
+  Decided: { kind: "ResultVerdict", byChecks: "ByChecks", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
@@ -7098,7 +7154,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
+  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },

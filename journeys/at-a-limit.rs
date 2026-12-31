@@ -2019,6 +2019,7 @@ async fn approve_after(
         keep: false,
         starts_from: &desk.starts_from().await?,
         tries: 0,
+        checks_accept: None,
     };
     let shown = Approve {
         revision: 1,
@@ -2097,6 +2098,7 @@ async fn approve_one(desk: &Desk, order: Order<'_>, who: &str) -> Result<String>
     let plan = desk.plan(&task).await?;
     let shown = orchard_store::StartsByItself {
         starts: orchard_store::ByItself {
+            checks_accept: None,
             account: order.account,
             phases: &[(phase.clone(), 0)],
             policy: order.policy,

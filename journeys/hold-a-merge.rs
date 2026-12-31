@@ -440,6 +440,11 @@ impl Change {
     /// Orchard sent these files as this commit, for a phase that is or is not a review of another one.
     async fn sent(&self, commit: &str) -> Result<String> {
         let result = self.desk.accept_all(&self.task).await?;
+        self.sent_result(commit, &result).await?;
+        Ok(result)
+    }
+
+    async fn sent_result(&self, commit: &str, result: &str) -> Result<()> {
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
@@ -448,13 +453,13 @@ impl Change {
                 files,'Kim','Alarms','','',1,?5,?3,'opened',7,'open','yes','yes',?4
                 FROM results WHERE id=?1";
         let done = sqlx::query(sql)
-            .bind(&result)
+            .bind(result)
             .bind(&self.task)
             .bind(commit)
             .bind(&self.id)
             .bind(tap().owner);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
-        Ok(result)
+        Ok(())
     }
 
     /// How many are deleted and still count for others, with nothing in it that anybody can read.
@@ -1266,7 +1271,8 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     // The owner accepted it. Without their word, and without a review, nobody has looked at it.
     let as_the = async |role: &str| {
         let sql = "UPDATE result_decisions SET role=?1,
-            permission=iif(?1='owner','own_tap','setting'), setting=iif(?1='owner',NULL,1),
+            permission=CASE ?1 WHEN 'owner' THEN 'own_tap' WHEN 'checks' THEN 'beforehand' ELSE 'setting' END,
+            beforehand=iif(?1='checks',1,NULL), setting=iif(?1='lead',1,NULL),
             generation=iif(?1='lead',1,NULL)";
         sqlx::query(sql).bind(role).execute(&change.desk.raw).await
     };
@@ -2386,8 +2392,8 @@ async fn withdrawal(change: &Change) -> Result<Option<orchard_store::TakenBack>>
 
 async fn accepted_by(change: &Change, result: &str, role: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE result_decisions SET role=?1, permission=iif(?1='owner','own_tap','setting'),
-        setting=iif(?1='owner',NULL,1) WHERE result=?2",
+        "UPDATE result_decisions SET role=?1, permission=iif(?1='owner','own_tap','beforehand'),
+        beforehand=iif(?1='checks',1,NULL) WHERE result=?2",
     )
     .bind(role)
     .bind(result)
@@ -2695,6 +2701,75 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Result<()> {
+    let change = Change::open().await?;
+    let result = change.desk.accept(&change.task, 0).await?;
+    change.sent_result("one", &result).await?;
+    let store = &change.desk.store;
+    let asks = async || {
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        store
+            .needs_owner_merge("home", &there, &change.kind, &Values::new(), 10)
+            .await
+    };
+    let not_checked = but(good("one"), "green", Some(Value::YesNo(false)));
+    let none = but(
+        not_checked.clone(),
+        "checks",
+        Some(Value::Text("none".into())),
+    );
+    change.reads(&none).await?;
+    assert!(
+        asks().await?,
+        "neither the source nor the project has a check"
+    );
+    change
+        .sql(
+            "UPDATE projects SET checks='[[\"test\",[\"true\"]]]';
+            INSERT INTO checks(space,project,files,name,state)
+                SELECT DISTINCT r.space,p.id,r.files,'test','pass' FROM results r, projects p",
+        )
+        .await?;
+    assert!(!asks().await?, "the project checked exactly what was sent");
+    let unreviewed = but(none.clone(), "approvals", Some(Value::Number(0.)));
+    change.reads(&unreviewed).await?;
+    accepted_by(&change, &result, "checks").await?;
+    change
+        .rests_as(Merging::Unreviewed, "the checks alone")
+        .await?;
+    assert!(asks().await?, "the checks cannot replace the owner");
+    let held = change.hold().await?;
+    assert!(!asks().await?, "a hold keeps the question away");
+    change.reads(&none).await?;
+    change
+        .rests_as(Merging::Held, "a reviewer approved during a hold")
+        .await?;
+    done(change.ends(held).await?);
+    change.reads(&none).await?;
+    assert!(
+        change.plan().await?.is_some(),
+        "the separate approval counts"
+    );
+    change.reads(&unreviewed).await?;
+    change
+        .rests_as(Merging::Unreviewed, "the approval went away")
+        .await?;
+    assert!(asks().await?);
+    accepted_by(&change, &result, "owner").await?;
+    assert!(!asks().await?);
+    change
+        .reads(&but(
+            not_checked,
+            "checks",
+            Some(Value::Text("waiting".into())),
+        ))
+        .await?;
+    assert!(!asks().await?, "the source still has a check at work");
+    assert!(change.plan().await?.is_none());
     Ok(())
 }
 

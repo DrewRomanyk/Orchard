@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { Task } from "../../src/api/types.ts";
 import { dock, newTask, pick, useRepository } from "../browser/orchard.ts";
-import { expect, QUIET_PLAN, test, toApprove } from "./orchard.ts";
+import { acceptsEach, expect, QUIET_PLAN, test, toApprove } from "./orchard.ts";
 
 const proof = (which: string) => `
 call get_brief {}
@@ -37,6 +37,7 @@ test("after deleting a project both tabs show the new claim with its own picture
   await toApprove(page, orchard, [proof("before")]);
   let reads = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/evidence/")) reads++; });
+  await acceptsEach(page);
   await start();
   const first = await pixels(page, "before");
   expect(reads).toBe(1);

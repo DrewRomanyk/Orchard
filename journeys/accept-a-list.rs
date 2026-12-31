@@ -19,6 +19,7 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     AccountKind, Budget, RoutePolicy,
+    accept::CHECKS_ACCEPT,
     beforehand::Ended,
     handoff::Blocked,
     phase::{Blocker, Status},
@@ -134,6 +135,7 @@ type Accepted = std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepte
 
 /// What the owner's page shows beside the list, and what they choose.
 struct Screen {
+    checks_accept: Vec<(&'static str, &'static str)>,
     drafts: bool,
     leaves: BTreeSet<&'static str>,
     starts: Starts,
@@ -157,6 +159,7 @@ impl Screen {
         let projects = store.projects("home").await?;
         let its = projects.iter().find(|one| one.id == project);
         Ok(Self {
+            checks_accept: vec![],
             drafts: false,
             leaves: BTreeSet::new(),
             starts: starts(),
@@ -191,6 +194,7 @@ impl Screen {
         let bound = orchard_core::may_create::Bound::default();
         let accept = Accept {
             tries: 2,
+            checks_accept: &self.checks_accept,
             number,
             leaves: &self.leaves,
             starts: &self.starts,
@@ -274,9 +278,102 @@ fn unfit<T>(line: &str, why: Unfit) -> std::result::Result<T, NotAccepted> {
     Err(NotAccepted::Misfit(Misfit { line, why }))
 }
 
+async fn with_checks() -> Result<Desk> {
+    let desk = Desk::open().await?;
+    let was = Settings {
+        name: "Orchard",
+        base: "main",
+        checks: &[],
+    };
+    let checks = [("Tests".to_owned(), vec!["true".to_owned()]).into()];
+    let now = Settings {
+        checks: &checks,
+        ..was
+    };
+    done(
+        desk.store
+            .change_project(tap(), &desk.project, now, was)
+            .await?,
+    );
+    Ok(desk)
+}
+
+#[tokio::test]
+async fn the_tick_is_for_exactly_the_named_steps_even_when_a_setting_changes() -> Result<()> {
+    use orchard_core::accept::Who;
+    use orchard_store::{Accepts, SetNow, SetPhase, SetWhoAccepts};
+    let desk = with_checks().await?;
+    let store = &desk.store;
+    let lead = desk.lead().await?;
+    let mut flows = workflows();
+    flows.get_mut("unused").unwrap().phases = flows[CHANGE].phases.clone();
+    let mut list = example();
+    list.tasks[1].accept = true;
+    list.tasks[1].workflow = "unused".into();
+    let Proposed::Open(number) = store.propose(&lead, "c1", None, &list, &flows).await? else {
+        panic!()
+    };
+    let mut screen = Screen::of(store, number).await?;
+    screen.starts.insert("button", "codex");
+    screen.checks_accept = vec![("format", "Implement"), ("format", "Verify")];
+    let stale = Ok(Tapped::Refused(Refusal::Outdated));
+    assert_eq!(screen.accept(store, tap(), number).await?, stale);
+    let phases = PHASES.map(|name| SetPhase {
+        read_only: name == "Review",
+        is_review: false,
+        designs: false,
+        accepts: Accepts {
+            phase: name.into(),
+            who: Who::Owner,
+            needs: vec![],
+        },
+    });
+    let setting = SetWhoAccepts {
+        workflow: "unused",
+        snapshot: "{}",
+        lead: None,
+        phases: &phases,
+    };
+    let set = done(
+        store
+            .set_who_accepts(tap(), &desk.project, setting, None)
+            .await?,
+    );
+    assert!(matches!(set, SetNow::Set(_)));
+    for wrong in [
+        vec![("button", "Implement"), ("button", "Verify")],
+        vec![("format", "Implement"), ("format", "Review")],
+        vec![
+            ("format", "Implement"),
+            ("format", "Verify"),
+            ("button", "Implement"),
+            ("button", "Verify"),
+        ],
+    ] {
+        let right = std::mem::replace(&mut screen.checks_accept, wrong);
+        assert_eq!(screen.accept(store, tap(), number).await?, stale);
+        screen.checks_accept = right;
+    }
+    assert_eq!(desk.count().await?, 0);
+    let tasks = done(screen.accept(store, tap(), number).await?.unwrap());
+    for (key, allowed) in [("format", true), ("button", false)] {
+        let task = store.task("home", &tasks[key]).await?.unwrap();
+        assert_eq!(
+            task.summary
+                .plan
+                .starts
+                .unwrap()
+                .says
+                .contains(CHECKS_ACCEPT),
+            allowed
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> {
-    let mut desk = Desk::open().await?;
+    let mut desk = with_checks().await?;
     let lead = desk.lead().await?;
     let number = desk.sends(&lead, "c1", &example()).await?;
     assert_eq!(desk.sends(&lead, "c1", &example()).await?, number);
@@ -300,9 +397,16 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     assert_eq!((&*shown.account, &shown.run), ("codex", &lead));
     assert_eq!(shown.workflows.len(), 1, "only what the list names");
 
-    let tasks = done(desk.accepts(named("yes"), number).await?.unwrap());
+    let mut screen = Screen::of(store, number).await?;
+    screen.checks_accept = vec![("format", "Implement"), ("format", "Verify")];
+    let tasks = done(screen.accept(store, named("yes"), number).await?.unwrap());
     let (format, button) = (&tasks["format"], &tasks["button"]);
-    let same = desk.accepts(named("yes"), number).await?;
+    let same = screen.accept(store, named("yes"), number).await?;
+    screen.checks_accept.pop();
+    assert_eq!(
+        screen.accept(store, named("yes"), number).await?,
+        Ok(Tapped::Refused(Refusal::Conflict))
+    );
     assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
     let second = desk.accepts(tap(), number).await?;
     assert_eq!(second, Ok(Tapped::Refused(Refusal::Outdated)));
@@ -330,7 +434,9 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     assert_eq!(first.text, "How Write a month as CSV works");
     assert_eq!(first.revisions[0].author, "codex", "the Lead wrote it");
     assert_eq!(first.summary.publication.as_ref().unwrap().by, "drew");
-    assert_eq!(first.summary.plan.starts.as_ref().unwrap().tries, 2);
+    let starts = first.summary.plan.starts.as_ref().unwrap();
+    assert_eq!(starts.tries, 2);
+    assert!(starts.says.contains(CHECKS_ACCEPT), "{}", starts.says);
     let second = store.task("home", button).await?.unwrap();
     assert!(second.summary.publication.is_none(), "it is a draft");
     let ranked =
@@ -349,11 +455,51 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     // Nothing started in the tap. The first one may, and the second one needs a merge and a tap.
     let ready = store.to_start("home").await?;
     assert_eq!((ready.len(), &ready[0].task), (1, format));
-    for name in PHASES {
+    for (position, name) in PHASES.into_iter().enumerate() {
         let mut started = desk.start_approved().await?;
         let (phase, handed) = started.pop().unwrap();
         assert_eq!((&*phase, started.len()), (name, 0));
-        desk.finish(&handed).await?;
+        store.lease(&handed.worker, order().policy).await?;
+        let result = desk.propose(&handed).await?;
+        while let Some(next) = store.next_check("home", &desk.project).await? {
+            let on = orchard_store::CheckOn {
+                space: "home",
+                project: &desk.project,
+                commit: &next.commit,
+                name: &next.name,
+            };
+            let attempt = store.start_check(on, &next.phase).await?.unwrap();
+            assert!(
+                store
+                    .end_check(on, attempt, orchard_store::CheckState::Pass, "")
+                    .await?
+            );
+        }
+        let view = store.task("home", format).await?.unwrap();
+        let checks = view.phases[position]
+            .checks
+            .iter()
+            .map(|c| (c.name.clone(), c.state, c.attempt))
+            .collect::<Vec<_>>();
+        assert_eq!(checks.len(), 1);
+        done(
+            store
+                .decide(
+                    tap(),
+                    orchard_store::Decide {
+                        touched: None,
+                        result: &result,
+                        commit: "base",
+                        publication: 1,
+                        checks: &checks,
+                        verdict: orchard_store::Verdict::Accept {
+                            despite_checks: false,
+                        },
+                        note: "",
+                    },
+                )
+                .await?,
+        );
     }
     desk.approve(button).await?;
     let held = Status::Blocked(Blocker::OtherTask);
@@ -746,6 +892,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
         tries: 0,
+        checks_accept: &[],
         leaves: &BTreeSet::new(),
         number: newer,
         starts: &BTreeMap::new(),

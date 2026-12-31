@@ -2546,7 +2546,7 @@ async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
                 if case != "back" {
                     let result = desk.accept_all(&world.task).await?;
                     if case != "same by owner" {
-                        sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
+                        sqlx::query("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1 WHERE result=?")
                             .bind(&result).execute(&desk.raw).await?;
                     }
                     if case == "different" {
@@ -2840,7 +2840,7 @@ async fn check_replacement(
     }
     done(desk.decide(store, tap(), &second).await?);
     if !owner {
-        sqlx::query("UPDATE result_decisions SET role='checks',permission='setting',setting=1 WHERE result=?")
+        sqlx::query("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1 WHERE result=?")
                                 .bind(&second).execute(&desk.raw).await?;
     }
     let view = store

@@ -415,6 +415,24 @@ fn what_happens_afterwards_or_how_it_is_opened_is_part_of_the_yes() {
 /// The Lead accepted it, so nobody but the owner can say that it leaves.
 #[test]
 fn a_result_that_only_the_lead_accepted_waits_for_the_owner() {
+    waits_if_decided(
+        "role='lead', permission='setting', setting=1, generation=1, reason='Fine.'",
+        "The Lead accepted",
+    );
+}
+
+/// The checks accepted a step before the last one. That starts the next step, and no more.
+#[test]
+fn work_with_a_step_that_only_the_checks_accepted_waits_for_the_owner() {
+    waits_if_decided(
+        "role='checks', permission='beforehand', beforehand=1
+        WHERE turn=(SELECT min(turn) FROM result_decisions)",
+        "Its checks accepted a step of it",
+    );
+}
+
+/// The work is there and the right rests. Then a decision about it is like this one, and the right goes on.
+fn waits_if_decided(like: &str, why: &str) {
     let (desk, orchard, project) = begun(None);
     allow(&orchard, &project, ("by_itself", true, false));
     let pausing = orchard.get(&format!("/api/projects/{project}/pause"));
@@ -441,13 +459,14 @@ fn a_result_that_only_the_lead_accepted_waits_for_the_owner() {
     assert_eq!(now["now"]["rests"], "This project is paused.");
     nothing_left(&desk);
     orchard.stop();
-    desk.place.sql("UPDATE result_decisions SET role='lead', permission='setting', setting=1, generation=1, reason='Fine.'");
+    desk.place
+        .sql(&format!("UPDATE result_decisions SET {like}"));
     let orchard = Orchard::start(&desk.place);
     nothing_left(&desk);
     let pausing = orchard.get(&format!("/api/projects/{project}/pause"));
     let on = json!({ "pause": pausing["newest"], "starts": [] });
     orchard.tap(&format!("/api/projects/{project}/go-on"), &on);
-    waits(&orchard, &task, "The Lead accepted");
+    waits(&orchard, &task, why);
     nothing_left(&desk);
 }
 

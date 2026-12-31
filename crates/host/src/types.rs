@@ -1022,6 +1022,14 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
+        /// Only the initial choice beside “Use the new checks”. Absent where it cannot apply.
+        checks_choice: bool,
+        /// The steps of the existing approval to which this choice applies.
+        checks_under: Vec<String>,
         /// What the owner approved to start by itself. Absent once all of it has started.
         starts_itself: StartsItself,
         /// The newest such approval, also once all of it has started. Send it back as `before` when
@@ -1996,6 +2004,19 @@ sent! {
         decision: Decided,
         /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
         offer: LeadOffer,
+        /// Present if the owner lets the checks accept such results and Orchard looks at this one before
+        /// the owner has to. They may decide it in any case.
+        checks_first: bool,
+        /// Why the owner has it although they let the checks accept such results.
+        checks_left: String,
+        /// Changed tests recognized by name on a step the checks left to the owner.
+        tests_touched: Vec<String>,
+        /// Other changed files the checks may use.
+        checks_touched: Vec<String>,
+        /// Orchard could only name part of what the checks might use.
+        files_incomplete: bool,
+        /// Orchard could read the change, but not tell which files a check uses.
+        check_uncertain: bool,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
@@ -2050,6 +2071,11 @@ sent! {
         repair: String,
     }
 
+    struct ByChecks {
+        /// Changed tests, fixtures and snapshots recognized by name.
+        tests: Vec<String>,
+    }
+
     /// What one worker says, and never a check that passed. So show who said it.
     struct Reviewed {
         word: ReviewWord,
@@ -2090,6 +2116,9 @@ sent! {
         receipt: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
+        /// Present if nobody decided it: every check had passed, and the owner allows that with
+        /// “Approve and start”.
+        by_checks: ByChecks,
         /// Every required check as it was at that moment, by name. One can run again later. Absent
         /// for a decision from before Orchard kept this.
         checks: Vec<CheckThen>,
@@ -2561,6 +2590,10 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
+        /// The Lead may accept these steps if started by hand, including those already underway.
+        lead_by_hand: Vec<String>,
+        /// The checks may accept these steps if this approval starts both the step and its successor.
+        checks_together: Vec<String>,
         /// Absent if the pack is not there any more.
         pack_from: PackFrom,
     }
@@ -3715,6 +3748,8 @@ received! {
         request_id: RequestId,
         /// `Project.checks` as on screen.
         checks: Vec<CheckCommand>,
+        /// The number of the continuing approval if the owner ticked the choice again.
+        accept_under: Option<i64>,
         /// `OlderChecks.checks` as on screen.
         was: Vec<CheckCommand>,
     }
@@ -3906,6 +3941,11 @@ received! {
         starts_from: String,
         /// `StartsItself.tries` that the owner chose, at most 3. Absent is 0.
         tries: Option<i64>,
+        /// Orchard may accept a step by itself if every check passes on it, but never a review or the
+        /// last step. Absent is false, and then the owner accepts each one.
+        checks_accept: Option<bool>,
+        /// The exact commands beside the tap. Required when checks may accept.
+        checks_shown: Option<Vec<CheckCommand>>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -3928,9 +3968,12 @@ received! {
         /// `Task.plan.version` on screen.
         plan: i64,
         asks: Option<Asks>,
-        /// Both as in `ByItself`.
+        /// These as in `ByItself`.
         starts_from: String,
         tries: Option<i64>,
+        checks_accept: Option<bool>,
+        /// The exact commands beside the tap. Required when checks may accept.
+        checks_shown: Option<Vec<CheckCommand>>,
     }
 
     /// Nothing of this starts by itself any more.
@@ -4569,6 +4612,8 @@ received! {
         pause: Option<i64>,
         /// As in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
+        /// Only the tasks and steps named at the tick, in list and workflow order.
+        checks_accept: Option<Vec<CheckedStep>>,
         /// With the same tap: Orchard may open the work of each task as a draft whose design this
         /// approves.
         drafts: Option<YesToDrafts>,
@@ -4578,6 +4623,8 @@ received! {
 
     /// One choice for each of `ProposalLine.optional`.
     struct LineOptional { key: String, chosen: Vec<ChosenOptional>, }
+
+    struct CheckedStep { key: String, step: String, }
 
     struct UsualAgent {
         /// `Project.agent` on screen.

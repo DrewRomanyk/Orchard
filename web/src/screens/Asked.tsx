@@ -17,6 +17,7 @@ import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
+import { acceptedByChecks, AcceptedSteps } from "./ChecksAccept.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
@@ -142,12 +143,14 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   const next = phase.tries?.next;
   // While its checks run, and once one failed, Orchard has it. The owner may step in at the bottom, but nobody asks them to.
   const goesBack = next?.is === "later" || next?.is === "again" ? next : undefined;
-  const usedUp = !lead && next?.is === "owner" ? next : undefined;
+  const first = !goesBack && result.checksFirst;
+  const usedUp = !lead && !first && next?.is === "owner" ? next : undefined;
   const says = (goesBack ?? usedUp)?.says;
   return (
     <div>
-      <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}Commit <Commit task={view.task} phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : first ? <>Orchard looks at the checks of <Inert text={phase.name} /> first</> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
+      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}{first && "If every one passes and nothing gives a reason for doubt, Orchard accepts it. You can decide it yourself. "}Commit <Commit task={view.task} phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      {!first && !lead && !goesBack && <AcceptedSteps {...acceptedByChecks(view.task)} />}
       <TalkAboutResult result={result} view={view} />
     </div>
   );

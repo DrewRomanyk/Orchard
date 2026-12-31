@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
+    accept::CHECKS_ACCEPT,
     beforehand::{Ended, Since, ended},
     handoff::{Asker, Blocked},
     needs_person::Action,
@@ -50,6 +51,9 @@ pub struct ByItself<'a> {
     /// How often Orchard may send work back by itself, for all the phases together. See
     /// [`orchard_core::tries`].
     pub tries: i64,
+    /// Every check that passes may accept a step for which another one follows, see
+    /// [`orchard_core::accept::Step`].
+    pub checks_accept: Option<&'a [crate::ProjectCheck]>,
 }
 
 /// How a task stood on the page when the owner said yes to more than one start of now. Whatever
@@ -124,6 +128,8 @@ pub struct GoesOnView {
 /// A phase that may start or go on now, because the owner said so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToStart {
+    /// Resume may start this only after the comparison of the preceding step.
+    pub after_files: bool,
     pub task: String,
     pub phase: String,
     pub account: String,
@@ -177,6 +183,8 @@ pub(crate) struct Beforehand {
     /// See [`ByItself::tries`].
     pub tries: i64,
     pub used: i64,
+    /// See [`ByItself::checks_accept`].
+    pub checks_accept: bool,
     /// The last phase of the task that changes files, by its ID and name.
     pub change: Option<(String, String)>,
 }
@@ -214,6 +222,11 @@ impl Beforehand {
             .filter(|(id, _)| open.any(|phase| phase.id == *id))
             .map(|(_, name)| &**name);
         (left > 0).then(|| says(change, left, self.used))
+    }
+
+    /// What it lets the checks do, as long as a step follows that it starts.
+    pub fn says_checks(&self) -> Option<String> {
+        (self.checks_accept && !self.phases.is_empty()).then(|| CHECKS_ACCEPT.into())
     }
 
     /// Something can still start because of it.
@@ -549,7 +562,22 @@ pub(crate) async fn ready(
                     ),
                 }
             };
-            let next = one.phases.iter().find(|phase| can(phase));
+            let mut next = one.phases.iter().find(|phase| can(phase));
+            let mut after_files = false;
+            if next.is_none()
+                && paused.is_some()
+                && one.checks_accept
+                && let Some((waiting, _)) = turn
+                    .phases
+                    .iter()
+                    .find(|(_, status)| **status == Status::Result)
+                && let Some(follows) =
+                    crate::checks_accept::after_acceptance(tx, space, &turn.task, one, waiting)
+                        .await?
+            {
+                next = one.phases.iter().find(|phase| phase.id == follows);
+                after_files = next.is_some();
+            }
             let next = match (next, one.may_try()) {
                 (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
                 (None, Some(phase)) => due(&mut *tx, space, &turn.task, &phase.id)
@@ -565,6 +593,7 @@ pub(crate) async fn ready(
             }
             let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                after_files,
                 needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: turn.task.clone(),
                 phase,
@@ -661,6 +690,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                 }
                 let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
                 all.push(ToStart {
+                    after_files: false,
                     needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                     task: task.clone(),
                     phase: phase.id.clone(),
@@ -785,8 +815,16 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let before = (number, holds);
         let what = (starts.account, phases, before, starts.pause, starts.keep);
         let said = starts.asks.with(json(&(what, starts.starts_from)));
-        with_tries(said, starts.tries)
+        with_checks(with_tries(said, starts.tries), starts.checks_accept)
     })
+}
+
+/// The same for a tap that does not let the checks accept anything.
+pub(crate) fn with_checks(said: String, accept: Option<&[crate::ProjectCheck]>) -> String {
+    match accept {
+        None => said,
+        Some(checks) => json(&(said, "checks accept", checks)),
+    }
 }
 
 /// A tap without a number says what it always said, so that it can come again after an update.
@@ -815,6 +853,19 @@ pub(crate) async fn add(
     had: Had,
 ) -> Result<std::result::Result<i64, Refusal>> {
     let space = tap.space;
+    if let Some(checks) = starts.checks_accept {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM checks_of WHERE space=? AND task=? AND list=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(json(checks))
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(Err(Refusal::Outdated));
+        }
+    }
     let account = starts.account;
     let phases: BTreeSet<_> = starts.phases.iter().map(|(id, _)| &**id).collect();
     if !(0..=MOST).contains(&starts.tries) {
@@ -867,6 +918,7 @@ pub(crate) async fn add(
         answers: None,
         without: None,
         tries: starts.tries,
+        checks_accept: starts.checks_accept.is_some(),
     };
     Ok(Ok(write(tx, tap, task, on, &phases).await?))
 }
@@ -878,6 +930,7 @@ struct On<'a> {
     answers: Option<&'a str>,
     without: Option<&'a str>,
     tries: i64,
+    checks_accept: bool,
 }
 
 /// The phase that asked goes on, on the account of the run with this generation and for whoever was
@@ -909,6 +962,7 @@ pub(crate) async fn add_answer(
         without,
         // The yes to the design keeps its own.
         tries: 0,
+        checks_accept: false,
     };
     write(tx, tap, run.try_get("task")?, on, &[(phase, generation)]).await?;
     Ok(())
@@ -926,8 +980,11 @@ async fn write(
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            answers,without,tries,designs,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, p.designs,
+            answers,without,tries,checks_accept,designs,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+            -- Where the owner set who accepts, no yes has this, also not once they take that back.
+            ?13 AND NOT EXISTS (SELECT 1 FROM tasks_with_setting c WHERE c.space=?1 AND c.task=?2),
+            p.designs,
             (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2)
@@ -945,6 +1002,7 @@ async fn write(
     .bind(on.without)
     .bind(on.tries)
     .bind(phases.first().map(|(phase, _)| *phase))
+    .bind(on.checks_accept)
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
@@ -994,7 +1052,7 @@ async fn select(
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
         "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
-        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
+        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries, b.checks_accept,
         (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
         c.id AS change, c.name AS change_name,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
@@ -1093,6 +1151,7 @@ async fn select(
             begun: only(begun),
             tries,
             used: row.try_get("used")?,
+            checks_accept: row.try_get("checks_accept")?,
             change: Option::zip(row.try_get("change")?, row.try_get("change_name")?),
         };
         all.push((row.try_get("task")?, one));

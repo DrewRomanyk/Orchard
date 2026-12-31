@@ -685,6 +685,8 @@ impl Visitor {
             },
             asks: asks.clone(),
             tries,
+            checks_accept: None,
+            checks_shown: None,
         };
         let approval = Approval {
             effects: None,

@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
 import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
+import { acceptedByChecks, AcceptedSteps } from "./ChecksAccept.tsx";
 import { RowLink } from "./RowLink.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { GROUPS, groupOf } from "../frame/state.ts";
@@ -294,10 +295,10 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word, scope: ready.review?.scope, outside: ready.outside },
     effects: task.afterAcceptance?.accept.map(({ fact }) => fact) ?? [],
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
-    steered: ready.steered, offer: ready.offer, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
+    accepted: acceptedByChecks(task), steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
     effects: "what accepting does", result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
-    steered: steeredChanged, offer: "why you have this, and not the Lead", newest: "the newest revision", older: "the checks of the project",
+    accepted: "which steps Orchard accepted", steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
@@ -334,6 +335,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     const fine = few.length === 0 && checks.length > 0 && checks.every(({ state }) => state === "pass");
     return draw(
       <>
+        {task && <AcceptedSteps {...acceptedByChecks(task)} />}
         {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
         {task?.afterAcceptance && <Effects after={task.afterAcceptance} tap="accept" />}

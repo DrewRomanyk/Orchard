@@ -23,12 +23,14 @@ use crate::{
     board::{Board, Look, PlanView},
     briefs,
     checks::{CheckState, ProjectCheck},
+    checks_accept::looks_first,
     conversations::{self, SameAgent, could_go_on},
     findings::{self, ChangeReview, FindingAnswer},
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
     interrupts::{EditsTo, InterruptView, interrupt},
+    lead_accepts,
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -375,7 +377,20 @@ pub struct ResultView {
     pub steered: Option<Steered>,
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
+    /// Present if the owner lets the checks accept such results and Orchard looked at this one.
+    pub looked: Option<CheckLook>,
     pub decision: Option<Decision>,
+}
+
+/// What Orchard saw when it looked whether the checks may accept a result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckLook {
+    pub incomplete: bool,
+    pub uncertain: bool,
+    /// Why the owner has it, or `None` if it was accepted.
+    pub because: Option<String>,
+    /// The tests and scripts that the change touches, so a check can say something else by it.
+    pub tests: Vec<String>,
 }
 
 /// The parts of a change that are outside the approved design, in the words of one review. It holds also
@@ -412,6 +427,9 @@ pub struct Decision {
     /// The Lead's own reason, if it accepted this by the owner's setting. `by` is then the account
     /// that it worked on.
     pub lead_said: Option<String>,
+    /// Nobody decided it: every check had passed, and a yes of the owner allows that. `by` is then
+    /// `orchard`.
+    pub by_checks: bool,
     /// It was accepted although not every check had passed.
     pub despite_checks: bool,
     /// What it rested on. `None` for one from before Orchard kept that.
@@ -550,12 +568,17 @@ pub struct PhaseSummary {
     /// The newest one that a reopened phase did not undo.
     pub result: Option<ResultView>,
     pub tries: TriesView,
+    /// Orchard looks at its result before the owner has to, because the checks may accept it.
+    pub checks_first: bool,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskView {
+    pub checks_choice: Option<bool>,
+    pub checks_under: Vec<String>,
+    pub lead_may_accept: Option<Vec<String>>,
     pub summary: TaskSummary,
     pub outcome: String,
     /// The connected tool whose draft the owner made this task of, by the owner's name for it.
@@ -1574,7 +1597,36 @@ impl Store {
         .bind(task)
         .fetch_optional(&mut *tx)
         .await?;
+        let lead_may_accept =
+            lead_accepts::at_approval(&mut tx, space, task, &summary.phases).await?;
+        let (checks_choice, checks_under) = match summary
+            .plan
+            .starts
+            .as_ref()
+            .filter(|_| lead_may_accept.is_none())
+        {
+            Some(starts) if starts.ended.is_none() => {
+                let current = crate::beforehand::read(&mut tx, space, Some(task)).await?;
+                match current.get(task) {
+                    Some(one) => {
+                        let ids = crate::checks_accept::choice(&mut tx, space, task, one).await?;
+                        let names = summary
+                            .phases
+                            .iter()
+                            .filter(|p| ids.contains(&p.id))
+                            .map(|p| p.name.clone())
+                            .collect();
+                        ((!ids.is_empty()).then_some(one.checks_accept), names)
+                    }
+                    None => (None, vec![]),
+                }
+            }
+            _ => (None, vec![]),
+        };
         Ok(Some(TaskView {
+            checks_choice,
+            checks_under,
+            lead_may_accept,
             drafted_by,
             came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
@@ -2155,6 +2207,16 @@ impl TaskLine {
 }
 
 impl TaskView {
+    /// A workflow may name the Lead, but an automatic worker cannot pass work on to it.
+    /// See `Lead::may_take_from`. For an unstarted step this column applies to a manual start.
+    pub fn lead_by_hand(&self) -> Option<Vec<String>> {
+        let names = self.lead_may_accept.as_ref()?;
+        let manual = self.summary.phases.iter().filter(|phase| {
+            names.contains(&phase.name) && !phase.run.as_ref().is_some_and(|run| run.automatic)
+        });
+        Some(manual.map(|phase| phase.name.clone()).collect())
+    }
+
     /// The number of the owner's yes that a worker of this step works from now, or 0: a yes to the brief
     /// for a step that designs, and else the approval.
     pub fn yes_for(&self, position: usize) -> i64 {
@@ -2351,6 +2413,7 @@ impl ResultView {
                 at: row.try_get("decided_at")?,
                 note: row.try_get("note")?,
                 lead_said: row.try_get("lead_said")?,
+                by_checks: row.try_get("by_checks")?,
                 despite_checks: row.try_get("despite_checks")?,
                 rested_on: RestedOn::from(row)?,
             }),
@@ -2393,6 +2456,18 @@ impl ResultView {
                 }),
                 false => None,
             },
+            looked: (row.try_get::<Option<&str>, _>("checks_touched")?)
+                .map(|touched| {
+                    let mut files = lead_accepts::read(touched)?;
+                    files.checks.append(&mut files.others);
+                    Ok::<_, sqlx::Error>(CheckLook {
+                        incomplete: files.incomplete,
+                        uncertain: files.uncertain,
+                        because: row.try_get("checks_because")?,
+                        tests: files.checks,
+                    })
+                })
+                .transpose()?,
             decision,
         })
     }
@@ -2506,6 +2581,7 @@ async fn phase_summaries(
             WHERE m.space=r.space AND m.phase=r.phase AND e.kind='note' AND e.connection IS NULL
                 AND e.key=r.id LIMIT 1) END AS receipt,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
+        d.role IS 'checks' AS by_checks, k.owner_because AS checks_because, coalesce(d.owner_files,k.touched,o.touched) AS checks_touched,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL
@@ -2522,6 +2598,7 @@ async fn phase_summaries(
         JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
+        LEFT JOIN check_looks k ON k.space=r.space AND k.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
     )
     .bind(space)
@@ -2560,6 +2637,7 @@ async fn phase_summaries(
         let had = tried.remove(&id).unwrap_or_default();
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
+            checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
             number: row.try_get("position")?,
             name: row.try_get("name")?,
             designs: row.try_get("designs")?,
