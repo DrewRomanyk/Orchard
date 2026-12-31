@@ -133,3 +133,45 @@ test("a name saves alone while a check stays a draft, including after reload", a
   await expect(page.getByText(/None here, so nothing tests/)).toBeVisible();
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?/.test(what)));
 });
+
+test("two windows compare only the name and retry without starting work", async ({ page, orchard, wrong }) => {
+  await orchard.open("projects/new");
+  await useRepository(page);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  await page.goto(page.url() + "/settings");
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const name = page.getByLabel("Name", { exact: true });
+  const began = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/projects/*/name", async (route) => {
+    began.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const before = orchard.sent().length;
+  await name.fill("Mine");
+  await began.promise;
+  await other.getByLabel("Name", { exact: true }).fill("Theirs");
+  await expect(other.locator("h1")).toHaveText("Settings of Theirs");
+  release.resolve();
+  await expect(page.getByText("Saved elsewhere: Theirs")).toBeVisible();
+  await expect(page.getByText("Yours: Mine")).toBeVisible();
+  await page.getByRole("button", { name: "Keep mine" }).click();
+  await expect(other.locator("h1")).toHaveText("Settings of Mine");
+  await other.close();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  orchard.stop();
+  await name.fill("Offline change");
+  await expect(page.getByText("Offline. Not saved.")).toBeVisible();
+  orchard.up = true;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Settings of Offline change");
+  const writes = orchard.sent().slice(before);
+  expect(writes.map(({ path }) => path.split("/").pop())).toEqual(["name", "name", "name", "name"]);
+  for (const { body } of writes) expect(Object.keys(body).sort()).toEqual(["name", "requestId", "was"]);
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/repository\?|^409 .*\/name$/.test(what)));
+});

@@ -1403,9 +1403,10 @@ export class Mock {
     if (kind === "projects" && part === "name") {
       const project = this.project(id);
       if (!repeat) {
-        if (project.name !== body.was) throw outdated("The name changed.");
-        this.#checkNew(body.name, []);
-        project.name = body.name.trim();
+        const { name, was } = body as T.RenameProject;
+        if (project.name !== was) throw outdated("The name changed.");
+        this.#checkNew(name, []);
+        project.name = name.trim();
         this.changed([], [id]);
       }
       return project;
