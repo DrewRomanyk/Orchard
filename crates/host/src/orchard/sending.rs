@@ -43,6 +43,7 @@ use super::{
     merges::COMPARING,
     newer,
     owner::{Did, did, outdated, tap},
+    review_text::named_place,
     runner,
     runs::now,
     show,
@@ -308,12 +309,19 @@ impl<'a> Finished<'a> {
         }
         // A phase that changed no file can still know what is missing.
         let mut told = BTreeSet::new();
-        let gaps = self.done.iter().flat_map(|(_, _, result)| &result.gaps);
-        let gaps: Vec<_> = gaps.filter(|gap| told.insert(*gap)).collect();
+        let gaps = self.done.iter().flat_map(|(_, _, result)| {
+            // The owner accepted this review with what it found.
+            let found = result.findings.iter().map(|one| match &one.place {
+                None => one.text.clone(),
+                Some((file, line)) => format!("{}: {}", named_place(file, *line), one.text),
+            });
+            found.chain(result.gaps.iter().cloned())
+        });
+        let gaps: Vec<_> = gaps.filter(|gap| told.insert(gap.clone())).collect();
         if !gaps.is_empty() {
             text += "**What is missing**\n\n";
             for gap in gaps {
-                let _ = writeln!(text, "- {}", gap.trim());
+                let _ = writeln!(text, "- {}", gap.trim().replace('\n', "\n  "));
             }
             text += "\n";
         }
@@ -1281,6 +1289,7 @@ impl Orchard {
             let why = "Only the result that this accepts can be sent with it.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
+        let choice = serde_json::to_string(&then).expect("publication fields have JSON values");
         let send = SendPullRequest {
             request_id: decision.request_id.second(),
             sends: then.sends,
@@ -1316,7 +1325,9 @@ impl Orchard {
             // A right to open must not send it first, without the words that the owner saw.
             lock(&orchard.accepting).insert(task.clone());
             let done = async {
-                orchard.decide(&owner, &phase, decision).await?;
+                orchard
+                    .decide(&owner, &phase, decision, Some(&choice))
+                    .await?;
                 let sent = orchard.record(&owner, &task, send, new).await;
                 sent.map_err(accepted)
             };

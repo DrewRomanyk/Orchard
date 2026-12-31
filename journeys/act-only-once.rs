@@ -3473,18 +3473,62 @@ async fn before_retry_questions(post: &Post) -> Result<()> {
     Ok(())
 }
 
+async fn an_older_action_after_a_refused_retry(post: &Post) -> Result<(String, String)> {
+    let first = done(post.taps(post.reading().await?, None).await?);
+    post.ends(&first, ActionState::Unsure).await?;
+    let retry = done(
+        post.taps_for(SEND, post.reading().await?, None, Some(&first))
+            .await?,
+    );
+    post.ends(&retry, ActionState::Refused).await?;
+    let next = done(post.taps(post.reading().await?, None).await?);
+    Ok((first, next))
+}
+
+#[tokio::test]
+async fn an_older_question_stays_when_the_next_letter_has_different_input() -> Result<()> {
+    for state in [ActionState::Did, ActionState::Asked] {
+        let mut post = Post::open().await?;
+        before_retry_questions(&post).await?;
+        let (first, next) = an_older_action_after_a_refused_retry(&post).await?;
+        sqlx::query("UPDATE artifact_actions SET input=json_set(input,'$.pages',2) WHERE id=?")
+            .bind(&next)
+            .execute(&post.desk.raw)
+            .await?;
+        post.ends(&next, state).await?;
+        post.desk.restart().await?;
+        let open = post.desk.store.open_actions("home").await?;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, first);
+        assert_eq!(
+            post.taps(post.reading().await?, None).await?,
+            Tapped::Refused(Refusal::StillUnsure)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_request_for_the_same_letter_covers_an_older_question() -> Result<()> {
+    let mut post = Post::open().await?;
+    before_retry_questions(&post).await?;
+    let (first, next) = an_older_action_after_a_refused_retry(&post).await?;
+    post.ends(&next, ActionState::Asked).await?;
+    post.desk.restart().await?;
+    let store = &post.desk.store;
+    assert!(store.open_actions("home").await?.is_empty());
+    assert!(store.action("home", &first).await?.unwrap().tried_again);
+    done(post.taps(post.reading().await?, None).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn old_questions_with_later_successes_stay_out_of_home() -> Result<()> {
     let mut post = Post::open().await?;
     before_retry_questions(&post).await?;
     let mut lost = vec![];
     for _ in 0..6 {
-        let first = done(post.taps(post.reading().await?, None).await?);
-        post.ends(&first, ActionState::Unsure).await?;
-        let reading = post.reading().await?;
-        let retry = done(post.taps_for(SEND, reading, None, Some(&first)).await?);
-        post.ends(&retry, ActionState::Refused).await?;
-        let plain = done(post.taps(post.reading().await?, None).await?);
+        let (first, plain) = an_older_action_after_a_refused_retry(&post).await?;
         post.ends(&plain, ActionState::Did).await?;
         lost.push(first);
     }

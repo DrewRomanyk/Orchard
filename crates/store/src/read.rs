@@ -21,9 +21,10 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
-    briefs::{self, FindingAnswer},
+    briefs,
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
+    findings::{self, ChangeReview, FindingAnswer},
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
@@ -474,6 +475,8 @@ pub struct TaskView {
     pub design: Option<String>,
     /// The newest review of each version that has one, in the order of the versions.
     pub design_reviews: Vec<DesignReview>,
+    /// The newest review of the change by each step that is one.
+    pub change_reviews: Vec<ChangeReview>,
     /// What changed since the approved revision, if the newest one is not approved.
     pub edit: Option<Edit>,
     /// The open questions that the next approval closes.
@@ -821,25 +824,79 @@ pub struct Changes {
     pub artifacts: Vec<String>,
 }
 
+struct Hold {
+    account: String,
+    person: Option<String>,
+    limit: AtLimit,
+    shown: bool,
+    free: Vec<Option<String>>,
+}
+
+pub(crate) struct Limits(Vec<Hold>);
+
+impl Limits {
+    // Without a confirmed identity any hold on the account may apply. Keep the query's priority order.
+    fn on_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> impl Iterator<Item = &'a Hold> {
+        self.0.iter().rev().filter(move |h| {
+            h.account == id && (h.person.is_none() || who.is_none() || h.person.as_deref() == who)
+        })
+    }
+
+    pub(crate) fn for_plan<'a>(&'a self, id: &'a str, who: Option<&'a str>) -> Option<&'a AtLimit> {
+        self.on_plan(id, who).find(|h| h.shown).map(|h| &h.limit)
+    }
+
+    pub(crate) fn for_model<'a>(
+        &'a self,
+        id: &'a str,
+        who: Option<&'a str>,
+        model: Option<&str>,
+    ) -> Option<&'a AtLimit> {
+        self.on_plan(id, who)
+            .find(|h| !h.free.iter().any(|m| m.as_deref() == model))
+            .map(|h| &h.limit)
+    }
+
+    pub(crate) fn holds(&self, id: &str, who: Option<&str>, model: Option<&str>) -> bool {
+        self.for_model(id, who, model).is_some()
+    }
+}
+
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
 /// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
     more: i64,
-) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(concat!(
-        crate::limits::limit_facts!(),
-        ", held AS (SELECT * FROM hits h WHERE NOT EXISTS (
-            SELECT 1 FROM worked n WHERE n.account=h.account AND n.started_at>h.ended_at
-            -- A lighter model that works says nothing about another one that reached the limit.
-            AND NOT (h.asked_model IS NOT n.asked_model AND n.lighter)))
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
-        FROM held h WHERE unixepoch()-?2<until_at
-        -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
-        -- would come back once that time is over.
-        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND NOT k.guessed
-            AND k.until_at>unixepoch(h.ended_at)))
+) -> Result<Limits> {
+    type Row = (
+        String,
+        Option<String>,
+        String,
+        String,
+        i64,
+        bool,
+        bool,
+        String,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(concat!(
+        crate::limits::recoveries!(),
+        ", holds AS (SELECT h.*,
+            -- A fallback keeps its own model hold even when an ordinary run clears the account display.
+            NOT recovered AND NOT (h.lighter AND json_array_length(h.hit_models)=1 AND EXISTS (SELECT 1 FROM worked w
+                WHERE w.account=h.account AND w.person IS h.person AND NOT w.lighter
+                AND w.started_at>h.ended_at AND (h.person IS NOT NULL OR h.account NOT IN plans))) AS shown
+            FROM recovery h),
+        timed AS (SELECT h.*,
+            -- A new hit cancels earlier proof even when a known reset takes precedence over its guess.
+            CASE WHEN guessed THEN (SELECT max(k.until_at) FROM holds k WHERE k.shown AND k.account=h.account
+                AND k.person IS h.person AND NOT k.guessed AND k.until_at>unixepoch(h.ended_at)) END AS named
+            FROM holds h)
+        SELECT account, person, detail, strftime('%Y-%m-%dT%H:%M:%SZ',coalesce(named,until_at),'unixepoch'),
+            coalesce(named,until_at), guessed AND named IS NULL,
+            shown AND named IS NULL, proven, CASE WHEN recovered THEN hit_models END
+        FROM timed WHERE unixepoch()-?2<min(until_at,coalesce(named,until_at))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until_at, ended_at"
     ))
@@ -847,18 +904,31 @@ pub(crate) async fn limits(
     .bind(more)
     .fetch_all(from)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(account, said, until, until_at, guessed)| {
-            let limit = AtLimit {
-                said,
-                until,
-                until_at,
-                guessed,
-            };
-            (account, limit)
-        })
-        .collect())
+    Ok(Limits(
+        rows.into_iter()
+            .map(
+                |(account, person, said, until, until_at, guessed, shown, proven, recovered)| {
+                    let mut free: Vec<Option<String>> = from_json(&proven)?;
+                    if let Some(names) = recovered {
+                        free.extend(from_json::<Vec<Option<String>>>(&names)?);
+                    }
+                    let limit = AtLimit {
+                        said,
+                        until,
+                        until_at,
+                        guessed,
+                    };
+                    Ok(Hold {
+                        account,
+                        person,
+                        limit,
+                        shown,
+                        free,
+                    })
+                },
+            )
+            .collect::<Result<_>>()?,
+    ))
 }
 
 pub(crate) async fn upstream(
@@ -983,6 +1053,15 @@ impl Store {
     }
 
     pub async fn accounts(&self, space: &str) -> Result<Vec<AccountView>> {
+        self.accounts_for(space, |_| None).await
+    }
+
+    /// Use the plan the tool reports now, even before its first run.
+    pub async fn accounts_for(
+        &self,
+        space: &str,
+        who: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<AccountView>> {
         type Row = (
             String,
             String,
@@ -995,7 +1074,7 @@ impl Store {
             Option<u8>,
         );
         let mut tx = self.0.begin().await?;
-        let mut limits = limits(&mut *tx, space, 0).await?;
+        let limits = limits(&mut *tx, space, 0).await?;
         let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
@@ -1009,7 +1088,7 @@ impl Store {
         Ok(rows
             .map(
                 |(id, name, kind, budget, balanced, by_use, number, plugin, keeps)| AccountView {
-                    limit: limits.remove(&id),
+                    limit: limits.for_plan(&id, who(&id).as_deref()).cloned(),
                     at_limit: chosen.remove(&id),
                     id,
                     name,
@@ -1217,6 +1296,7 @@ impl Store {
             brief,
             design,
             design_reviews,
+            change_reviews: findings::of_change(&mut tx, space, task).await?,
             edit,
             closes,
             phases,
@@ -1922,7 +2002,7 @@ impl ResultView {
             }),
             None => None,
         };
-        let findings = briefs::in_order(row.try_get("findings")?)?;
+        let findings = findings::in_order(row.try_get("findings")?)?;
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,

@@ -1128,3 +1128,34 @@ fn a_yes_in_spite_of_the_logs_is_over_once_the_time_begins_again() {
         assert!(!next(&schedule, &given).0.next, "{what}");
     }
 }
+
+#[test]
+fn each_number_has_one_allowance_even_when_the_step_begins_again() {
+    let mut last = Measured {
+        highest: 0.0,
+        lowest: 0.0,
+        samples: 1.0,
+        from: 0,
+        until: 1,
+    };
+    let start = last_report(None, None, 1);
+    assert_eq!(start, 1);
+    assert!(!overdue(start, FRESH + 1));
+    let late = FRESH + 2;
+    assert!(overdue(last_report(Some(start), None, late), late));
+    assert!(overdue(
+        last_report(Some(start), Some(Measurement::Values(last)), late),
+        late
+    ));
+    last.until = late;
+    for fresh in [Measurement::Values(last), Measurement::EmptyUntil(late)] {
+        let heard = last_report(Some(start), Some(fresh), late);
+        assert_eq!(heard, late);
+        assert!(!overdue(heard, late));
+        assert_eq!(
+            last_report(Some(heard), Some(Measurement::EmptyUntil(1)), late),
+            late
+        );
+    }
+    assert_eq!(last_report(Some(start), None, 0), 0);
+}

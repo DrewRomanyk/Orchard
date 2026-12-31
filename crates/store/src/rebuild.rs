@@ -58,6 +58,32 @@ pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "beforehand", &[]).await
 }
 
+/// Before this, only an agent that designs answered a finding, always with a version of its design.
+pub(crate) async fn finding_answers(tx: &mut SqliteConnection) -> Result<()> {
+    anew(tx, "finding_answers", &[]).await
+}
+
+/// A page can still have a file by number after another page deleted its project.
+pub(crate) async fn evidence_files(tx: &mut SqliteConnection) -> Result<()> {
+    let old = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table'
+        AND name='evidence_files' AND sql NOT LIKE '%AUTOINCREMENT%')";
+    if !sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        return Ok(());
+    }
+    anew(tx, "evidence_files", &[]).await?;
+    // An open page may still have pictures whose numbers the old table forgot on deletion.
+    let moved = tx
+        .execute(
+            "UPDATE sqlite_sequence SET seq=seq+(1<<40)
+             WHERE name='evidence_files' AND seq+(1<<40)+1 < (1<<53)",
+        )
+        .await?;
+    if moved.rows_affected() != 1 {
+        return Err(not_moved("no safe number for the next picture"));
+    }
+    Ok(())
+}
+
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
 ///
 /// The connection needs foreign keys off, or dropping the old table would delete what refers to it,
@@ -105,10 +131,14 @@ async fn keep_numbers(tx: &mut SqliteConnection, name: &str) -> Result<()> {
     if !sqlx::query_scalar(counts).fetch_one(&mut *tx).await? {
         return Ok(());
     }
-    sqlx::query("DELETE FROM sqlite_sequence WHERE name=?")
-        .bind(name)
-        .execute(&mut *tx)
-        .await?;
+    // When AUTOINCREMENT itself is new, the copy already set the right number.
+    sqlx::query(
+        "DELETE FROM sqlite_sequence WHERE name=?1 AND EXISTS (
+        SELECT 1 FROM sqlite_sequence WHERE name=?1||'_before')",
+    )
+    .bind(name)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO sqlite_sequence(name,seq)
         SELECT ?1, seq FROM sqlite_sequence WHERE name=?1||'_before'",
