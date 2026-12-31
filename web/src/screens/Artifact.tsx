@@ -130,7 +130,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   const holding = useChange("artifact");
   const { hold } = artifact;
   // This only takes away, so nothing on screen has to be right for it.
-  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: ({ hold: now }) => now?.underWay ? "On hold in Orchard. What goes on already can still merge it." : "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
+  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: ({ hold: now }) => !now?.own ? "The hold was taken away since." : now.underWay ? "On hold in Orchard. What goes on already can still merge it." : "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
   const busy = question !== undefined || opening || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
@@ -500,7 +500,7 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 /** Somebody else ended the draft, or there is another version since. The yes is to that one alone, so a later one asks again. */
 function WasDraft({ artifact, after: { again, byItself: acts }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
   const change = useChange();
-  const shown = useShown({ version: artifact.version ?? "", again, byItself: acts }, { version: "what stands there", again: "it was a draft again", byItself: actsChanged });
+  const shown = useShown({ version: artifact.version ?? "", reading: artifact.reading, again, byItself: acts }, { reading: "the reading", version: "what stands there", again: "it was a draft again", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It was a draft">
       <p><b className="font-semibold">It was a draft, or can have been one, so your rules rest here.</b> Look at what is there now{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}. Your yes counts for exactly that.</p>

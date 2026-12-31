@@ -112,7 +112,7 @@
           }
         }
       ],
-      "answers": [{ "held": "It is on hold: the label “hold”, set by kim. Nothing was merged." }]
+      "answers": [{ "held": { "says": "It is on hold: the label “hold”, set by kim. Nothing was merged.", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
     },    {
       "ask": {
         "question": "act",
@@ -168,7 +168,7 @@
           }
         }
       ],
-      "answers": [{ "held": "It is on hold: the label “hold”, set by kim. Nothing was merged." }]
+      "answers": [{ "held": { "says": "It is on hold: the label “hold”, set by kim. Nothing was merged.", "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2" } }]
     }
   ]
 }

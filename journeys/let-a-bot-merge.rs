@@ -580,3 +580,35 @@ fn a_hold_stops_the_retry_of_a_bot_merge() {
     assert_eq!(doors.orders(41), ["/merge"]);
     doors.host.stop();
 }
+
+/// A first look sees a label. The follow-up about the checks on that commit no longer does.
+#[test]
+fn a_hold_in_the_first_of_two_readings_stops_the_bot() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "looks again for parts");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    doors.labels(42, &["Do-Not-Merge"]);
+    hold.on();
+    let at = std::thread::scope(|scope| {
+        let link = scope.spawn(|| doors.add(42));
+        hold.until_there();
+        doors.labels(42, &[]);
+        hold.go_on();
+        link.join().unwrap()
+    });
+    let now = until("a decision on the merge", || {
+        let now = doors.host.get(&at);
+        if now["actions"][0]["state"].is_string() {
+            Ok(now)
+        } else {
+            Err(now)
+        }
+    });
+    assert_eq!(now["actions"][0]["state"], "asks", "{now}");
+    assert!(
+        text(&now["actions"][0]["why"]).contains("was on hold"),
+        "{now}"
+    );
+    assert!(doors.orders(42).is_empty());
+}

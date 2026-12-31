@@ -3161,6 +3161,8 @@ export type MergeHold = {
    * earlier version. No hold in Orchard stops that any more.
    */
   underWay: boolean,
+  /** The address that reported a queue entry, which can be different from this card. */
+  stopAt?: string,
   /** The owner set it in Orchard. */
   own?: OwnHold,
   /**
@@ -6480,6 +6482,8 @@ export type YesAfterDraft = {
   requestId: string,
   /** `ArtifactSummary.version` on screen. The yes is for that one alone. */
   version: string,
+  /** A hold that came after this reading ends the tap, even if it has since been lifted. */
+  reading?: number,
   /** `AfterDraft.again` on screen. The yes ends once it was a draft more often. */
   again: number,
   /**

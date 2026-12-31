@@ -1312,7 +1312,13 @@ fn only_a_kind_with_a_merge_says_that_somebody_holds_it() {
             "checked": [{"field": "test", "is": "passed"}],
             "reviewed": [{"field": "test", "is": "passed"}]});
     });
-    assert_eq!(says(&folder), Acted::Held("the label".into()));
+    assert_eq!(says(&folder), Acted::Held("the label".into(), None));
+    let newer = r#"console.log('{"held":{"says":"the label","version":"2"}}\n{"done":true}')"#;
+    fs::write(folder.path().join("main.mjs"), newer).unwrap();
+    assert_eq!(
+        says(&folder),
+        Acted::Held("the label".into(), Some("2".into()))
+    );
 }
 
 #[test]

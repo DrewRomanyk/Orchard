@@ -1,8 +1,6 @@
 //! A hold on one merge, for the page of an artifact and for the owner's taps. The store asks for it before
 //! anything merges, so nothing here decides whether something may happen. See decision 023.
 
-use std::sync::Arc;
-
 use orchard_core::{
     artifact::Values,
     merging::{HeldThere, held_there},
@@ -11,7 +9,7 @@ use orchard_store::{self as store, ArtifactView, HeldElsewhere, HoldView};
 
 use super::{
     Orchard, Reply, SPACE,
-    kinds::{Known, scalar},
+    kinds::{AllKinds, Known, scalar},
     owner::{did, tap},
     show::moment,
 };
@@ -128,7 +126,7 @@ impl Orchard {
     /// Absent if nothing here can merge it, or if it is merged. And why its merges cannot be tapped now.
     pub(super) async fn merge_hold(
         &self,
-        known: Option<&Arc<Known>>,
+        kinds: &AllKinds,
         there: &ArtifactView,
     ) -> Reply<(Option<MergeHold>, Option<String>)> {
         let own = self.store.hold(SPACE, &there.id).await?;
@@ -141,7 +139,19 @@ impl Orchard {
                 .as_ref()
                 .map(|(_, title)| title.clone().unwrap_or_default()),
         });
-        let Some(known) = known else {
+        let mut queued = false;
+        let mut stop_at = None;
+        for (name, link, fields) in self.store.merge_sources(SPACE, &there.id).await? {
+            let merge = kinds
+                .named(&name)
+                .and_then(|known| known.kind.merge.as_ref());
+            if merge.is_some_and(|merge| merge.is_under_way(&fields)) {
+                queued = true;
+                stop_at = link;
+                break;
+            }
+        }
+        let Some(known) = kinds.named(&there.kind) else {
             let Some(own) = shown else {
                 return Ok((None, None));
             };
@@ -153,7 +163,8 @@ impl Orchard {
                 own: Some(own),
                 there: None,
                 unknown: false,
-                under_way,
+                under_way: under_way || queued,
+                stop_at,
             });
             return Ok((only_own, None));
         };
@@ -189,7 +200,8 @@ impl Orchard {
             unknown: held_there(merge, &now) == HeldThere::Unknown
                 || other.as_ref().is_some_and(|one| !one.view.held),
             // An unsuccessful look gives no permission and cannot cancel a known queue entry.
-            under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&there.fields)),
+            under_way: asked || queued,
+            stop_at,
             own: shown,
         };
         let why = stops((own.as_ref(), other.as_ref()), known, there);

@@ -144,3 +144,17 @@ test("holding a queued pull request still points to the place to stop it", async
   await link.click();
   await expect(page.getByRole("dialog")).toContainText(url);
 });
+
+test("a repeated tap reports the hold as it is now", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await page.route("**/art-pull/hold", async (route) => {
+    // A repeat returns today's state without writing the hold a second time.
+    // Sending it to the mock would announce a new hold on the live stream too.
+    await route.fulfill({ json: orchard.mock.artifacts.shown("art-pull") });
+  });
+  await menu(page).click();
+  await page.getByRole("menuitem", { name: "Hold the merge" }).click();
+  await expect(page.getByText("The hold was taken away since.")).toBeAttached();
+  await expect(held(page)).toHaveCount(0);
+  await expect(page.getByText("On hold. Nothing merges it now.")).toHaveCount(0);
+});

@@ -70,6 +70,8 @@ pub struct DraftYes<'a> {
     pub artifact: &'a str,
     /// What was on screen.
     pub version: &'a str,
+    /// The reading on which this was tapped. Older pages omit it.
+    pub reading: i64,
     /// [`DraftKept::again`] on screen.
     pub again: i64,
     /// What the owner read that happens there from then on without asking them.
@@ -95,7 +97,7 @@ impl Store {
         }
         let found = sqlx::query(&format!(
             "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
-                link, was_draft, drafted_again, {HAS_YES}
+                link, was_draft, drafted_again, reading, merge_after, {HAS_YES}
             FROM artifacts a WHERE space=? AND id=?"
         ))
         .bind(tap.space)
@@ -116,7 +118,14 @@ impl Store {
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
         let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
-        if !readable || overtaken || !on_screen || !read || is != Drafted::Unapproved {
+        let current = row.try_get::<i64, _>("merge_after")?..=row.try_get::<i64, _>("reading")?;
+        if !current.contains(&yes.reading)
+            || !readable
+            || overtaken
+            || !on_screen
+            || !read
+            || is != Drafted::Unapproved
+        {
             return Ok(Refusal::Outdated.into());
         }
         keep_yes(&mut tx, tap, yes, None, now).await?;

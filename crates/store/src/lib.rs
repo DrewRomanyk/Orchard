@@ -663,6 +663,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown'))",
         ),
         ("artifacts", "held_until", "INTEGER"),
+        ("artifacts", "merge_after", "INTEGER NOT NULL DEFAULT 0"),
         (
             "needs_person",
             "artifact",

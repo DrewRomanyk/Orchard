@@ -486,6 +486,7 @@ impl Orchard {
         let said = DraftYes {
             artifact,
             version: &yes.version,
+            reading: yes.reading.unwrap_or_default(),
             again: yes.again,
             names: &titles(yes.by_itself.as_deref()),
             tasks: &tasks_of(&there),

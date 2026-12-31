@@ -13,7 +13,7 @@ type Own = NonNullable<MergeHold["own"]>;
 /** What stops every merge of it, who set that, and the way to take it back. Taking it back merges nothing. */
 export function OnHold({ artifact, hold }: { artifact: Artifact; hold: MergeHold }) {
   // Nobody could read the rest of it either, and the page says that already.
-  const address = openableAddress(artifact.link);
+  const address = openableAddress(hold.stopAt) ?? openableAddress(artifact.link);
   const unknown = hold.unknown && artifact.state === "known";
   if (!hold.own && hold.there === undefined && !unknown) return null;
   return (
@@ -34,7 +34,7 @@ function End({ artifact, own }: { artifact: Artifact; own: Own }) {
   return (
     <>
       <p className="text-sm text-muted-foreground">Taking it away merges nothing{own.on && ", and ends it there too"}. What is there now then waits for your tap, and your rules act again from the next version on.</p>
-      <Act change={change} shown={shown} onAct={({ number }) => void change.send<Artifact, EndHold>(`${paths.artifact(artifact.id)}/hold/end`, { number }, { say: "The hold is gone. Nothing was merged.", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Take the hold away</Act>
+      <Act change={change} shown={shown} onAct={({ number }) => void change.send<Artifact, EndHold>(`${paths.artifact(artifact.id)}/hold/end`, { number }, { say: ({ hold }) => hold?.own ? "There is still a hold in Orchard." : "The hold is gone. Nothing was merged.", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Take the hold away</Act>
     </>
   );
 }
