@@ -200,8 +200,10 @@ test("a new automatic rule stops a release from the old page", async ({ page, or
     await route.continue();
   });
   await held(page).getByRole("button", { name: "Take the hold away" }).click();
-  await expect(page.getByText("This has changed since the page showed it.")).toBeVisible();
+  await expect(page.getByText("What happens without the hold has changed.")).toBeVisible();
   expect(pull.held?.number).toBe(3);
+  await expect(held(page)).toContainText(words);
+  await expect(page.getByRole("button", { name: "I read what changed" })).toBeVisible();
   await page.reload();
   await expect(held(page)).toContainText(words);
 });

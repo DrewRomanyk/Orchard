@@ -1698,12 +1698,35 @@ fn releasing_from_the_other_task_says_when_the_bot_will_merge() {
                 "data: {},",
                 r#"data: {}, link: "https://acme.example/menu","#,
             );
+            let program = program.replace(
+                "fields: { state, ready, agreed }",
+                "fields: { state, ready, agreed, held: false }",
+            );
+            let program = program.replace(
+                r#"const asked = JSON.parse(readFileSync(0, "utf8"));"#,
+                r#"import { createInterface } from "node:readline";
+const input = createInterface({ input: process.stdin });
+const lines = input[Symbol.asyncIterator]();
+const asked = JSON.parse((await lines.next()).value);
+if (asked.question === "act") {
+  say({ mayI: true });
+  if (!JSON.parse((await lines.next()).value).yes) throw Error("No permission");
+}
+input.close();"#,
+            );
             fs::write(main, program).unwrap();
             let path = ticket.join("kind.json");
             let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            for action in kind["actions"].as_array_mut().unwrap() {
+                action["asksBefore"] = true.into();
+            }
             kind["fields"][1]["perVersion"] = true.into();
             let ready = json!([{"field":"ready","is":true}]);
-            kind["merge"] = json!({"unopposed":ready,"checked":ready,"reviewed":ready});
+            kind["fields"].as_array_mut().unwrap().extend([
+                json!({"name":"held","title":"Held","type":"yes_no"}),
+                json!({"name":"held_by","title":"Held by","type":"text"}),
+            ]);
+            kind["merge"] = json!({"hold":"held","heldBy":"held_by","unopposed":ready,"checked":ready,"reviewed":ready});
             fs::write(path, kind.to_string()).unwrap();
             Orchard::start(place)
         });

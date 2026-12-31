@@ -544,8 +544,17 @@ fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
     let (point, hold) = program::Hold::at(&place, "a rule began|a kind did it");
     let temp = tempfile::tempdir().unwrap();
     let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
-    hold.on();
+    doors.labels(42, &["Do-Not-Merge"]);
     let at = doors.add(42);
+    let host = &doors.host;
+    let project = host.task(&doors.task)["projectId"].clone();
+    let rule = json!({"kindId":"orchard/pull-request","action":"merge","artifactId":host.get(&at)["id"],
+        "who":"by_itself","when":"as_soon_as_possible","again":{"tries":1,"minutes":1},
+        "conditions":[],"input":[],"number":0,"shown":doors.yes(&at)["shown"]});
+    host.tap(&format!("/api/projects/{}/rules", text(&project)), &rule);
+    hold.on();
+    doors.labels(42, &[]);
+    host.tap(&format!("{at}/look"), &json!({}));
     hold.until_there();
     doors.labels(42, &["Do-Not-Merge"]);
     hold.on();
@@ -724,10 +733,13 @@ fn a_hold_before_or_after_the_last_permission_for_an_owner_tap() {
         hold.on();
         std::thread::scope(|scope| {
             let action = scope.spawn(|| {
+                let receipt = host.tap(&act, &yes);
                 if sent {
-                    host.tap(&act, &yes);
+                    assert_eq!(receipt["state"], "asked", "{receipt}");
                 } else {
-                    assert_eq!(host.refused(&act, &yes).0, 422);
+                    assert_eq!(receipt["state"], "refused", "{receipt}");
+                    assert!(text(&receipt["says"]).contains("hold"), "{receipt}");
+                    assert!(receipt["request"].is_null(), "{receipt}");
                 }
             });
             hold.until_there();
