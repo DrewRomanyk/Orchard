@@ -270,6 +270,7 @@ words! {
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     /// `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
     /// which of the two.
+    /// `to_merge` is an accepted pull request ready for the owner to merge.
     /// `to_settle` is accepted work that GitHub calls merged and that Orchard does not find. Only the
     /// owner can say whether it is in.
     /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
@@ -278,7 +279,7 @@ words! {
     /// it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
     enum InboxKind {
         Question, Result, Stopped, Continue, AcceptBrief, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Action, News, Wish, ToOpen, Rollout, ToSettle,
+        Done, Branch, PullRequest, Action, News, Wish, ToOpen, Rollout, ToSettle, ToMerge,
     }
     /// `changed`: somebody reviewed a version before it, and the owner can approve this one all the same.
     /// `never`: no review of a design for this brief is complete, see `Designing.needsReview`.
@@ -316,6 +317,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
+    enum AcceptanceKind { Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -975,6 +977,29 @@ sent! {
     /// Which task a short name is about.
     struct FoundTask { task_id: Id, }
 
+    /// The target and timing are part of the decision. Progress towards it changes only the sentence.
+    struct AcceptanceEffect {
+        fact: AcceptanceFact,
+        says: String,
+        ;
+        /// A condition has no field title. These are the owner's rules in full.
+        rules: Vec<String>,
+    }
+
+    /// What each possible tap on the final result means now. No right is granted here.
+    struct AfterAcceptance {
+        accept: Vec<AcceptanceEffect>,
+        only_accept: Vec<AcceptanceEffect>,
+        send: Vec<AcceptanceEffect>,
+        send_draft: Vec<AcceptanceEffect>,
+        nothing: String,
+        /// This exact work is in a draft or on its way there already.
+        has_work: bool,
+        ;
+        /// The earlier result made final by going on without the remaining steps.
+        ends_with: Id,
+    }
+
     struct Task {
         #[serde(flatten)]
         summary: TaskSummary,
@@ -1000,6 +1025,10 @@ sent! {
         /// the owner approves another one. Absent if there never was one.
         starts_before: StartsShown,
         pull_request: SentPullRequest,
+        after_acceptance: Box<AfterAcceptance>,
+        after_ending: Box<AfterAcceptance>,
+        /// What is merging a confirmed pull request, or what the rule waits for.
+        merging: String,
         /// What the owner went on without.
         left_out: LeftOut,
         /// What the owner can go on without now.
@@ -3213,6 +3242,27 @@ sent! {
     }
 }
 
+/// What the tap rests on. Progress words (for example which checks have passed) can change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptanceFact {
+    pub kind: AcceptanceKind,
+    pub target: String,
+    pub later: bool,
+    pub then: Vec<AcceptanceAction>,
+}
+
+/// The follow-up action and its conditions, without display text or current readings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptanceAction {
+    pub action: Id,
+    pub shown: String,
+    pub conditions: Vec<Condition>,
+}
+
 /// All that would leave this computer, besides the files, the title and the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -3616,7 +3666,7 @@ received! {
     }
 
     /// Goes on without the phases of `Task.rest`.
-    struct LeaveOut { request_id: RequestId, rest: Rest, }
+    struct LeaveOut { request_id: RequestId, rest: Rest, effects: Option<Vec<AcceptanceFact>>, }
 
     struct BringBack {
         request_id: RequestId,
@@ -3764,6 +3814,7 @@ received! {
 
     struct Approval {
         request_id: RequestId,
+        effects: Option<Vec<AcceptanceFact>>,
         revision: i64,
         /// The newest revision on screen. Approving an older one is possible, but never by
         /// accident.
@@ -4088,6 +4139,8 @@ received! {
         publication: i64,
         /// Every required check and its state as shown. "outdated" if any of them differs now.
         checks: Vec<SeenCheck>,
+        /// The effects of this choice on the final result. Absent means none.
+        effects: Option<Vec<AcceptanceFact>>,
         /// Needed to accept while a check failed, is missing or is still running.
         despite_checks: Option<bool>,
         decision: Verdict,

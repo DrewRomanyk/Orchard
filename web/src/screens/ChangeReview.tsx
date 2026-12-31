@@ -58,12 +58,14 @@ export function ReviewSays({ task, review, commit, phase, accounts }: { task: Ta
   const model = run && modelWord(run);
   return (
     <p>
-      <b>{review.word === "clear" ? "The review says: clear." : "The review says: findings."}</b>{" "}
-      {review.word === "clear" ? "It says that nothing has to be repaired before going on." : "Something has to be repaired or could not be checked."}{" "}
-      {review.scope && <>{SCOPE[review.scope]}{" "}</>}
+      {review.scope ? <>
+        <b>{review.word === "clear" ? "The review says: clear." : "The review says: findings."}</b>{" "}
+        {review.word === "clear" ? "It says that nothing has to be repaired before going on." : "Something has to be repaired or could not be checked."}{" "}
+        {SCOPE[review.scope]}
+      </> : <b>{review.word === "clear" ? "Review complete. No repairs needed." : "Review complete. See findings."}</b>}{" "}
       <span className="text-muted-foreground">
         {account && !account.plugin ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
-        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard. It looked at commit <Commit task={task} phase={phase} commit={commit} />.
+        {model ? <><Inert text={model} />.</> : "Nobody said which model."} This review does not count as a test. It looked at commit <Commit task={task} phase={phase} commit={commit} />.
       </span>
     </p>
   );

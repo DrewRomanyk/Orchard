@@ -1537,7 +1537,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let (pays, limits, mut models) = match kind {
         Plan::Claude => (
             "Claude Max plan",
-            vec![limit(None, "5 hours", 62, 3), limit(None, "Weekly", 48, 80)],
+            vec![],
             vec![
                 model("opus", "Opus 5.6", Some("claude-opus-5-6"), EFFORTS),
                 model("sonnet", "Sonnet 5.6", Some("claude-sonnet-5-6"), EFFORTS),
@@ -1623,6 +1623,12 @@ mod tests {
     use crate::RoomTools;
 
     const AT: &str = "2026-12-23T10:03:00.000Z";
+
+    #[test]
+    fn the_demo_does_not_invent_a_balance_for_claude() {
+        assert!(in_a_demo(Plan::Claude).1.left.limits.is_empty());
+        assert!(!in_a_demo(Plan::Codex).1.left.limits.is_empty());
+    }
 
     fn plain() -> Tools {
         let nowhere = Path::new("/nowhere");
@@ -1729,7 +1735,7 @@ mod tests {
             let left = demo.left(&tool.id, AT).unwrap().last.unwrap();
             let soon = left.read..left.read + 7 * 24 * 3600;
             let limits = left.found.unwrap().limits;
-            assert!(!limits.is_empty());
+            assert_eq!(limits.is_empty(), tool.kind == Plan::Claude, "{}", tool.id);
             let known = |one: &orchard_runner::LeftOf| {
                 one.lasts.is_some() && soon.contains(&one.resets.unwrap())
             };

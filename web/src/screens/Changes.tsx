@@ -4,6 +4,7 @@ import type { Phase, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Changed, ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
 import { Opens as Opening, ROW, ROWS } from "../components/row.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { artifactPanel } from "../ui/tabs.ts";
@@ -23,7 +24,8 @@ import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
 import { addressOf, PullRequestPart, standsOf, WhatWasSent } from "./PullRequest.tsx";
 import { PrBadge } from "./PullState.tsx";
-import { ChangesRow, isOlder, MadeRows, Result } from "./Result.tsx";
+import { Totals } from "./Files.tsx";
+import { isOlder, MadeRows, Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
 import { asidesOf, ToMade, whoTakes } from "./Shown.tsx";
 import { StepBar } from "./StepBar.tsx";
@@ -146,7 +148,7 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
   const matches = task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId);
   const artifact = matches.length === 1 ? matches[0]?.artifact : undefined;
   const title = <><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></>;
-  const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
+  const [files, added, removed] = ["files", "added", "removed"].map((key) => artifact?.fields.find(({ name }) => name === key)?.value);
   const address = addressOf(sent);
   const state = standsOf(task, sent);
   // What a step of its bar says already is not said twice.
@@ -165,8 +167,11 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}
-        {/* What was sent can be a commit that only GitHub has. */}
-        {phase?.result && <li><ChangesRow phase={phase} commit={phase.result.commit} view={view} /></li>}
+        {artifact && typeof files === "number" && (
+          <li><PanelLink className={ROW} panel={artifactPanel(task.id, artifact.id)} {...menuOf(artifactPanel(task.id, artifact.id))}>
+            <Opening icon={<Changed className="text-muted-foreground" />} title="Changes" end={typeof added === "number" && typeof removed === "number" ? <Totals files={files} added={added} removed={removed} /> : count(files, "file")} />
+          </PanelLink></li>
+        )}
       </ul>
       <div className="px-4"><WhatWasSent sent={sent} task={task} /></div>
     </section>

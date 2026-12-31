@@ -1833,6 +1833,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "tasks" => json!({ "taskId": "t99", "since": 1, "then": [] }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
         "saves" => json!({ "phaseId": "p99", "number": 1 }),
+        "effects" => json!({"kind":"draft","target":"other","later":true,"then":[]}),
         "checks" => json!({ "name": "Another", "state": "pass", "attempt": 1 }),
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
@@ -1878,7 +1879,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     }
     let Some(right) = right else {
         // The page names what would start or go on as a list, and leaves it out if that is nothing.
-        let is_list = ["starts", "goesOn"].contains(&field);
+        let is_list = ["starts", "goesOn", "effects"].contains(&field);
         return vec![if is_list { json!([one]) } else { one }];
     };
     match right {

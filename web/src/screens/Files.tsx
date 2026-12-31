@@ -22,7 +22,11 @@ const isBinary = ({ patch, added, removed }: FileChange) => patch === undefined 
 export function Size({ of: { files, more } }: { of: Pick<Changes, "files" | "more"> }) {
   const all = [...files, ...more];
   const sum = (of: "added" | "removed") => all.reduce((n, file) => n + file[of], 0);
-  return <>{count(all.length, "file")} <span className="text-done"><span aria-hidden="true">+{sum("added")}</span><span className="sr-only">, {sum("added")} added</span></span> <span className="text-destructive"><span aria-hidden="true">−{sum("removed")}</span><span className="sr-only">, {sum("removed")} removed</span></span></>;
+  return <Totals files={all.length} added={sum("added")} removed={sum("removed")} />;
+}
+
+export function Totals({ files, added, removed }: { files: number; added: number; removed: number }) {
+  return <>{count(files, "file")} <span className="text-done"><span aria-hidden="true">+{added}</span><span className="sr-only">, {added} added</span></span> <span className="text-destructive"><span aria-hidden="true">−{removed}</span><span className="sr-only">, {removed} removed</span></span></>;
 }
 
 /** What stands at the lines of a file, by the number that a line has now. */

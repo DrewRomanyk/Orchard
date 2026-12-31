@@ -297,6 +297,7 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Send accepted work to its pull request. The page has what would be sent.",
             None,
         ),
+        InboxKind::ToMerge => ("Decide whether to merge the pull request.", None),
         InboxKind::ToSettle => (
             "Say whether accepted work is merged. The page says what is known.",
             None,
@@ -674,6 +675,7 @@ mod tests {
             PullRequest,
             ToOpen,
             ToSettle,
+            ToMerge,
         ] {
             let (_, said) = asked(&item("t1", kind, Section::NeedsYou), false).unwrap();
             assert_eq!(said, None, "{kind:?}");
