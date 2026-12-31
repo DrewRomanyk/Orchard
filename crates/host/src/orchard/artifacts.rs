@@ -256,29 +256,6 @@ fn is_for(command: &[String], host: &str) -> bool {
     is_of_gh(command) && named.unwrap_or("github.com") == host
 }
 
-/// Only the automatic poll waits longer after repeated failures. The first
-/// retry follows the kind's interval. Thereafter the time already spent
-/// failing grows the pause, capped at an hour unless the kind asks for more.
-fn due_for_look(one: &ToLook, every: i64, now: i64, request: Option<i64>) -> bool {
-    if one.not_before.is_some_and(|until| until > now) {
-        return false;
-    }
-    let Some(at) = one.asked_at else { return true };
-    if at > now || request.is_some_and(|asked| at < asked && asked <= now) {
-        return true;
-    }
-    let pause = match one.failed_since {
-        None if one.needs_look => return true,
-        None => every,
-        Some(since) => every.max(
-            at.saturating_sub(since)
-                .saturating_add(every)
-                .min(60 * 60_000),
-        ),
-    };
-    at.saturating_add(pause) <= now
-}
-
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
     /// the same, because the kind knows best what works without it, such as another server. Nothing of
@@ -648,7 +625,7 @@ impl Orchard {
             let known = all.named(&one.kind).filter(|known| known.may_run());
             let is_due = known.is_some_and(|known| {
                 let every = i64::try_from(known.kind.every.as_millis()).unwrap_or(i64::MAX);
-                due_for_look(&one, every, now, next.get(&one.id).copied())
+                one.due(every, now, next.get(&one.id).copied())
             });
             if is_due {
                 due.entry(one.kind.clone()).or_default().push(one);
@@ -1487,23 +1464,21 @@ mod tests {
             failed_since: Some(0),
             needs_look: true,
         };
-        for (asked, next) in [
-            (0, 1),
-            (1, 3),
-            (3, 7),
-            (7, 15),
-            (15, 31),
-            (31, 63),
-            (63, 123),
-        ] {
+        for asked in [0, 1, 2, 3, 63, 180, 181] {
             one.asked_at = Some(asked * minute);
-            assert!(!due_for_look(&one, minute, next * minute - 1, None));
-            assert!(due_for_look(&one, minute, next * minute, None));
+            let next = (asked + 1) * minute;
+            assert!(!one.due(minute, next - 1, None));
+            assert!(one.due(minute, next, None));
         }
+        for until in [181 * minute + 500, 200 * minute] {
+            one.not_before = Some(until);
+            assert!(!one.due(minute, until - 1, Some(until - 1)));
+            assert!(one.due(minute, until, None));
+        }
+        one.not_before = None;
         one.failed_since = None;
-        assert!(due_for_look(&one, minute, 63 * minute, None));
-        one.not_before = Some(83 * minute);
-        assert!(!due_for_look(&one, minute, 82 * minute, Some(82 * minute)));
+        assert!(!one.due(minute, 181 * minute, None));
+        assert!(one.due(minute, 182 * minute, None));
     }
 
     #[test]

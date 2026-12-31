@@ -3650,3 +3650,57 @@ async fn a_silent_place_only_calls_for_a_new_absence_when_it_answers() -> Result
     assert_eq!(due(&shop).await.failed_since, Some(shop.now));
     Ok(())
 }
+
+#[tokio::test]
+async fn changing_deployments_never_hurry_another_source() -> Result<()> {
+    use Contains::{CannotTell, No, Yes};
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_taken_out("menu").await?;
+    shop.desk
+        .store
+        .deployment_kinds("home", &["deploy".into()])
+        .await?;
+    let stage = in_kind(&shop.desk, "staging", &shop.task, "deploy").await?;
+    shop.places.insert("staging", (stage, BTreeMap::new()));
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    for answers in [
+        [Yes, Yes],
+        [CannotTell, CannotTell],
+        [No, No],
+        [No, CannotTell],
+        [Yes, No],
+        [Yes, CannotTell],
+    ] {
+        for round in 0..4 {
+            shop.now += 60_000;
+            let is = answers[round % 2];
+            for place in ["production", "staging"] {
+                shop.runs(place, &commit, is).await?;
+            }
+            shop.look_at_flag("menu").await?;
+            // Simulate one more poll of production. Neither the other
+            // deployment nor the flag can be called back ahead of time.
+            let next = answers[(round + 1) % 2];
+            shop.runs("production", &commit, next).await?;
+            let due = shop.desk.store.to_look("home", shop.now).await?;
+            for id in [
+                &shop.places["production"].0,
+                &shop.places["staging"].0,
+                &shop.flags["menu"].id,
+            ] {
+                let one = due.iter().find(|one| one.id == *id).unwrap();
+                assert!(
+                    !one.due(60_000, shop.now + 59_999, None),
+                    "{answers:?}: {one:?}"
+                );
+                assert!(one.due(60_000, shop.now + 60_000, None));
+            }
+            if next != Yes {
+                let view = shop.view("menu").await?;
+                assert!(!view.runs_everywhere);
+                assert_ne!(view.next, Some(Next::Over));
+            }
+        }
+    }
+    Ok(())
+}

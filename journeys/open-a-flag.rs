@@ -441,7 +441,22 @@ fn a_flag_that_is_off_stays_off_when_its_task_is_taken_up_again() {
     }
     host.tap(&format!("/api/tasks/{task}/take-up"), &body);
 
-    let shown = host.task(&task);
+    // Taking the task up invalidates the previous reading. Until the new
+    // one arrives the owner cannot approve the schedule at all.
+    let end = Instant::now() + Duration::from_secs(60);
+    let shown = loop {
+        let shown = host.task(&task);
+        let plan = &shown["rolloutPlans"]["plans"][0];
+        if plan["missing"] == json!([]) {
+            break shown;
+        }
+        assert!(plan.get("shown").is_none(), "{plan}");
+        assert!(
+            text(&plan["missing"][0]).contains("Nobody knows who gets it now"),
+            "{plan}"
+        );
+        assert!(Instant::now() < end, "no new flag reading: {plan}");
+    };
     let says = text(&shown["rolloutPlans"]["plans"][0]["says"]);
     assert!(says.contains("This flag is off and stays off"), "{says}");
     let body = json!({ "publication": 1, "revision": 1, "rollouts": read_plans(&shown) });
@@ -1186,6 +1201,9 @@ fn end_tap(shown: &Value, does: &str) -> (String, Value) {
 }
 
 fn until_end(host: &Orchard, task: &str, says: &str) -> Value {
+    // A new deployment answer does not hurry the flag's next look.
+    let flag = text(&rollout(host, task)["artifactId"]).to_owned();
+    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
     until_seen(host, task, |one| text(&one["end"]["now"]).contains(says))
 }
 
@@ -1279,9 +1297,19 @@ fn a_merge_report_before_the_first_increase_refuses_it_once_then_retries() {
 /// The question for the delete, with what the Host found in the code that is there now. It stands there a
 /// moment earlier with the files from before, and refuses a tap at that.
 fn until_delete(host: &Orchard, task: &str) -> Value {
+    look_at_both(host, task);
     until_seen(host, task, |one| {
         text(&one["end"]["now"]).contains("Delete it?") && one["end"]["names"] == json!([])
     })
+}
+
+// The owner asks both sources instead of waiting a minute after a restart.
+// Neither answer may hurry the other one.
+fn look_at_both(host: &Orchard, task: &str) {
+    let card = until_seen(host, task, |one| one["end"]["places"][0].is_object());
+    for id in [&card["end"]["places"][0]["artifactId"], &card["artifactId"]] {
+        host.tap(&format!("/api/artifacts/{}/look", text(id)), &json!({}));
+    }
 }
 
 fn until_done(host: &Orchard, task: &str) {
@@ -1442,9 +1470,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     dies("a kind did it");
     assert!(!has_flag(&shop));
     let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
-    // By itself it looks within a minute.
-    let flag = text(&rollout(&host, &task)["artifactId"]).to_owned();
-    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+    look_at_both(&host, &task);
     until_done(&host, &task);
     // The flag is gone, but neither interrupted attempt left a receipt.
     assert_eq!(
@@ -1735,4 +1761,35 @@ fn two_silent_sources_never_call_each_other_back() {
     ));
     assert_eq!(known.len(), 2, "one good look at each is enough");
     host.stop();
+}
+
+#[test]
+fn sources_that_are_back_after_hours_are_asked_at_their_usual_interval() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    host.stop();
+    for since in [120, 10_800] {
+        let changed = shop.place.rows(&format!(
+            "UPDATE artifacts SET why='Offline', gone=0, not_before=NULL,
+             why_since=unixepoch()*1000-{since}*1000, asked_at=unixepoch()*1000-120000 RETURNING id"
+        ));
+        assert_eq!(changed.len(), 3);
+        let host = shop.host();
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let waiting = shop
+                .place
+                .rows("SELECT kind FROM artifacts WHERE why IS NOT NULL");
+            if waiting.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < end, "after {since} seconds: {waiting:?}");
+            sleep(Duration::from_millis(50));
+        }
+        host.stop();
+    }
 }

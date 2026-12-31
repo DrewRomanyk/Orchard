@@ -364,7 +364,7 @@ impl Store {
             Err(tapped) => return Ok(tapped),
         };
         let rests = kept::resting(&mut tx, tap.space, &task).await?;
-        crate::flag_ends::link_changed(&mut tx, tap.space, &task, &ids.artifact).await?;
+        crate::flag_ends::link_changed(&mut tx, tap.space, &task, &ids.artifact, true).await?;
         let confirmed: bool = sqlx::query_scalar(
             "UPDATE artifact_links SET ended=? WHERE space=? AND id=? RETURNING confirmed",
         )
@@ -1483,7 +1483,7 @@ pub(crate) async fn link(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    crate::flag_ends::link_changed(tx, space, new.task, &artifact).await?;
+    crate::flag_ends::link_changed(tx, space, new.task, &artifact, by == LinkedBy::Owner).await?;
     if confirmed {
         end_changed_terms(tx, space, &artifact).await?;
     }

@@ -262,13 +262,27 @@ pub(crate) async fn merge_changed(
     .await
 }
 
+// Taking a task up or changing its places by hand asks for its flags
+// again, even before the first schedule. Keep any date the source set.
+const ASK_FOR_FLAGS: &str = "UPDATE artifacts SET asked_at=NULL WHERE space=?1 AND id IN (
+    SELECT l.artifact FROM artifact_links l JOIN flag_sources f ON f.space=l.space AND f.artifact=l.artifact
+    WHERE l.space=?1 AND l.task=?2 AND l.ended IS NULL AND f.is_flag AND f.after_look>=artifacts.kept)";
+
 pub(crate) async fn changed(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
     project: Option<&str>,
 ) -> Result<()> {
-    interrupt(tx, space, task, project, rule::Evidence::Resumed, None).await
+    interrupt(tx, space, task, project, rule::Evidence::Resumed, None).await?;
+    if let Some(task) = task {
+        sqlx::query(ASK_FOR_FLAGS)
+            .bind(space)
+            .bind(task)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Advance through looks already begun, including any answers still in flight.
@@ -459,6 +473,7 @@ pub(crate) async fn link_changed(
     space: &str,
     task: &str,
     id: &str,
+    by_owner: bool,
 ) -> Result<()> {
     if sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM artifacts a WHERE a.space=?1 AND a.id=?2
@@ -480,6 +495,13 @@ pub(crate) async fn link_changed(
             None,
         )
         .await?;
+        if by_owner {
+            sqlx::query(ASK_FOR_FLAGS)
+                .bind(space)
+                .bind(task)
+                .execute(tx)
+                .await?;
+        }
     }
     Ok(())
 }
