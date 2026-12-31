@@ -816,8 +816,9 @@ function short(one, said) {
 }
 
 let stopped, isToldOfRepeats = false;
-function signal(name) {
-  for (const { child } of running) {
+function signal(name, jobs = running) {
+  for (const { child } of jobs) {
+    if (!child.pid) continue;
     try {
       process.kill(-child.pid, name);
     } catch (error) {
@@ -955,12 +956,12 @@ async function again(one, command, report, limit) {
   const its = { child };
   running.add(its);
   for (const out of [child.stdout, child.stderr]) out.on("data", part => output.push(part));
-  let isLate = false, highest = 0;
+  let isLate = false, highest = 0, force;
   const looks = setInterval(() => highest = Math.max(highest, loadavg()[0]), 1000);
   const late = setTimeout(() => {
     isLate = true;
-    signal("SIGTERM");
-    setTimeout(() => signal("SIGKILL"), 5000).unref();
+    signal("SIGTERM", [its]);
+    force = setTimeout(() => signal("SIGKILL", [its]), 5000).unref();
   }, limit * 1000);
   const code = await new Promise((done) => {
     child.on("error", error => done(error.message));
@@ -969,9 +970,10 @@ async function again(one, command, report, limit) {
     child.on("exit", code => setTimeout(() => done(code), 5000).unref());
   });
   clearTimeout(late);
+  clearTimeout(force);
   clearInterval(looks);
   // What it left behind would be a load for the next one.
-  if (child.pid) signal("SIGKILL");
+  signal("SIGKILL", [its]);
   running.delete(its);
   return { code, isLate, highest, said: Buffer.concat(output).toString() };
 }
@@ -1011,15 +1013,20 @@ function passedAgain(one, test, file, times = 1) {
     return Math.max(0, its.ran - its.wrong);
   }
   if (said?.errors?.length !== 0 || !Array.isArray(said.suites)) return 0;
-  if (times === 1) {
-    const { isCut, tests } = pageResults(said);
-    if (isCut || tests.length > 0) return 0;
+  try {
+    const ran = testsInReport(cwd, said);
+    if (times === 1) {
+      // The original report of a divided run can lack tests of this file that another worker got.
+      const all = one.whole?.map(item => item.test) ?? testsInReport(cwd, JSON.parse(readFileSync(reportOf(one.name), "utf8")));
+      const expected = all.filter(item => item.file === test.file && item.project === test.project).map(keyOfPage).sort();
+      const names = ran.map(keyOfPage).sort();
+      if (ran.some(item => item.seconds === undefined) || names.length !== expected.length || names.some((name, i) => name !== expected[i])) return 0;
+    }
+    const wanted = keyOfPage({ ...test, titles: test.title });
+    return ran.filter(item => keyOfPage(item) === wanted && item.seconds !== undefined).length;
+  } catch {
+    return 0;
   }
-  const look = (suite, above) => [
-    ...(suite.specs ?? []).filter(({ title, file }) => keyOf({ file: relative(cwd, resolve(said.config.rootDir, file)), name: [...above, title].join(" › ") }) === keyOf(test)).flatMap(one => one.tests),
-    ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),
-  ];
-  return said.suites.flatMap(suite => look(suite, [])).filter(({ projectName, status }) => projectName === test.project && status === "expected").length;
 }
 
 /** The steps in which more failed than tests that could run again. */

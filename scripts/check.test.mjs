@@ -207,7 +207,21 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
       if (report) fs.writeFileSync(file, JSON.stringify(report));
       else if (process.env.LISTS && / test:(browser|host)( |$)/.test(line)) fs.writeFileSync(file, JSON.stringify(plays(args)));
       const waits = "for (let n = 0; n < 3000; n++) { if (require('fs').readFileSync(" + JSON.stringify(${JSON.stringify(log)}) + ", 'utf8').includes(" + JSON.stringify(code) + ")) process.exit(0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } process.exit(1)";
-      const child = real(process.execPath, ["-e", "process.stdout.write(" + JSON.stringify(says) + ");" + (typeof code === "string" ? waits : "process.exitCode = " + code)], options);
+      const script = code.first ? (code.first === "hangs" ? "process.on('SIGTERM', () => {});" : "") + "process.stdout.write('ready'); setInterval(() => {}, 1000)"
+        : code.second ? "setTimeout(() => {}, 300)" : "process.stdout.write(" + JSON.stringify(says) + ");" + (typeof code === "string" ? waits : "process.exitCode = " + code);
+      const child = real(process.execPath, ["-e", script], options);
+      if (code.first) {
+        // Only the first retry runs out of time. Start its clock once its signal handler is in place.
+        const timer = globalThis.setTimeout;
+        globalThis.setTimeout = (done, delay, ...args) => {
+          if (delay > 5000) {
+            child.stdout.once("data", done);
+            return timer(done, 10000);
+          }
+          globalThis.setTimeout = timer;
+          return timer(done, 100, ...args);
+        };
+      }
       child.on("exit", () => fs.appendFileSync(${JSON.stringify(log)}, "ended: " + line + "\\n"));
       return child;
     };
@@ -375,7 +389,7 @@ const rustReport = (files, more = {}) => ({ isWhole: true, files: Object.fromEnt
  * A whole check in which everything passes but one test of the page or of Rust. `tries` and `rustTries` have how the next
  * runs of it end. `changes` is what the joint change brings.
  */
-function failsOnce({ page = [[MAY, "a (tap)", "unexpected"]], rust = [], pageMore, tries = [0, 5], rustTries = [0, 5], changes = "README.md", known = { open: [], seen: [] }, flags = ["--joint"], ends = [], more = {}, earlier, test: its = [MAY, "a (tap)"], file = [0, pageReport([[...its, "expected"]])] } = {}) {
+function failsOnce({ page = [[MAY, "a (tap)", "unexpected"]], rust = [], pageMore, tries = [0, 5], rustTries = [0, 5], changes = "README.md", known = { open: [], seen: [] }, flags = ["--joint"], ends = [], more = {}, earlier, test: its = [MAY, "a (tap)"], file = [0, pageReport([[its[0], "good", "expected"], [...its, "expected"]])] } = {}) {
   const all = everything(), first = head(), path = root + "-known.json", before = root + "-before.json";
   const pages = all.filter(name => /^web\/tests\/browser\/[\w-]+\.spec\.ts$/.test(name)), programs = all.filter(name => name.endsWith(".rs"));
   const triesOf = ([code, passed, wrong = 0, given = {}]) => [code, pageReport([...Array(passed).fill([...its, "expected"]), ...(given.both ? Array(passed).fill([...its, "expected", "desktop"]) : []), ...Array(wrong).fill([...its, "unexpected"])], given)];
@@ -431,6 +445,29 @@ test("a whole Linux run tries a failed page in order even when the original fail
       assert.match(said, /^The verdict: FAILED: 1 test passed in all tries, and still counts$/m);
       assert.match(said, /Passed 5 of 5\. It counts/);
     }
+  }
+});
+
+test("a whole file needs the predecessor on the same screen, once, even if the selected test passed", () => {
+  for (const before of [[], [[MAY, "good", "expected", "desktop"]], [[MAY, "different", "expected"]], Array(2).fill([MAY, "good", "expected"])]) {
+    const file = [0, pageReport([...before, [MAY, "a (tap)", "expected"]])];
+    const { status, said, again } = failsOnce({ flags: [], known: null, file });
+    assert.deepEqual([status, again[0].is], [1, "real"], said);
+    assert.match(said, /Its whole file failed/);
+  }
+});
+
+test("a timed out retry can only end its own group, whether it obeys termination or hangs", () => {
+  for (const first of ["obeys", "hangs"]) {
+    const ends = [
+      [" --grep  group first(", { first }, pageReport(Array(5).fill([MAY, "first", "expected"]))],
+      [" --grep  group second(", { second: true }, pageReport(Array(5).fill([MAY, "second", "expected"]))],
+    ];
+    const page = ["first", "second"].map(name => [MAY, name, "unexpected"]);
+    const { status, said, again } = failsOnce({ page, ends, known: null });
+    assert.equal(status, 1, said);
+    assert.deepEqual(again.map(one => [one.name, one.is, one.tries.passed]), [["group › first", "real", 4], ["group › second", "held", 5]], said);
+    assert.match(said, /It did not end within/);
   }
 });
 
@@ -1112,6 +1149,7 @@ test("a divided check plays Orchard as a service for what can break it, and any 
 test("the parts of all of trunk run together exactly what one computer runs, and each tries its own failures again", () => {
   const page = (folder, name, line, project) => ({ file: `tests/${folder}/${name}.spec.ts`, title: `${name} ${line}`, line, project }), names = everything().map(name => /browser\/(.*)\.spec/.exec(name)?.[1]).filter(Boolean);
   const lists = [...names.flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page("browser", name, line, project)))), ...[1, 2].map(line => page("host", "thread", line, "desktop"))];
+  for (const one of lists.filter(one => "web/" + one.file === MAY)) one.title = "group › " + ["good", "a", "elsewhere"][one.line - 1];
   const programs = everything().filter(name => name.endsWith(".rs")), all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists, ORCHARD_AT_GITHUB: "1" };
   const rust = (at, wrong = []) => ["rust-tests.mjs --at-once", wrong.length > 0 ? 1 : 0, { ...rustReport(programs.map(file => [file, file === HELD ? wrong : []])), share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [], untried: [] } }];
   const SERVICE = "journeys/as-a-service.rs", partOf = (part, ...ends) => {
@@ -1169,10 +1207,12 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     const itsFiles = [...new Set(ranOf(before).map(one => /^\[\w+\] (\S+) /.exec(one)[1]))];
     assert(itsFiles.includes(MAY) && itsFiles.length < names.length);
     const isolated = [" --grep ", 0, pageReport(Array(5).fill([MAY, "a", "expected"]))];
-    const inOrder = fails => ["--workers 1 --output test-results/again", fails ? 1 : 0, pageReport([[MAY, "good", "expected"], [MAY, "a", fails ? "unexpected" : "expected"]])];
+    const inOrder = (fails, rest = [[MAY, "elsewhere", "expected"]]) => ["--workers 1 --output test-results/again", fails ? 1 : 0, pageReport([[MAY, "good", "expected"], [MAY, "a", fails ? "unexpected" : "expected"], ...rest])];
     const initial = ["test:browser", 1, pageReport([...itsFiles.map(file => [file, "good", "expected"]), [MAY, "a", "unexpected"]])];
     const wrong = partOf("pages:1/2", isolated, inOrder(true), initial);
     assert.deepEqual([wrong.status, wrong.told.failures[0].is], [1, "real"]);
+    const cut = partOf("pages:1/2", isolated, inOrder(false, []), initial);
+    assert.deepEqual([cut.status, cut.told.failures[0].is], [1, "real"]);
     const pages = partOf("pages:1/2", isolated, inOrder(false), initial);
     const ofRust = partOf("rust:1/2", [" --limit ", 0, rustReport([[HELD, [], 6]])], rust(1, ["it_breaks"]));
     for (const [its, name] of [[pages, "group › a"], [ofRust, "it_breaks"]]) {
