@@ -3401,6 +3401,19 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
             .unwrap_err(),
         refused
     );
+    let busy = desk.ready("Another task").await?;
+    let asks = Asks {
+        model: Some("other-model".into()),
+        effort: None,
+    };
+    let limited = done(desk.start_on(&busy, 0, "other", &asks).await?).worker;
+    store.runs_for(&limited, "second").await?;
+    store.lease(&limited, order().policy).await?;
+    store
+        .end_run(&limited, Ending::Failed, "Limit.", Some(NO_RESET))
+        .await?;
+    store.confirm_stopped(&limited).await?;
+    assert!(!store.to_start("home").await?[0].limited);
     let built = store
         .start_approved("home", &phases[0].0, "base", order(), Some("first"))
         .await?
@@ -3410,6 +3423,19 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
     assert_eq!(next.account, "other");
     assert_eq!(next.asks, second.asks);
     assert_eq!(next.signed_in, second.signed_in);
+    assert!(next.limited);
+    assert_eq!(
+        store
+            .start_approved("home", &next.phase, "base", order2, Some("second"))
+            .await?
+            .unwrap_err(),
+        Refusal::Handoff(Blocked::Denied)
+    );
+    sqlx::query("UPDATE runs SET ended_at='2026-01-01T00:00:00Z' WHERE phase=?")
+        .bind(&limited.phase)
+        .execute(&desk.raw)
+        .await?;
+    assert!(!store.to_start("home").await?[0].limited);
     for wrong in [
         order(),
         Order {
