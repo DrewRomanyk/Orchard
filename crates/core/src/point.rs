@@ -51,8 +51,14 @@ pub struct Word<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Task<'a> {
     pub approved: bool,
-    /// Of its last phase that was not left out, if that stands.
+    /// Of the last phase of its last change that was not left out, if that stands and every other change
+    /// has one too.
     pub result: Option<&'a str>,
+    /// The results of its other changes. Merged is only what all of them are. A flag is about the whole
+    /// task, and its words name [`Task::result`].
+    pub also: &'a [&'a str],
+    /// Each of its changes is merged for itself, also once only one of them is left.
+    pub several: bool,
     pub flag: Option<&'a str>,
     /// This very change added, renamed or removed the flag. What was announced about a flag, and
     /// since when the task is done, were about the old one.
@@ -60,7 +66,20 @@ pub struct Task<'a> {
     pub dropped: bool,
     /// It only read a commit of somebody else, so nothing of it goes anywhere. Accepted is its end.
     pub only_reads: bool,
+    pub clean_up: CleanUp,
     pub words: &'a [Word<'a>],
+}
+
+/// Whether a flag of the task still has to go, see [`crate::flag_end`]. Nobody who waits for the task
+/// waits for that: the points are about the change that they wait for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CleanUp {
+    /// The design asks for none, or it is from before Orchard did this.
+    #[default]
+    None,
+    Owed,
+    /// Every flag of it is gone, or the owner kept it.
+    Over,
 }
 
 /// Only [`Reading::Reached`] lets a step start.
@@ -181,7 +200,12 @@ impl<'a> Task<'a> {
     /// `since` is what it was before. A task gets done only when that is read, and a dropped one
     /// never is.
     pub fn done(&self, since: Option<i64>, now: i64) -> Option<i64> {
-        let reached = self.reads(Point::Done) == Reading::Reached;
+        let reached = match self.clean_up {
+            CleanUp::None => self.reads(Point::Done) == Reading::Reached,
+            CleanUp::Owed => return None,
+            // Nobody can read a flag any more that is gone, so what was read last counts.
+            CleanUp::Over => self.stands(Point::Done),
+        };
         let still = since.filter(|_| !self.new_flag && self.stands(Point::Done));
         still.or(reached.then_some(now)).filter(|_| !self.dropped)
     }
@@ -194,10 +218,18 @@ impl<'a> Task<'a> {
             return Reading::NotYet;
         }
         // A no about any of them says more than what nobody knows.
-        let readings: Vec<_> = self.outside(point).map(|p| self.said(p)).collect();
+        let readings = self.outside(point).map(|p| self.said(p));
+        let readings: Vec<_> = readings.chain(self.also_merged(point)).collect();
         let missing = [Reading::NotYet, Reading::Unknown];
         let missing = missing.into_iter().find(|one| readings.contains(one));
         missing.unwrap_or(Reading::Reached)
+    }
+
+    /// What was said about the merge of each other change, if `point` needs that.
+    fn also_merged(&self, point: Point) -> impl Iterator<Item = Reading> {
+        let needs = self.outside(point).any(|one| one == Point::Merged);
+        let also = self.also.iter().filter(move |_| needs);
+        also.map(|result| self.said_of(Point::Merged, result))
     }
 
     fn outside(&self, point: Point) -> impl Iterator<Item = Point> + use<> {
@@ -209,11 +241,11 @@ impl<'a> Task<'a> {
             .filter(needed)
     }
 
-    /// The newest word of each source about `point`, for the result and the flag of now.
-    fn heard(&self, point: Point) -> Vec<&'a Word<'a>> {
+    /// The newest word of each source about `point`, for this result and the flag of now.
+    fn heard(&self, point: Point, result: &str) -> Vec<&'a Word<'a>> {
         let about = |word: &&Word| {
             word.point == point
-                && Some(word.result) == self.result
+                && word.result == result
                 && (point == Point::Merged || word.flag == self.flag)
         };
         let words: Vec<_> = self.words.iter().filter(about).collect();
@@ -225,8 +257,8 @@ impl<'a> Task<'a> {
     }
 
     /// A no holds unless the owner said yes after it.
-    fn noes(&self, point: Point) -> impl Iterator<Item = &'a Word<'a>> + use<'a> {
-        let heard = self.heard(point);
+    fn noes(&self, point: Point, result: &str) -> impl Iterator<Item = &'a Word<'a>> + use<'a> {
+        let heard = self.heard(point, result);
         let mut yes = heard.iter().filter(|word| word.reached);
         let overruled = yes.find(|word| word.source == Source::Owner).map(|w| w.at);
         let holds = move |word: &&Word| !word.reached && overruled.is_none_or(|at| word.at >= at);
@@ -236,10 +268,16 @@ impl<'a> Task<'a> {
     /// A yes counts only while its source can be read, but an old no goes on counting, or a flag
     /// that was turned off would come back on when its connector fails.
     ///
-    /// This is about the point alone. Whether the ones before it are reached is for [`Task::reads`].
+    /// This is about the point alone, and about [`Task::result`]. Whether the ones before it are reached,
+    /// and whether the other changes are merged, is for [`Task::reads`].
     pub fn said(&self, point: Point) -> Reading {
-        let mut heard = self.heard(point).into_iter();
-        if self.noes(point).next().is_some() {
+        let result = self.result.map(|result| self.said_of(point, result));
+        result.unwrap_or(Reading::Unknown)
+    }
+
+    fn said_of(&self, point: Point, result: &str) -> Reading {
+        let mut heard = self.heard(point, result).into_iter();
+        if self.noes(point, result).next().is_some() {
             Reading::NotYet
         } else if heard.any(|word| word.reached && word.fresh) {
             Reading::Reached
@@ -248,10 +286,11 @@ impl<'a> Task<'a> {
         }
     }
 
-    /// Whether another result than the one of now stands as merged. Nothing here takes it back.
+    /// Whether another result than those of now stands as merged. Nothing here takes it back.
     pub fn earlier_merge(&self) -> bool {
         let results = self.words.iter().map(|word| word.result);
-        let mut earlier = results.filter(|result| Some(*result) != self.result);
+        let mut earlier =
+            results.filter(|result| Some(*result) != self.result && !self.also.contains(result));
         earlier.any(|result| self.is_merged(result))
     }
 
@@ -261,9 +300,21 @@ impl<'a> Task<'a> {
         let then = Self {
             approved: true,
             result: Some(result),
+            also: &[],
             ..*self
         };
         then.stands(Point::Merged)
+    }
+
+    /// The same, and it does not either while nobody can read that. Whatever needs the code itself asks this.
+    pub fn is_merged_now(&self, result: &str) -> bool {
+        self.said_of(Point::Merged, result) == Reading::Reached
+    }
+
+    /// Whether the owner said last that this result is not merged, whatever GitHub says of its pull request.
+    pub fn owner_says_not_merged(&self, result: &str) -> bool {
+        self.noes(Point::Merged, result)
+            .any(|word| word.source == Source::Owner)
     }
 
     /// `done` is whether [`Task::done`] has a time.
@@ -284,6 +335,9 @@ impl<'a> Task<'a> {
     ///
     /// A yes is one for every point before it too, also if somebody else said so already. So it
     /// does not depend on whether they can be read later. A no is one for every later point.
+    ///
+    /// Of several changes each is merged for itself, so a yes to the flag says nothing about that. It is only
+    /// taken once all of them are.
     pub fn owner_says(&self, point: Point, reached: bool) -> Result<Tap<'a>, NotTheirs> {
         if matches!(point, Point::DesignApproved | Point::Accepted) {
             return Err(NotTheirs::OrchardKnows);
@@ -306,8 +360,14 @@ impl<'a> Task<'a> {
                 overrules: Vec::new(),
             });
         }
-        let sets: Vec<_> = self.outside(last).collect();
-        let overrules = sets.iter().flat_map(|point| self.noes(*point)).collect();
+        let several = self.several;
+        if several && !self.stands(Point::Merged) {
+            return Err(NotTheirs::NotMerged);
+        }
+        let sets = self.outside(last);
+        let sets: Vec<_> = sets.filter(|p| !several || *p != Point::Merged).collect();
+        let noes = |point: &Point| self.result.map(|result| self.noes(*point, result));
+        let overrules = sets.iter().filter_map(noes).flatten().collect();
         Ok(Tap { sets, overrules })
     }
 }
@@ -328,6 +388,8 @@ pub enum NotTheirs {
     NotAccepted,
     NothingToMerge,
     NoFlag,
+    /// A flag of several changes, while one of them is not merged. Say that of each of them first.
+    NotMerged,
 }
 
 /// `read` is the revision of the other design that it was written against, and `approved` the one
@@ -529,6 +591,48 @@ mod tests {
         seen
     }
 
+    #[test]
+    fn a_task_is_done_only_after_its_flag_is_gone_and_nobody_waits_for_that() {
+        let word = |point, fresh| Word {
+            source: Source::Connector("flags"),
+            point,
+            reached: true,
+            result: "r1",
+            flag: Some("menu"),
+            at: 1,
+            fresh,
+            old: false,
+        };
+        let merged = Word {
+            source: Source::Repository,
+            flag: None,
+            ..word(Point::Merged, true)
+        };
+        let all = |fresh| {
+            let flag = [Point::FlagSome, Point::FlagEveryone].map(|point| word(point, fresh));
+            [merged, flag[0], flag[1]]
+        };
+        let (read, unread) = (all(true), all(false));
+        let task = |clean_up, words| Task {
+            approved: true,
+            result: Some("r1"),
+            flag: Some("menu"),
+            clean_up,
+            words,
+            ..Task::default()
+        };
+        let owed = task(CleanUp::Owed, &read);
+        assert_eq!(owed.reads(Point::Done), Reached);
+        assert_eq!(owed.done(None, 7), None);
+        assert_eq!(owed.done(Some(3), 7), None);
+        assert_eq!(owed.stage(false), Stage::OnItsWay);
+        assert_eq!(task(CleanUp::None, &read).done(None, 7), Some(7));
+        // Nobody can read a flag that is gone.
+        assert_eq!(task(CleanUp::None, &unread).done(None, 7), None);
+        assert_eq!(task(CleanUp::Over, &unread).done(None, 7), Some(7));
+        assert_eq!(task(CleanUp::Over, &[merged]).done(None, 7), None);
+    }
+
     /// Whoever waits for such a task goes on once it is accepted, whichever point they wait for.
     #[test]
     fn a_task_that_only_reads_is_done_once_it_is_accepted() {
@@ -722,6 +826,81 @@ mod tests {
             ..task
         };
         assert_eq!(approved.reads(Point::Done), Reached);
+    }
+
+    /// The merge of one change says nothing about another, and the flag of a task is only about all of them.
+    #[test]
+    fn a_task_is_merged_only_if_each_of_its_changes_is() {
+        let says = |result, reached, at| Word {
+            source: Source::Repository,
+            point: Point::Merged,
+            reached,
+            result,
+            flag: None,
+            at,
+            fresh: true,
+            old: false,
+        };
+        let words = [says("r1", true, 1), says("r3", true, 2)];
+        let task = Task {
+            approved: true,
+            result: Some("r3"),
+            also: &["r1", "r2"],
+            several: true,
+            words: &words,
+            ..Task::default()
+        };
+        assert_eq!(task.reads(Point::Merged), Unknown);
+        assert_eq!(task.reads(Point::Accepted), Reached);
+        assert!(task.is_merged("r1") && !task.is_merged("r2"));
+        assert!(!task.earlier_merge(), "r1 is a change of now");
+        assert_eq!(task.done(None, 9), None);
+
+        let all = [&words[..], &[says("r2", true, 3)]].concat();
+        let all_in = Task {
+            words: &all,
+            ..task
+        };
+        assert_eq!(all_in.reads(Point::Done), Reached);
+        assert_eq!(all_in.done(None, 9), Some(9));
+        let undone = [&all[..], &[says("r1", false, 4)]].concat();
+        let undone = Task {
+            words: &undone,
+            ..task
+        };
+        assert_eq!(undone.reads(Point::Merged), NotYet);
+        assert_eq!(undone.done(Some(9), 10), None);
+
+        // A yes to the flag says nothing about a merge that nobody saw, and overrules no no about one.
+        for one in [&task, &undone] {
+            let one = Task {
+                flag: Some("f"),
+                ..*one
+            };
+            let refused = one.owner_says(Point::FlagEveryone, true).unwrap_err();
+            assert_eq!(refused, NotTheirs::NotMerged);
+        }
+        let on = Task {
+            flag: Some("f"),
+            ..all_in
+        };
+        let tap = on.owner_says(Point::FlagEveryone, true).unwrap();
+        assert_eq!(tap.sets, [Point::FlagSome, Point::FlagEveryone]);
+        assert!(tap.overrules.is_empty());
+        // The only one that the design left is no task of one change.
+        let left = Task {
+            also: &[],
+            words: &[],
+            ..on
+        };
+        let refused = left.owner_says(Point::FlagEveryone, true).unwrap_err();
+        assert_eq!(refused, NotTheirs::NotMerged);
+        // One change without a result, and nothing is accepted.
+        let open = Task {
+            result: None,
+            ..all_in
+        };
+        assert_eq!(open.reads(Point::Accepted), NotYet);
     }
 
     #[test]

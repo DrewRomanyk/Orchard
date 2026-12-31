@@ -294,59 +294,41 @@ impl Project {
         Ok((left_out, all.collect()))
     }
 
-    /// Follow names in the committed files, without opening the checkout or following a
-    /// filesystem link. Each blob is read once and the whole walk has a size and a count limit.
-    pub fn referenced_names(
+    /// Only the named blobs in this commit. No checkout or link target is opened.
+    /// None means that the comparison needs the owner.
+    pub fn check_text(
         &self,
         commit: &Commit,
-        mut pending: Vec<String>,
-        names: impl Fn(&str) -> Option<HashSet<String>>,
-    ) -> Result<HashSet<String>> {
+        wanted: impl Fn(&str, &dyn Fn(&str) -> bool) -> bool,
+    ) -> Result<Option<String>> {
         let entries = self.entries(commit)?;
-        let mut by_name = HashMap::<String, Vec<&Entry>>::new();
-        for (path, entry) in &entries {
-            let Some(name) = path
-                .rsplit(|b| *b == b'/')
-                .next()
-                .and_then(|name| std::str::from_utf8(name).ok())
-            else {
-                return failed("A file name cannot be read");
-            };
-            by_name.entry(name.to_lowercase()).or_default().push(entry);
-        }
+        let exists = |path: &str| entries.contains_key(path.as_bytes());
         let mut room = COUNTED;
-        let mut read = HashSet::new();
-        let mut all = HashSet::new();
-        while let Some(name) = pending.pop() {
-            for entry in by_name.remove(&name).unwrap_or_default() {
-                if !entry.mode.starts_with("100") {
-                    return failed("A check names a link or another repository");
-                }
-                if !read.insert(&entry.id) {
-                    continue;
-                }
-                if room < entry.size || read.len() > 64 {
-                    return failed("The files named by the checks are too long to read");
-                }
-                room -= entry.size;
-                let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
-                let Ok(text) = String::from_utf8(bytes) else {
-                    return failed("A file named by a check is not text");
-                };
-                if text.contains('\0') {
-                    return failed("A file named by a check is not text");
-                }
-                let Some(references) = names(&text) else {
-                    return failed("A check does not give a literal file name");
-                };
-                for next in references {
-                    if all.insert(next.clone()) {
-                        pending.push(next);
-                    }
-                }
+        let mut text = String::new();
+        let mut read = 0;
+        for (path, entry) in &entries {
+            let Ok(path) = std::str::from_utf8(path) else {
+                return Ok(None);
+            };
+            if !wanted(path, &exists) {
+                continue;
             }
+            read += 1;
+            if !entry.mode.starts_with("100") || read > 64 || entry.size > room {
+                return Ok(None);
+            }
+            room -= entry.size;
+            let bytes = self.git().args(["cat-file", "blob", &entry.id]).run(b"")?;
+            let Ok(one) = std::str::from_utf8(&bytes) else {
+                return Ok(None);
+            };
+            if one.contains('\0') {
+                return Ok(None);
+            }
+            text.push_str(one);
+            text.push('\n');
         }
-        Ok(all)
+        Ok(Some(text))
     }
 
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.
@@ -573,7 +555,7 @@ pub fn read_file(folder: &Path, path: &str, most: u64) -> std::result::Result<Ve
 
 /// Whether the name that opened it is still there. Asked after the number of its names was one: then
 /// that one is this. Else a second name of a file elsewhere could be gone by the time they are
-/// counted. A Mac has no such answer, so there only the closed room stands before it.
+/// counted. A Mac has no such answer.
 #[cfg(target_os = "linux")]
 fn is_still_named(file: &File) -> bool {
     use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};

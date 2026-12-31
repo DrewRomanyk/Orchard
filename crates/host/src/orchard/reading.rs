@@ -2,14 +2,15 @@
 //! Orchard, so it comes in parts that none of them cuts. A Lead's yes to a result needs every part
 //! of it, and a phase ends only after every part of the brief.
 
-use std::{collections::BTreeSet, mem::take};
+use std::{collections::BTreeSet, mem::take, time::Duration};
+use tokio::time::{Instant, timeout_at};
 
 use orchard_core::{
     delivery::RESULT,
     review::Word,
-    touched::{Touched, in_script, references},
+    touched::{Touched, reads},
 };
-use orchard_runner::{Changes, Commit, steers};
+use orchard_runner::{Changes, Commit, Special, steers};
 use orchard_store::{Batch, Finding, Ran, Steered, Weight, Worker, Wrote};
 
 use super::{Orchard, Reply, SPACE, nothing_here, review_text::named_place, runner, show};
@@ -247,6 +248,17 @@ fn lines(all: impl Iterator<Item = String>, none: &str) -> String {
     }
 }
 
+async fn within(
+    end: Instant,
+    known: Touched,
+    read: impl Future<Output = Reply<Touched>>,
+) -> Reply<Touched> {
+    timeout_at(end, read).await.unwrap_or(Ok(Touched {
+        incomplete: true,
+        ..known
+    }))
+}
+
 impl Orchard {
     /// What a result changed, as far as Orchard judges it by the names of the files. `base` is where
     /// the work began.
@@ -257,7 +269,20 @@ impl Orchard {
         commit: &str,
         checks: &[Ran],
     ) -> Reply<Touched> {
-        let (files, unread) = self.to_read(project, base, commit).await?;
+        let end = Instant::now() + super::checks_accept::LIMIT;
+        let look = self.compare_files(project, base, commit, checks, end - Duration::from_secs(1));
+        within(end, Touched::default(), look).await
+    }
+
+    async fn compare_files(
+        &self,
+        project: &str,
+        base: &str,
+        commit: &str,
+        checks: &[Ran],
+        before: Instant,
+    ) -> Reply<Touched> {
+        let (files, unread, special) = self.to_read(project, base, commit).await?;
         let all = files.into_iter().map(|(path, _)| path);
         let changed = all.chain(unread.iter().cloned()).map(|path| {
             let steers = steers(&path);
@@ -268,36 +293,53 @@ impl Orchard {
             .iter()
             .map(|(check, _)| check.command.clone())
             .collect();
-        let mut touched = Touched::of(&changed, &commands);
-        touched.unread = unread;
+        let in_mode = |wanted| {
+            special
+                .iter()
+                .filter(|(_, mode)| *mode == wanted)
+                .map(|(path, _)| path.clone())
+                .collect()
+        };
+        let result = |text: &str| {
+            let mut touched = Touched::of(&changed, &commands, text).with_modes(
+                in_mode(Special::Program),
+                in_mode(Special::Link),
+                in_mode(Special::Submodule),
+            );
+            touched.unread = unread.clone();
+            touched
+        };
+        let touched = result("");
         if changed.is_empty() || commands.is_empty() {
             return Ok(touched);
         }
         let follow = async {
             let copy = self.copy_of(project).await?;
             let commit = commit.to_owned();
-            let first = commands
-                .iter()
-                .flatten()
-                .flat_map(|word| references(word))
-                .collect();
-            runner(move || copy.referenced_names(&Commit::parse(&commit)?, first, in_script)).await
-        };
-        // The comparison already gave us the names. Keep them if the remaining walk
-        // fails or uses up its share of the time.
-        match tokio::time::timeout(super::checks_accept::LIMIT / 2, follow).await {
-            Ok(Ok(names)) => {
-                let followed = Touched::following(&changed, &commands, &names);
-                Ok(Touched {
-                    unread: touched.unread,
-                    ..followed
+            let terms = commands.clone();
+            let text = runner(move || {
+                copy.check_text(&Commit::parse(&commit)?, |path, exists| {
+                    reads(path, &terms, exists)
                 })
-            }
-            Ok(Err(why)) if self.is_closing() => Err(why),
-            _ => Ok(Touched {
+            })
+            .await?;
+            Ok(match text {
+                Some(text) => result(&text),
+                None => Touched {
+                    incomplete: true,
+                    uncertain: true,
+                    ..touched.clone()
+                },
+            })
+        };
+        // Both deadlines run from the start of the comparison. Even a slow first
+        // read leaves the inner timeout a chance to return the names it found.
+        match within(before, touched.clone(), follow).await {
+            Err(_) if !self.is_closing() => Ok(Touched {
                 incomplete: true,
                 ..touched
             }),
+            other => other,
         }
     }
 
@@ -306,12 +348,15 @@ impl Orchard {
         project: &str,
         base: &str,
         commit: &str,
-    ) -> Reply<(Vec<(String, String)>, Vec<String>)> {
+    ) -> Reply<(Vec<(String, String)>, Vec<String>, Vec<(String, Special)>)> {
         let copy = self.copy_of(project).await?;
         let (base, commit) = (base.to_owned(), commit.to_owned());
         let changes =
             runner(move || copy.changes(&Commit::parse(&base)?, &Commit::parse(&commit)?));
-        Ok(readable(changes.await?))
+        let mut changes = changes.await?;
+        let special = take(&mut changes.special);
+        let (files, unread) = readable(changes);
+        Ok((files, unread, special))
     }
 
     /// The results among a Lead's messages that it can still answer, ready to be read. One that
@@ -401,7 +446,7 @@ impl Orchard {
         let design = design.ok_or_else(|| nothing_here("design"))?;
         // Without a start it is never with a Lead.
         let base = about.base.as_deref().unwrap_or(&found.commit);
-        let (files, unread) = (self.to_read(&view.summary.project, base, &found.commit)).await?;
+        let (files, unread, _) = (self.to_read(&view.summary.project, base, &found.commit)).await?;
         if !unread.is_empty() {
             return Err(nothing_here("change"));
         }
@@ -466,6 +511,24 @@ mod tests {
 
     use super::*;
     use crate::{desk::ResultPart, worker::tell};
+
+    #[tokio::test]
+    async fn a_late_comparison_keeps_the_known_names_and_warns_even_without_one() {
+        let end = Instant::now() + Duration::from_secs(1);
+        let known = Touched {
+            others: vec!["bell.test.ts".into()],
+            ..Touched::default()
+        };
+        let pending = std::future::pending();
+        let follow = within(end - Duration::from_secs(1), known.clone(), pending);
+        let found = within(end, Touched::default(), follow).await.unwrap();
+        assert!(found.incomplete);
+        assert_eq!(found.others, known.others);
+        let lost = within(Instant::now(), Touched::default(), std::future::pending())
+            .await
+            .unwrap();
+        assert!(lost.incomplete && lost.others.is_empty());
+    }
 
     /// Only what the run got and the tool then showed whole is certain.
     #[test]
@@ -595,6 +658,7 @@ mod tests {
         };
         let long = "x".repeat(PATCHES - 2);
         let (files, unread) = readable(Changes {
+            special: vec![],
             files: vec![
                 file("fits", Some(&long)),
                 file("no room", Some("+ab")),
@@ -614,6 +678,7 @@ mod tests {
         let (most, more) = ("\u{1}".repeat(NAME / 6), "\u{1}".repeat(NAME / 6 + 1));
         let text = "\u{1}".repeat(PATCHES / 2);
         let (files, unread) = readable(Changes {
+            special: vec![],
             files: vec![file(&most, Some(&text)), file(&more, Some(&text))],
             more: vec![],
         });

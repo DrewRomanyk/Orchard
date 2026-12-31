@@ -148,6 +148,10 @@ pub enum Doubt {
     OtherChecks,
     UnknownChange,
     Incomplete,
+    Uncertain,
+    Programs(Vec<String>),
+    Links(Vec<String>),
+    Submodules(Vec<String>),
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
     Unread(Vec<String>),
@@ -211,6 +215,10 @@ impl Doubt {
             Self::OtherChecks => {
                 "A check changed or ran again after Orchard looked at the result.".into()
             }
+            Self::Programs(files) => format!("This change touches a file that can be run: {}.",files.join(", ")),
+            Self::Links(files) => format!("This change touches a link to another file: {}.", files.join(", ")),
+            Self::Submodules(files) => format!("This change touches a submodule: {}.", files.join(", ")),
+            Self::Uncertain => "Orchard can't tell which files this check uses.".into(),
             Self::Incomplete => "Orchard could not read the change.".into(),
             Self::UnknownChange => {
                 "Orchard cannot tell where this work began, so nobody knows what it changed.".into()
@@ -285,7 +293,20 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
         (!seen.same_account, Doubt::OtherAccount),
         (!seen.same_checks, Doubt::OtherChecks),
         (seen.touched.is_none(), Doubt::UnknownChange),
-        (touched.incomplete, Doubt::Incomplete),
+        (touched.incomplete && !touched.uncertain, Doubt::Incomplete),
+        (touched.uncertain, Doubt::Uncertain),
+        (
+            !touched.programs.is_empty(),
+            Doubt::Programs(touched.programs.clone()),
+        ),
+        (
+            !touched.links.is_empty(),
+            Doubt::Links(touched.links.clone()),
+        ),
+        (
+            !touched.submodules.is_empty(),
+            Doubt::Submodules(touched.submodules.clone()),
+        ),
         (
             !touched.steering.is_empty(),
             Doubt::Steering(touched.steering.clone()),
@@ -486,6 +507,14 @@ mod tests {
         assert_eq!(one(|s| s.of_pull_request = true), [Doubt::OfPullRequest]);
         assert_eq!(one(|s| s.touched = None), [Doubt::UnknownChange]);
         for (files, doubt) in [
+            (Touched::unknown(), Doubt::Incomplete),
+            (
+                Touched {
+                    uncertain: true,
+                    ..Touched::default()
+                },
+                Doubt::Uncertain,
+            ),
             (
                 Touched {
                     steering: vec!["AGENTS.md".into()],

@@ -7,6 +7,7 @@ use crate::{
     board::{Board, New, settle, tick},
     came_back,
     commands::{Refusal, Tap, Tapped, Touches},
+    holds,
     initiatives::open_for,
     lead_accepts::{Which, not_offered, to_owner},
     rollouts::{self, RolloutEnd, RolloutsOf, watched},
@@ -92,6 +93,9 @@ impl Store {
         let cut_off = cancel(&mut tx, tap, task, at, note, None).await?;
         settle(&mut tx, space, &[task], New::DROPPED).await?;
         let project = project_of(&mut tx, space, task).await?;
+        if let Some(project) = &project {
+            crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
+        }
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(cut_off))
@@ -138,11 +142,15 @@ impl Store {
         .bind(task)
         .execute(&mut *tx)
         .await?;
+        crate::flag_ends::changed(&mut tx, space, Some(task), None).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         artifact_links::ends_waits(&mut tx, space, task, None, DROPPED).await?;
         came_back::rest(&mut tx, space, task, at).await?;
         starts_no_lead(&mut tx, space, task).await?;
+        if let Some(project) = &project {
+            crate::requests_outside::reconsider(&mut tx, space, project, at).await?;
+        }
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -162,6 +170,7 @@ pub(crate) async fn cancel(
     crate::draft_rights::end(tx, (tap.space, task), tap.owner).await?;
     // Afterwards the queue has none of them, and the task can come back.
     to_owner(tx, tap.space, Which::OfTask(task), DROPPED).await?;
+    holds::mark_work(tx, tap.space, ("t.id", task)).await?;
     sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")
         .bind(tap.space)
         .bind(task)

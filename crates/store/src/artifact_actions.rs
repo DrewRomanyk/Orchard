@@ -9,9 +9,10 @@ use crate::{
     Store,
     action_rules::{rest_on, rule_by_itself, what_it_is},
     artifact_links::{About, LinkedBy, NewLink, link},
-    artifacts::{OfKind, values, values_json},
+    artifacts::{ArtifactView, OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{DraftYes, is_overtaken, keep_yes, names_all},
+    holds::{MergeBy, Start},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -21,6 +22,14 @@ use crate::{
 
 const MOST_ACTIONS: i64 = 50;
 pub(crate) const MOST_WANTED: usize = 10;
+
+/// Between an action and the next reading, even after a restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionProgress {
+    Running,
+    Unknown,
+    Done,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionState {
@@ -189,6 +198,8 @@ impl<'a> NewAction<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made<'a> {
+    /// Only the creating action itself can give a receipt.
+    pub direct: bool,
     pub theirs: &'a str,
     /// Where its kind said that it is.
     pub place: Option<&'a str>,
@@ -281,6 +292,7 @@ pub struct ActionView {
     pub again_of: Option<String>,
     /// A later attempt has taken over this question or settled it.
     pub tried_again: bool,
+    pub merge_stopped: bool,
     /// If it only asks for something.
     pub request: Option<AskedView>,
 }
@@ -356,20 +368,19 @@ impl Store {
         new: NewAction<'_>,
         now: i64,
     ) -> Result<Tapped<String>> {
-        let input = values_json(new.input);
         let what = new.sent().what();
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, i64, bool, String, i64)> = sqlx::query_as(
-            "SELECT version, reading, gone, kind, drafted_again FROM artifacts WHERE space=? AND id=?",
+        let found: Option<(String, i64, bool, String, i64, i64)> = sqlx::query_as(
+            "SELECT version, reading, gone, kind, drafted_again, merge_after FROM artifacts WHERE space=? AND id=?",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, reading, gone, kind, again)) = found else {
+        let Some((version, reading, gone, kind, again, after)) = found else {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
@@ -431,69 +442,39 @@ impl Store {
         {
             return Ok(Refusal::from(held).into());
         }
-        let id = match new.proposal {
-            Some(draft) => {
-                is_answered(&mut tx, tap.space, draft, now).await?;
-                // What the owner wrote anew is the owner's.
-                let done = sqlx::query(
-                    "UPDATE artifact_actions SET state='running', by=iif(input=?1,by,'owner'),
-                    input=?1, digest=?2, words=?3, operation=?4, decided_by=?5, decided_at=?6,
-                    again_of=?7, runs=?13, settings=?14
-                    WHERE space=?8 AND id=?9 AND state='asks' AND artifact=?10 AND action=?11
-                    AND version=?12",
-                )
-                .bind(&input)
-                .bind(&new.kind.digest)
-                .bind(json(new.words))
-                .bind(new.operation)
-                .bind(tap.owner)
-                .bind(now)
-                .bind(new.again_of)
-                .bind(tap.space)
-                .bind(draft)
-                .bind(new.artifact)
-                .bind(new.action)
-                .bind(new.version)
-                .bind(new.runs)
-                .bind(values_json(&new.kind.settings))
-                .execute(&mut *tx)
-                .await?;
-                if done.rows_affected() != 1 {
-                    return Ok(Refusal::Outdated.into());
-                }
-                draft.to_owned()
-            }
-            None => {
-                let id = new_id(&mut tx, "x").await?;
-                sqlx::query(
-                    "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,at,decided_by,decided_at,again_of,runs,settings)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12,?13,?14)",
-                )
-                .bind(tap.space)
-                .bind(&id)
-                .bind(new.artifact)
-                .bind(new.action)
-                .bind(&input)
-                .bind(new.version)
-                .bind(&new.kind.digest)
-                .bind(json(new.words))
-                .bind(new.operation)
-                .bind(now)
-                .bind(tap.owner)
-                .bind(new.again_of.or(new.retry_of))
-                .bind(new.runs)
-                .bind(values_json(&new.kind.settings))
-                .execute(&mut *tx)
-                .await?;
-                id
-            }
+        let by = MergeBy::Tap {
+            reading: new.reading,
+            after,
+            ends_draft: is_yes,
+        };
+        let start = Start {
+            space: tap.space,
+            artifact: new.artifact,
+            kind: (&kind, new.kind),
+            version: new.version,
+            action: new.action,
+            input: new.input,
+            runs: Some(new.runs),
+            words: new.words,
+            operation: new.operation,
+            owner: tap.owner,
+            proposal: new.proposal,
+            again_of: new.again_of.or(new.retry_of),
+            rule: None,
+        };
+        if let Some(draft) = new.proposal {
+            is_answered(&mut tx, tap.space, draft, now).await?;
+        }
+        let id = match start.begin(&mut tx, by, now).await? {
+            Ok(id) => id,
+            Err(no) => return Ok(no.into()),
         };
         rest_on(&mut tx, tap.space, &id, new.kind).await?;
         if is_yes {
             let yes = DraftYes {
                 artifact: new.artifact,
                 version: new.version,
+                reading: new.reading,
                 again,
                 names: new.names,
                 places: new.places,
@@ -508,7 +489,6 @@ impl Store {
             let bound = Bound::to(&mut tx, here, new.kind, rule.as_ref()).await?;
             begin(&mut tx, tap.space, &id, outcome, &bound, true).await?;
         }
-        count_anew(&mut tx, tap.space, new.artifact).await?;
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -646,11 +626,20 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(false);
         }
+        // A program failure still uses a try, even when the program failed before asking.
+        crate::action_rules::finish_attempt(&mut tx, space, id, false).await?;
+        crate::flag_ends::attempted(&mut tx, space, Some(id)).await?;
         answered(&mut tx, space, id, end.state, now).await?;
         if let Some(made) = end.made {
+            let created = made.direct && end.state == ActionState::Did && !sqlx::query_scalar::<_,bool>(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+                JOIN artifacts other ON other.space=a.space AND other.kind=a.kind AND other.theirs=?3
+                WHERE x.space=?1 AND x.id=?2)"
+            ).bind(space).bind(id).bind(made.theirs).fetch_one(&mut *tx).await?;
             let artifact = keep_made(&mut tx, space, id, &made, now).await?;
-            sqlx::query("UPDATE artifact_actions SET made=? WHERE space=? AND id=?")
+            sqlx::query("UPDATE artifact_actions SET made=?,created=? WHERE space=? AND id=?")
                 .bind(artifact)
+                .bind(created)
                 .bind(space)
                 .bind(id)
                 .execute(&mut *tx)
@@ -675,6 +664,9 @@ impl Store {
         .bind(space)
         .execute(&mut *tx)
         .await?;
+        let stopped =
+            crate::holds::stop_waiting(&mut tx, space, crate::holds::Stop::Restart(now)).await?;
+        crate::flag_ends::attempted(&mut tx, space, None).await?;
         let unsure = sqlx::query(
             "UPDATE artifact_actions SET state='unsure', says=?, ended_at=?
             WHERE space=? AND state='running'",
@@ -686,7 +678,9 @@ impl Store {
         .await?;
         tx.commit().await?;
         let count = never_sent.rows_affected() + unsure.rows_affected();
-        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+        Ok(usize::try_from(count)
+            .unwrap_or(usize::MAX)
+            .saturating_add(stopped))
     }
 
     /// The owner found out whether an unsure one happened, or what became of a request without an
@@ -766,8 +760,44 @@ impl Store {
     }
 
     pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
-        let found = actions(&mut *self.0.acquire().await?, space, "x.id=?2", id).await?;
+        let found = actions(&mut *self.0.begin().await?, space, "x.id=?2", id).await?;
         Ok(found.into_iter().next())
+    }
+
+    /// A receipt advances the reading before the source has caught up. Also check
+    /// the caller's reading, which can be older than both the receipt and the refresh.
+    pub async fn action_progress(
+        &self,
+        space: &str,
+        there: &ArtifactView,
+        action: &str,
+    ) -> Result<Option<ActionProgress>> {
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT CASE WHEN a.state='did' OR r.state='happened' THEN 'done'
+                    WHEN a.state='unsure' OR r.state='no_answer' THEN 'unknown'
+                    ELSE 'running' END
+             FROM artifact_actions a
+             LEFT JOIN action_requests r ON r.space=a.space AND r.action=a.id AND r.replaced=0
+             WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3 AND a.version=?4
+             AND ((a.state='did' AND (a.read=0 OR a.done>?5 OR a.ended_at>coalesce(?6,0)))
+                OR (r.state='happened' AND (a.done>?5 OR r.ended_at>=coalesce(?6,0)))
+                OR (a.state IN ('running','unsure','asked') AND EXISTS (
+                    SELECT 1 FROM open_actions o WHERE o.space=a.space AND o.id=a.id)))
+             ORDER BY a.rowid DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(&there.id)
+        .bind(action)
+        .bind(&there.version)
+        .bind(there.reading)
+        .bind(there.read_at)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(state.map(|one| match one.as_str() {
+            "done" => ActionProgress::Done,
+            "unknown" => ActionProgress::Unknown,
+            _ => ActionProgress::Running,
+        }))
     }
 
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
@@ -777,7 +807,7 @@ impl Store {
             "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2='' AND NOT ",
             asked_twice!()
         );
-        actions(&mut *self.0.acquire().await?, space, open, "").await
+        actions(&mut *self.0.begin().await?, space, open, "").await
     }
 }
 
@@ -857,10 +887,16 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs,
+        "SELECT x.space, x.id, x.artifact, x.action, x.runs, x.input, x.settings, x.version, x.digest,
+            x.operation, x.words, x.state, x.by, x.task, x.task_gone, x.why, x.at, x.decided_by,
+            x.rule, x.decided_at, x.ended_at, x.says, x.made, x.after, x.again_of,
+            {COLUMNS}, a.title, a.kind, a.theirs,
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,
+            EXISTS(SELECT 1 FROM merge_failures f WHERE f.space=x.space AND f.artifact=x.artifact
+                AND f.action=x.action AND f.last=x.id AND f.next_at IS NULL
+                AND EXISTS(SELECT 1 FROM actions_for_owner o WHERE o.space=x.space AND o.id=x.id)) AS merge_stopped,
             coalesce(x.task, (SELECT l.task
             FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
             AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
@@ -872,9 +908,13 @@ async fn actions(
     ))
     .bind(space)
     .bind(of)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    rows.iter().map(view).collect()
+    let mut all = Vec::new();
+    for row in &rows {
+        all.push(view(tx, row).await?);
+    }
+    Ok(all)
 }
 
 /// Whether this action was done here since a reading that somebody decided on.
@@ -971,7 +1011,7 @@ async fn keep_made(
     .await
 }
 
-fn view(row: &SqliteRow) -> Result<ActionView> {
+async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<ActionView> {
     let state: &str = row.try_get("state")?;
     let other = |what: &str| sqlx::Error::Decode(format!("no action has {what}").into());
     let action: String = row.try_get("action")?;
@@ -1008,6 +1048,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         after: row.try_get("after")?,
         again_of: row.try_get("again_of")?,
         tried_again: row.try_get("tried_again")?,
-        request: requests_outside::view(row)?,
+        merge_stopped: row.try_get("merge_stopped")?,
+        request: requests_outside::view(tx, row).await?,
     })
 }

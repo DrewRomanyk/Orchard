@@ -76,12 +76,9 @@ impl OnlyGateway {
         let program = helper.program.canonicalize()?;
         let (bwrap, mut args) = self.0.around_tool(&launch.folder)?;
         let inside = serde_json::to_string(&Inside {
-            made_of: vec![],
             door: door.clone(),
             ports: local(&servers, Some(&tools)),
             reads: launch.stdin.is_some(),
-            // It sees the process list of the computer, so nothing could be counted apart.
-            processes: None,
         });
         let inside = inside.or_else(|_| refused("Every path must be plain text"))?;
         args.push(text(&program)?);
@@ -91,7 +88,7 @@ impl OnlyGateway {
         let files = WayOut::files(&servers, Some(&tools))?;
         let secret = Secret::new()?;
         launch.env.push(secret.variable());
-        let way_out = WayOut::open(&door, servers, None, Some(tools), files, secret)?;
+        let way_out = WayOut::open(&door, servers, Some(tools), files, secret)?;
         let launch = Launch {
             program: bwrap,
             args,

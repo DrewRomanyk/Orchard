@@ -537,6 +537,8 @@ async fn whoever_is_cut_off_starts_one_agent() -> Result<()> {
     menu.now += 60_000;
     let mut cuts = Cuts::default();
     for _ in 0..Cuts::TRIES {
+        // Each restart also needs a fresh deployment answer before a reader can start.
+        menu.look_at_place().await?;
         let turn = menu.view().await?.turn;
         let flag = menu.look_at_flag().await?;
         let _ = cut_short(cuts.pauses, menu.decide_after(turn, flag, AtPlace::NotYet)).await;

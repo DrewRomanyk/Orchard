@@ -14,7 +14,7 @@ import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { stateWord } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
-import { LinkOutside } from "./OpenLink.tsx";
+import { Address as Destination, LinkOutside } from "./OpenLink.tsx";
 
 // A thing that Orchard knows, in a few words that lead to it. All of it is what Orchard read before: nothing is asked because of a
 // chip, and what somebody wrote beside an address is never part of it. Chips for people, dates and documents would each be one more
@@ -48,7 +48,7 @@ function Chip({ of, about, panel, to, icon, sign, brief = false, untitled = brie
   );
   const all = { ...menuOf(about), "aria-label": says, title: says, className: looks };
   return (
-    <span data-chip="" className={cn("inline-block max-w-full! whitespace-nowrap align-middle", !brief && "touch:my-2.5", className)}>
+    <span data-chip="" className={cn("inline-block max-w-full! whitespace-nowrap align-middle touch:my-2.5", className)}>
       {panel !== undefined ? <PanelLink {...all} panel={panel}>{body}</PanelLink>
         : to !== undefined ? <a {...all} href={to}>{body}</a>
         : address !== undefined ? <LinkOutside {...all} url={address}>{body}</LinkOutside> : body}
@@ -61,8 +61,9 @@ interface Looks { brief?: boolean; className?: string }
 
 /** `near` is the task that it is shown for. */
 export function ArtifactChip({ of, near, ...looks }: { of: ArtifactSummary; near?: string | undefined } & Looks) {
-  const panel = besideTask(of, near);
-  return <Chip of={ofArtifact(of)} about={panel ?? `artifact..${of.id}`} panel={panel} icon={panel === undefined ? <Outside /> : <KindIcon icon={of.icon} />} {...looks} />;
+  const { path } = usePlace();
+  const panel = besideTask(of, near ?? (path[0] === "tasks" ? path[1] : undefined));
+  return <>{!panel && <><Destination url={of.link} /> </>}<Chip of={ofArtifact(of)} about={panel ?? `artifact..${of.id}`} panel={panel} icon={panel === undefined ? <Outside /> : <KindIcon icon={of.icon} />} {...looks} /></>;
 }
 
 export function TaskChip({ of, ...looks }: { of: TaskSummary } & Looks) {

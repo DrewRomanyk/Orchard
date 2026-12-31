@@ -1,6 +1,6 @@
 import type { ArtifactSummary, FoundArtifact, Kind, Project, Task, Upstream, WouldAct } from "../api/types.ts";
 import { thingWord } from "./kinds.ts";
-import { list } from "./words.ts";
+import { actsThen } from "./words.ts";
 
 // Pure rules for linking an artifact: recognizing a kind locally from an address alone, choosing among what
 // Orchard already read for this project, and turning the Host's `WouldAct` answer into plain words.
@@ -262,12 +262,6 @@ export const asFound = (one: ArtifactSummary): FoundArtifact => ({
   artifactId: one.id,
 });
 
-function agentLine(who: "the Lead" | "the worker", actions: WouldAct["lead"]): string | undefined {
-  const titles = [...new Set(actions.filter((one) => !one.asks).map((one) => one.title))];
-  if (titles.length === 0) return undefined;
-  return `By your ${titles.length === 1 ? "rule" : "rules"}, ${who} may then do ${list(titles.map((title) => `“${title}”`))} without asking you.`;
-}
-
 /**
  * Plain statement of what linking allows, derived solely from the Host's `WouldAct` answer.
  * Never claims nothing more is allowed when any automatic, Lead, or worker rule counts once linked.
@@ -284,11 +278,7 @@ export function linkMeaning({ kind, would }: {
       agentNotes: [],
     };
   }
-  const agentNotes = [agentLine("the Lead", would.lead), agentLine("the worker", would.worker)].filter((one): one is string => one !== undefined);
-  const agents = [...would.lead, ...would.worker];
-  if (agents.some((one) => one.asksToMerge)) agentNotes.push("Orchard asks you before a merge.");
-  const asks = [...new Set(agents.filter((one) => one.asks).map((one) => one.title))];
-  if (asks.length) agentNotes.push(`Orchard asks you before ${list(asks.map((title) => `“${title}”`))}.`);
+  const agentNotes = [actsThen(would.lead), actsThen(would.worker)].filter(Boolean);
   return {
     summary: would.endsYes ? "Linking changes the rules you approved. They need your approval again." : "Orchard may read it and show updates here.",
     agentNotes,

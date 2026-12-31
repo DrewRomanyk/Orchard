@@ -137,6 +137,7 @@ impl Desk {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.one.approve(tap(), task, shown).await?);
         Ok(())
@@ -570,6 +571,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(desk.one.approve(tap(), &task, again).await?);
     assert_eq!(desk.view().await?.older[0].checks, old);

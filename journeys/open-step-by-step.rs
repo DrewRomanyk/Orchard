@@ -27,10 +27,10 @@ use orchard_core::{
     rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, Completing,
-    Dropping, FlagMove, Kept, LogsHere, Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask,
-    NotNow, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving,
-    TakingUp, Tapped, ToActFor, Told, Way,
+    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule,
+    ChangesShown, Completing, Dropping, FlagMove, Kept, LogsHere, Looked, MayMove, NeedsAt,
+    NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView,
+    Running, Seen, SeenArchiving, TakingUp, Tapped, ToActFor, Told, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -79,6 +79,7 @@ fn flags() -> OfKind {
     };
     OfKind {
         digest: "files".into(),
+        share: Some(by_share()),
         fields: vec![
             field("on", Type::YesNo),
             field("share", Type::Number),
@@ -126,6 +127,8 @@ struct Menu {
     measures: i64,
     /// Whether the change runs, if anybody can say it.
     runs: Contains,
+    /// The same for the merge `c2` of a second change.
+    second_runs: Option<Contains>,
     digest: &'static str,
     /// Whether the kind of the flag can do anything.
     is_usable: bool,
@@ -173,6 +176,7 @@ impl Menu {
             worst: 0.05,
             measures: 0,
             runs: Contains::No,
+            second_runs: None,
             digest: DIGEST,
             is_usable: true,
             wrote: vec![],
@@ -232,6 +236,7 @@ impl Menu {
             drafts: None,
             optional: &[],
             rollouts: if moves { &rights } else { &[] },
+            changes: ChangesShown::default(),
         };
         let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
         Ok(match approved {
@@ -303,24 +308,31 @@ impl Menu {
 
     /// The newest merge of this task is one of this result, as this commit.
     async fn merge_of(&self, result: &str, commit: &str) -> Result<()> {
+        self.merge_of_change(1, result, commit).await
+    }
+
+    async fn merge_of_change(&self, number: i64, result: &str, commit: &str) -> Result<()> {
+        let line = format!("{}-{number}", self.task);
         let mut raw = self.desk.raw.acquire().await?;
         sqlx::query("PRAGMA foreign_keys=OFF")
             .execute(&mut *raw)
             .await?;
-        sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
+        sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL AND line=?")
             .bind(commit)
+            .bind(&line)
             .execute(&mut *raw)
             .await?;
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,
-                merge)
+                merge,line)
             SELECT 'home',?2,?1,?3,'github','github.com','cafe/shop',0,'main','b','p','[]','Kim','A','',
-                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*) FROM sendings",
+                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*),?4 FROM sendings",
         )
         .bind(&self.task)
         .bind(commit)
         .bind(result)
+        .bind(&line)
         .execute(&mut *raw)
         .await?;
         sqlx::query("PRAGMA foreign_keys=ON")
@@ -396,7 +408,12 @@ impl Menu {
             is: self.runs,
             ..Contained::cannot_tell("c1", "Release 7 is there.")
         };
-        let look = look("production", "7".into(), vec![], Some(vec![answer]));
+        let second = self.second_runs.map(|is| Contained {
+            is,
+            ..Contained::cannot_tell("c2", "Release 7 is there.")
+        });
+        let answers = [answer].into_iter().chain(second).collect();
+        let look = look("production", "7".into(), vec![], Some(answers));
         let kind = OfKind {
             digest: "places".into(),
             ..OfKind::default()
@@ -674,6 +691,7 @@ fn look(
         place: None,
         measured: None,
         logs: None,
+        why_failed: None,
     }
 }
 
@@ -995,6 +1013,7 @@ async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
     assert!(matches!(approved, Tapped::Refused(why) if why == open));
@@ -1132,6 +1151,7 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[right],
+        changes: ChangesShown::default(),
     };
     done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
     menu.merge_of("r1", "c1").await?;
@@ -1139,10 +1159,45 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
     assert_eq!(menu.tick().await?, is_live("c1"));
     let old = menu.asked().await?;
     menu.merge_of("r2", "c2").await?;
+    // Nobody looked since, so this still answers what the page asked, and nothing about the other one.
+    done(menu.yes(&old).await?);
     assert_eq!(menu.later(1).await?, is_live("c2"));
     assert_eq!(menu.yes(&old).await?, refused);
     done(menu.yes(&menu.asked().await?).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
+
+    // One question about all changes of the task.
+    menu.desk.another_change(&menu.task).await?;
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    menu.merge_of_change(2, "r3", "c3").await?;
+    assert_eq!(menu.tick().await?, is_live("c2 c3"));
+    done(menu.yes(&menu.asked().await?).await?);
+    assert!(matches!(
+        menu.tick().await?,
+        Next::Stands(Why::Watching { .. })
+    ));
+    Ok(())
+}
+
+/// Orchard can see the merges in another order than they happened, so the one that it saw last says nothing
+/// about the others.
+#[tokio::test]
+async fn a_flag_waits_until_each_change_of_its_task_runs() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    menu.desk.another_change(&menu.task).await?;
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    menu.merge_of_change(2, "r2", "c2").await?;
+    let not_live = Next::Stands(Why::NotLive("Release 7 is there.".into()));
+    for (first, second) in [(Contains::No, Contains::Yes), (Contains::Yes, Contains::No)] {
+        (menu.runs, menu.second_runs) = (first, Some(second));
+        menu.look_at_place().await?;
+        assert_eq!(menu.later(HOUR).await?, not_live, "{first:?} {second:?}");
+    }
+    assert_eq!(menu.wrote, [0.0; 0]);
+    menu.second_runs = Some(Contains::Yes);
+    menu.look_at_place().await?;
+    assert_eq!(menu.later(HOUR).await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
     Ok(())
 }
 
@@ -1367,7 +1422,10 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
 /// begin by that alone.
 #[tokio::test]
 async fn a_flag_stands_still_after_its_initiative_was_opened_again() -> Result<()> {
-    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    // Its flag stays, because one that still has to go keeps the task open.
+    let goes = "14 days after everyone has it";
+    let stays = block(STEPS).replace(goes, "stays, because support needs it");
+    let mut menu = Menu::designed(&design(&stays)).await?;
     done(menu.approve(1, 1, 0, true).await?);
     let result = menu.desk.accept_all(&menu.task).await?;
     menu.merge_of(&result, "c1").await?;
@@ -2103,6 +2161,7 @@ async fn a_flag_left_behind_is_shown_beside_those_of_a_newer_approval() -> Resul
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
     assert!(matches!(approved, Tapped::Done(_)), "{approved:?}");
@@ -2540,6 +2599,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &rights,
+        changes: ChangesShown::default(),
     };
     let no = menu.desk.store.approve(tap(), &menu.task, shown).await?;
     assert_eq!(no, Tapped::Refused(Refusal::Outdated));
@@ -2592,6 +2652,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &rights,
+        changes: ChangesShown::default(),
     };
     let no = store.approve(tap(), &other, shown).await?;
     let Tapped::Refused(Refusal::Schedule(why)) = no else {
@@ -2771,6 +2832,38 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     Ok(())
 }
 
+/// Another version of the design can put the changes into another order, and the flag stays one of the task.
+#[tokio::test]
+async fn a_flag_that_nobody_can_read_counts_for_nothing_whichever_change_is_the_last_one()
+-> Result<()> {
+    let mut menu = Menu::open().await?;
+    let (desk, task) = (&menu.desk, &menu.task);
+    desk.another_change(task).await?;
+    desk.accept_all(task).await?;
+    let id = menu.view().await?.id;
+    let everyone = async || {
+        let words = desk.plan(task).await?.words.into_iter();
+        let words = words.filter(|word| word.point == Point::FlagEveryone && word.reached);
+        Ok::<_, sqlx::Error>(words.map(|word| word.fresh).collect::<Vec<_>>())
+    };
+    menu.outside.variant = "new";
+    menu.outside.share = Some(100.);
+    menu.outside.version += 1;
+    menu.sees_who_has().await?;
+    desk.store.report_flags("home", &id).await?;
+    assert_eq!(everyone().await?, [true]);
+    sqlx::query("UPDATE lines SET number=9 WHERE number=1")
+        .execute(&desk.raw)
+        .await?;
+    desk.store.report_flags("home", &id).await?;
+    assert_eq!(everyone().await?, [true]);
+    menu.outside.share = None;
+    menu.sees_who_has().await?;
+    desk.store.report_flags("home", &id).await?;
+    assert_eq!(everyone().await?, [false]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
     let mut menu = Menu::open().await?;
@@ -2839,6 +2932,12 @@ async fn others_hear_of_a_flag_again_once_it_is_allowed_again() -> Result<()> {
     assert!(!is_known(&menu).await?, "nobody watches it");
     done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
     assert!(is_known(&menu).await?);
+    menu.outside.variant = "other";
+    menu.look_at_flag().await?;
+    assert!(
+        !is_known(&menu).await?,
+        "the new right is for the agreed variant only"
+    );
     Ok(())
 }
 
@@ -3285,6 +3384,55 @@ async fn deleting_the_project_that_kept_a_flag_opens_it_for_nobody() -> Result<(
     Ok(())
 }
 
+/// No kind can have such a step, but what the owner changed about its action can make it one. Nobody would
+/// ask for a hold, or whether anybody checked it.
+#[tokio::test]
+async fn a_schedule_merges_nothing() -> Result<()> {
+    for runs in ["roll_out", "merge_it"] {
+        let menu = Menu::open().await?;
+        let mut kind = flags();
+        kind.acts.get_mut("roll_out").unwrap().runs = runs.into();
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let fields = vec![
+            ("on", Value::YesNo(false)),
+            ("share", Value::Number(0.0)),
+            ("variant", Value::Text("old".into())),
+        ];
+        let read = look("menu", menu.outside.version.to_string(), fields, None);
+        let flag = menu.keep(&menu.flag, &kind, Seen::Reading(&read)).await?;
+        let one = menu.view().await?;
+        let share = by_share();
+        let with = Values::from([("variant".into(), Value::Text("new".into()))]);
+        let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
+        let looked = Looked {
+            rollout: &one.id,
+            turn: one.turn,
+            flag: Some(flag),
+            place,
+            logs: LogsHere::NotYet,
+            measured: None,
+            way: Some(Way {
+                share: &share,
+                with: &with,
+                shows: &shows,
+            }),
+            kind: &kind,
+            digest: menu.digest,
+            operation: &outside::request(),
+            words: &|_, given, _| Ok((given.clone(), words())),
+        };
+        let moved = menu.desk.store.move_on("home", looked, menu.now).await?;
+        let merges = runs == "merge_it";
+        assert_eq!(matches!(moved, FlagMove::Now { .. }), !merges, "{moved:?}");
+        let says = "SELECT says FROM artifact_actions";
+        let says: Vec<Option<String>> = sqlx::query_scalar(says).fetch_all(&menu.desk.raw).await?;
+        assert_eq!(says.len(), 1);
+        let why = says[0].as_deref().unwrap_or_default();
+        assert_eq!(why.contains("counts as a merge"), merges, "{why}");
+    }
+    Ok(())
+}
+
 /// Before a right ends, the Host looks once more and keeps who has the flag. That moves nothing.
 #[tokio::test]
 async fn a_look_before_the_end_of_a_right_counts_and_moves_nothing() -> Result<()> {
@@ -3441,5 +3589,126 @@ async fn open_when_its_project_is_deleted(left_behind: bool) -> Result<()> {
             false => assert!(matches!(deleted, Tapped::Refused(Refusal::FlagIsOpen(_)))),
         }
     }
+    Ok(())
+}
+
+async fn accepted_menu() -> Result<Menu> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    let result = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of(&result, "c1").await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    Ok(menu)
+}
+
+#[tokio::test]
+async fn the_owners_no_to_a_merge_stops_every_step_up_until_taken_back() -> Result<()> {
+    let mut menu = accepted_menu().await?;
+    done(
+        menu.desk
+            .say(&menu.task, Point::Merged, false)
+            .await?
+            .unwrap(),
+    );
+    menu.desk.merged(&menu.task, true).await?;
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    assert!(menu.wrote.is_empty());
+    done(
+        menu.desk
+            .say(&menu.task, Point::Merged, true)
+            .await?
+            .unwrap(),
+    );
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_can_still_say_not_merged_just_before_a_step_up() -> Result<()> {
+    for off in [false, true] {
+        let mut menu = accepted_menu().await?;
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        if off {
+            done(menu.taps(RolloutTap::Off).await?);
+        }
+        menu.now += DAY;
+        let FlagMove::Now { id, .. } = menu.begins().await? else {
+            panic!("a step was due")
+        };
+        let store = &menu.desk.store;
+        done(
+            menu.desk
+                .say(&menu.task, Point::Merged, false)
+                .await?
+                .unwrap(),
+        );
+        menu.desk.merged(&menu.task, true).await?;
+        assert_eq!(
+            store.may_still_move("home", &id, menu.now).await?,
+            off,
+            "off={off}"
+        );
+        if !off {
+            done(
+                menu.desk
+                    .say(&menu.task, Point::Merged, true)
+                    .await?
+                    .unwrap(),
+            );
+            assert!(!store.may_still_move("home", &id, menu.now).await?);
+            menu.look_at_place().await?;
+            assert!(store.may_still_move("home", &id, menu.now).await?);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_deployment_during_a_step_calls_for_the_flag_again() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    let flag = menu.look_at_flag().await?;
+    menu.runs = Contains::Yes;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    assert_eq!(menu.decide_after(turn, flag, place).await?, FlagMove::Stale);
+    assert_eq!(menu.started().await?, 0);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_merge_report_during_a_step_calls_for_the_place_again() -> Result<()> {
+    let mut menu = accepted_menu().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    menu.desk.merged(&menu.task, true).await?;
+    assert_eq!(menu.decide(turn, place).await?, FlagMove::LookAtPlace);
+    assert_eq!(menu.started().await?, 0);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_place_during_a_step_does_not_call_the_flag_back() -> Result<()> {
+    let menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let flag = menu.look_at_flag().await?;
+    menu.keep(
+        &menu.place,
+        &OfKind::default(),
+        Seen::Unknown("Offline", None),
+    )
+    .await?;
+    assert_eq!(
+        menu.decide_after(turn, flag, AtPlace::Failed).await?,
+        FlagMove::Stands
+    );
+    assert_eq!(menu.started().await?, 0);
     Ok(())
 }

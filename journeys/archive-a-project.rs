@@ -20,9 +20,9 @@ use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Agent, Aim, Allows, Archiving, Asks, Begin, Ending,
     Finished, Given, In, Interrupting, KindProposes, Left, MadeArtifact, NewDraft, NewProject,
-    NewSending, NewWords, OwnWords, PauseShown, Process, Progress, Receiver, Refusal, Running,
-    Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped, There,
-    UpstreamView, WaitingWords, Word, Worker,
+    NewSending, NewWords, OfKind, OwnWords, PauseShown, Process, Progress, Receiver, Refusal,
+    Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store, TakingUp, Tap, Tapped,
+    There, UpstreamView, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 
@@ -163,6 +163,7 @@ impl Archives for Desk {
             commit: "sent".into(),
             onto: None,
             joined: None,
+            stands_on: None,
             draft: false,
             chose: None,
             shown: None,
@@ -358,6 +359,7 @@ fn opened() -> SendingState {
         merged_as: None,
         draft: false,
         by_us: true,
+        created: false,
     }
 }
 
@@ -422,6 +424,10 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
+    (
+        "allow_earlier",
+        "one answer can cover several projects and checks each task again, skipping archived ones",
+    ),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
     ("set_override", "about a kind of artifact"),
@@ -434,12 +440,18 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "an artifact can belong to several projects, and it asks whether one is there still",
     ),
+    ("hold_merge", "only stops a merge"),
+    ("end_hold", "starts nothing"),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
     ("set_keeps", "about an account"),
     (
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",
+    ),
+    (
+        "tap_flag_end",
+        "asks after its project, see `end-of-a-flag`",
     ),
 ];
 
@@ -1182,6 +1194,7 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     // Nor do they get what it made, if its answer comes only now.
     act("act", "unsure").await?;
     let made = MadeArtifact {
+        direct: true,
         theirs: "late",
         place: None,
         title: "Late",
@@ -1363,7 +1376,11 @@ async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
         },
         why: "It is ready.".into(),
     }];
-    let keep = (desk.store).keep_proposals("home", &moment, &proposes, "files", 5);
+    let files = OfKind {
+        digest: "files".into(),
+        ..OfKind::default()
+    };
+    let keep = (desk.store).keep_proposals("home", &moment, &proposes, &files, 5);
     keep.await?;
     let drafts = desk
         .store

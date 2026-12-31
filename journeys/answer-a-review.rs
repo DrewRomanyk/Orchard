@@ -13,10 +13,10 @@ use std::{os::unix::process::ExitStatusExt, path::Path};
 use desk::*;
 use orchard_core::{phase::Status, review::Word};
 use orchard_store::{
-    Approve, Asks, ByItself, ChangeReview, Decide, Finding, FindingAnswer, FindingBecame,
-    FindingChoice, FindingChosen, Finished, GoesOn, Handed, NewPhase, NewTask, Order, PauseShown,
-    Refusal, Saving, Sends, Shown, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Verdict,
-    Weight,
+    Approve, Asks, ByItself, ChangeReview, ChangesShown, Decide, Finding, FindingAnswer,
+    FindingBecame, FindingChoice, FindingChosen, Finished, GoesOn, Handed, NewPhase, NewTask,
+    Order, PauseShown, Refusal, Saving, Sends, Shown, StartsShown, Store, Tap, Tapped, TaskView,
+    Undoes, Verdict, Weight,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -147,6 +147,7 @@ impl Work {
             starts_from: &from,
             tries: 0,
             checks_accept: None,
+            request_checks: false,
         };
         let yes = Approve {
             revision: 1,
@@ -163,6 +164,7 @@ impl Work {
             starts: starts.then_some(itself),
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(work.desk.store.approve(tap(), &work.task, yes).await?);
         Ok(work)
@@ -908,8 +910,9 @@ async fn opens_what_it_is_given() -> Result<()> {
 #[tokio::test]
 async fn what_became_of_findings_in_a_design_moves_as_a_whole_or_not_at_all() -> Result<()> {
     let desk = Desk::open().await?;
-    let task = desk.ready("Old").await?;
-    let review = desk.accept(&task, 0).await?;
+    let task = desk.task("Old").await?;
+    let review = "old-review";
+    let findings = serde_json::to_string(&three()).unwrap();
     // Only the rows that the answers refer to. Whatever else a design has is no part of this table.
     for (text, after) in [("v1", 1), ("v2", 2)] {
         done(desk.store.revise(tap(), &task, text, after).await?);
@@ -919,8 +922,17 @@ async fn what_became_of_findings_in_a_design_moves_as_a_whole_or_not_at_all() ->
     let mut one = options.foreign_keys(false).connect().await?;
     let number = orchard_store::VERSION - 1;
     sqlx::raw_sql(&format!(
-        "UPDATE phases SET designs=1, read_only=1, part_of='Design' WHERE task='{task}' AND position=(SELECT min(position) FROM phases WHERE task='{task}');
-        INSERT INTO design_versions(space,task,revision,accepted) VALUES ('home','{task}',2,0),('home','{task}',3,0);
+        "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,review,part_of,designs)
+            SELECT space,'design-review',project,task,max(position)+1,'Review','','',1,'[]',1,'Design',1
+            FROM phases WHERE task='{task}';
+        INSERT INTO brief_yes(space,task,number,revision,by) VALUES ('home','{task}',1,1,'Kim');
+        INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+            VALUES ('home','design-review',1,'fenced',0,0);
+        INSERT INTO saves(space,phase,number,generation,files,handled,note)
+            VALUES ('home','design-review',1,1,'base','[]','');
+        INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review,findings)
+            VALUES ('home','{review}','design-review',1,1,'base',1,'Review','[]','findings','{findings}');
+        INSERT INTO design_versions(space,task,revision,accepted) VALUES ('home','{task}',2,1),('home','{task}',3,1);
         DROP TABLE finding_choices; DROP TABLE finding_answers; {ANSWERS_BEFORE};
         INSERT INTO finding_answers VALUES
             ('home','{review}',1,'{task}',2,0,'Out of scope'),

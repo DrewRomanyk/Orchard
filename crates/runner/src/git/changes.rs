@@ -49,7 +49,16 @@ impl Becomes {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Special {
+    Program,
+    Link,
+    Submodule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changes {
+    /// Executable files, links and submodules on either side of the change.
+    pub special: Vec<(String, Special)>,
     /// At most 500, in path order.
     pub files: Vec<FileChange>,
     /// Without what changed in them.
@@ -95,6 +104,7 @@ impl Project {
             return failed("Git listed changes in an unknown form");
         }
         let mut files = Vec::new();
+        let mut special = Vec::new();
         for (record, kind) in counted.iter().zip(kinds.chunks(2)) {
             let mut fields = record.splitn(3, |b| *b == b'\t');
             let (Some(added), Some(removed), Some(path)) =
@@ -104,6 +114,22 @@ impl Project {
             };
             if path != kind[1] {
                 return failed("Git listed changes in two different orders");
+            }
+            let mut modes = kind[0].split(|c| *c == b' ');
+            let old = modes.next().and_then(|m| m.strip_prefix(b":"));
+            let new = modes.next();
+            let (Some(old), Some(new)) = (old, new) else {
+                return failed("Git left out a file mode");
+            };
+            for mode in std::iter::once(old).chain((new != old).then_some(new)) {
+                let which = match mode {
+                    b"100755" => Special::Program,
+                    b"120000" => Special::Link,
+                    b"160000" => Special::Submodule,
+                    b"100644" | b"000000" => continue,
+                    _ => return failed("Git listed an unknown file mode"),
+                };
+                special.push((shown(path), which));
             }
             files.push(Listed {
                 path: shown(path),
@@ -128,6 +154,7 @@ impl Project {
             }
         });
         Ok(Changes {
+            special,
             files: files.collect(),
             more: more.into_iter().map(ChangedName::from).collect(),
         })

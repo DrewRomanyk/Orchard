@@ -28,6 +28,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let mut samples = BTreeMap::new();
     let mut add = |name, values: Vec<Value>| assert!(samples.insert(name, values).is_none());
     add(
+        "AccessResult",
+        vec![json(&AccessResult {
+            skipped: vec!["link-1".into()],
+        })],
+    );
+    add(
         "Session",
         vec![
             json(&Session {
@@ -150,7 +156,54 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
-    add("LeftOut", vec![json(&full.left_out)]);
+    add(
+        "AcceptanceAction",
+        vec![json(&acceptance_effect().fact.then[0])],
+    );
+    add("AcceptanceFact", vec![json(&acceptance_effect().fact)]);
+    add(
+        "AcceptanceEffect",
+        vec![
+            json(&acceptance_effect()),
+            json(&AcceptanceEffect {
+                rules: None,
+                ..acceptance_effect()
+            }),
+        ],
+    );
+    add(
+        "AfterAcceptance",
+        vec![
+            json(&full.change.after_acceptance),
+            json(&full.change.after_ending),
+        ],
+    );
+    add("LeftOut", vec![json(&full.change.left_out)]);
+    let first = TaskChange {
+        facts: ChangeFacts::default(),
+        stands_on: None,
+        out: None,
+        ..task_change(ChangeState::Waits)
+    };
+    let others = all(ChangeState::ALL, |state| json(&task_change(state)));
+    add("TaskChange", [vec![json(&first)], others].concat());
+    let readable = NamedChanges {
+        if_starts: None,
+        wrong: None,
+        ..named_changes()
+    };
+    add(
+        "NamedChanges",
+        vec![json(&named_changes()), json(&readable)],
+    );
+    let new = NamedChange {
+        id: None,
+        stands_on: None,
+        anew: None,
+        merged: None,
+        ..named_change()
+    };
+    add("NamedChange", vec![json(&named_change()), json(&new)]);
     let free = NeedsPerson {
         here: None,
         above: None,
@@ -205,6 +258,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let alone = OffStep {
         shares_agent: None,
         part_of: None,
+        change_id: None,
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
@@ -215,6 +269,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         next_at: None,
         asks: None,
         not_enough: None,
+        end: None,
         kept: None,
         logs: None,
         ..rollout(RolloutState::Waits)
@@ -264,6 +319,27 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "RolloutAsks",
         vec![json(&rollout_asks()), json(&only_there)],
     );
+    let end_waits = FlagEnd {
+        until: None,
+        at: None,
+        tells: None,
+        reads: None,
+        names: None,
+        delete: None,
+        ..flag_end(StepIs::Now, PlaceIs::Unknown)
+    };
+    let end_steps = all(StepIs::ALL, |is| json(&flag_end(is, PlaceIs::Runs)));
+    add("FlagEnd", [vec![json(&end_waits)], end_steps].concat());
+    let end_places = all(PlaceIs::ALL, |is| {
+        json(&flag_end(StepIs::Now, is).places.remove(0))
+    });
+    add("EndPlace", end_places);
+    let deletes = flag_end(StepIs::Now, PlaceIs::Runs).delete.unwrap();
+    let harmless = DeleteFlag {
+        risk: None,
+        ..flag_end(StepIs::Now, PlaceIs::Runs).delete.unwrap()
+    };
+    add("DeleteFlag", vec![json(&deletes), json(&harmless)]);
     add("PlanLogs", vec![json(&plan_logs())]);
     let can = LogAgent {
         why_not: None,
@@ -500,19 +576,32 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Ranked", by.iter().map(json).collect());
     add(
         "Inbox",
-        vec![json(&Inbox {
-            sorted: Sorted::Priority,
-            lines: waiting,
-            items,
-            asks: vec!["i-1".into()],
-            left_runs: 1,
-            kinds: vec!["example/switch-file".into()],
-            leads: vec!["project-1".into()],
-            proposals: lists.clone(),
-            threads: vec!["h1".into()],
-            drafts: vec![7],
-            paused: vec![waits_there()],
-        })],
+        vec![
+            json(&empty_inbox()),
+            json(&Inbox {
+                sorted: Sorted::Priority,
+                lines: waiting,
+                items,
+                asks: vec!["i-1".into()],
+                left_runs: 1,
+                kinds: vec!["example/switch-file".into()],
+                leads: vec!["project-1".into()],
+                proposals: lists.clone(),
+                threads: vec!["h1".into()],
+                drafts: vec![7],
+                paused: vec![waits_there()],
+                earlier: Some(vec![EarlierPublication {
+                    link_id: "link-1".into(),
+                    artifact_id: "a-1".into(),
+                    task_id: "t-1".into(),
+                    task: "New menu".into(),
+                    title: "Menu changes".into(),
+                    comment: true,
+                    change: false,
+                    shown: "old".into(),
+                }]),
+            }),
+        ],
     );
     add("Pausing", vec![json(&pausing())]);
     add("Allowing", vec![json(&allowing())]);
@@ -628,6 +717,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Codex was not found.".into()),
         ..account(codex, Budget::Left, Starts::Ask, false)
     });
+    accounts[0].waiting_at_limit = Some(vec![limit_wait()]);
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);
     let unknown = Models {
@@ -677,7 +767,26 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..what_is_left().limits[0].clone()
     };
     let resets = what_is_left().limits[1].clone();
-    add("LeftOf", vec![json(&alone), json(&resets)]);
+    let unknown = LeftOf {
+        key: None,
+        of: None,
+        name: None,
+        used: None,
+        total: None,
+        unit: None,
+        left: None,
+        used_up: None,
+        resets: None,
+        pace: None,
+    };
+    add("LeftOf", vec![json(&alone), json(&resets), json(&unknown)]);
+    let reserve = LimitWait {
+        model: None,
+        until: None,
+        why: Some("5% left, you keep 10%".into()),
+        ..limit_wait()
+    };
+    add("LimitWait", vec![json(&limit_wait()), json(&reserve)]);
     let over = what_is_left().limits[0].pace.clone();
     add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
@@ -833,11 +942,13 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
         summary: new_one.clone(),
+        data_links: None,
         panel: None,
         began_again_at: None,
         place_before: None,
         by_itself: None,
         after_draft: None,
+        hold: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -870,6 +981,11 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        access: Some(TaskAccess {
+            shown: "link-1".into(),
+            comment: Some(false),
+            change: Some(true),
+        }),
         lead: None,
         worker: None,
         confirm_ends_yes: Some(true),
@@ -929,6 +1045,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
+        ("RuleLook", vec![json(&rule_look())]),
         (
             "WouldAct",
             vec![
@@ -954,7 +1071,16 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
         ("MadeBy", vec![json(&made_by())]),
         ("ArtifactLink", vec![json(&artifact_link()), json(&link)]),
-        ("TaskArtifact", vec![json(&task_artifact())]),
+        (
+            "TaskArtifact",
+            vec![
+                json(&task_artifact()),
+                json(&TaskArtifact {
+                    proposal: None,
+                    ..task_artifact()
+                }),
+            ],
+        ),
         ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
@@ -1027,7 +1153,10 @@ const PARTS: &[&str] = &[
     "AskedNews",
     "AskedOnce",
     "AskedOutside",
+    "ChangeFacts",
+    "ChangeOut",
     "ChangeThere",
+    "ChangesMerged",
     "ChosenPerson",
     "Condition",
     "ConditionHere",
@@ -1051,10 +1180,16 @@ const PARTS: &[&str] = &[
     "KindUse",
     "AllowsDrafts",
     "MayCreateNow",
+    "MergeHold",
     "NeededHere",
     "OverrideProblem",
+    "OwnHold",
     "PanelAt",
     "RuleEverywhere",
+    "EarlierPublication",
+    "EarlierLink",
+    "LinkChoice",
+    "TaskAccess",
     "RuleHere",
     "TaskAtOnce",
     "WaitsOn",
@@ -1062,6 +1197,7 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "ByChecks",
+    "RequestChecks",
     "CheckThen",
     "ClearThis",
     "CheckNews",
@@ -1098,6 +1234,9 @@ const PARTS: &[&str] = &[
     "OneFolder",
     "OutsideClaim",
     "PhaseLine",
+    "ReadChange",
+    "ReadChangeOut",
+    "ReadChanges",
     "RevisionLine",
     "RunningWorker",
     "TestIt",
@@ -1210,6 +1349,7 @@ fn the_host_reads_what_the_client_sends() {
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "LetLogsGo" => reads::<LetLogsGo>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
+            "EndFlag" => reads::<EndFlag>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
@@ -1246,6 +1386,7 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
+            "CheckedStep" => reads::<CheckedStep>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
@@ -1307,14 +1448,19 @@ fn the_host_reads_what_the_client_sends() {
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
+            "LookAtRule" => reads::<LookAtRule>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
             "SetOverride" => reads::<SetOverride>(name, &body, required),
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
+            "HoldMerge" => reads::<HoldMerge>(name, &body, required),
+            "EndHold" => reads::<EndHold>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),
+            "AllowEarlier" => reads::<AllowEarlier>(name, &body, required),
+            "SetTaskAccess" => reads::<SetTaskAccess>(name, &body, required),
             "ChangeLink" => reads::<ChangeLink>(name, &body, required),
             "ActOnArtifact" => reads::<ActOnArtifact>(name, &body, required),
             "DeclineAction" => reads::<DeclineAction>(name, &body, required),

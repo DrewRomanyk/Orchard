@@ -312,16 +312,26 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
 }
 
 /** Whether only the owner can go on with it. */
-export const isOpen = ({ state, request, triedAgain }: ArtifactAction): boolean =>
-  state === "unsure" ? !triedAgain : request !== undefined && requestNeedsYou(request);
+export const isOpen = ({ state, request, triedAgain, mergeStopped }: ArtifactAction): boolean =>
+  !!mergeStopped || (state === "unsure" ? !triedAgain : request !== undefined && requestNeedsYou(request));
 
 /** Only the owner can find out what became of it, or whether it is worth another try. */
-export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction; of: KindAction | undefined; kind: Kind | undefined; ask: (question: Question) => void; open: (url: string) => void }) {
+export function Unsure({ action, of, kind, ask }: { action: ArtifactAction; of: KindAction | undefined; kind: Kind | undefined; ask: (question: Question) => void }) {
   const change = useChange();
   const shown = useShown({ id: action.id }, { id: "the action" });
   const settle = (yes: boolean) => ({ id }: { id: string }) => {
     void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: happened" : "Noted: did not happen" });
   };
+  if (action.mergeStopped) {
+    return (
+      <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
+        <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">Merge not sent</h3>
+        <p>The program stopped three times. Orchard will wait for you.</p>
+        {action.says && <Quote text={action.says} />}
+        {of && <button type="button" className="link min-h-8.5 text-sm touch:min-h-touch" onClick={() => ask({ action: of, input: action.input, from: "you", after: action.id })}>Try again…</button>}
+      </section>
+    );
+  }
   const request = action.state === "unsure" ? undefined : action.request;
   const failed = request?.state === "failed";
   const again = failed ? { after: action.id } : { againOf: action.id };
@@ -329,7 +339,7 @@ export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
       <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">{failed ? <Wrong><Inert text={action.title} /> failed</Wrong> : <>Did “<Inert text={action.title} />” happen?</>}</h3>
       {!request && <p className="text-sm font-medium">{action.againOf ? "Retry" : "First try"} · <When at={action.decidedAt ?? action.at} /></p>}
-      {request ? <><p className="text-sm"><Inert text={`It ${requestSaid(request)}.`} /></p><CameOf request={request} kind={kind} version={action.version} open={open} /></> : <p className="text-sm">Ended without an answer.{action.says && <> <Quote text={action.says} /></>}</p>}
+      {request ? <><p className="text-sm"><Inert text={`It ${requestSaid(request)}.`} /></p><CameOf request={request} kind={kind} version={action.version} /></> : <p className="text-sm">Ended without an answer.{action.says && <> <Quote text={action.says} /></>}</p>}
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>
         <Act change={change} shown={shown} onAct={settle(false)}>{failed ? "Dismiss" : "It did not"}</Act>

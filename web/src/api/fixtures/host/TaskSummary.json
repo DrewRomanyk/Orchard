@@ -17,6 +17,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
@@ -81,6 +82,10 @@
   },
   {
     "agent": "codex",
+    "changesMerged": {
+      "merged": 1,
+      "of": 3
+    },
     "followed": [
       "t-4"
     ],
@@ -99,6 +104,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
@@ -163,6 +169,10 @@
   },
   {
     "agent": "codex",
+    "changesMerged": {
+      "merged": 1,
+      "of": 3
+    },
     "followed": [
       "t-4"
     ],
@@ -181,6 +191,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
@@ -245,6 +256,10 @@
   },
   {
     "agent": "codex",
+    "changesMerged": {
+      "merged": 1,
+      "of": 3
+    },
     "followed": [
       "t-4"
     ],
@@ -263,6 +278,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
@@ -327,6 +343,10 @@
   },
   {
     "agent": "codex",
+    "changesMerged": {
+      "merged": 1,
+      "of": 3
+    },
     "followed": [
       "t-4"
     ],
@@ -345,6 +365,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",

@@ -1,5 +1,6 @@
 mod action_rules;
 mod archives;
+mod artifact_access;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -22,6 +23,9 @@ mod drops;
 mod events;
 mod favorites;
 mod findings;
+mod first_lines;
+mod flag_ends;
+mod holds;
 mod home;
 mod host;
 mod identities;
@@ -33,6 +37,7 @@ mod lead_marks;
 mod leads;
 mod left_out;
 mod limits;
+mod lines;
 mod log_readers;
 mod needs_person;
 mod optional;
@@ -45,6 +50,7 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
+mod request_checks;
 mod requests;
 mod requests_outside;
 mod results;
@@ -66,16 +72,19 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, AskedByRule, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace,
-    RuleQuestions, RuleView, RulesFor, ToActFor,
+    Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
+    RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
 };
+pub use artifact_access::{
+    AccessAnswer, AccessChange, ApprovalLinks, LinkAccess, LinkChoice, RuleAccess, WaitingForAccess,
+};
 pub use artifact_actions::{
-    ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
-    SentYes, Wanted, WantedAction,
+    ActionBy, ActionEnd, ActionProgress, ActionState, ActionView, ActionWords,
+    Made as MadeArtifact, NewAction, SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
     About, Clock, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink,
@@ -91,7 +100,7 @@ pub use beforehand::{
     ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
-pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
@@ -114,6 +123,10 @@ pub use findings::{
     ChangeReview, FindingAnswer, FindingBecame, FindingChoice, FindingChosen, ReviewedFinding,
     Sends,
 };
+pub use flag_ends::{
+    DeleteNow, EndLooked, EndPlace, EndTap, EndView, FlagOver, NewDelete, ReadsIn, TriedToDelete,
+};
+pub use holds::{HeldElsewhere, HoldView, MergeSource, MergeView, Observation, TakenBack, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -131,6 +144,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
+pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
@@ -145,6 +159,7 @@ pub use proposals::{
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
+pub use request_checks::WaitOver;
 pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
@@ -244,7 +259,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 99; // agents for individual steps
+pub const VERSION: i64 = 104; // agents for individual steps
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -325,11 +340,19 @@ impl Store {
     /// again. Only for a Host that starts and has the data for itself, or it would take this away
     /// from the one that runs.
     pub async fn forget_reads(&self) -> Result<()> {
-        self.change(sqlx::query(
-            "UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'",
-        ))
-        .await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO flag_sources(space,artifact,is_flag,after_look)
+            SELECT a.space,a.id,EXISTS(SELECT 1 FROM rollouts r WHERE r.space=a.space AND r.artifact=a.id),a.looks
+            FROM artifacts a WHERE a.contains IS NOT NULL OR a.kind IN (SELECT kind FROM deployment_kinds WHERE space=a.space) OR EXISTS (
+                SELECT 1 FROM rollouts r WHERE r.space=a.space AND (r.artifact=a.id OR r.place=a.id))
+                OR EXISTS (SELECT 1 FROM flag_sources f WHERE f.space=a.space AND f.artifact=a.id)
+            ON CONFLICT(space,artifact) DO UPDATE SET after_look=excluded.after_look"
+        ).execute(&mut *tx).await?;
+        tx.commit().await
     }
 
     pub async fn close(self) {
@@ -548,6 +571,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
     let mut never_said_where_undone = false;
+    let mut had_no_lines = false;
     let mut never_said_what_was_found = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
@@ -591,6 +615,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "checks_accept",
             "INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1))",
         ),
+        (
+            "beforehand",
+            "request_checks",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (request_checks IN (0, 1))",
+        ),
+        ("result_decisions", "not_run", "TEXT"),
+        ("beforehand", "request_stop", "TEXT"),
+        ("beforehand_phases", "request_stop", "TEXT"),
         ("news_waits", "through", "INTEGER"),
         ("runs", "signed_in", "TEXT"),
         ("plan_limits", "signed_in", "TEXT"),
@@ -680,6 +712,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "was_draft",
             "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
         ),
+        (
+            "artifacts",
+            "hold",
+            "TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown'))",
+        ),
+        ("artifacts", "look_after_hold", "INTEGER"),
+        ("artifacts", "queue_seen", "TEXT CHECK (json_valid(queue_seen))"),
+        ("artifacts", "merge_after", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "needs_person",
+            "artifact",
+            "TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge'))",
+        ),
         ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
         ("artifacts", "newest_sent", "TEXT"),
         (
@@ -693,6 +738,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "read",
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
+        ("artifact_actions", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("artifact_actions", "runs", "TEXT"),
         ("artifact_actions", "settled_by", "TEXT"),
         ("artifact_actions", "rests", "TEXT"),
@@ -784,6 +830,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
+        ("sendings", "created", "INTEGER NOT NULL DEFAULT 0 CHECK (created IN (0,1))"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         ("deliveries", "receipt", "TEXT"),
@@ -832,6 +879,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
         ),
         ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
+        ("artifact_actions","only_link","INTEGER NOT NULL DEFAULT 0 CHECK (only_link IN (0,1))"),
+        ("artifact_actions","merge_send","TEXT CHECK (merge_send IN ('waiting','sent','stopped'))"),
+        ("artifact_actions","merge_grounds","TEXT CHECK (json_valid(merge_grounds))"),
+        ("action_requests","previous_try","TEXT CHECK (json_valid(previous_try))"),
         (
             "beforehand_phases",
             "rested",
@@ -846,11 +897,38 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        ("phases", "line", "TEXT"),
+        ("sendings", "line", "TEXT"),
+        ("create_wishes", "line", "TEXT"),
+        // A task from before has one line, which no design named.
+        ("phases", "place", "INTEGER CHECK (place > 0)"),
+        ("lines", "name", "TEXT"),
+        ("lines", "title", "TEXT"),
+        ("lines", "stands_on", "TEXT"),
+        ("lines", "out_by", "INTEGER"),
+        ("sendings", "stands_on", "TEXT"),
+        // Nobody looks at one again that ended, so what counted for it goes on counting.
+        (
+            "rollouts",
+            "as_agreed",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1))",
+        ),
+        (
+            "flag_ends",
+            "readings",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings))",
+        ),
+        ("rollouts", "seen_look", "INTEGER"),
+        ("rollouts", "expects", "TEXT"),
+        ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
+        ("flag_ends", "gone_look", "INTEGER"),
+        ("flag_ends", "after_look", "INTEGER NOT NULL DEFAULT 0"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
     let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
-    tables.extend(["finding_answers", "requests"]);
+    tables.extend(["lines", "finding_answers", "requests", "artifact_addresses"]);
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -866,6 +944,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         || known
             .get("after_limits")
             .is_some_and(|columns| !columns.contains("continued"));
+    let before_access = known
+        .get("sendings")
+        .is_some_and(|columns| !columns.contains("created"));
     let only_one_text = known
         .get("beforehand")
         .is_some_and(|columns| !columns.contains("checks_accept"));
@@ -894,6 +975,22 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // when a request finishes without changing the reading.
                 tx.execute("UPDATE news_waits SET through=(SELECT coalesce(max(seq),0) FROM events) WHERE ended IS NULL").await?;
             }
+            if (table, column) == ("needs_person", "artifact") {
+                // They take a hold for a setting of the whole space.
+                for old in [
+                    "DROP INDEX IF EXISTS needs_person_once",
+                    "DROP TRIGGER IF EXISTS needs_person_insert",
+                    "DROP TRIGGER IF EXISTS needs_person_update",
+                ] {
+                    tx.execute(old).await?;
+                }
+            }
+            had_no_lines |= column == "line";
+            if column == "place" {
+                // Its words said nothing about a change that the design left out.
+                tx.execute("DROP TRIGGER IF EXISTS nobody_works_on_what_is_off")
+                    .await?;
+            }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
@@ -915,6 +1012,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 .await?;
             }
         }
+    }
+    // All of it at once, because data of another build can have some of this already.
+    had_no_lines |= !known.contains_key("lines");
+    if had_no_lines {
+        first_lines::of_each_task(&mut tx, |table| known.contains_key(table)).await?;
+    }
+    let one_opening = known
+        .get("still_resting")
+        .is_some_and(|columns| !columns.contains("line"));
+    if one_opening {
+        tx.execute("ALTER TABLE still_resting RENAME TO waits_by_task")
+            .await?;
     }
     if version < CREATING {
         // An action of a kind can have the name of the right to open something.
@@ -993,23 +1102,43 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
     // of the one of now, so its end has to be the same too.
-    let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner','open_actions','action_attempts')",
+    let made: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, substr(sql,length('CREATE '||type)+2)||';' FROM sqlite_master
+        WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
+            'task_results','accepted_tasks','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
+            'artifacts_of_tasks')
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (view, made) in made {
+    for (what, name, made) in made {
         if !include_str!("schema.sql").contains(&made) {
-            tx.execute(&*format!("DROP VIEW {view}")).await?;
+            tx.execute(&*format!("DROP {what} {name}")).await?;
         }
     }
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drafts_insert'
+        AND sql NOT LIKE '%sending_results%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP TRIGGER drafts_insert").await?;
+    }
+    let no_addresses = !known.contains_key("artifact_addresses");
+    // Asked by the table and not by the version, so the number of this change can be any.
+    let knows_ends =
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='flag_ends')";
+    let knows_ends: bool = sqlx::query_scalar(knows_ends).fetch_one(&mut *tx).await?;
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if before_access {
+        artifact_access::upgrade(&mut tx).await?;
+    }
     if only_one_text {
         lead_accepts::before_both_texts(&mut tx).await?;
+    }
+    if !knows_ends {
+        flag_ends::from_before(&mut tx).await?;
+        rollouts::restore_expectations(&mut tx).await?;
     }
     if older_actions {
         // An older Host allowed a plain tap after a refused retry. Touch only
@@ -1026,6 +1155,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             WHERE s.later IS NOT NULL AND a.space=s.space AND a.id=s.id",
         )
         .await?;
+    }
+    if no_addresses {
+        holds::addresses_so_far(&mut tx).await?;
     }
     // What was opened as a draft before Orchard kept that.
     tx.execute(
@@ -1046,6 +1178,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     limits::expire(&mut tx).await?;
     identities::fill(&mut tx).await?;
+    if had_no_lines {
+        rebuild::lines(&mut tx).await?;
+    }
+    if one_opening {
+        tx.execute(
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,stands,result,sending,
+                opened,rules,uncertain_through,seen,asked,line)
+            SELECT space,task,artifact,at,initiative,stands,result,sending,opened,rules,
+                uncertain_through,seen,asked,iif(artifact='', task||'-1', '') FROM waits_by_task",
+        )
+        .await?;
+        tx.execute("DROP TABLE waits_by_task").await?;
+    }
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded
         // a pause, so a surviving wait in a project with a pause needs a fresh tap.
@@ -1178,6 +1323,9 @@ mod tests {
             "{}: {asked:#?}",
             asked.len()
         );
+        // Data that this very build made has nothing old in it.
+        let again = asked.iter().find(|one| one.contains("DROP VIEW"));
+        assert_eq!(again, None);
         Ok(())
     }
 

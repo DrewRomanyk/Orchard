@@ -1,3 +1,4 @@
+import { Commit } from "../ui/comparison.tsx";
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
@@ -8,16 +9,18 @@ import { ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, Quote } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
+import type { OneChange } from "../ui/changes.ts";
 import { href } from "../ui/route.ts";
 import { answersIn, isUnreviewed, nameOf, newerIn, reviewOf, textAt, type TextAt } from "../ui/design.ts";
 import { ASKED_THERE, isText, type At } from "../ui/way.ts";
-import { accountName, isGoingOn, isRunning, list, short } from "../ui/words.ts";
+import { accountName, isGoingOn, isRunning, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
 import { acceptedByChecks, AcceptedSteps } from "./ChecksAccept.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
+import { OtherChanges } from "./ChangeLines.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
 import { FlagsAsk } from "./MovedFlag.tsx";
@@ -66,7 +69,7 @@ const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y
 export function Asked({ view, at, phase, named, looking, look }: {
   view: TaskView; at: At; phase: Phase | undefined; named: Named | undefined; looking: string | undefined; look: (at: string | undefined) => void;
 }) {
-  const { task } = view;
+  const task: OneChange = view.task;
   const there = useAsksThere(task).there.length > 0;
   const standing = useStanding(task);
   const needs = standing?.about.some(({ section, artifactId }) => section === "needs_you" && artifactId === undefined);
@@ -74,7 +77,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const above = typeof at !== "string" || at === "ok";
   // What comes after the owner's yes stands here in the Host's words, so that Home and this page say the same.
   const after = at === "pull-request" || at === "reviewers" || at === "merged" ? standing?.about.filter(({ phaseId }) => phaseId === undefined) : undefined;
-  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_settle"));
+  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_merge" || kind === "to_settle"));
   const rests = after?.find(({ section, kind }) => section === "waiting" && kind === "waiting");
   const mayOpen = rests && at === "pull-request" && !task.pullRequest && view.project?.upstream;
   const alone = !isText(at) && hasBar(named, task);
@@ -85,7 +88,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
-      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
+      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : task.merging ?? "Nothing needs you now."}{mayOpen && !task.merging && " You can open its pull request whenever you like."}</span></p>}
       <FlagsAsk task={task} lead={() => leadTo("rollout")} />
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && !isText(at) && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
@@ -95,10 +98,11 @@ export function Asked({ view, at, phase, named, looking, look }: {
       })}
       {!alone && !dropped && (isText(at) ? <DesignAsks at={at} view={view} phase={phase} />
         : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} view={view} />} />
-        : typeof at === "string" && at !== "ok" && <Sent at={at} view={view} looking={looking} look={look} />)}
+        : typeof at === "string" && at !== "ok" && !task.change?.out && <Sent at={at} view={view} looking={looking} look={look} />)}
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && newerIn(task) && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}
+      {!dropped && !isText(at) && <OtherChanges task={task} />}
       {!dropped && task.rulesRest && <RestingRules rests={[task.rulesRest]} path={paths.task(task.id)} focus={ASKED} />}
     </section>
   );
@@ -148,7 +152,7 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <div>
       <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : first ? <>Orchard looks at the checks of <Inert text={phase.name} /> first</> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}{first && "If every one passes and nothing gives a reason for doubt, Orchard accepts it. You can decide it yourself. "}Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}{first && "If every one passes and nothing gives a reason for doubt, Orchard accepts it. You can decide it yourself. "}Commit <Commit task={view.task} phase={phase} commit={result.commit} />. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
       {!first && !lead && !goesBack && <AcceptedSteps {...acceptedByChecks(view.task)} />}
       <TalkAboutResult result={result} view={view} />
     </div>

@@ -11,6 +11,7 @@ import { leadIs } from "../frame/state.ts";
 import { afterMenu, PanelLink } from "../frame/SidePanel.tsx";
 import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
+import { wholeOf } from "../ui/changes.ts";
 import { closed, isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
 import { go, href } from "../ui/route.ts";
@@ -85,7 +86,8 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
   usePriorityKey(() => setOpened(true));
   const merge = useMerge(task);
   const [listed] = useDraft(`waits ${task.id}`);
-  const goes = task.stage === "open" || task.stage === "on_its_way";
+  const { stage } = wholeOf(task);
+  const goes = stage === "open" || stage === "on_its_way";
   // Once there is a list, also one that is not saved, one more tap would not say what becomes of it.
   const waits = goes && !task.plan.waits.length && listed === undefined;
   const [now, about, ends] = thingsFor(view, { is: phase });
@@ -100,7 +102,7 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
     ],
     [
       waits && <DropdownMenuItem key="wait" onClick={then(() => choose("wait"))}>Let it wait for another task…</DropdownMenuItem>,
-      task.stage !== "dropped" && <DropdownMenuItem key="move" onClick={then(() => choose("initiative"))}>{task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…"}</DropdownMenuItem>,
+      stage !== "dropped" && <DropdownMenuItem key="move" onClick={then(() => choose("initiative"))}>{task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…"}</DropdownMenuItem>,
       ...about!.filter(({ key }) => key !== "initiative" && !(key === "waits" && waits)).map(item),
     ],
     [

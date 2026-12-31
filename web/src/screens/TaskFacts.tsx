@@ -1,3 +1,4 @@
+import { Commit } from "../ui/comparison.tsx";
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
@@ -63,7 +64,7 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
           return <li key={on}><RowLink of={other} href={href(["tasks", on])}><Inert text={other?.title ?? "Another task"} /></RowLink></li>;
         })}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
-        ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
+        ["Workflow", <Inert text={list([...new Set(task.phaseDetails.map((one) => one.name))])} />],
         ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),
         ...row(task.cameFrom, "Thread", () => <FromThread from={task.cameFrom!} />),
         ...row(task.draftedBy, "First written by", () => <><Inert text={task.draftedBy!} />, a connected tool</>),
@@ -87,16 +88,16 @@ export function Details({ phase, view: { task, project, accounts }, open = false
   const body = () => (
     <>
       <Facts rows={[
-        ...row(commit, "Commit", () => <code>{short(commit!)}</code>),
+        ...row(commit, "Commit", () => <Commit task={task} phase={phase} commit={commit!} />),
         ...row(branch, "Branch", () => <><code><Inert text={branch!} /></code>{result && !result.decision && !task.review && !phase.readOnly && ". It comes into your repository once you accept the result"}</>),
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
-        ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
+        ...row(save, "Last save", () => <><Quote text={save!.note} />, <Commit task={task} phase={phase} commit={save!.commit} />, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
         [task.designing && !phase.designs ? "Design" : "Brief", yes ? <>{nameOf(task, result?.revision ?? run?.revision ?? yes.revision)}{(result?.publication ?? run?.publication ?? yes.number) !== yes.number && ", an earlier one"}, {phase.designs ? "sent" : "approved"} by you, <When at={yes.at} /></> : phase.designs ? "Nothing sent yet" : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),
-        ...row(task.leftOut, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
+        ...row(task.leftOut && leftOut(task)!.phases.length > 0, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
         ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],
         ["Done when", <Inert text={phase.proof} />],
       ]} />

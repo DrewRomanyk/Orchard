@@ -124,6 +124,31 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let panel = &artifact["panel"]["address"];
     assert!(panel.is_string(), "{artifact}");
 
+    // An unreadable source cannot disprove the last queue entry.
+    place.sql("UPDATE artifacts SET fields=json_set(fields,'$.in_queue',json('true')), why='offline', why_since=1");
+    let held = host.tap(&at(&artifact, "/hold"), &json!({}));
+    assert_eq!(held["hold"]["underWay"], true, "the last queue entry");
+    // The card can have moved since it shared an address with the queued pull request.
+    place.sql("INSERT INTO artifacts(space,id,kind,theirs,title,link,changed_at)
+        SELECT space,'card','local/card','12','Card','https://example.com/12',changed_at FROM artifacts LIMIT 1");
+    place.sql(
+        "INSERT INTO artifact_addresses(space,artifact,address)
+        SELECT space,'card',address FROM artifact_addresses LIMIT 1",
+    );
+    let card = host.get("/api/artifacts/card");
+    assert_eq!(
+        card["hold"]["underWay"], true,
+        "the queue at another address: {card}"
+    );
+    assert_eq!(card["hold"]["stopAt"], url);
+    let cleared = while_github(answers("life", 0), &|| {
+        host.tap(
+            &at(&artifact, "/hold/end"),
+            &json!({"number":held["hold"]["own"]["number"]}),
+        )
+    });
+    assert_eq!(cleared["hold"]["underWay"], false);
+
     place.script("implement", "hang\n");
     let run = host.start_phase(&task, "Implement");
     let run = phase(&run, "Implement");
@@ -194,8 +219,9 @@ fn a_pull_request_from_its_link_to_the_merge() {
     assert_ne!(artifact["version"], old["version"]);
     assert_eq!(*field(&artifact, "draft"), false, "{artifact}");
     let merge = merge(&artifact);
-    let both = [answers("merge", 0), answers("life", 12)].concat();
-    let done = while_github(both, &|| host.tap(&path, &merge));
+    // Before a merge Orchard looks once more, because somebody can have put it on hold since.
+    let all = [answers("life", 8), answers("merge", 0), answers("life", 12)];
+    let done = while_github(all.concat(), &|| host.tap(&path, &merge));
     assert_eq!(done["state"], "did", "{done}");
     assert_eq!(
         done["says"],
@@ -241,6 +267,7 @@ fn a_flag_in_a_file_from_its_name_to_a_new_share() {
     let artifact = host.get(&at(&artifact, ""));
     assert_eq!(*field(&artifact, "percent"), 40);
 
+    switch::allow_changes(&host, &artifact, &task);
     // What a rule waits for is what the owner does now, so nobody waits for the next regular look.
     let rule = json!({"kindId": KIND, "action": "advance", "who": "by_itself",
         "conditions": [{"field": "state", "is": "on"}], "number": 0, "shown": kind["shown"],
@@ -283,6 +310,8 @@ fn one_file_is_an_exception_from_what_happens_everywhere() {
         "defaults": {"actions": {"advance": {"who": who}}}});
     let new = json!({"text": mine.to_string(), "after": 0, "files": kind["shown"]});
     host.tap("/api/kinds/orchard%2Fflag-file/override", &new);
+    switch::allow_changes(&host, &bank, &task);
+    switch::allow_changes(&host, &shop, &task);
     until("one step", || {
         let now = host.get(&at(&shop, ""));
         (*field(&now, "percent") == 25).then_some(())

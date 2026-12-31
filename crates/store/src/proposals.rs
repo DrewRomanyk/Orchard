@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind, RoutePolicy,
+    line::named as changes,
     point::{Point, Reading},
     priority::Priority,
     rollout::named as schedules,
@@ -15,7 +16,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, Had, StartsShown, add, with_tries},
+    beforehand::{ByItself, Had, StartsShown, add, with_request_checks, with_tries},
     board::{Board, Look, New, settle},
     briefs,
     checks::ProjectCheck,
@@ -276,8 +277,10 @@ pub struct Accept<'a> {
     pub base: &'a str,
     /// As [`ByItself::tries`], for each line that starts by itself.
     pub tries: i64,
-    /// As [`ByItself::checks_accept`], for each of them.
-    pub checks_accept: bool,
+    /// The line and step names at the tick, in the order shown. Empty without a tick.
+    pub checks_accept: &'a [(&'a str, &'a str)],
+    /// As [`ByItself::request_checks`], for each of them.
+    pub request_checks: bool,
     /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
@@ -532,6 +535,7 @@ impl Store {
             pause,
             tries,
             checks_accept,
+            request_checks,
             drafts,
             optional,
         } = accept;
@@ -571,12 +575,12 @@ impl Store {
             false => json(&(what, "leaves", leaves)),
         };
         let what = with_tries(what, tries);
-        let what = if checks_accept {
-            json(&(what, "checks accept"))
+        let what = if !checks_accept.is_empty() {
+            json(&(what, "checks accept", checks_accept))
         } else {
             what
         };
-        let what = what + &draft_rights::told(drafts);
+        let what = with_request_checks(what, request_checks) + &draft_rights::told(drafts);
         let chosen: BTreeMap<_, _> = (optional.iter())
             .map(|(key, chosen)| (*key, optional::chosen(chosen)))
             .collect();
@@ -654,6 +658,38 @@ impl Store {
             return misfit(key, Unfit::CannotStart);
         }
 
+        if !checks_accept.is_empty() {
+            let mut expected = vec![];
+            for line in &list.tasks {
+                if !starts.contains_key(&*line.key)
+                    || shown.lead_may_accept.contains_key(&line.workflow)
+                {
+                    continue;
+                }
+                let starts = &may_start[&line.key];
+                let active = shown.workflows[&line.workflow]
+                    .phases
+                    .iter()
+                    .filter(|p| is_on(chosen(line), &p.name, p.part_of.as_deref()))
+                    .collect::<Vec<_>>();
+                for pair in active.windows(2) {
+                    let step = pair[0];
+                    if starts.contains(&step.name)
+                        && orchard_core::accept::checks_may_accept(orchard_core::accept::Step {
+                            is_review: step.review,
+                            designs: step.designs,
+                            next_follows: starts.contains(&pair[1].name),
+                        })
+                    {
+                        expected.push((&*line.key, &*step.name));
+                    }
+                }
+            }
+            if shown.checks.is_empty() || expected != checks_accept {
+                return Ok(Ok(Refusal::Outdated.into()));
+            }
+        }
+
         // Its links come after its task, and the owner reads there what Orchard will do.
         let flag = list.tasks.iter().filter(|line| line.accept);
         // The yes to a brief moves nothing. Its design comes later, with a yes of its own.
@@ -665,6 +701,21 @@ impl Store {
                  but only on the page of its task."
             );
             return Ok(Ok(Refusal::Schedule(why).into()));
+        }
+
+        // The same for several changes: the owner reads there what becomes of each.
+        let several = list
+            .tasks
+            .iter()
+            .filter(|line| line.accept && !line.is_brief);
+        let mut several = several.filter(|line| changes(&line.design) != Ok(vec![]));
+        if let Some(line) = several.next() {
+            let title = &line.title;
+            let why = format!(
+                "The brief of “{title}” names its changes. So it cannot be approved with a list, but \
+                 only on the page of its task."
+            );
+            return Ok(Ok(Refusal::Changes(why).into()));
         }
 
         decide(&mut tx, tap, number, true, &json(starts)).await?;
@@ -740,7 +791,11 @@ impl Store {
                 keep: false,
                 starts_from: from,
                 tries,
-                checks_accept: checks_accept.then_some(&shown.checks),
+                checks_accept: checks_accept
+                    .iter()
+                    .any(|(key, _)| *key == line.key)
+                    .then_some(&shown.checks),
+                request_checks,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));

@@ -72,6 +72,7 @@ desk! {
         agree_to_kind(owner: &str, kind: &str, agree: AgreeToKind) -> Kinds;
         take_back_kind(owner: &str, kind: &str, back: TakeBackKind) -> Kinds;
         /// What this text would change. It keeps nothing.
+        look_at_rule(owner: &str, artifact: &str, look: LookAtRule) -> RuleLook;
         look_at_override(owner: &str, kind: &str, look: LookAtOverride) -> OverrideLook;
         set_override(owner: &str, kind: &str, new: SetOverride) -> Kinds;
         remove_override(owner: &str, kind: &str, remove: RemoveOverride) -> Kinds;
@@ -95,6 +96,10 @@ desk! {
         /// It was a draft, and the owner did not end that themselves, or it is another version since.
         /// Their rules act at exactly this one from then on.
         yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
+        /// Nothing merges it until `end_hold`, also no tap.
+        hold_merge(owner: &str, artifact: &str, new: HoldMerge) -> Artifact;
+        /// This merges nothing.
+        end_hold(owner: &str, artifact: &str, end: EndHold) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;
@@ -107,8 +112,13 @@ desk! {
         let_logs_go(owner: &str, task: &str, new: LetLogsGo) -> Task;
         /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
+        /// What the owner wants with a flag that everyone has. Deleting it answers once its program has
+        /// ended.
+        end_flag(owner: &str, rollout: &str, new: EndFlag) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
+        allow_earlier(owner: &str, new: AllowEarlier) -> AccessResult;
+        set_task_access(owner: &str, link: &str, set: SetTaskAccess) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
         /// Held news goes to the next agent, or to nobody.
         handle_news(owner: &str, link: &str, handle: HandleNews) -> Artifact;
@@ -143,8 +153,9 @@ desk! {
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
-        /// is a result that the owner did not accept yet, and then it is as if they had.
-        pull_request(task: &str, accepting: Option<&str>) -> PullRequest;
+        /// is a result that the owner did not accept yet, and then it is as if they had. `change` is the
+        /// ID of one of several.
+        pull_request(task: &str, accepting: Option<&str>, change: Option<&str>) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_step(project: &str, n: i64) -> AgentStep;
         lead_notes(project: &str) -> Changes;
@@ -542,6 +553,9 @@ told! {
         /// Absent for a Lead, which works for the whole project, and in a thread.
         #[serde(skip_serializing_if = "Option::is_none")]
         task: Option<BriefTask>,
+        /// Which change this step is about, if the design names several.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        change: Option<YourChange>,
         phase: String,
         purpose: String,
         /// What must be shown before the phase can finish.
@@ -891,6 +905,23 @@ told! {
         /// Says that a connected tool wrote the first text of this task.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
+    }
+
+    struct YourChange {
+        name: String,
+        title: String,
+        /// Orchard's own words about what belongs to this step and what does not.
+        says: String,
+        others: Vec<OtherChange>,
+    }
+
+    struct OtherChange {
+        name: String,
+        title: String,
+        merged: bool,
+        /// This one stands on it.
+        #[serde(skip_serializing_if = "is_false")]
+        below: bool,
     }
 
     /// The approved revision only. A newer edit that nobody approved is never shown.
@@ -1546,7 +1577,13 @@ taken! {
         why: String,
     }
 
-    struct CreateArtifact { task: Option<Id>, input: Vec<InputAsText>, why: String, }
+    struct CreateArtifact {
+        task: Option<Id>,
+        /// The name of a change, if a Lead asks for one of several.
+        change: Option<String>,
+        input: Vec<InputAsText>,
+        why: String,
+    }
 
     /// Model providers refuse a field that can have several types.
     struct InputAsText { name: String, value: String, }

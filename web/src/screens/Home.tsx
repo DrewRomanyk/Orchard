@@ -1,7 +1,9 @@
+import { PublishedBefore } from "./TaskAccess.tsx";
+import { ofStep } from "../ui/changes.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, ArtifactSummary, Inbox, InboxItem, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
+import type { AcceptProposal, ArtifactSummary, Inbox, InboxItem, Phase, PhaseResult, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
@@ -17,6 +19,8 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, TaskName } from "../ui/project.tsx";
 import { href, NEW, parse, promptAt } from "../ui/route.ts";
+import { madeCommit } from "../ui/comparison.tsx";
+import { Effects } from "./Wish.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
@@ -24,14 +28,14 @@ import { cn } from "cn";
 import { ticketOf } from "../ui/chips.ts";
 import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
-import { approved, BRANCHES_CHANGED, designChanged, olderOf, steeredChanged } from "./facts.ts";
+import { approved, BRANCHES_CHANGED, designChanged, olderOf, requestChecksChanged, steeredChanged } from "./facts.ts";
 import { ArtifactChip } from "./Chip.tsx";
 import { COVERS, Long, Now, OnItsWay, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { LeftRunsWait } from "./LeftRuns.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
+import { type Against, acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
 import { type Chosen, chosenIn } from "./suggested.ts";
 import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
@@ -144,7 +148,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
   useEffect(() => { last.current = order; });
   const left = order.filter((key) => taken.get(key)?.said === undefined);
   const { inbox, projects } = work;
-  const above = (inbox?.leftRuns ?? 0) + (inbox?.kinds.length ?? 0);
+  const above = (inbox?.earlier?.length ? 1 : 0) + (inbox?.leftRuns ?? 0) + (inbox?.kinds.length ?? 0);
   // The Host's inbox is enough to name all of it.
   const here: Loaded<unknown> = lines ? { value: lines } : inbox ? {} : work.all;
   const none = lines !== undefined && order.length + above === 0;
@@ -163,6 +167,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
         {inbox && order.length > 1 && <Order sorted={inbox.sorted} />}
       </div>
       <div className="grid gap-2 empty:hidden">
+        {!!inbox?.earlier?.length && <PublishedBefore links={inbox.earlier} />}
         <LeftRunsWait many={inbox?.leftRuns ?? 0} />
         <KindsWait ids={inbox?.kinds ?? []} />
       </div>
@@ -211,8 +216,16 @@ const ROW = "oneline relative grid items-center gap-x-3 border-t border-border h
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden border-border @xl:inline-flex")}>Open<ChevronRight /></span>;
 
-/** The name that the team has for a task, in its own tracker. It lies above the link that covers the row, and is one of its own. */
-const Ticket = ({ of, task }: { of: ArtifactSummary | undefined; task: string | undefined }) => of && <><ArtifactChip of={of} near={task} brief className="relative z-1" /> </>;
+/** On a phone the two menus each stand on the line of the thing they open. */
+function RowTitle({ task, ticket, near, children }: { task: TaskSummary | undefined; ticket: ArtifactSummary | undefined; near: string | undefined; children: ReactNode }) {
+  return (
+    <span className={cn("touch:items-start touch:gap-x-1", ticket ? "touch:grid touch:grid-cols-[auto_minmax(0,1fr)]" : "touch:flex touch:flex-wrap")}>
+      {task && <><TaskName of={task} className="touch:mt-3.5" /> </>}
+      {ticket && <><ArtifactChip of={ticket} near={near} brief className="relative z-1 touch:col-start-2 touch:my-2.5 touch:justify-self-start touch:[&_.inert]:break-all" /> </>}
+      <span className="touch:col-span-full touch:flex touch:min-w-[min(100%,9rem)] touch:flex-1 touch:items-start touch:gap-x-1 touch:[&>a]:min-h-touch touch:[&>a]:min-w-0 touch:[&>a]:flex-1 touch:[&>a]:pt-3">{children}</span>
+    </span>
+  );
+}
 
 /** All of a row opens what it is about, except for its own buttons. */
 function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; ticket: ArtifactSummary | undefined; open: () => void; decides: Decides }) {
@@ -223,10 +236,15 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
   const words = <><span className="sr-only">{kind}: </span>{title}</>;
   const draw = (about: ReactNode, quick?: ReactNode) => (
     // The question that a button asks makes the row higher. The rest of a double tap then meets the link, and would open it.
-    <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
+    // Chrome can also count taps on two different menus at the same screen position as a double tap. MenuArea checks where each press began.
+    <tr role="row" onClickCapture={(tap) => {
+      if (tap.detail < 2 || (tap.target instanceof Element && tap.target.closest("button[data-more]"))) return;
+      tap.preventDefault();
+      tap.stopPropagation();
+    }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
-        <p>{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={item?.taskId} /><RowLink of={task ?? one.initiative ?? one.thread} id={id} href={to} panel={panel} onClick={open} className={COVERS}>{words}</RowLink></p>
+        <p><RowTitle task={task} ticket={ticket} near={item?.taskId}><RowLink of={task ?? one.initiative ?? one.thread} id={id} href={to} panel={panel} onClick={open} className={COVERS}>{words}</RowLink></RowTitle></p>
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       {/* The link of the row covers it, and then nobody could point at a name that is cut. So it lies above, and gives a tap on to the link. */}
@@ -252,9 +270,23 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
 /** The row draws what it says and its own buttons, if it has any. "Open" stands beside them in any case. `plainly` is what it says while its decision is not short enough to be made there. */
 interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode, quick?: ReactNode) => ReactNode }
 
+/** Only an expanded decision needs the comparison for its findings. */
+function Reasons({ task, phase, result, speaks }: { task: Task; phase: Phase; result: PhaseResult; speaks: Against[] }) {
+  const by = result.findings?.some((one) => one.place) ? madeCommit(task, phase, result.commit) : undefined;
+  const { value } = useRead(by && paths.read.changes(by.id, result.commit));
+  const changes = value?.of === result.commit ? value : undefined;
+  return speaks.map(({ title, all, every }, i) => all.map((one, n) => (
+    <p key={`${i} ${n}`} className="[&_a]:relative [&_a]:z-1">
+      {title !== undefined && (n === 0 || every) && <b className="font-semibold">{title}: </b>}
+      {typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} phase={by} changes={changes} /> <Inert text={one.text} /></>}
+    </p>
+  )));
+}
+
 /** A question or a result. Until all that it rests on is here, or if the answer needs more words, the row only opens it. */
 function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
-  const task = useRead(paths.read.task(item.taskId)).value;
+  const whole = useRead(paths.read.task(item.taskId)).value;
+  const task = whole && ofStep(whole, item.phaseId);
   const phase = task?.phaseDetails.find(({ id }) => id === item.phaseId);
   const request = task?.requests.find(({ id }) => id === item.requestId);
   const asks = task && phase && request && inRow(request, task) ? request : undefined;
@@ -265,20 +297,21 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const speaks = ready && task ? against(ready, checks, task, project) : [];
   const decision = useShown(ready && task && {
     result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word, scope: ready.review?.scope, outside: ready.outside },
+    effects: task.afterAcceptance?.accept.map(({ fact }) => fact) ?? [],
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
-    accepted: acceptedByChecks(task), steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
+    accepted: acceptedByChecks(task), steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, requestChecks: ready.requestChecks, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
-    result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
-    accepted: "which steps Orchard accepted", steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", newest: "the newest revision", older: "the checks of the project",
+    effects: "what accepting does", result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
+    accepted: "which steps Orchard accepted", steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", requestChecks: requestChecksChanged, newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
     id: asking, shown: decision, checks, label: "Accept", brief: true,
-    else: speaks.length > 0 && speaks.map(({ title, all, every }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && (n === 0 || every) && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
+    else: speaks.length > 0 && task && phase && ready && <Reasons task={task} phase={phase} result={ready} speaks={speaks} />,
     accept: (was, more) => {
       if (!task || !phase) return;
       decides.hold();
-      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, decision: "accept", ...more }, {
+      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, effects: was.effects, decision: "accept", ...more }, {
         say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
       }).then(decides.over);
     },
@@ -309,6 +342,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {task && <AcceptedSteps {...acceptedByChecks(task)} />}
         {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
+        {task?.afterAcceptance && <Effects after={task.afterAcceptance} tap="accept" />}
         {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}>{failed ? <Wrong>{ended}</Wrong> : ended}{few.length > 0 && <Inert text={` · ${few.join(" · ")}`} />}</p>}
       </>,
       <Above>
@@ -361,7 +395,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
 /** Stands above the link that covers the row, so that its own buttons can be used. */
 const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 inline-grid max-w-full text-left @xl:justify-items-end @xl:[&_.act>div]:justify-end">{children}</div>;
 
-const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_12rem_4rem]";
+const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] py-2.75 @xl:min-h-10.5 @xl:px-1.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_12rem_4rem]";
 
 /** Everything that somebody does right now, also a question or a result that the Lead looks at, and what was accepted and is not finished yet. */
 function AtWork({ work: { inbox, tasks, states }, artifacts }: { work: Work; artifacts: ArtifactSummary[] | undefined }) {
@@ -397,11 +431,11 @@ function Running({ item, task, title, agent, ticket }: { item: InboxItem; task: 
 function AtWorkRow({ to, task, ticket, title, now, who, since }: { to: string; task: TaskSummary | undefined; ticket: ArtifactSummary | undefined; title: string; now: ReactNode; who?: ReactNode; since: string }) {
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
-      <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={task?.id} /><RowLink of={task} href={to} className={COVERS}><Inert text={title} /></RowLink></td>
+      <td role="cell" className="flex p-0 @max-xl:row-start-2"><Glyph state="working" /></td>
+      <td role="cell" className="p-0 @max-xl:col-span-full @max-xl:row-start-1"><RowTitle task={task} ticket={ticket} near={task?.id}><RowLink of={task} href={to} className={COVERS}><Inert text={title} /></RowLink></RowTitle></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">{now}</p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">{who}</td>
-      <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>
+      <td role="cell" className="col-start-3 row-start-2 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>
     </tr>
   );
 }

@@ -23,8 +23,8 @@ const judged = (failures, how = free, earlier = []) => {
 
 /**
  * Written out a second time on purpose. Whoever makes this list longer loosens a gate for good: the test's failures can
- * then pass a joint check. So first read every test of that file, and be sure that none holds a rule about the closed
- * room, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data or
+ * then pass a joint check. So first read every test of that file, and be sure that none holds a rule about the
+ * sandbox, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data or
  * going back.
  */
 test("only these page tests may ever fail by chance, and everything else is a safety test", () => {
@@ -32,7 +32,7 @@ test("only these page tests may ever fail by chance, and everything else is a sa
     "components focus frame large reads search settings sidebar sign".split(" "));
   for (const file of MAY_BE_CHANCE) assert(existsSync(join(ROOT, file)), `${file} is gone, so scripts/chance.mjs must not name it`);
   const safety = [
-    "journeys/closed-room.rs", "crates/runner/tests/sandbox.rs", "web/tests/panel/closed-frame.spec.ts", "web/tests/browser/artifacts.spec.ts",
+    "journeys/worker-tools.rs", "crates/runner/tests/sandbox.rs", "web/tests/panel/closed-frame.spec.ts", "web/tests/browser/artifacts.spec.ts",
     "crates/runner/tests/only_gateway.rs", "journeys/paid-by-use.rs", "journeys/sign-in.rs", "journeys/what-is-told.rs", "web/tests/host/stranger.spec.ts", "web/tests/browser/accepts.spec.ts",
     "web/tests/browser/proof.spec.ts", "web/tests/browser/decisions.spec.ts", "web/tests/browser/journey.spec.ts", "web/tests/browser/conversation.spec.ts", "web/tests/browser/project.spec.ts", "web/tests/browser/settle.spec.ts", "web/tests/browser/new-task.spec.ts", "web/tests/host/proof.spec.ts",
     "journeys/start-a-thread.rs", "journeys/one-agent-per-phase.rs", "journeys/killed-host.rs", "journeys/go-back.rs", "crates/store/src/lib.rs",

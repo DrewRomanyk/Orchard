@@ -124,6 +124,28 @@ pub fn keeps(account: &AccountView) -> KeepsRest {
     }
 }
 
+pub(super) fn waiting(one: store::LimitWait) -> LimitWait {
+    let (until, why) = match one.why {
+        store::WaitingFor::Until(at) => (Some(at), None),
+        store::WaitingFor::Reserve(kept) => (
+            kept.resets,
+            Some(match kept.left {
+                Some(left) => format!("{left}% left, you keep {}%", kept.keeps),
+                None => format!("Amount left unknown, you keep {}%", kept.keeps),
+            }),
+        ),
+    };
+    LimitWait {
+        task_id: one.task,
+        phase_id: one.phase,
+        title: one.title,
+        step: one.step,
+        model: one.model,
+        why,
+        until: until.and_then(|at| at.checked_mul(1000)).map(show::moment),
+    }
+}
+
 /// What the page says at the phase.
 pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
     let (next, at, says) = match one.next {
@@ -237,6 +259,26 @@ impl Orchard {
         };
         let why = self.too_little(&account.name, keeps, known).await?;
         why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+    }
+
+    pub(super) async fn accounts_with_waits(&self) -> Reply<(Vec<AccountView>, store::LimitWaits)> {
+        let kept = |account: &AccountView| {
+            let (keeps, known) = self.rest_known(account)?;
+            let (left, resets) = match known {
+                Ok(RestNow::Enough) => return None,
+                Ok(RestNow::Below(one)) => (Some(one.left), one.resets),
+                Ok(RestNow::Unknown) | Err(_) => (None, None),
+            };
+            Some(store::Reserve {
+                left,
+                keeps,
+                resets,
+            })
+        };
+        Ok(self
+            .store
+            .accounts_with_waits(SPACE, |id| self.tools.who(id), kept)
+            .await?)
     }
 
     fn rest_known(&self, account: &AccountView) -> Option<(u8, Result<RestNow, String>)> {

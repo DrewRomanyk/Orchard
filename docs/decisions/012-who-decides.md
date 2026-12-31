@@ -41,18 +41,18 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 The project lead chose the default on 2026-12-30.
 
-“Approve and start” has one more line: “Accept a step by itself if every check passes”. It is ticked, and only [one place](../../web/src/screens/ChecksAccept.tsx) says so. With it, a step whose checks all passed on exactly the commit of its result is accepted, and the next one starts by the same yes. So the owner is asked once, at the end.
+“Approve and start” has one more line: “Accept a step by itself if every check passes”. It is ticked, and only [one place](../../web/src/screens/ChecksAccept.tsx) says so. With it, a step whose checks all passed on exactly the commit of its result is accepted, and the next one starts by the same yes. So the owner is asked at the end of each change.
 
 - **It belongs to the yes to one task,** and ends with whatever [ends that yes](003-dispatch.md#what-the-owner-approved-beforehand). A yes from before says nothing about it, and neither does an older page. Then the owner accepts each step.
-- **Never a review, a design, or the last step.** The last one is also each after which nothing starts by the same yes.
+- **Never a review, a design, or the last step of a change.** The same goes for a step unless the same yes starts the next step of that change.
 - **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first, also in a task with another text of that workflow. If that setting ends later, however it does, the results of those tasks are the owner's. Only a yes from after that can have the line again.
 - **Where the owner stepped in, the step is theirs:** once they opened it again, asked for changes or wrote about its result, no check knows what they wanted. The same goes for a step that had begun when they opened one before it. One that had not begun starts from what they accepted then.
 - **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.
-- **The page names who can accept each step up to the last one selected.** The Host names the steps the Lead may accept after a manual start, including one already running. It also names the steps the checks may accept if the same approval starts the next one. The owner accepts the rest. A step that starts or ends while the page is open changes the answer.
+- **The page names who can accept each step up to the last one selected.** The Host names the steps the Lead may accept after a manual start, including one already running. It also names the steps the checks may accept if the same approval starts the next one. The owner accepts the rest. A step that starts or ends while the page is open changes the answer. On a list the tick names each task and step. If the names change in either direction, the owner sees the list again.
 - **The commands on the page count.** If they change before the tap, the owner reads them again. The task keeps its checks when the project changes. Taking the new commands ends the old choice for good. The page offers that choice again and only a tick at this tap gives it for the new commands.
 - **Never without a check,** or if one failed, was skipped, or nobody saw how it ended. What failed goes back first as long as [a try is left](003-dispatch.md#a-failed-check-goes-back).
 - **Every sign of [“unsure”](#what-unsure-is) asks the owner,** except that a Lead could not read a file, because the checks do not go by reading. Nobody looks at the change before it is accepted, so a named gap asks in every step, also in Verify.
-- **A changed `Makefile`, script or setting of a tool asks too,** by its [name](../../crates/core/src/touched.rs), because it can say what a check runs and nobody reads it first. A Lead reads it, so there it is only named. A changed test does not ask, because most good changes touch one, but it stays named.
+- **A changed `Makefile`, script or setting of a tool asks too,** by its [name](../../crates/core/src/touched.rs), because it can say what a check runs and nobody reads it first. A Lead reads it, so there it is only named. A test that only looks like one by name stays named. A file named by the checks needs the owner.
 - **Orchard looks once at each result,** as soon as every check has ended, or nothing will run it any more. What it left to the owner stays theirs, also if a check passes later. A pause holds the look until the project goes on.
 - **A repair is another commit,** so it needs its own checks. An acceptance never moves to it.
 
@@ -61,6 +61,35 @@ The last question and Home name every step Orchard accepted and the tests or scr
 When the owner decides, the task and Home name every step that Orchard accepted. A step that was reopened drops out of that list.
 
 The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/src/checks_accept.rs) have a [test](../../journeys/checks-accept.rs) for each of these, and [another one](../../journeys/nobody-taps-between.rs) plays a whole task.
+
+### The checks of the pull request count too
+
+Once [a draft of the work](014-publishing.md) is there, the checks at its place look at the same commit. They count like the project's own ones, for the last step that changes files and for each one after it, whether the checks or the Lead accept it. The page says “The checks on the pull request count too.” An earlier yes without that sentence does not have it.
+
+| What they say about exactly the commit that Orchard sent | Then |
+|---|---|
+| All passed | The step goes on as above |
+| One failed, and all have ended | [A try](003-dispatch.md#a-failed-check-goes-back), with the end of what it printed as data. Without a try the owner is asked. |
+| One runs or waits, nobody could read them, or the commit is still on its way | Orchard waits, and asks the owner after three hours on its way, and after three more once it is there. The time of a result counts only while Orchard runs, so a computer that slept asks nothing by itself. |
+| One was cancelled, ran out of time or wants something from a person, such as a workflow that waits for a yes | The owner is asked |
+| Nothing runs any more, and one was skipped, neutral or never there, or there is none at all | After ten quiet minutes the project's own checks decide, and Orchard names those that did not run |
+| The commit cannot get there without the owner, or nothing can tell how they stand | The owner is asked |
+
+Orchard counts each named job for the same commit, workflow and event separately. A skipped job leaves the last answer in place. One still running must finish, even while the workflow waits for its next job. For two answers from the same job, the attempt that started later counts. A failure still counts. If a workflow waits for approval, never starts or runs out of time without showing a job, it needs an answer for the same event. A job that only ever skipped cannot give that answer, even if another job passed.
+
+Only a cancellation can be replaced across different job names. For the same commit, workflow and event, Orchard leaves out a cancelled run or job while a higher run number is at work, even before its first job appears. The cancellation stays out if that run succeeds with at least one answer beyond skipped or neutral. A failed or cancelled replacement gives no such answer. Orchard still names jobs that only skipped among those that did not run.
+
+**Why one that does not run stops nothing.** Many projects run their large checks only once a pull request is no draft any more, and this repository is one of them. Orchard opens only drafts, so asking then would ask at every task, and nobody would read it after the third time. The project's own checks passed on the same files, and whatever the place demands still has to pass before the merge, where nothing changes.
+
+- **Never without the project's own checks.** They have to pass on exactly that commit, or the owner is asked.
+- **What did not run is named** beside the step, and again beside the question at the end. A new commit, another set of checks or a break in what Orchard can read starts the ten minutes again.
+- **If a check begins after Orchard or the Lead accepted a step,** the next automatic start waits for it. A pass or a new quiet period with no failure lets it go on. A failure, cancellation or timeout ends the automatic starts and asks once, by name. The accepted step stays accepted and uses no try. The owner can start the next step by hand. A step that started already goes on, and a step the owner accepted holds nothing back. The last question still names the check.
+- **Orchard asks for the end of a log once for each time that a commit fails,** and only for a yes that can send the work back.
+- **What was left to the owner for a reason stays theirs.** A check that ends or fails later does not take it from them. That holds also if a try is left, if the Lead left it to them, and if they then sent the commit themselves. A result without such a reason only waits for their yes, and a check that fails late can use a try.
+- **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past one that failed.
+- **Work without a pull request waits for none.**
+
+The [rule](../../crates/core/src/request_checks.rs) and the [step](../../crates/store/src/request_checks.rs) have [a test](../../journeys/request-checks.rs) for each line. The kind says [how its checks stand](../../contracts/artifact/README.md#its-checks).
 
 ## Conditions
 
@@ -176,12 +205,15 @@ The [rules](../../crates/core/src/accept.rs) and the [step](../../crates/store/s
 
 ### What a worker can weaken
 
-The owner chooses the command of a check, but what it runs lies in the repository. So a worker can change a test in the same change that it is meant to try. **No program can tell a good change of a test from a bad one.** Orchard goes [by names](../../crates/core/src/touched.rs):
+Only [ordinary files](../../crates/core/src/touched.rs) can go on without you. A file at the top of the project needs you unless it is a plain document. Settings, build files, scripts, executable files, links, submodules and unknown kinds need you too. Orchard asks about hidden names, names it cannot compare as plain text and folders for tools. It looks for setting words in every part of the path, regardless of letter case. Data files need you outside folders for test data.
 
-- **The owner decides** if the change touches a file named in the command, such as `check.mjs`, a program named in that file or one that agents follow. Orchard follows literal names in the commit, up to 64 files and two MiB in all. If the walk reaches a link, unreadable text or its limit, the owner decides. A file that a command only reads as data need not be a program.
-- **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
+Orchard asks when the approved command names a changed file or a folder on its path. It also looks for the file name with its ending in files the command names directly, at the commit of the result. If it cannot finish that comparison, it asks you.
 
-**This stays open:** names a program computes, a `Makefile` behind `make check`, a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
+Ordinary code and tests can also change what a check proves. Orchard cannot see whether a test became weaker or find every test by name. That is why a review and the last step are never accepted by checks. The last step names the changed tests that Orchard recognizes, including test data and snapshots, and lists other files the checks may use separately. Acceptance gives no right to run, publish or merge.
+
+On the same 30 merges, reading every file with the same name let 21 through and following a path from the project root let 23 through. Requiring ordinary files and folders let 18 through. The other changes touched scripts, settings, data, agent instructions or names in the checks.
+
+The independent review can also catch a name a program computes or code that behaves differently while it is tried. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
 
 ### The "no" of the Lead
 
@@ -198,7 +230,6 @@ Each gets its own choice and conditions, and the format refuses them until Orcha
 ## What remains
 
 - **A text can talk the Lead into a yes.** Checks and a review make that harder, because the Lead writes neither. They do not show that the Lead judged for itself. The page says so where the owner confirms.
-- Somebody who writes to the agent in its plugin's product at the moment of the Lead's yes can come too late. The result says so only afterwards.
 - The reviewer may be the same model as the maker and miss the same mistake.
 - How often normal work reaches the owner is not known.
 - Each change of a pack asks again in every project that handed something over. So does an update of Orchard that changes its own skill for workers.

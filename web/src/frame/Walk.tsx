@@ -15,7 +15,7 @@ export const nextWords = (more: number) => `Next: ${more} more need${more === 1 
 
 /** The same in the button. Where the bar on top has little room, also because a panel is open, or it is `brief`, one word has to do. */
 export const NextWords = ({ more, brief = false }: { more: number; brief?: boolean }) => (
-  <><Glyph state="start" />{!brief && <span className="@max-[46rem]/bar:hidden">{nextWords(more)}</span>}<span className={brief ? "" : "@min-[46rem]/bar:hidden"}>Next</span>{!brief && <ChevronRight className="@max-[46rem]/bar:hidden" />}</>
+  <><span className="@max-sm/bar:hidden"><Glyph state="start" /></span>{!brief && <span className="@max-[46rem]/bar:hidden">{nextWords(more)}</span>}<span className={brief ? "" : "@min-[46rem]/bar:hidden"}>Next</span>{!brief && <ChevronRight className="@max-[46rem]/bar:hidden" />}</>
 );
 
 /** `brief` in a panel, where the title needs the room. */

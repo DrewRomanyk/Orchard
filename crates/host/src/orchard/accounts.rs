@@ -167,6 +167,12 @@ pub struct Read {
     pub found: Result<orchard_runner::WhatIsLeft, WhyNot>,
 }
 
+impl Read {
+    pub(super) fn source(&self, account: &str) -> String {
+        hash(&format!("{account}/{:?}", self.by.1))
+    }
+}
+
 #[derive(Default)]
 struct Left {
     last: Option<Read>,
@@ -1103,6 +1109,15 @@ impl Tools {
             why,
             asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
+            waiting_at_limit: None,
+            reports_limits: tool.and_then(|tool| match &tool.how {
+                How::Script {
+                    scripts,
+                    says: None,
+                    ..
+                } if scripts.join("left").is_file() => Some(true),
+                _ => None,
+            }),
             limit: limit.map(|limit| UsageLimit {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
@@ -1495,6 +1510,9 @@ fn started_again(one: &LeftOf, read: i64) -> bool {
 /// limit starts again.
 fn played_left(scripts: &Path) -> Option<orchard_runner::WhatIsLeft> {
     let text = std::fs::read_to_string(scripts.join("left")).ok()?;
+    if text.trim_start().starts_with('[') {
+        return orchard_runner::WhatIsLeft::reported(serde_json::from_str(&text).ok()?);
+    }
     let mut numbers = text.split_whitespace();
     let left = numbers.next()?.parse().ok()?;
     let resets = numbers.next().and_then(|after| after.parse::<i64>().ok());
@@ -1507,11 +1525,7 @@ fn played_left(scripts: &Path) -> Option<orchard_runner::WhatIsLeft> {
         lasts: None,
         resets: resets.map(|after| seconds() + after),
     };
-    Some(orchard_runner::WhatIsLeft {
-        limits: vec![limit],
-        more: false,
-        unsure: false,
-    })
+    Some(orchard_runner::WhatIsLeft::percentages(vec![limit]))
 }
 
 /// The full name of the default, in the list of a tool.
@@ -1573,7 +1587,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let (pays, limits, mut models) = match kind {
         Plan::Claude => (
             "Claude Max plan",
-            vec![limit(None, "5 hours", 62, 3), limit(None, "Weekly", 48, 80)],
+            vec![],
             vec![
                 model("opus", "Opus 5.6", Some("claude-opus-5-6"), EFFORTS),
                 model("sonnet", "Sonnet 5.6", Some("claude-sonnet-5-6"), EFFORTS),
@@ -1611,11 +1625,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
         ),
     };
     models[0].is_default = Some(true);
-    let left = orchard_runner::WhatIsLeft {
-        limits,
-        more: false,
-        unsure: false,
-    };
+    let left = orchard_runner::WhatIsLeft::percentages(limits);
     (pays, Says { left, models })
 }
 
@@ -1660,6 +1670,12 @@ mod tests {
 
     const AT: &str = "2026-12-23T10:03:00.000Z";
 
+    #[test]
+    fn the_demo_does_not_invent_a_balance_for_claude() {
+        assert!(in_a_demo(Plan::Claude).1.left.limits.is_empty());
+        assert!(!in_a_demo(Plan::Codex).1.left.limits.is_empty());
+    }
+
     fn plain() -> Tools {
         let nowhere = Path::new("/nowhere");
         Tools::new("/nowhere", nowhere, None, nowhere, &All::default())
@@ -1700,6 +1716,33 @@ mod tests {
         // One that is not installed.
         let plain = plain();
         assert!(plain.known.iter().all(|tool| !tool.is_on_its_plan()));
+    }
+
+    #[test]
+    fn an_amount_cannot_promise_the_reserve() {
+        let scripts = tempfile::tempdir().unwrap();
+        for text in [
+            r#"[{"key":"one","used":0,"unit":"%","total":100}]"#,
+            r#"[{"key":"one"}]"#,
+            "[]",
+        ] {
+            std::fs::write(scripts.path().join("left"), text).unwrap();
+            let answer = played_left(scripts.path()).unwrap();
+            assert!(matches!(rest_of(seconds(), answer, 10), RestNow::Unknown));
+        }
+        let rows: Vec<_> = (0..35)
+            .map(|key| serde_json::json!({"key":key.to_string(),"used":key}))
+            .collect();
+        std::fs::write(
+            scripts.path().join("left"),
+            serde_json::to_vec(&rows).unwrap(),
+        )
+        .unwrap();
+        let many = played_left(scripts.path()).unwrap();
+        assert_eq!(many.rows.len(), 35);
+        assert!(matches!(rest_of(seconds(), many, 10), RestNow::Unknown));
+        std::fs::write(scripts.path().join("left"), "[{").unwrap();
+        assert!(played_left(scripts.path()).is_none());
     }
 
     #[test]
@@ -1765,7 +1808,7 @@ mod tests {
             let left = demo.left(&tool.id, AT).unwrap().last.unwrap();
             let soon = left.read..left.read + 7 * 24 * 3600;
             let limits = left.found.unwrap().limits;
-            assert!(!limits.is_empty());
+            assert_eq!(limits.is_empty(), tool.kind == Plan::Claude, "{}", tool.id);
             let known = |one: &orchard_runner::LeftOf| {
                 one.lasts.is_some() && soon.contains(&one.resets.unwrap())
             };
@@ -1987,11 +2030,7 @@ mod tests {
             lasts: None,
             resets: None,
         };
-        orchard_runner::WhatIsLeft {
-            limits: vec![weekly],
-            more: false,
-            unsure: false,
-        }
+        orchard_runner::WhatIsLeft::percentages(vec![weekly])
     }
 
     /// As a page does it that asks once more after the event. Gives when the last reading was.

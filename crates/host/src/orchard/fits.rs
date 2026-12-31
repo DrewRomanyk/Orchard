@@ -17,10 +17,11 @@ pub struct Fits {
     pub conflicts: Vec<String>,
 }
 
-/// Where a task started, its files, and the branch that they are for.
+/// Where a task started, its files, and the branch that they are for. Without a start, git looks where both
+/// went apart.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Sides {
-    pub parent: Commit,
+    pub parent: Option<Commit>,
     pub files: Commit,
     pub there: Commit,
 }
@@ -50,7 +51,7 @@ impl Orchard {
                     return Ok(Fits { has_it, conflicts });
                 }
                 let left = limit.saturating_sub(began.elapsed());
-                let conflicts = copy.conflicts(left, parent, there, files)?;
+                let conflicts = copy.conflicts(left, parent.as_ref(), there, files)?;
                 Ok(Fits { has_it, conflicts })
             };
             runner(work).await

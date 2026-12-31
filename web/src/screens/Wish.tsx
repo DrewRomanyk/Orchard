@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { DeclineWish, LetRuleCount, PutWishAway, SaidNo, Task, Wish, WishBy, WishToSend } from "../api/types.ts";
+import type { AfterAcceptance, DeclineWish, LetRuleCount, PutWishAway, SaidNo, Task, Wish, WishBy, WishToSend } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, Quote, When } from "../ui/parts.tsx";
@@ -17,7 +17,7 @@ const PART = "grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2";
 export const Wishes = ({ task, asked = true }: { task: Task; asked?: boolean }) => <>{asked && task.wish && <Asked task={task} wish={task.wish} />}{task.saidNo && <No task={task} no={task.saidNo} />}</>;
 
 /** It only says so. What would leave stands where the owner sends it. */
-export function Asked({ task, wish: { id, by, state, why, problem, allowed, at } }: { task: Task; wish: Wish }) {
+export function Asked({ task, wish: { id, by, state, why, problem, at } }: { task: Task; wish: Wish }) {
   const change = useChange();
   const shown = useShown({ id }, { id: "what is out of date" });
   const old = state === "old";
@@ -39,10 +39,8 @@ export function Asked({ task, wish: { id, by, state, why, problem, allowed, at }
         <More title={<span className="font-normal">{says}</span>}>{() => (
           <>
             {reason}
-            {!problem && (
-              <p className="text-sm text-muted-foreground">
-                {allowed ? "Opens automatically once the task is accepted, unless you choose “Only accept”." : "Waits for your tap once the task is accepted."}
-              </p>
+            {!problem && task.afterAcceptance && (
+              <div className="text-sm text-muted-foreground"><Effects after={task.afterAcceptance} tap="accept" /></div>
             )}
             {decline}
           </>
@@ -108,6 +106,32 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
         {gave.length > 0 && <Button variant="outline" size="sm" aria-disabled={busy} onClick={() => { if (!busy) own(); }}>Use Orchard’s wording</Button>}
         {decline}
       </div>
+    </div>
+  );
+}
+
+export const endingFacts = (after: AfterAcceptance | undefined) => after?.accept.map(({ fact }) => fact) ?? [];
+
+export function Effects({ after, tap, title = "After you accept" }: { title?: string; after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" | "sendDraft" }) {
+  const anyway = after.onlyAccept.filter(({ fact }) => !fact.then.length);
+  const chosen = after[tap].filter(({ fact }, index) => index >= after.onlyAccept.length || fact.then.length > 0);
+  const list = (title: string, items: AfterAcceptance["accept"]) => (
+    <div>
+      <div className="font-medium text-foreground">{title}</div>
+      <ul aria-label={title} className="list-disc space-y-1 pl-4">
+        {items.map(({ fact, says, rules }) => (
+          <li key={fact.kind + fact.target} className="wrap-anywhere">
+            <Inert text={says} />
+            {rules && <More title={<span className="link">{rules.length === 1 ? "View rule" : "View rules"}</span>}>{() => rules.map((rule, i) => <p key={i}><Inert text={rule} /></p>)}</More>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  return (
+    <div className="space-y-2 text-left">
+      {chosen.length ? list(title, chosen) : !anyway.length && after.nothing}
+      {anyway.length > 0 && list("Happens anyway", anyway)}
     </div>
   );
 }

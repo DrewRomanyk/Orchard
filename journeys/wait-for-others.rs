@@ -239,6 +239,29 @@ async fn a_merge_that_only_the_owner_knows_is_marked_for_whoever_builds_on_it() 
     assert!(marked().await?);
     desk.merged(&a, true).await?;
     assert!(!marked().await?);
+
+    // Of several changes the branch needs every one.
+    let c = desk.ready("C").await?;
+    desk.another_change(&c).await?;
+    let mut results = vec![];
+    for position in 0..6 {
+        results.push(desk.accept(&c, position).await?);
+    }
+    done(desk.set(&b, None, &[on(&c)]).await?.unwrap());
+    desk.store.report(repository(&c, &results[5], true)).await?;
+    let newest = desk.plan(&c).await?.words;
+    let says = Says {
+        result: Some(&results[2]),
+        flag: None,
+        newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
+        point: Point::Merged,
+        reached: true,
+        note: "",
+    };
+    done(desk.store.say(tap(), &c, says).await?.unwrap());
+    assert!(marked().await?);
+    desk.store.report(repository(&c, &results[2], true)).await?;
+    assert!(!marked().await?);
     Ok(())
 }
 
@@ -547,6 +570,7 @@ async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
                 starts_from: &from,
                 tries: 0,
                 checks_accept: None,
+                request_checks: false,
             },
             publication: 1,
             newest: 1,
@@ -2775,6 +2799,8 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         desk.store.tasks("home").await?,
     );
     let homeless = phase("three", "NULL", &format!("'{task}'"), 9);
+    let homeless = homeless.replace("skills)", "skills,line)");
+    let homeless = homeless.replace("'[]')", &format!("'[]','{task}-1')"));
     let refused = sqlx::query(&homeless).execute(&desk.raw).await.unwrap_err();
     assert!(refused.to_string().contains("CHECK"), "{refused}");
 
@@ -3247,8 +3273,8 @@ async fn taking_it_back_too_late_names_the_phase_that_works() -> Result<()> {
 async fn only_phases_that_read_and_wait_for_nobody_can_be_left_out() -> Result<()> {
     let desk = Desk::open().await?;
     let rest = async |task: &str| -> Result<_> {
-        let view = desk.store.task("home", task).await?.unwrap();
-        Ok(view.rest)
+        let mut view = desk.store.task("home", task).await?.unwrap();
+        Ok(view.lines.remove(0).rest)
     };
     let writes = desk.ready("Writes").await?;
     desk.accept(&writes, 0).await?;
@@ -3289,8 +3315,15 @@ async fn what_was_merged_without_its_last_phases_stays_without_them() -> Result<
     let older = async |desk: &Desk| -> Result<usize> {
         Ok(desk.store.projects("home").await?[0].older.len())
     };
-    let task_now =
-        async |desk: &Desk| -> Result<_> { Ok(desk.store.task("home", &task).await?.unwrap()) };
+    let task_now = async |desk: &Desk| -> Result<_> {
+        Ok(desk
+            .store
+            .task("home", &task)
+            .await?
+            .unwrap()
+            .lines
+            .remove(0))
+    };
     assert_eq!(older(&desk).await?, 1);
     let rest: Rest = task_now(&desk).await?.rest.unwrap();
     done(desk.store.leave_out(tap(), &task, &rest).await?);
@@ -3376,6 +3409,7 @@ async fn each_step_uses_only_its_own_approved_agent() -> Result<()> {
                 StartsByItself {
                     starts: ByItself {
                         checks_accept: None,
+                        request_checks: false,
                         agents,
                         account: "codex",
                         phases: &phases,
@@ -3521,6 +3555,7 @@ async fn an_older_same_model_waits_until_the_model_is_known() -> Result<()> {
                 StartsByItself {
                     starts: ByItself {
                         checks_accept: None,
+                        request_checks: false,
                         agents: &[agent],
                         account: "codex",
                         phases: &phases,
@@ -3584,6 +3619,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         let starts = StartsByItself {
             starts: ByItself {
                 checks_accept: None,
+                request_checks: false,
                 agents: std::slice::from_ref(&choice),
                 account: "codex",
                 phases: &phases,
@@ -3733,6 +3769,7 @@ async fn a_sign_out_waits_for_the_owner_if_the_tool_names_nobody() -> Result<()>
     let starts = StartsByItself {
         starts: ByItself {
             checks_accept: None,
+            request_checks: false,
             agents: &[choice],
             account: "codex",
             phases: &phases,
@@ -3805,6 +3842,7 @@ async fn a_funded_retry_comes_before_an_unfunded_review() -> Result<()> {
                 StartsByItself {
                     starts: ByItself {
                         checks_accept: None,
+                        request_checks: false,
                         agents,
                         account: "codex",
                         phases: &phases,

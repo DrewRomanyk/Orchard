@@ -103,6 +103,24 @@ pub fn agree(host: &Orchard) {
     host.tap(&format!("{KIND}/agree"), &json!({ "shown": shown }));
 }
 
+pub fn allow_changes(host: &Orchard, artifact: &Value, task: &str) -> Value {
+    let shown = host.get(&at(artifact, ""));
+    let link = shown["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|link| link["taskId"] == task)
+        .unwrap();
+    assert_eq!(link["access"]["change"], false, "{link}");
+    let path = format!("/api/links/{}/access", text(&link["id"]));
+    host.tap(&path, &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}))
+}
+
+pub fn link_with_changes(host: &Orchard, outside: &Outside, name: &str, task: &str) -> Value {
+    let artifact = link(host, outside, name, task);
+    allow_changes(host, &artifact, task)
+}
+
 pub fn link(host: &Orchard, outside: &Outside, name: &str, task: &str) -> Value {
     let mut new = to_link(outside, name, task);
     new["byItself"] = would_act(host, outside, name, task);

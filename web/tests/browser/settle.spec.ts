@@ -560,6 +560,7 @@ for (const until of [undefined, HOUR]) {
 
 test("an answer that comes right before the tap does not go out of sight with it", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
+  await expect(page.getByRole("log").getByText(orchard.mock.thread("h1").talk[1]!.text)).toBeVisible();
   await stood(page);
   const at = await middle(tool(page, "Settle"));
   orchard.mock.agentReplies("h1", "Or not at all.");
@@ -578,6 +579,7 @@ test("an answer that comes right before the tap does not go out of sight with it
 
 test("a tap without any press, soon after an answer came, says to the Host what stood there before", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
+  await expect(page.getByRole("log").getByText(orchard.mock.thread("h1").talk[1]!.text)).toBeVisible();
   await stood(page);
   const taps = page.evaluate(async () => {
     const isThere = () => [...document.querySelectorAll("[role=log]")].some((one) => one.textContent.includes("Or not at all."));

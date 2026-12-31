@@ -4,7 +4,7 @@ import { Close, Narrow, Widen } from "../components/icons.tsx";
 import { Tabs, TabsContent } from "../components/tabs.tsx";
 import { arrive, closed, drawn, fades, instead, isField, onTab, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { cameBack, closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { cameBack, closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, panelOpener, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
 import { PanelBody, PanelPlace, type PanelBox } from "./PanelBody.tsx";
@@ -216,9 +216,8 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     const now = document.activeElement;
     if (now !== document.body && (from || now !== title())) return;
     // Safari gives a link that one taps no focus.
-    // After the page loaded again nobody knows what opened it, but what leads to it is there.
     const at = from?.at ?? withPanel(hash, was.address);
-    const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
+    const link = panelOpener(at);
     // What stands beside a task made room for the panel, and is drawn anew.
     const again = from?.was?.id ? document.getElementById(from.was.id) : null;
     const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : again ?? link ?? instead();

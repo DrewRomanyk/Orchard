@@ -72,6 +72,8 @@ export function endsOf(lead: Lead | undefined) {
   const works = lead?.status === "working", goesOn = lead !== undefined && isGoingOn(lead.run);
   return { working: works ? lead.run?.generation : undefined, goesOn, waits: lead !== undefined && !works && !goesOn && lead.waiting.length > 0 };
 }
+export const MANUAL_LEAD = "Only you can start this Lead";
+
 export const ENDS = { working: "whether the Lead is at work", goesOn: "whether the Lead goes on", waits: "whether questions wait for the Lead" };
 
 const FRESH = "Start fresh";
@@ -140,7 +142,7 @@ export function ChangeLead({ project, lead, accounts, asked, close, on, wakes: a
       )}
       {wakes && <p>A worker’s question can then start the Lead again without asking you.</p>}
       {/* That right was given for the other account, so it does not go along. */}
-      {account && !stays && was.startsItself && <p>A worker’s question does not start this Lead{account.starts === "ask" && account.byUse === undefined ? "." : <> before you allow that in <a href={toSettings(project.id, "lead")}>the settings</a>.</>}</p>}
+      {account && !stays && was.startsItself && <p>{MANUAL_LEAD}{account.starts === "ask" && account.byUse === undefined ? "." : <> until you allow automatic starts in <a href={toSettings(project.id, "lead")}>the settings</a>.</>}</p>}
       <Ends lead={was} stays={stays} next={!of.next ? undefined : stays ? "it" : "the new Lead"} />
       {!stays && <EndsRights project={project.id} rights={had} />}
     </LeadQuestion>

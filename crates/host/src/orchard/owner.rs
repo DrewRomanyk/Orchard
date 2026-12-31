@@ -28,7 +28,7 @@ use super::{
     drafts::with_draft,
     fault,
     first::{StartedBy, told},
-    found, interrupts, lists, lock,
+    found, interrupts, lines, lists, lock,
     may_create::Drafts,
     merges::Attempt,
     newer::Together,
@@ -45,6 +45,172 @@ use crate::{
     desk::{LogPart, OwnerDesk, ShownFile},
     types::*,
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum Acceptance {
+    Plain,
+    Ending,
+    Only,
+    Send { draft: bool },
+}
+
+impl AfterAcceptance {
+    pub(super) fn facts(&self, choice: Acceptance) -> Vec<AcceptanceFact> {
+        let list = match choice {
+            Acceptance::Plain | Acceptance::Ending => &self.accept,
+            Acceptance::Only => &self.only_accept,
+            Acceptance::Send { draft: true } => &self.send_draft,
+            Acceptance::Send { draft: false } => &self.send,
+        };
+        list.iter().map(|one| one.fact.clone()).collect()
+    }
+}
+
+fn earlier_result(view: &store::OneChange) -> Option<&store::ResultView> {
+    if view.summary.line().only_reads {
+        return None;
+    }
+    let last = view
+        .summary
+        .phases
+        .iter()
+        .rev()
+        .filter(|phase| !phase.designs)
+        .find_map(|phase| {
+            phase
+                .result
+                .as_ref()
+                .filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted))
+        })?;
+    (view.line.result.as_ref() != Some(&last.id)).then_some(last)
+}
+
+fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {
+    use orchard_core::phase::Status;
+    let last = view
+        .summary
+        .phases
+        .iter()
+        .rev()
+        .find(|p| p.status != Status::LeftOut)?;
+    if last.status != Status::Result || view.summary.line().only_reads {
+        return None;
+    }
+    last.result.as_ref()
+}
+
+fn after_acceptance(
+    view: &store::OneChange,
+    result: &store::ResultView,
+    project: &ProjectView,
+    (opening, then): (Option<AcceptanceKind>, Vec<super::who_may::Following>),
+    mut merges: Vec<AcceptanceEffect>,
+) -> AfterAcceptance {
+    let sent = view.line.sending.as_ref().map(|one| show::sent(one, None));
+    let sent = sent.as_ref();
+    let open = sent.filter(|s| s.state == SendingState::Opened && s.stands == Some(Stands::Open));
+    let onto = open.and_then(|s| s.number);
+    let sending = sent.is_some_and(|s| s.state == SendingState::Sending);
+    let has_work = view
+        .line
+        .sending
+        .as_ref()
+        .is_some_and(|s| s.of_design && view.line.result.as_ref() != Some(&s.what.result))
+        && sent
+            .is_some_and(|s| s.work == result.commit && (sending || open.is_some() && !s.changed));
+    let nothing = if sending {
+        "The draft is on its way."
+    } else if has_work && sent.is_some_and(|s| s.draft) {
+        "The draft on GitHub has this work already. Accepting sends nothing."
+    } else if open.is_some() {
+        "The pull request stays open."
+    } else if project.upstream.is_none() {
+        "Merge the change yourself after accepting."
+    } else {
+        "Accepting sends nothing."
+    };
+    let prefix = match &view.line.name {
+        Some(_) => format!("{}@{}:", view.line.id, result.id),
+        None => String::new(),
+    };
+    for merge in &mut merges {
+        merge.fact.target.insert_str(0, &prefix);
+    }
+    let mut accept = merges.clone();
+    let mut send = merges.clone();
+    let mut send_draft = merges.clone();
+    if let Some(to) = &project.upstream {
+        let mut target = match onto {
+            Some(n) => format!("{}/{}#{n}@{}", to.host, to.repository, result.commit),
+            None => format!(
+                "{}/{}/{}@{}",
+                to.host, to.repository, to.branch, result.commit
+            ),
+        };
+        target.insert_str(0, &prefix);
+        let add = |n| format!("Adds this work to #{n} in {}", to.repository);
+        let effect = |kind: AcceptanceKind| {
+            let later = matches!(kind, AcceptanceKind::Open | AcceptanceKind::Draft)
+                && project.pause.now.is_some();
+            let (kind, mut says) = if let Some(n) = onto {
+                (AcceptanceKind::Add, add(n))
+            } else {
+                let what = match kind {
+                    AcceptanceKind::Draft | AcceptanceKind::SendDraft => "a draft",
+                    _ => "a pull request",
+                };
+                (
+                    kind,
+                    format!(
+                        "Can open {what} for {} in {}",
+                        view.summary.short_name, to.repository
+                    ),
+                )
+            };
+            if later {
+                says.push_str(" when the project goes on");
+            }
+            let then = if matches!(kind, AcceptanceKind::Open | AcceptanceKind::Send) {
+                then.clone()
+            } else {
+                vec![]
+            };
+            for action in &then {
+                says.push_str(" and ");
+                says.push_str(&action.title);
+            }
+            says.push('.');
+            let rules: Vec<_> = then
+                .iter()
+                .filter_map(|action| action.rule.clone())
+                .collect();
+            AcceptanceEffect {
+                rules: (!rules.is_empty()).then_some(rules),
+                fact: AcceptanceFact {
+                    kind,
+                    target: target.clone(),
+                    later,
+                    then: then.into_iter().map(|one| one.fact).collect(),
+                },
+                says,
+            }
+        };
+        if let Some(kind) = opening {
+            accept.push(effect(kind));
+        }
+        send.push(effect(AcceptanceKind::Send));
+        send_draft.push(effect(AcceptanceKind::SendDraft));
+    }
+    AfterAcceptance {
+        ends_with: None,
+        accept,
+        only_accept: merges,
+        send,
+        send_draft,
+        nothing: nothing.into(),
+        has_work,
+    }
+}
 
 /// The most lines of a log in one answer. The client asks for the rest.
 const LOG_LINES: i64 = 500;
@@ -110,6 +276,7 @@ pub(super) fn refused(why: No) -> Refusal {
     let (problem, words) = match why {
         No::Conflict => return sent_before(),
         No::Missing => return nothing_here("thing any more, or it does not belong here"),
+        No::EffectsChanged => (Problem::Outdated, "This changed. Look again."),
         No::Outdated => return outdated("This has changed since the page showed it."),
         No::NoteNeeded => (
             Problem::Invalid,
@@ -123,6 +290,17 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Invalid,
             "The thread begins with this message, so it stays. You can change it.",
         ),
+        No::Held => (
+            Problem::Blocked,
+            "Somebody holds this merge, so nothing was merged. Take the hold away first.",
+        ),
+        No::HoldUnknown => (
+            Problem::Blocked,
+            "Nobody can tell now whether somebody holds this merge, so nothing was merged. Look at it again.",
+        ),
+        No::BelowNotMerged(title) => {
+            return Refusal::new(Problem::Blocked, super::holds::merge_below(&title));
+        }
         No::StillUnsure => (
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
@@ -196,6 +374,17 @@ pub(super) fn refused(why: No) -> Refusal {
         No::PhaseBlocked(Blocker::ReadAgain) => (
             Problem::Blocked,
             "Another brief that this one builds on has changed. Read this one again first.",
+        ),
+        No::PhaseBlocked(Blocker::MergeUnconfirmed) => {
+            (Problem::Blocked, super::show::MERGE_UNCONFIRMED)
+        }
+        No::PhaseBlocked(Blocker::ChangeBelow) => (
+            Problem::Blocked,
+            "The change that this one stands on has to be accepted first.",
+        ),
+        No::PhaseBlocked(Blocker::OtherChange) => (
+            Problem::Blocked,
+            "The agent of this task works on another change now. One comes after the other.",
         ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
@@ -300,7 +489,7 @@ pub(super) fn refused(why: No) -> Refusal {
             "This tool does not say who is signed in at the moment. So nothing can start by itself \
              on it, only with a tap on Start.",
         ),
-        No::Schedule(why) => return Refusal::new(Problem::Invalid, why),
+        No::Schedule(why) | No::Changes(why) => return Refusal::new(Problem::Invalid, why),
         No::FlagIsOpen(title) => {
             let words = format!(
                 "Orchard still watches the flag “{title}”, and somebody can have it. Turn it off or \
@@ -476,13 +665,9 @@ impl Orchard {
         };
         let waits = self.store.news_waits(SPACE, None).await?;
         let stuck = lock(&self.stuck).clone();
-        let accounts = self.accounts_on_current_plans().await?;
-        let until = |one: &store::AccountView| {
-            let limit = one.limit.as_ref()?;
-            Some((one.id.clone(), (!limit.guessed).then_some(limit.until_at)))
-        };
+        let (accounts, limits) = self.accounts_with_waits().await?;
         Ok(Around {
-            limited: accounts.iter().filter_map(until).collect(),
+            limits,
             accounts: accounts.into_iter().map(|one| (one.id, one.name)).collect(),
             head,
             running: project.and_then(|project| self.running_check(&project.id)),
@@ -500,13 +685,14 @@ impl Orchard {
             news_waits: (waits.into_iter())
                 .map(|wait| (wait.phase.clone(), wait))
                 .collect(),
-            news: self.store.news_for_owner(SPACE).await?,
+            news: self.store.news_for_owner_except(SPACE, show::QUIET).await?,
             actions: self.store.open_actions(SPACE).await?,
             rollouts: {
                 let mut all = self.store.rollouts(SPACE).await?;
                 all.extend(self.store.rollouts_left_behind(SPACE).await?);
                 all
             },
+            ends: self.ends_for_owner().await?,
             outside: self.titles_of_artifacts().await?,
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
@@ -565,7 +751,30 @@ impl Orchard {
         }))
     }
 
+    async fn approval_links(&self, links: Option<Vec<LinkChoice>>) -> Reply<store::ApprovalLinks> {
+        let choices = links
+            .unwrap_or_default()
+            .into_iter()
+            .map(|one| store::LinkChoice {
+                link: one.link_id,
+                shown: one.shown,
+                comment: one.comment,
+                change: one.change,
+            })
+            .collect();
+        Ok(store::ApprovalLinks {
+            choices,
+            kinds: self.linked().await?.for_access(),
+        })
+    }
+
     pub(super) async fn full_task(&self, task: &str) -> Reply<Task> {
+        // Many actions return this view. Keeping it inline in each one overflows
+        // a debug worker's stack when the demo plays several actions together.
+        Box::pin(self.read_full_task(task)).await
+    }
+
+    async fn read_full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
         let mut around = self.around(Some(&project)).await?;
@@ -573,19 +782,6 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
-        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
-            && sent.state == SendingState::Half
-        {
-            let becomes =
-                self.counts_for(&view, &one.what, one.named.as_ref(), one.artifact.as_ref());
-            sent.becomes = becomes.await?.map(|becomes| crate::types::Becomes {
-                opens: one.what.opens.is_some(),
-                ..becomes
-            });
-        }
-        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending) {
-            sent.before_yes = one.of_design && !show::is_whole(&view, &one.what.result);
-        }
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
             number: one.number,
@@ -593,13 +789,73 @@ impl Orchard {
             by: one.by,
             at: show::moment(one.at),
         });
-        shown.wish = self.wish_on_page(&view, &project).await?;
         let kept = self.store.kept_at_task(SPACE, task).await?;
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
-        shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
+        let mut shown = self.with_named_changes(shown, &view).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
         let shown = self.with_rollouts(shown).await?;
-        self.with_artifacts(shown).await
+        let mut shown = self.with_artifacts(shown).await?;
+        let mut facts: Vec<_> = match &mut shown.changes {
+            Some(changes) => changes.iter_mut().map(|one| &mut one.facts).collect(),
+            None => vec![&mut shown.change],
+        };
+        for (line, facts) in view.lines.iter().zip(&mut facts) {
+            if let Some(one) = view.change(Some(&line.id)) {
+                self.finish_facts(&one, &project, facts).await?;
+            }
+        }
+        Ok(shown)
+    }
+
+    /// What only the Host can say about one change, because the store knows no kinds.
+    async fn finish_facts(
+        &self,
+        view: &store::OneChange,
+        project: &ProjectView,
+        facts: &mut ChangeFacts,
+    ) -> Reply<()> {
+        if let (Some(sent), Some(one)) = (&mut facts.pull_request, &view.line.sending) {
+            if sent.state == SendingState::Half {
+                let (named, artifact) = (one.named.as_ref(), one.artifact.as_ref());
+                let becomes = self.counts_for(view, &one.what, named, artifact).await?;
+                sent.becomes = becomes.map(|becomes| crate::types::Becomes {
+                    opens: one.what.opens.is_some(),
+                    ..becomes
+                });
+            }
+            sent.before_yes = one.of_design && view.line.result.as_ref() != Some(&one.what.result);
+        }
+        facts.wish = self.wish_on_page(view, project).await?;
+        facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;
+        let task = &view.summary.id;
+        if (view.line.rest.is_some() || !view.optional.is_empty())
+            && let Some(result) = earlier_result(view)
+        {
+            let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
+            let openings = self.openings(task, project, due.as_ref()).await?;
+            let merges = self.linked_merges(view, &result.id).await?;
+            let mut after = after_acceptance(view, result, project, openings, merges);
+            after.ends_with = Some(result.id.clone());
+            facts.after_ending = Some(Box::new(after));
+        }
+        if let Some(result) = final_result(view) {
+            let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
+            let openings = self.openings(task, project, due.as_ref()).await?;
+            if let Some(wish) = &mut facts.wish
+                && wish.state == WishState::Waits
+            {
+                wish.allowed = due
+                    .as_ref()
+                    .filter(|_| openings.0.is_some())
+                    .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
+                    .then_some(true);
+            }
+            let merges = self.linked_merges(view, &result.id).await?;
+            facts.after_acceptance = Some(Box::new(after_acceptance(
+                view, result, project, openings, merges,
+            )));
+        }
+        Ok(())
     }
 
     fn show_project(&self, view: &ProjectView) -> Project {
@@ -658,12 +914,53 @@ impl Orchard {
     }
 
     /// Everything that a tap on a result does here. Whatever it sends comes after this.
+    async fn ending_agrees(
+        &self,
+        task: &str,
+        endings: Vec<(String, Option<store::ToCreate>)>,
+        seen: &[AcceptanceFact],
+    ) -> bool {
+        let mut all = vec![];
+        for (id, due) in endings {
+            let Ok(list) = self.effects_now(task, &id, due, Acceptance::Ending).await else {
+                return false;
+            };
+            all.extend(list);
+        }
+        all == seen
+    }
+
+    async fn effects_now(
+        &self,
+        task: &str,
+        id: &str,
+        due: Option<store::ToCreate>,
+        choice: Acceptance,
+    ) -> Reply<Vec<AcceptanceFact>> {
+        let view = self.task_view(task).await?;
+        let Some(view) = view.change_of_result(id) else {
+            return Ok(vec![]);
+        };
+        let candidate = match choice {
+            Acceptance::Ending => earlier_result(&view),
+            _ => final_result(&view),
+        };
+        let Some(result) = candidate.filter(|result| result.id == id) else {
+            return Ok(vec![]);
+        };
+        let project = self.project_view(&view.summary.project).await?;
+        let openings = self.openings(task, &project, due.as_ref()).await?;
+        let merges = self.linked_merges(&view, id).await?;
+        Ok(after_acceptance(&view, result, &project, openings, merges).facts(choice))
+    }
+
     pub(super) async fn decide(
         &self,
         owner: &str,
         phase: &str,
         decision: ResultDecision,
         pending: Option<&str>,
+        choice: Acceptance,
     ) -> Reply<()> {
         let tap = tap(owner, &decision.request_id);
         let (view, position) = self.phase_in_task(phase).await?;
@@ -693,10 +990,10 @@ impl Orchard {
                 .await?;
             fault::point("owner compares files");
             let read = self.touched(&view.summary.project, base, &result.commit, &ran);
-            touched = tokio::time::timeout(super::checks_accept::LIMIT, read)
-                .await
-                .ok()
-                .and_then(Result::ok);
+            touched = Some(
+                read.await
+                    .unwrap_or_else(|_| orchard_core::touched::Touched::unknown()),
+            );
         }
         let turn = self.owner_turn.lock().await;
         if !self.store.was_made(tap).await? {
@@ -728,8 +1025,25 @@ impl Orchard {
         let (findings, continues) = (decision.findings.as_ref(), decision.continues.as_ref());
         let (chosen, asks) = self.sent(tap, findings, continues).await?;
         let done = match (sends(findings, &chosen, continues, &asks), pending) {
-            (None, None) => self.store.decide(tap, decide).await?,
-            (None, Some(choice)) => self.store.accept_for_sending(tap, decide, choice).await?,
+            (None, None) if decision.decision == Verdict::SendBack => {
+                self.store.decide(tap, decide).await?
+            }
+            (None, _) => {
+                let seen = decision.effects.unwrap_or_default();
+                let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
+                self.store
+                    .decide_after(tap, decide, pending, &list, |due| async {
+                        Box::pin(self.effects_now(
+                            &view.summary.id,
+                            &decision.result_id,
+                            due,
+                            choice,
+                        ))
+                        .await
+                        .is_ok_and(|now| now == seen)
+                    })
+                    .await?
+            }
             (Some(back), None) => self.store.send_back_with(tap, decide, back).await?,
             (Some(_), Some(_)) => return Err(outdated("Only an accepted result can be sent.")),
         };
@@ -1025,6 +1339,15 @@ impl OwnerDesk for Orchard {
         self.show_artifact(&self.all_kinds().await?, artifact).await
     }
 
+    async fn look_at_rule(
+        &self,
+        _owner: &str,
+        artifact: &str,
+        look: LookAtRule,
+    ) -> Reply<RuleLook> {
+        self.preview_rule(artifact, look).await
+    }
+
     async fn look_again(&self, _owner: &str, artifact: &str, _look: LookAgain) -> Reply<Artifact> {
         let all = self.all_kinds().await?;
         self.look_now(&all, artifact).await?;
@@ -1050,6 +1373,14 @@ impl OwnerDesk for Orchard {
         self.say_yes_after_draft(owner, artifact, yes).await
     }
 
+    async fn hold_merge(&self, owner: &str, artifact: &str, new: HoldMerge) -> Reply<Artifact> {
+        self.hold_by_owner(owner, artifact, new).await
+    }
+
+    async fn end_hold(&self, owner: &str, artifact: &str, end: EndHold) -> Reply<Artifact> {
+        self.end_hold_by_owner(owner, artifact, end).await
+    }
+
     async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {
         self.let_move_by_owner(owner, task, new).await
     }
@@ -1060,6 +1391,10 @@ impl OwnerDesk for Orchard {
 
     async fn move_rollout(&self, owner: &str, rollout: &str, new: MoveRollout) -> Reply<Task> {
         self.move_by_owner(owner, rollout, new).await
+    }
+
+    async fn end_flag(&self, owner: &str, rollout: &str, new: EndFlag) -> Reply<Task> {
+        self.end_by_owner(owner, rollout, new).await
     }
 
     async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {
@@ -1086,6 +1421,51 @@ impl OwnerDesk for Orchard {
 
     async fn change_link(&self, owner: &str, link: &str, new: ChangeLink) -> Reply<Artifact> {
         self.set_link(owner, link, new).await
+    }
+
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        let turn = self.owner_turn.lock().await;
+        let kinds = self.linked().await?.for_access();
+        let answers: Vec<_> = new
+            .links
+            .into_iter()
+            .map(|one| store::AccessAnswer {
+                link: one.link_id,
+                shown: one.shown,
+                allow: one.allow,
+            })
+            .collect();
+        let reply = did(self
+            .store
+            .allow_earlier(tap(owner, &new.request_id), &answers, &kinds, now())
+            .await?)?;
+        drop(turn);
+        let skipped = match reply {
+            Did::Before(about) => serde_json::from_str(&about)
+                .map_err(|_| outdated("The earlier answer is missing."))?,
+            Did::Now(skipped) => {
+                self.changed();
+                for answer in answers
+                    .iter()
+                    .filter(|a| a.allow && !skipped.contains(&a.link))
+                {
+                    if let Ok(id) = self.store.artifact_of_link(SPACE, &answer.link).await {
+                        self.rules_soon(&id);
+                    }
+                }
+                skipped
+            }
+        };
+        Ok(AccessResult { skipped })
+    }
+
+    async fn set_task_access(
+        &self,
+        owner: &str,
+        link: &str,
+        set: SetTaskAccess,
+    ) -> Reply<Artifact> {
+        self.allow_at_link(owner, link, set).await
     }
 
     async fn unlink(&self, owner: &str, link: &str, un: Unlink) -> Reply<Artifact> {
@@ -1440,8 +1820,13 @@ impl OwnerDesk for Orchard {
         self.text_of_review(task).await
     }
 
-    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
-        self.would_send(task, accepting).await
+    async fn pull_request(
+        &self,
+        task: &str,
+        accepting: Option<&str>,
+        change: Option<&str>,
+    ) -> Reply<PullRequest> {
+        self.would_send(task, accepting, change).await
     }
 
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
@@ -1472,8 +1857,15 @@ impl OwnerDesk for Orchard {
     async fn accounts(&self) -> Reply<Vec<Account>> {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
-        let accounts = self.accounts_on_current_plans().await?;
-        let shown = accounts.iter().map(|a| self.tools.show(a, &accounts));
+        let (accounts, mut waits) = self.accounts_with_waits().await?;
+        let shown = accounts.iter().map(|a| {
+            let mut shown = self.tools.show(a, &accounts);
+            shown.waiting_at_limit = waits
+                .by_account
+                .remove(&a.id)
+                .map(|all| all.into_iter().map(super::limits::waiting).collect());
+            shown
+        });
         Ok(shown.collect())
     }
 
@@ -1523,6 +1915,7 @@ impl OwnerDesk for Orchard {
         let Some(read) = known.last else {
             return Ok(shown);
         };
+        let source = read.source(account);
         shown.read_at = Some(read.at);
         match read.found {
             Err(why) => {
@@ -1532,23 +1925,29 @@ impl OwnerDesk for Orchard {
             }
             Ok(found) => {
                 shown.more = found.more;
-                for one in found.limits {
-                    let pace = pace_at(&one, read.read, super::runs::now() / 1000);
-                    let moment = async |at: Option<i64>| match at {
-                        Some(at) => self.store.moment(at).await,
-                        None => Ok(None),
-                    };
-                    let resets = moment(one.resets).await?;
-                    let runs_out = moment(pace.and_then(|pace| pace.runs_out)).await?;
+                let now = super::runs::now() / 1000;
+                let when = |at: i64| show::moment(at * 1000);
+                let amount = |n: serde_json::Number| {
+                    let text = n.to_string();
+                    text.strip_suffix(".0").unwrap_or(&text).to_owned()
+                };
+                for (index, row) in found.rows.into_iter().enumerate() {
+                    let window = found.limits.get(index);
+                    let pace = window.and_then(|one| pace_at(one, read.read, now));
                     shown.limits.push(LeftOf {
-                        name: one.name,
-                        left: one.left,
-                        of: one.of,
-                        resets,
+                        key: Some(crate::secret::hash(&format!("{source}/{}", row.key))),
+                        name: row.name,
+                        of: row.of,
+                        used: row.used.map(amount),
+                        total: row.total.map(amount),
+                        unit: row.unit,
+                        left: window.map(|one| one.left),
+                        used_up: window.map(|one| one.used_up),
+                        resets: row.resets.map(when),
                         pace: pace.map(|pace| Pace {
                             is: show::pace(pace.is),
                             even: pace.even,
-                            runs_out,
+                            runs_out: pace.runs_out.map(when),
                         }),
                     });
                 }
@@ -1880,7 +2279,12 @@ impl OwnerDesk for Orchard {
         self.changed();
         self.create_soon();
         for artifact in self.store.stopped_actions(SPACE, project).await? {
-            self.rules_soon(&artifact);
+            // A reservation made before the pause can still be awaiting its last
+            // check. Only after that turn ends can a fresh reading replace it.
+            self.spawn(|orchard| async move {
+                drop(orchard.artifacts.turn(&artifact).await);
+                orchard.act_by_rules(&[artifact]).await;
+            });
         }
         // Nothing was asked in the pause.
         self.asks_anew_soon().await?;
@@ -2570,7 +2974,13 @@ impl OwnerDesk for Orchard {
             usual: usual.as_ref().map(Option::as_ref),
             pause: accept.pause,
             tries: accept.tries.unwrap_or(0),
-            checks_accept: accept.checks_accept == Some(true),
+            checks_accept: &accept
+                .checks_accept
+                .iter()
+                .flatten()
+                .map(|one| (&*one.key, &*one.step))
+                .collect::<Vec<_>>(),
+            request_checks: accept.request_checks == Some(true),
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
         };
@@ -2817,6 +3227,7 @@ impl OwnerDesk for Orchard {
             .step_agents(tap, steps, starts.and_then(|s| s.choices.as_deref()))
             .await?;
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
+        let changes = lines::Read::of(approval.changes);
         let checks = approved_checks(
             starts.and_then(|s| s.checks_accept),
             starts.and_then(|s| s.checks_shown.clone()),
@@ -2850,14 +3261,34 @@ impl OwnerDesk for Orchard {
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
             rollouts: &rights.given(),
+            changes: changes.shown(),
         };
-        let done = did(self.store.approve(tap, task, shown).await?)?;
+        let links = self.approval_links(approval.access).await?;
+        let seen = approval.effects.unwrap_or_default();
+        let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
+        let done = did(self
+            .store
+            .approve_after(tap, task, shown, &links, &list, |ending| {
+                Box::pin(self.ending_agrees(task, ending, &seen))
+            })
+            .await?)?;
+        // Switching off the last steps can make earlier work ready for a project rule.
+        let approved = matches!(done, Did::Now(_));
+        if approved && !seen.is_empty() {
+            self.create_soon();
+        }
         let done = done.map(|published| published.fenced);
         self.end_cut_off(done, "approve recorded", Why::NewDesign)
             .await?;
         self.changed();
         self.flags_soon(task).await?;
-        self.full_task(task).await
+        let current = self.full_task(task).await?;
+        if approved {
+            for link in &current.artifacts {
+                self.rules_soon(&link.artifact.id);
+            }
+        }
+        Ok(current)
     }
 
     async fn start_by_itself(&self, owner: &str, task: &str, new: StartByItself) -> Reply<Task> {
@@ -2902,6 +3333,7 @@ impl OwnerDesk for Orchard {
                 starts_from: &new.starts_from,
                 tries: new.tries.unwrap_or(0),
                 checks_accept: checks.as_deref(),
+                request_checks: new.request_checks == Some(true),
                 ..starts.await?
             },
             publication: new.publication,
@@ -3166,12 +3598,19 @@ impl OwnerDesk for Orchard {
             ));
         }
         let done = match decision.sends.take() {
-            None => self.decide(owner, phase, decision, None).await,
+            None => {
+                let choice = if decision.decision == Verdict::OnlyAccept {
+                    Acceptance::Only
+                } else {
+                    Acceptance::Plain
+                };
+                self.decide(owner, phase, decision, None, choice).await
+            }
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,
         };
         // Only now, or a right to open could send it before the owner's own words are on record.
-        self.create_soon();
         done?;
+        self.create_soon();
         self.full_task(&task).await
     }
 
@@ -3782,17 +4221,29 @@ impl OwnerDesk for Orchard {
             last: leave.rest.last,
         };
         let tap = tap(owner, &leave.request_id);
-        did(self.store.leave_out(tap, task, &shown).await?)?;
+        let seen = leave.effects.unwrap_or_default();
+        let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
+        let done = did(self
+            .store
+            .leave_out_after(tap, task, &shown, &list, |ending| {
+                Box::pin(self.ending_agrees(task, ending.into_iter().collect(), &seen))
+            })
+            .await?)?;
         self.changed();
-        // With that all of the task can be accepted.
-        self.create_soon();
+        if matches!(done, Did::Now(_)) {
+            self.create_soon();
+        }
         self.full_task(task).await
     }
 
     async fn bring_back(&self, owner: &str, task: &str, bring: BringBack) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &bring.request_id);
-        did(self.store.bring_back(tap, task, &bring.left_out).await?)?;
+        let links = self.approval_links(bring.access).await?;
+        did(self
+            .store
+            .bring_back_with_links(tap, task, &bring.left_out, &links)
+            .await?)?;
         self.changed();
         self.full_task(task).await
     }

@@ -27,9 +27,11 @@ mod evidence;
 pub(crate) mod fault;
 mod first;
 mod fits;
+mod flag_ends;
 mod follow;
 mod found;
 pub mod go_back;
+mod holds;
 mod incoming;
 mod interrupts;
 mod kinds;
@@ -38,6 +40,7 @@ mod kinds_different;
 mod lead;
 mod left_by_plugins;
 mod limits;
+mod lines;
 mod lists;
 mod log_readers;
 mod may_create;
@@ -174,6 +177,8 @@ pub struct Parts {
     reads_logs: log_readers::Kept,
     /// The rollouts that go on by themselves right now.
     moving: Mutex<BTreeSet<String>>,
+    /// The files that have the name of a flag, by its rollout.
+    flag_names: Mutex<HashMap<String, flag_ends::Named>>,
     /// Those whose logs somebody gets now.
     fetching: Mutex<BTreeSet<String>>,
     lead_model_waits: Mutex<BTreeMap<String, String>>,
@@ -196,7 +201,7 @@ pub struct Parts {
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
     creating: may_create::Tries,
-    /// The tasks that the owner accepts and sends with one tap, until the sending is on record.
+    /// The changes that the owner accepts and sends with one tap, until the sending is on record.
     accepting: Mutex<HashSet<String>>,
     /// How often a kind did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
@@ -431,6 +436,7 @@ impl Orchard {
             artifacts: artifacts::Looks::default(),
             reads_logs: log_readers::Kept::default(),
             moving: Mutex::default(),
+            flag_names: Mutex::default(),
             fetching: Mutex::default(),
             lead_model_waits: Mutex::default(),
             log_model_waits: Mutex::default(),
@@ -474,6 +480,7 @@ impl Orchard {
             work: watch::Sender::new(()),
             closing: watch::Sender::new(false),
         }));
+        orchard.all_kinds().await?;
         Ok(orchard)
     }
 
@@ -650,6 +657,7 @@ impl Orchard {
             if let Err(refusal) = self.move_flags().await {
                 eprintln!("The flags could not be looked up: {}", refusal.message);
             }
+            self.watch_ends_soon();
             if swept.is_none_or(|at| at.elapsed() >= sweep) {
                 swept = Some(tokio::time::Instant::now());
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {

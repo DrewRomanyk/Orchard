@@ -7,6 +7,7 @@ import { leadIs } from "../frame/state.ts";
 import type { OpenTab, OpenTabs } from "../frame/Tabs.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
+import { readComparison } from "../ui/comparison.tsx";
 import { textAt } from "../ui/design.ts";
 import { readAcceptsPanel, readFlowPanel } from "../ui/flow.ts";
 import { thingWord, whatItIs } from "../ui/kinds.ts";
@@ -103,7 +104,11 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
       const name = threadName(task, phase);
       return { name, more: whose ? task.title : phase.name, whole: `Thread of ${name}${whose}`, icon: toolOf(phase.run?.accountId), ...standingOf(steps, needs) };
     }
-    case "changes": return { name: "Changes", more: phase?.name, whole: `Changes${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(Changed) };
+    case "changes": {
+      const target = readComparison(of.slice(2).join("."))?.target;
+      const file = target && "file" in target ? target.file : undefined;
+      return { name: file?.split("/").at(-1) || "Changes", more: phase?.name, whole: `${file ?? "Changes"}${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(Changed) };
+    }
     case "checks": {
       const on = phase && checksAt(phase, of[2]);
       return { name: "Checks", more: phase?.name, whole: `Checks${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(List), ...on };

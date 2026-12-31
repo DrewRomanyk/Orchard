@@ -292,6 +292,7 @@ impl Store {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        crate::requests_outside::reconsider(&mut tx, space, &found.project, at).await?;
         let project = Some(&*found.project);
         tap.record(&mut tx, &what, id, project).await?;
         tx.commit().await?;
@@ -549,7 +550,14 @@ async fn open(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     // Its finished tasks live again, and the rules of the project could act for them in this moment.
-    rest_all(tx, space, id, now).await
+    rest_all(tx, space, id, now).await?;
+    let project: String =
+        sqlx::query_scalar("SELECT project FROM initiatives WHERE space=? AND id=?")
+            .bind(space)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    crate::requests_outside::reconsider(tx, space, &project, now).await
 }
 
 /// Before work on a task goes on that was finished. If its initiative is complete, the same tap
@@ -671,7 +679,7 @@ async fn warning(
         let task = look.find(&known.id).expect("it is on this board");
         let stage = look.stage(known);
         if stage != Stage::Dropped {
-            warning.results.extend(known.result().map(str::to_owned));
+            warning.results.extend(known.results().map(str::to_owned));
         }
         match stage {
             Stage::Open | Stage::OnItsWay => {
@@ -680,8 +688,9 @@ async fn warning(
                 let seen = seen.map(|point| format!("{:?}", task.reads(point)));
                 let says = what_stays(&known.title, &task, on_for);
                 // The sentence too, so the owner confirms what they read.
+                let results: Vec<_> = known.results().collect();
                 let state = json(&(
-                    (known.publication, known.result(), states.get(&known.id)),
+                    (known.publication, results, states.get(&known.id)),
                     (seen, known.flag.as_deref(), &says),
                 ));
                 warning.open.insert(known.id.clone(), Told { state, says });
@@ -719,7 +728,7 @@ fn on_for<'a>(known: &'a Known, task: &point::Task<'_>) -> Option<&'a str> {
     let words = known.heard.iter().map(|heard| &heard.view).filter(|word| {
         word.point == Point::FlagSome
             && word.flag == known.flag
-            && Some(&*word.result) == known.result()
+            && Some(&*word.result) == known.counted()
     });
     // Only the newest word of each counts, and of those the one that was read last.
     let newest = words.clone().filter(|word| {
@@ -736,9 +745,13 @@ fn last_read(known: &Known) -> i64 {
     let unread = points.into_iter().filter_map(|point| {
         let words = known.heard.iter().map(|heard| &heard.view);
         let yes = words.filter(|word| {
+            let is_its = match point {
+                Point::Merged => known.counted_results().any(|result| result == word.result),
+                _ => known.counted() == Some(&word.result),
+            };
             word.point == point
                 && word.reached
-                && Some(&*word.result) == known.result()
+                && is_its
                 && (point == Point::Merged || word.flag == known.flag)
         });
         let yes: Vec<_> = yes.collect();

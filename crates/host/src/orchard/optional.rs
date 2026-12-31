@@ -180,8 +180,15 @@ fn fixed(why: Fixed) -> String {
 
 /// The steps that are off, each with how many of the listed ones come before it.
 pub fn off(task: &store::TaskSummary) -> Option<Vec<OffStep>> {
-    let steps = task.off.iter().map(|step| {
-        let before = (task.phases.iter()).filter(|phase| phase.number < step.number);
+    let changes: Vec<_> = task.plan.changes.iter().map(|one| Some(&*one.id)).collect();
+    let place = |line: Option<&str>| changes.iter().position(|one| *one == line);
+    // Nobody is shown a step of a change that the design left out. One that designs is of none.
+    let steps = (task.off.iter())
+        .filter(|step| step.line.is_none() || place(step.line.as_deref()).is_some());
+    let steps = steps.map(|step| {
+        let own = (place(step.line.as_deref()), step.number);
+        let before =
+            (task.phases.iter()).filter(|phase| (place(phase.line.as_deref()), phase.number) < own);
         OffStep {
             shares_agent: step.shares_agent.then_some(true),
             id: step.id.clone(),
@@ -190,6 +197,9 @@ pub fn off(task: &store::TaskSummary) -> Option<Vec<OffStep>> {
             generation: step.generation,
             read_only: step.read_only,
             part_of: step.part_of.clone(),
+            change_id: (step.line.as_deref())
+                .and_then(|line| task.change_of_several(line))
+                .map(|one| one.id.clone()),
         }
     });
     Some(steps.collect()).filter(|all: &Vec<_>| !all.is_empty())

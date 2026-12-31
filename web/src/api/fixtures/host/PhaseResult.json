@@ -10,6 +10,10 @@
       "with": "lead"
     },
     "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
     "revision": 1,
     "steered": {
       "plugins": [
@@ -36,6 +40,10 @@
     "gaps": [],
     "id": "r-1",
     "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
     "revision": 1,
     "steered": {
       "plugins": [
@@ -129,9 +137,10 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "checkUncertain": true,
     "checksLeft": "The result names a gap.",
     "checksTouched": [
-      "tests/ring.rs"
+      "check.sh"
     ],
     "commit": "c1",
     "decision": {
@@ -198,6 +207,9 @@
       }
     ],
     "publication": 3,
+    "requestChecks": {
+      "says": "The checks of the pull request passed."
+    },
     "review": {
       "generation": 1,
       "scope": "outside",
@@ -215,6 +227,9 @@
       ],
       "word": "yes"
     },
-    "summary": "Done."
+    "summary": "Done.",
+    "testsTouched": [
+      "tests/ring.rs"
+    ]
   }
 ]

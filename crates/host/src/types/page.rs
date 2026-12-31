@@ -165,6 +165,8 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<PaidByUse>(&cfg));
     all.push(declared::<AwaitedFlag>(&cfg));
     all.push(declared::<VersionOf>(&cfg));
+    all.push(declared::<AcceptanceAction>(&cfg));
+    all.push(declared::<AcceptanceFact>(&cfg));
     all.push(declared::<Sends>(&cfg));
     all.push(declared::<NotPassed>(&cfg));
     all.push(declared::<Becomes>(&cfg));
@@ -193,7 +195,9 @@ fn the_page_has_the_types_of_the_host() {
     );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!("{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\n{all}\n{known}");
+    let text = format!(
+        "{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\nexport const RUNS_EVERYWHERE = {RUNS_EVERYWHERE:?};\n\n{all}\n{known}"
+    );
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }
@@ -210,8 +214,8 @@ const EXACT: u64 = (1 << 53) - 1;
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
 const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits design draft drafts earlier ended everyHours \
-    files finding generation gone had holdsUp id later leftRuns mark message more n newest news now number numbers of onlyHere onto openTasks \
-    others override pace pause plan proposal publication questions reading removed revision rule run save setting \
+    files finding generation gone had holdsUp id later leftRuns mark merged message more n newest news now number numbers of onlyHere onto openTasks \
+    others override pace pause plan proposal publication pullRequest questions reading removed revision rule run save setting \
     stayed steering takenBy tasks tries triesUsed unseen used version wording wordings working yes";
 
 /// An agent can write any number here, so its contract has the bound.
