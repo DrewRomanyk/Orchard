@@ -97,6 +97,10 @@
               "$ref": "#/$defs/text",
               "maxLength": 200
             },
+            "changedAt": {
+              "description": "When its source last changed it. Leave it out if the source does not say that.",
+              "$ref": "#/$defs/time"
+            },
             "fields": {
               "type": "object",
               "propertyNames": {
@@ -221,6 +225,19 @@
                   "link": {
                     "$ref": "#/$defs/link"
                   }
+                }
+              }
+            },
+            "logs": {
+              "description": "What the log has of the time that `logs` of the question names. Left out if the program knows nothing of that time.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "whole"],
+              "properties": {
+                "text": { "type": "string", "maxLength": 200000 },
+                "whole": {
+                  "description": "Nothing of that time is missing, also not because the text was too long.",
+                  "type": "boolean"
                 }
               }
             },
@@ -507,6 +524,10 @@
       }
     },
     { "type": "object", "additionalProperties": false, "required": ["held"], "properties": { "held": { "description": "Only for `act` of a kind with `merge`: nothing happened, because somebody holds it at its source. Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.", "type": "string" } } },
+    { "type": "object", "additionalProperties": false, "required": ["held"], "properties": { "held": {
+      "type": "object", "additionalProperties": false, "required": ["says", "version"],
+      "properties": { "says": { "type": "string" }, "version": { "type": "string", "maxLength": 200 } }
+    } } },
     { "type": "object", "additionalProperties": false, "required": ["accountChanged"], "properties": { "accountChanged": { "type": "string" } } },
     { "type": "object", "additionalProperties": false, "required": ["mayI"], "properties": { "mayI": { "const": true } } }
   ],

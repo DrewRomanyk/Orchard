@@ -48,6 +48,14 @@
   --color-chart-2: light-dark(#7a55c7, #9887ef);
   --color-chart-3: light-dark(#e0669f, #e24d8b);
 
+  /* The parts of code in a change. They stand on the green and red of what was added and removed, so none looks like a state,
+     and a test compares each with every ground. The rest of the code has the color of text. */
+  --color-code-comment: light-dark(#53665f, #a9bdb4);
+  --color-code-keyword: light-dark(#7a3aa8, #e2a1f3);
+  --color-code-string: light-dark(#0b6470, #7fd6de);
+  --color-code-value: light-dark(#a02668, #f7a3cc);
+  --color-code-name: light-dark(#3f41b8, #b8acfb);
+
   /* How full something is. It is a gray, because the owner wants no bar that seems to say good or bad. */
   --color-level: light-dark(#74777b, #85888d);
 
@@ -109,7 +117,7 @@
   :root { --side: 0px; --bar: 3.25rem; --over: var(--bar); --panel: clamp(22rem, var(--panel-chosen, 28rem), min(60vw, 100vw - var(--side) - 25rem)); }
   @media (min-width: 40rem) { :root { --side: 14.125rem; } }
   @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
-  @media (min-width: 40rem) { :root[data-sidebar="folded"] { --side: 3.25rem; } }
+  @media (min-width: 40rem) { :root:is([data-spread="folded"], [data-sidebar="folded"]:not([data-spread])) { --side: 3.25rem; } }
 
   /* The states for whoever sees red and green alike: done or added is blue, working violet, failed or removed a deep
      red. What needs the owner stays amber, which is the orange. A test compares every pair for three kinds of

@@ -1,3 +1,4 @@
+// Guards tap: one tap sets the wait that it says
 import { choices, takeRow } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 

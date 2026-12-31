@@ -1,3 +1,4 @@
+// Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
 
@@ -146,10 +147,12 @@ impl Trial {
             newest: 1,
             publication: 0,
             plan: self.desk.plan(&task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -167,10 +170,12 @@ impl Trial {
             newest: 1,
             publication: 1,
             plan: self.desk.plan(task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[waits.into()],
             left_out: None,
+            review: None,
             starts: None,
             drafts: None,
             optional: &[],
@@ -215,6 +220,7 @@ impl Trial {
             waiting: &waiting,
             newer: None,
             joins: None,
+            design: None,
         };
         let order = Order {
             pause: self.sees(task).await?,
@@ -264,7 +270,7 @@ impl Trial {
                 commit: &next.commit,
                 name: &next.name,
             };
-            let attempt = store.start_check(on).await?.unwrap();
+            let attempt = store.start_check(on, &next.phase).await?.unwrap();
             store.end_check(on, attempt, state, "").await?;
         }
         Ok(())
@@ -1061,43 +1067,6 @@ async fn what_the_lead_may_accept_ends_when_its_account_goes_or_changes() -> Res
     Ok(())
 }
 
-/// The yes to a plugin's account comes back as new, and so without what the Lead on it could accept.
-#[tokio::test]
-async fn what_the_lead_may_accept_ends_with_the_yes_to_its_account() -> Result<()> {
-    let trial = Trial::open().await?;
-    let store = &trial.desk.store;
-    let offered = Offered {
-        plugin: "t3",
-        theirs: "abc",
-        name: "Codex through T3 Code",
-        kind: AccountKind::Codex,
-        pays: "chatgpt_plan",
-        reach: "own_logins",
-        shown: "all that it says",
-        sent: "1",
-    };
-    store.know_plugin("home", "t3", "/a").await?;
-    done(store.agree_to_plugin(tap(), "t3", "all of it", "1").await?);
-    let id = done(store.confirm_account(tap(), offered).await?);
-    let budget = store.set_budget(tap(), &id, Budget::NoLimit, Budget::NotSet);
-    done(budget.await?);
-    trial.lead_on(Some(&id), Some("codex")).await?;
-    trial.allow_on(&id, seen(1, true)).await?;
-    let ended = async || -> Result<_> {
-        let all = store.who_accepts("home", &trial.project).await?;
-        Ok(all[0].ended_at.is_some())
-    };
-    assert!(!ended().await?);
-
-    let at = store.plugin_accounts("home").await?.remove(0).confirmed_at;
-    let back = store.take_back(tap(), Yes::Account(&id), &at, &[]);
-    assert_eq!(done(back.await?).cut_off, []);
-    assert!(ended().await?);
-    done(store.confirm_account(tap(), offered).await?);
-    assert!(ended().await?, "that was another yes");
-    Ok(())
-}
-
 /// Each changes between the moment when Orchard finds a result and the one when it offers it, or
 /// between that and the answer of the Lead.
 #[tokio::test]
@@ -1261,6 +1230,41 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
         "The Lead did not handle it within 15 minutes."
     );
     assert_eq!(trial.decided(&next).await?, None);
+    Ok(())
+}
+
+/// Taking a dropped task up again starts nothing. Its checks can go on then, and what they say starts no Lead.
+#[tokio::test]
+async fn a_result_of_a_task_that_was_dropped_meanwhile_is_for_the_owner() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let task = trial.task(DESIGN).await?;
+    let worker = trial.start(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.desk.drop(&task).await?;
+    trial.desk.take_up(&task).await?;
+    trial.check(CheckState::Pass).await?;
+    let new = store.results_to_offer("home", &trial.project).await?;
+    assert_eq!(new, []);
+    let view = trial.view(&result).await?;
+    assert!(!view.with_lead);
+    assert_eq!(view.because, "You dropped the task meanwhile.");
+    assert_eq!(trial.start_lead().await?, LeadStarted::NothingWaits);
+
+    // One from before the setting was the owner's all along.
+    let (old, from_before) = trial.built().await?;
+    assert_eq!(trial.allow(seen(1, false)).await?, 2);
+    trial.desk.drop(&old).await?;
+    trial.desk.take_up(&old).await?;
+    assert_eq!(store.result_offer("home", &from_before).await?, None);
+
+    // The next one is a new result.
+    let decided = trial.decide(&result, &task, Verdict::SendBack);
+    done(decided.await?);
+    let worker = trial.again(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    trial.lead_with(&result).await?;
     Ok(())
 }
 

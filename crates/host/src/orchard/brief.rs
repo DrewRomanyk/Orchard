@@ -1,7 +1,7 @@
 //! What a worker reads first.
 
-use orchard_core::{AccountKind, RunFor, delivery::NOTE, tries::No};
-use std::path::Path;
+use orchard_core::{AccountKind, RunFor, tries::No};
+use std::{collections::BTreeMap, path::Path};
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
@@ -14,7 +14,7 @@ use crate::{
     desk::{
         AcceptedBrief, ApprovedDesign, Brief, BriefTask, Checked, Claim, DesignSoFar,
         EarlierResult, FindingToAnswer, MadeBy, OtherChange, ReviewToAnswer, SkillToRead, ToDesign,
-        ToldBefore, YourChange,
+        ToldBefore, ToldThere, YourChange,
     },
     secret::hash,
     types::{Problem, Refusal, Save},
@@ -82,6 +82,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         project_files: reads.map(|(_, files)| files),
         artifacts: vec![],
         skills: vec![],
+        logs: None,
     }
 }
 
@@ -92,7 +93,8 @@ fn returned(phase: &PhaseView) -> Option<String> {
         true => "the accepted brief",
         false => "the approved design",
     };
-    let did = match phase.returned? {
+    let (decision, note) = phase.returned?;
+    let did = match decision {
         Returned::SentBack => "The owner sent the last result of this phase back.",
         Returned::Reopened if phase.designs => {
             "The owner read the design that you handed in, and asks for changes."
@@ -101,17 +103,17 @@ fn returned(phase: &PhaseView) -> Option<String> {
             "The owner had accepted the last result of this phase, and opened the phase again."
         }
     };
-    let order = if phase.waiting.iter().any(|one| one.kind == NOTE) {
+    let id = show::message_id(note);
+    let order = if phase.waiting.iter().any(|one| one.id == note) {
         format!(
-            "Their note is in take_messages and is the order for this run, within {within}. Read it \
-             before you do anything else. If it goes against that, ask."
+            "Their note is in take_messages (message {id}) and is the order for this run, within {within}. \
+         Read it before you do anything else. If it goes against that, ask."
         )
-    } else if (phase.taken_up.iter()).any(|one| one.kind == NOTE && !one.outdated) {
-        "Their note is in `takenUp`, because an earlier worker or you marked it as handled. This \
-         run is still about it: check that your result meets it."
-            .into()
     } else {
-        return None;
+        format!(
+            "Their note is in `takenUp` (message {id}), because an earlier worker or you marked it as handled. \
+         This run is still about it. Check that your result meets it."
+        )
     };
     Some(format!("{did} {order}"))
 }
@@ -165,6 +167,24 @@ pub(super) fn origin(tool: &str) -> String {
         "“{tool}”, a tool that the owner connected, wrote the first text of this task, and perhaps \
          of its design. The owner made the task of it. Only the approved design is your order."
     )
+}
+
+pub const SMALL_CHANGE: &str = "engineering/small-change";
+pub const IMPORTED: &str = "Write your own plan before approving a connected tool’s draft.";
+
+/// The same plan goes to Build whether approved on the list or on the task.
+pub fn check_plan(template: &str, text: &str, imported: bool) -> Result<(), String> {
+    if imported {
+        return Err(IMPORTED.into());
+    }
+    let missing = orchard_core::document::missing_plan_parts(template, text);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Complete the short plan under {}. If a decision is open, ask or use Build a change.",
+        missing.join(", ")
+    ))
 }
 
 /// The headings of a Markdown text with the lines below each, up to the next heading.
@@ -423,6 +443,7 @@ fn earlier(
     snapshot: &Snapshot,
     accounts: &[AccountView],
     known: Option<&Known>,
+    told_there: &BTreeMap<String, Vec<orchard_store::ToldThere>>,
 ) -> Vec<EarlierResult> {
     let results = told_about(view, position, snapshot).map(|(line, full, result)| {
         let run = full.runs.iter().find(|r| r.generation == result.generation);
@@ -444,6 +465,17 @@ fn earlier(
             name: check.name.clone(),
             state: show::check_state(check.state),
         });
+        // Its own agent heard it in this conversation.
+        let told = told_there.get(&full.id).filter(|_| !is_yours);
+        let told = told.into_iter().flatten().map(|one| {
+            let said = show::message(&one.said, full.designs);
+            ToldThere {
+                kind: said.kind,
+                subject_revision: subject_revision(full.designs, one.publication),
+                text: said.text,
+                at: said.at,
+            }
+        });
         EarlierResult {
             phase: line.name.clone(),
             yours: is_yours.then_some(true),
@@ -457,6 +489,7 @@ fn earlier(
             checks: checks
                 .filter(|_| full.save.as_ref().is_some_and(is_saved))
                 .collect(),
+            told: told.collect(),
             left_out,
         }
     });
@@ -652,6 +685,7 @@ impl Orchard {
     pub(super) async fn write_brief(&self, worker: &Worker, only_news: bool) -> Reply<Brief> {
         let standing = self.standing(worker).await?;
         let (project, task) = match &standing.is_for {
+            RunFor::Logs { rollout } => return self.brief_with_logs(worker, rollout).await,
             RunFor::Task { project, task } => (project, Some(task)),
             RunFor::Lead { project } => (project, None),
             RunFor::Thread => {
@@ -697,6 +731,7 @@ impl Orchard {
                 project_files: Some(files.to_string_lossy().into()),
                 artifacts: vec![],
                 skills: skill.into_iter().collect(),
+                logs: None,
             });
         };
         let view = self.task_view(task).await?;
@@ -724,12 +759,21 @@ impl Orchard {
             Some(_) => vec![],
             None => self.store.told_before(worker).await?,
         };
+        // What stands in `told_before` is not told a second time beside the result of its step.
+        let mut told_there = self.store.told_there(SPACE, task).await?;
+        for told in told_there.values_mut() {
+            told.retain(|one| {
+                told_before
+                    .iter()
+                    .all(|(_, before)| before.id != one.said.id)
+            });
+        }
         let again_here = |one: &MessageView| phase.taken_up.iter().any(|here| here.id == one.id);
         let told_before = (told_before.iter())
             .filter(|(_, one)| !again_here(one))
-            .map(|(phase, one)| ToldBefore {
-                phase: phase.clone(),
-                said: show::message(one),
+            .map(|(step, one)| ToldBefore {
+                phase: step.clone(),
+                said: show::message(one, phase.designs),
             });
         let again = view.summary.phases[position].tries.open().map(sent_back);
         let returned = [again, returned(phase)].into_iter().flatten();
@@ -773,13 +817,23 @@ impl Orchard {
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
             // Its checks can have ended since.
-            earlier: earlier(&view, position, &snapshot, &accounts, known.as_ref()),
-            taken_up: phase.taken_up.iter().map(show::message).collect(),
+            earlier: earlier(
+                &view,
+                position,
+                &snapshot,
+                &accounts,
+                known.as_ref(),
+                &told_there,
+            ),
+            taken_up: (phase.taken_up.iter())
+                .map(|one| show::message(one, phase.designs))
+                .collect(),
             told_before: told_before.collect(),
             commands: self.programs.told(worker),
             project_files: None,
             artifacts: self.linked_to(&view, position).await?,
             skills: skills.filter(|skill| !has_read(skill)).collect(),
+            logs: None,
         })
     }
 }

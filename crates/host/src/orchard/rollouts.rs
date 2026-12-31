@@ -4,38 +4,54 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    time::Duration,
 };
 
+use futures_util::future;
 use orchard_core::{
     artifact::{Input, Measured, Type, Value, Values},
     effective::Effective,
     rollout::{
-        self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Why,
-        long, percent,
+        self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Logs, Next, Now, Off, Says,
+        Schedule, Why, long,
     },
 };
 use orchard_store::{
-    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, OfKind,
-    RolloutEnd, RolloutTap, RolloutView, Tap,
+    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, LogReader, LogsHere, Looked,
+    MayMove, MoveView, OfKind, ReadingView, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, Tap,
+};
+
+use tokio::{
+    sync::{OwnedMutexGuard, oneshot},
+    time::timeout,
 };
 
 use super::{
     Orchard, Reply, SPACE,
     acting::{Asked, Last, account_of, operation, words},
-    fault,
+    artifacts::Over,
+    asks, fault,
     kinds::{AllKinds, Known},
-    lock, nothing_here,
-    owner::{Did, did, outdated, tap},
+    lock,
+    log_readers::ToHand,
+    nothing_here,
+    owner::{Did, did, outdated, refused, tap},
     plans,
     runs::now,
     show::moment,
 };
 use crate::types::*;
 
+pub(super) use orchard_core::rollout::percent;
+
 /// How often it reads the numbers of a flag that somebody has.
 const EVERY: i64 = 60_000;
 /// How often it decides in one go, such as before and after a move.
-const IN_ONE_GO: usize = 6;
+const IN_ONE_GO: usize = 8;
+
+/// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
+/// of the flag, and a kind may take minutes.
+const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
 
 /// How much of a text from outside stands in a sentence of Orchard.
 const MOST_QUOTED: usize = 200;
@@ -151,6 +167,7 @@ pub(super) struct Ready {
     name: String,
     place: Option<String>,
     numbers: Vec<String>,
+    logs: Option<String>,
     digest: String,
     share: f64,
     before: Option<String>,
@@ -167,7 +184,7 @@ fn plan(
     task: &str,
     is_merged: bool,
     all: &AllKinds,
-    (linked, before): (&[ArtifactView], &[FlagBefore]),
+    (linked, before, rights): (&[ArtifactView], &[FlagBefore], &[RolloutView]),
     now: i64,
 ) -> Planned {
     let mut missing = Vec::new();
@@ -225,6 +242,12 @@ fn plan(
             })
         })
         .collect();
+    let log = schedule.logs.as_ref().map(|logs| {
+        find("the log", &logs.of, &|known, _| {
+            let no = "Its kind cannot hand over a log.";
+            (!known.kind.logs).then(|| no.into())
+        })
+    });
     let title = |there: Option<&ArtifactView>, text: &str| match there {
         Some(there) if !there.title.is_empty() => there.title.clone(),
         _ => text.to_owned(),
@@ -237,6 +260,11 @@ fn plan(
     let number_titles: Vec<_> = (numbers.iter().zip(&schedule.watch))
         .map(|(there, watch)| title(*there, &watch.of))
         .collect();
+    let log_title = log.map(|there| {
+        let text = schedule.logs.as_ref().map_or("", |logs| &logs.of);
+        title(there, text)
+    });
+    let log = log.flatten();
     let share = flag_way
         .as_ref()
         .zip(flag)
@@ -246,6 +274,7 @@ fn plan(
         &flag_title,
         (is_merged, place_title.as_deref()),
         &number_titles,
+        log_title.as_deref(),
         share.unwrap_or(0.0),
     );
     let before = flag.and_then(|flag| before.iter().find(|one| one.flag == flag.id));
@@ -256,12 +285,18 @@ fn plan(
             says.push_str(&one);
         }
     }
+    // Also if something is missing, so that the owner finds what is missing beside the question.
+    let of_flag = linked.iter().find(|one| is_called(one, &schedule.flag));
+    let again = rights
+        .iter()
+        .find(|one| one.unwatched && of_flag.is_some_and(|flag| flag.id == one.flag));
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
             flag: flag.id.clone(),
             name: name_of(&flag.title),
             place: place.flatten().map(|there| there.id.clone()),
             numbers: numbers.iter().flatten().map(|one| one.id.clone()).collect(),
+            logs: log.map(|there| there.id.clone()),
             digest: way.digest,
             share,
             before: before.map(|before| before.shown.clone()),
@@ -278,10 +313,53 @@ fn plan(
             missing,
             clean_up: clean_up(&schedule),
             not_enough: schedule.not_enough.clone(),
+            logs: log.zip(log_title).map(|(there, title)| PlanLogs {
+                artifact_id: there.id.clone(),
+                title,
+                agents: vec![],
+            }),
+            again: again.map(|one| one.id.clone()),
         },
         schedule,
         ready,
     }
+}
+
+fn needs_no_yes(one: &RolloutView, approved: Option<i64>) -> bool {
+    Some(one.publication) == approved && matches!(one.ended, None | Some((RolloutEnd::Done, ..)))
+}
+
+/// The schedules that the owner can say yes to. Once this approval has its yes, there is one more only for a
+/// flag whose right is over without an answer of the owner. What is done stays done, and nobody gets back
+/// what the owner took over, just because another flag needs a yes.
+fn without_a_right(
+    mut schedules: Vec<Schedule>,
+    rights: &[RolloutView],
+    approved: Option<i64>,
+) -> Vec<Schedule> {
+    let given = rights
+        .iter()
+        .filter(|one| Some(one.publication) == approved);
+    // The newest one of each flag is the last.
+    let given: BTreeMap<_, _> = given
+        .map(|one| {
+            (
+                &*one.schedule.text,
+                one.ended.as_ref().map(|(how, ..)| *how),
+            )
+        })
+        .collect();
+    let has = |how| given.values().any(|one| *one == how);
+    if has(None) {
+        return vec![];
+    }
+    if has(Some(RolloutEnd::Over)) {
+        let is_over = |one: &Schedule| given.get(&*one.text) == Some(&Some(RolloutEnd::Over));
+        schedules.retain(is_over);
+    } else if has(Some(RolloutEnd::Done)) {
+        return vec![];
+    }
+    schedules
 }
 
 /// What others call the flag of this task. Without a name the task would end before everyone has it, so a
@@ -302,6 +380,7 @@ fn says(
     flag: &str,
     (is_merged, place): (bool, Option<&str>),
     numbers: &[String],
+    log: Option<&str>,
     share: f64,
 ) -> String {
     let mut says = vec![format!(
@@ -340,6 +419,16 @@ fn says(
         ));
         says.push("If a limit is crossed, it turns the flag off at once and asks you.".into());
     }
+    if let Some((logs, title)) = schedule.logs.as_ref().zip(log) {
+        says.push(format!(
+            "Before each further step, the agent that you choose reads what {} has since the step began. It \
+             starts without another tap, {} times at most. It can only hold the flag back. If it finds \
+             something, or if nobody could read that for {}, Orchard asks you.",
+            quoted(title),
+            logs.most,
+            long(logs.asks_after)
+        ));
+    }
     if let Some(why) = &schedule.not_enough {
         says.push(format!(
             "Turning it off is not enough. The schedule says: {}.",
@@ -365,6 +454,7 @@ fn what_stays(
         as_agreed,
         live: &Live::Yes,
         numbers: &[],
+        logs: Logs::default(),
         hold: None,
         tried: before.tried,
         off: Off::Agreed,
@@ -409,7 +499,10 @@ fn what_stays(
     };
     let paused = "This flag stays paused. You let it go on yourself.";
     let paused = before.paused.then(|| paused.into());
-    held.into_iter().chain(paused).collect()
+    let found =
+        "What an agent found in the logs still waits for your answer before this flag goes up.";
+    let found = (before.unanswered(share).is_some() && !at.off).then(|| found.into());
+    held.into_iter().chain(found).chain(paused).collect()
 }
 
 /// `at` is the share of now, and `None` before anybody approved it.
@@ -449,19 +542,22 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
     match said {
         Next::Done => "All of its steps are over.".into(),
         Next::Up(to) => format!("Orchard moves it to {}.", percent(*to)),
+        Next::Reads(to) => format!(
+            "An agent reads the logs before it goes to {}.",
+            percent(*to)
+        ),
         Next::Off(None) => "Orchard turns it off.".into(),
         Next::Off(Some(Crossed { watch, value })) => {
             format!("{} was {value}, so Orchard turns it off.", title(*watch))
         }
         Next::Stands(why) => match why {
             Why::Moving => "Orchard moves it, and waits until the flag shows that.".into(),
-            Why::TriesAt(at) => format!(
-                "The last try did not work.{} Orchard tries again at {}.",
-                last_said(one),
-                moment(*at)
+            Why::TriesAt(_) => format!(
+                "The last try did not work.{} Orchard tries again.",
+                last_said(one)
             ),
             Why::FlagUnknown => "Nobody can say who gets the flag now, so it stands still.".into(),
-            Why::Hold(Hold::Owner) => "You paused it. A crossed limit still turns it off.".into(),
+            Why::Hold(Hold::Owner) => "It is paused. A crossed limit still turns it off.".into(),
             Why::Hold(Hold::Project) => {
                 "Its project is paused. A crossed limit still turns it off.".into()
             }
@@ -470,17 +566,21 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
             Why::Hold(Hold::TaskIsOver) => "Its task is over.".into(),
             Why::Hold(Hold::KindChanged) => {
-                "Its kind does something else for this flag than you agreed to, or cannot be used any \
-                 more. Agree to the kind or give your approval again, or move the flag yourself."
+                "The artifact type changed or is no longer available. Agree to it, approve another \
+                 version, or move the flag yourself."
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
-                "The flag, its place or a number is not linked to this task any more.".into()
+                "The flag, its place, its log or a number is not linked to this task any more."
+                    .into()
             }
             // It never stands still for this, but goes on measuring and then asks.
             Why::Hold(Hold::NeedsPerson) => "Its next step needs your tap.".into(),
             Why::NotMerged => "It waits until this change is merged.".into(),
-            Why::NotLive(says) => format!("The change does not run there yet. There it says: {}", quoted(says)),
+            Why::NotLive(says) => format!(
+                "The change does not run there yet. There it says: {}",
+                quoted(says)
+            ),
             Why::CannotTellLive(says) => {
                 format!(
                     "Nobody can tell whether the change runs there. There it says: {}",
@@ -490,10 +590,30 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             Why::Watching { over, of } => {
                 let then = match one.schedule.after(one.at.share) {
                     None => "Then all of its steps are over.".into(),
-                    Some(step) if one.schedule.watch.is_empty() || one.needs.is_some() => {
-                        format!("Then it asks you about {}.", percent(step.share))
+                    Some(step) => {
+                        let step = percent(step.share);
+                        match (
+                            one.schedule.watch.is_empty() || one.needs.is_some(),
+                            one.schedule.logs.is_some(),
+                        ) {
+                            _ if one.found.is_some() => {
+                                format!(
+                                    "Then it asks you about {step}, because of what an agent found in \
+                                     the logs."
+                                )
+                            }
+                            (true, false) => format!("Then it asks you about {step}."),
+                            (true, true) => {
+                                format!(
+                                    "Then an agent reads the logs, and it asks you about {step}."
+                                )
+                            }
+                            (false, false) => format!("Then it goes to {step}."),
+                            (false, true) => {
+                                format!("Then an agent reads the logs before it goes to {step}.")
+                            }
+                        }
                     }
-                    Some(step) => format!("Then it goes to {}.", percent(step.share)),
                 };
                 let good = match one.schedule.watch.is_empty() {
                     true => "It has been there for",
@@ -517,8 +637,17 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "The time is over, but only {has} were measured for {}. It waits for more.",
                 title(*watch)
             ),
+            Why::LogsAreFetched => {
+                "Orchard gets the logs of this step for the agent that reads them.".into()
+            }
+            Why::LogsAreRead => "An agent reads the logs of this step.".into(),
+            Why::LogsUnknown(_) => format!(
+                "Nobody knows yet what the logs say.{} If that stays so, Orchard asks you.",
+                last_of_logs(one, "The last try")
+            ),
             Why::ClockWentBack => {
-                "The clock of this computer went back, so the time of this step begins again.".into()
+                "The clock of this computer went back, so the time of this step begins again."
+                    .into()
             }
         },
         Next::Asks(ask) => match ask {
@@ -535,12 +664,37 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
             Ask::NextStep(to) if goes_without(one) => {
                 let why = one.needs.as_ref().map(|needs| needs.says() + " ");
-                format!("{}Shall it go to {}?", why.unwrap_or_default(), percent(*to))
+                format!(
+                    "{}Shall it go to {}?",
+                    why.unwrap_or_default(),
+                    percent(*to)
+                )
             }
             Ask::NextStep(to) => format!(
                 "The time of this step is over, and no number says how it went. Shall it go to {}?",
                 percent(*to)
             ),
+            Ask::LogsFound(to) => format!(
+                "It did not go up, because of the logs.{} Shall it go to {} all the same?",
+                one.found.as_ref().map_or_else(String::new, |words| {
+                    format!(" The agent that read them said: {}", quoted(words))
+                }),
+                percent(*to)
+            ),
+            Ask::LogsUnknown(to) => {
+                let why = one
+                    .needs
+                    .as_ref()
+                    .filter(|one| one.action == orchard_core::needs_person::Action::Start);
+                let why = match why {
+                    Some(kept) => format!("{} Nobody read the logs.", kept.says()),
+                    None => format!(
+                        "Nobody could say what the logs say.{}",
+                        last_of_logs(one, "The last try")
+                    ),
+                };
+                format!("{why} Shall it go to {} all the same?", percent(*to))
+            }
             Ask::Again(to) => {
                 // Only what turned it off this time.
                 let crossed = turned_off(one).find_map(|one| one.crossed);
@@ -595,11 +749,20 @@ fn last_said(one: &RolloutView) -> String {
     })
 }
 
+fn last_of_logs(one: &RolloutView, who: &str) -> String {
+    let readings = one.logs.iter().flat_map(|logs| &logs.readings);
+    let mut said = readings.filter(|one| one.says != Says::Reads && !one.words.is_empty());
+    said.next().map_or_else(String::new, |one| {
+        format!(" {who} said: {}", quoted(&one.words))
+    })
+}
+
 fn yes_to(said: &Next) -> Option<String> {
     let Next::Asks(ask) = said else { return None };
     Some(match ask {
         Ask::IsLive(_) => "It runs".into(),
         Ask::NextStep(to) => format!("Go to {}", percent(*to)),
+        Ask::LogsFound(to) | Ask::LogsUnknown(to) => format!("Go to {} all the same", percent(*to)),
         Ask::Again(to) => format!("Begin again with {}", percent(*to)),
         Ask::MovedByHand(share) => format!("Go on from {}", percent(*share)),
         Ask::Unsure => "I looked, go on".into(),
@@ -623,12 +786,20 @@ fn state(one: &RolloutView) -> RolloutState {
         _ if one.at.off && one.at.share > 0.0 => RolloutState::Off,
         Some(Next::Asks(_)) => RolloutState::Asks,
         _ if one.at.share <= 0.0 => RolloutState::Waits,
-        Some(Next::Stands(Why::Watching { .. } | Why::Moving) | Next::Up(_)) => RolloutState::Opens,
+        Some(
+            Next::Stands(
+                Why::Watching { .. } | Why::Moving | Why::LogsAreFetched | Why::LogsAreRead,
+            )
+            | Next::Up(_),
+        ) => RolloutState::Opens,
         _ => RolloutState::Stands,
     }
 }
 
 fn can(one: &RolloutView) -> Vec<RolloutDoes> {
+    if one.unwatched {
+        return vec![RolloutDoes::Leave];
+    }
     if one.ended.is_some() {
         return vec![];
     }
@@ -638,7 +809,7 @@ fn can(one: &RolloutView) -> Vec<RolloutDoes> {
         (RolloutDoes::Yes, said.and_then(yes_to).is_some()),
         (RolloutDoes::GoOn, one.paused),
         (RolloutDoes::Pause, !one.paused && !one.at.off && !asks),
-        (RolloutDoes::Off, one.may_be_open()),
+        (RolloutDoes::Off, one.may_be_open),
         (RolloutDoes::Leave, true),
     ];
     let all = all.into_iter().filter(|(_, can)| *can);
@@ -707,6 +878,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let state = state(one);
     let now = match (&said, state) {
         (Some((said, _)), _) => now_says(one, &numbers, said),
+        _ if one.unwatched => nobody_watches(one),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
         (None, RolloutState::Left) => "You move this flag yourself now.".into(),
         (None, RolloutState::Replaced) => "You approved another version.".into(),
@@ -717,7 +889,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let watched = one.schedule.watch.iter().zip(&one.numbers).zip(&numbers);
     let watched = watched.zip(measured);
     // Nobody measures what nobody has.
-    let is_open = one.may_be_open();
+    let is_open = one.may_be_open;
     let mut steps = steps(&one.schedule, Some(one.at.share));
     if state == RolloutState::Done {
         steps
@@ -752,6 +924,10 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         shown: one.shown.clone(),
         can: can(one),
         since: said.map(|(_, since)| moment(*since)),
+        next_at: said.and_then(|(said, _)| match said {
+            Next::Stands(Why::TriesAt(at) | Why::LogsUnknown(at)) => Some(moment(*at)),
+            _ => None,
+        }),
         asks: said.and_then(|said| {
             Some(RolloutAsks {
                 id: store::asks(said)?,
@@ -762,11 +938,66 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         kept: (one.needs.as_ref())
             .filter(|_| one.ended.is_none())
             .map(super::needs_person::kept),
+        logs: one.logs.as_ref().map(|logs| RolloutLogs {
+            artifact_id: logs.artifact.clone(),
+            title: title(&logs.artifact),
+            account_id: logs.agent.account.clone(),
+            used: logs.used,
+            most: one.schedule.logs.as_ref().map_or(0, |logs| logs.most),
+            // Whoever shows it says so.
+            gets_them: false,
+            readings: logs.readings.iter().map(reading).collect(),
+            asks: asks::shown(&logs.agent.asks),
+        }),
     }
+}
+
+fn reading(one: &ReadingView) -> LogReading {
+    LogReading {
+        share: percent(one.share),
+        says: match one.says {
+            Says::Reads => LogsWere::Reads,
+            Says::Clear => LogsWere::Clear,
+            Says::Found => LogsWere::Found,
+            Says::CannotTell => LogsWere::CannotTell,
+        },
+        at: moment(one.at),
+        words: Some(one.words.clone()).filter(|words| !words.is_empty()),
+    }
+}
+
+/// For a flag that somebody can have although an older Orchard ended its right.
+fn nobody_watches(one: &RolloutView) -> String {
+    let who = one.seen.map_or_else(
+        || {
+            "Nobody can say who has it now, so somebody can. If its artifact type needs your approval, give it \
+             first, and Orchard looks again."
+                .into()
+        },
+        |share| format!("{} have it.", percent(share)),
+    );
+    format!(
+        "Orchard does not watch the flag {} any more, because an older Orchard ran in between. {who} \
+         Until you say how it goes on, nobody looks at its numbers or turns it off.",
+        quoted(&one.flag_title)
+    )
+}
+
+/// The same for one of a task that was dropped, about which nothing else is told.
+pub(super) fn asks_although_dropped(one: &RolloutView) -> Option<String> {
+    one.unwatched.then(|| {
+        format!(
+            "{} Its task was dropped. Take that up again if Orchard shall move the flag, or move it yourself.",
+            nobody_watches(one)
+        )
+    })
 }
 
 /// What the owner reads in the Inbox, if this needs them.
 pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -> Option<String> {
+    if one.ended.is_some() {
+        return one.unwatched.then(|| nobody_watches(one));
+    }
     let (said, since) = one.stands.as_ref()?;
     let numbers = one.numbers.iter();
     let numbers: Vec<_> = numbers
@@ -782,14 +1013,31 @@ pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -
         Next::Off(_) => turned_off(one).count() > 1,
         _ => false,
     };
-    (matches!(said, Next::Asks(_)) || is_stuck && one.may_be_open())
+    (matches!(said, Next::Asks(_)) || is_stuck && one.may_be_open)
         .then(|| now_says(one, &numbers, said))
+}
+
+/// The same for one of an archived project. Nothing else there is told, so no list has the names.
+pub(super) fn asks_although_put_away(
+    one: &RolloutView,
+    titles: &BTreeMap<String, String>,
+    (task, project): (&str, &str),
+    is_dropped: bool,
+) -> Option<String> {
+    let detail = match is_dropped {
+        true => asks_although_dropped(one),
+        false => asks_owner(one, titles).filter(|_| one.may_be_open),
+    }?;
+    let (task, project) = (quoted(task), quoted(project));
+    Some(format!(
+        "Its task {task} is in the archived project {project}. Bring that back first. {detail}"
+    ))
 }
 
 impl Orchard {
     /// The time that counts for a rollout. A demo and a test can turn it forward by the milliseconds in
     /// this file, because nobody waits for days there. Without stand-ins there is no such file.
-    fn clock(&self) -> i64 {
+    pub(super) fn clock(&self) -> i64 {
         let turned = self.options.stand_in.as_ref();
         let turned = turned.and_then(|place| fs::read_to_string(place.join("clock")).ok());
         now()
@@ -806,12 +1054,28 @@ impl Orchard {
     /// Looks at each flag that is due, side by side, so that a slow source of one holds up no other.
     pub(super) async fn move_flags(&self) -> Reply<()> {
         let all = self.store.rollouts(SPACE).await?;
-        if all.is_empty() {
+        let behind = self.store.rollouts_left_behind(SPACE).await?;
+        if all.is_empty() && behind.is_empty() {
             return Ok(());
         }
         let (kinds, now) = (self.all_kinds().await?, self.clock());
+        for one in behind {
+            let every = match one.unwatched {
+                true => EVERY,
+                false => self.every_of(&kinds, &one.flag).await?.max(EVERY),
+            };
+            let ended = one.ended.as_ref().map_or(0, |(.., at)| *at);
+            // The first time at once, because the look before that was made before the older Orchard ran.
+            let is_due = one.at.asked_at <= ended || one.at.asked_at + every <= now;
+            if (is_due || one.at.asked_at > now) && lock(&self.moving).insert(one.id.clone()) {
+                self.spawn(|orchard| async move {
+                    orchard.look_at_left_behind(&one).await;
+                    lock(&orchard.moving).remove(&one.id);
+                });
+            }
+        }
         for one in all {
-            let every = match one.may_be_open() || one.at.off {
+            let every = match one.may_be_open || one.at.off {
                 true => EVERY,
                 false => self.every_of(&kinds, &one.flag).await?.max(EVERY),
             };
@@ -826,6 +1090,22 @@ impl Orchard {
             }
         }
         Ok(())
+    }
+
+    /// Only looks. Without a right Orchard moves nothing. Nobody waits for it, so a slow source has the time
+    /// that its program has.
+    async fn look_at_left_behind(&self, one: &RolloutView) {
+        let looked = async {
+            let turn = self.artifacts.turn(&one.flag).await;
+            let all = self.all_kinds().await?;
+            let look = self.look_at_flag(&turn, &all, &one.flag).await;
+            self.keep_who_has(&all, one, look).await
+        };
+        match looked.await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(refusal) => eprintln!("Nobody could say who has a flag: {}", refusal.message),
+        }
     }
 
     async fn every_of(&self, all: &AllKinds, artifact: &str) -> Reply<i64> {
@@ -845,8 +1125,84 @@ impl Orchard {
         Ok(())
     }
 
-    async fn move_and_say(&self, id: &str) {
-        if let Err(refusal) = self.move_flag(id).await {
+    /// Looks who has these flags now, before a tap that would end their rights. The last look can be a day
+    /// old, and once the right ended nobody looks any more.
+    pub(super) async fn look_who_has(&self, tap: Tap<'_>, of: RolloutsOf<'_>) -> Reply<()> {
+        if self.store.was_made(tap).await? {
+            return Ok(());
+        }
+        let all = self.store.rollouts_there(SPACE, of).await?;
+        if all.is_empty() {
+            return Ok(());
+        }
+        let kinds = self.all_kinds().await?;
+        let looks = all.iter().map(|one| self.see_who_has(&kinds, one));
+        let changed = future::try_join_all(looks).await?;
+        for (one, _) in all.iter().zip(changed).filter(|(_, changed)| *changed) {
+            self.flags_soon(&one.task).await?;
+        }
+        Ok(())
+    }
+
+    /// Whether somebody else has it than Orchard knew. It moves nothing: whoever puts a task away does not
+    /// want its next step. If its source takes too long, nobody knows who has it.
+    async fn see_who_has(&self, all: &AllKinds, one: &RolloutView) -> Reply<bool> {
+        let (says, said) = oneshot::channel();
+        let flag = one.flag.clone();
+        // It goes on without the tap, so that what it finds later is kept.
+        self.spawn(|orchard| async move {
+            let turn = orchard.artifacts.turn(&flag).await;
+            if says.is_closed() {
+                return;
+            }
+            if let Ok(all) = orchard.all_kinds().await {
+                let look = orchard.look_at_flag(&turn, &all, &flag).await;
+                let _ = says.send((turn, look));
+            }
+        });
+        let limit = fault::limit("look before a tap", LOOK_BEFORE_A_TAP);
+        let looked = timeout(limit, said).await.ok().and_then(Result::ok);
+        let (_turn, look) = looked.map_or((None, None), |(turn, look)| (Some(turn), look));
+        self.keep_who_has(all, one, look).await
+    }
+
+    async fn keep_who_has(
+        &self,
+        all: &AllKinds,
+        one: &RolloutView,
+        look: Option<i64>,
+    ) -> Reply<bool> {
+        let there = self.store.artifact(SPACE, &one.flag).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let known = all.named(&there.kind);
+        let way = known.and_then(|known| way(known, &there, &one.schedule).ok());
+        let way = way.as_ref().map(Way::for_store);
+        let now = self.clock();
+        Ok((self.store.saw_flag(SPACE, &one.id, (look, way), now)).await?)
+    }
+
+    /// Which look it was. `None` if nobody could look.
+    async fn look_at_flag(
+        &self,
+        turn: &OwnedMutexGuard<()>,
+        all: &AllKinds,
+        flag: &str,
+    ) -> Option<i64> {
+        match self.look_with(turn, all, flag).await {
+            Ok(look) => Some(look),
+            Err(refusal) => {
+                eprintln!("Nobody could look at a flag: {}", refusal.message);
+                None
+            }
+        }
+    }
+
+    pub(super) async fn move_and_say(&self, id: &str) {
+        self.move_with(id, None).await;
+    }
+
+    async fn move_with(&self, id: &str, to_hand: Option<ToHand>) {
+        if let Err(refusal) = self.move_flag(id, to_hand).await {
             eprintln!("A flag could not be moved: {}", refusal.message);
         }
         if let Err(error) = self.store.report_flags(SPACE, id).await {
@@ -856,10 +1212,25 @@ impl Orchard {
         self.maybe_free.notify_one();
     }
 
-    async fn move_flag(&self, id: &str) -> Reply<()> {
+    /// In a task of its own, because the source of a log can take minutes, and meanwhile a limit can be
+    /// crossed or the owner can turn the flag off.
+    fn fetch_soon(&self, all: AllKinds, one: RolloutView, from: i64) {
+        if lock(&self.fetching).insert(one.id.clone()) {
+            self.spawn(|orchard| async move {
+                let to_hand = orchard.fetch_logs(&all, &one, from).await;
+                fault::point("logs fetched");
+                orchard.move_with(&one.id, Some(to_hand)).await;
+            });
+        }
+    }
+
+    async fn move_flag(&self, id: &str, mut to_hand: Option<ToHand>) -> Reply<()> {
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
         let (mut place, mut may_be_open) = (AtPlace::NotYet, false);
+        if to_hand.is_some() {
+            lock(&self.fetching).remove(id);
+        }
         for _ in 0..IN_ONE_GO {
             if self.is_closing() {
                 return Ok(());
@@ -871,7 +1242,7 @@ impl Orchard {
             let (all, now) = (self.all_kinds().await?, self.clock());
             // As long as nobody has it, a number says nothing about it.
             let mut measured = None;
-            if may_be_open || one.may_be_open() {
+            if may_be_open || one.may_be_open {
                 let from = one.at.read_to.min(now);
                 let mut found = Vec::with_capacity(one.numbers.len());
                 for number in &one.numbers {
@@ -881,13 +1252,10 @@ impl Orchard {
             }
             fault::point("read for a flag");
             let turn = self.artifacts.turn(&one.flag).await;
-            let look = match self.look_with(&turn, &all, &one.flag).await {
-                Ok(look) => Some(look),
-                Err(refusal) => {
-                    eprintln!("Nobody could look at a flag: {}", refusal.message);
-                    None
-                }
-            };
+            let look = self.look_at_flag(&turn, &all, &one.flag).await;
+            // The owner can take the yes to its kind back until its program starts, and then the look fails
+            // for that and not because of the flag.
+            let all = self.all_kinds().await?;
             let there = self.store.artifact(SPACE, &one.flag).await?;
             let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
             let known = all.named(&there.kind);
@@ -900,6 +1268,17 @@ impl Orchard {
                 let words = words(&action, &input, there.acts_as.clone());
                 Ok((input, words))
             };
+            // An agent that it writes down is looked after within one turn.
+            let own = match &to_hand {
+                Some(_) => Some(self.owner_turn.lock().await),
+                None => None,
+            };
+            if let Some(to) = &mut to_hand
+                && !self.still_may_read(to).await?
+            {
+                to_hand = None;
+                continue;
+            }
             let operation = operation();
             let looked = Looked {
                 rollout: id,
@@ -907,6 +1286,11 @@ impl Orchard {
                 flag: look,
                 place,
                 measured: measured.as_deref(),
+                logs: match &to_hand {
+                    Some(to_hand) => LogsHere::Here(to_hand.for_store()),
+                    None if lock(&self.fetching).contains(id) => LogsHere::Coming,
+                    None => LogsHere::NotYet,
+                },
                 way: way.as_ref().map(Way::for_store),
                 kind: &of_kind,
                 digest: way.as_ref().map_or("", |way| &way.digest),
@@ -914,6 +1298,8 @@ impl Orchard {
                 words: &said,
             };
             let moved = self.store.move_on(SPACE, looked, now).await?;
+            // Whoever has this turn never waits for that of an artifact.
+            let _own = own.filter(|_| matches!(moved, FlagMove::Reads(_)));
             let (id, action, version, input) = match moved {
                 FlagMove::Stands => return Ok(()),
                 FlagMove::Stale | FlagMove::LookAgain => continue,
@@ -933,6 +1319,18 @@ impl Orchard {
                         }
                     };
                     continue;
+                }
+                FlagMove::LookAtLogs(from) => {
+                    drop(turn);
+                    to_hand = None;
+                    self.fetch_soon(all, one, from);
+                    continue;
+                }
+                FlagMove::Reads(handed) => {
+                    if let Some(to_hand) = to_hand {
+                        self.begin_to_read(&one, handed.worker, to_hand);
+                    }
+                    return Ok(());
                 }
                 FlagMove::Now {
                     id,
@@ -969,11 +1367,12 @@ impl Orchard {
     /// How a number was in this time. `None` if nobody can say it, whatever the reason.
     async fn measure(&self, all: &AllKinds, id: &str, from: i64, until: i64) -> Option<Measured> {
         let turn = self.artifacts.turn(id).await;
-        let looked = self
-            .look_measuring(&turn, all, id, Some((from, until)))
-            .await;
-        match looked {
-            Ok((_, measured)) => measured,
+        let over = Over {
+            number: Some((from, until)),
+            logs: None,
+        };
+        match self.look_over(&turn, all, id, over).await {
+            Ok((_, then)) => then.number,
             Err(refusal) => {
                 eprintln!("Nobody could look at a number: {}", refusal.message);
                 None
@@ -981,7 +1380,12 @@ impl Orchard {
         }
     }
 
-    async fn planned(&self, task: &str, schedules: Vec<Schedule>) -> Reply<Vec<Planned>> {
+    async fn planned(
+        &self,
+        task: &str,
+        schedules: Vec<Schedule>,
+        rights: &[RolloutView],
+    ) -> Reply<Vec<Planned>> {
         if schedules.is_empty() {
             return Ok(vec![]);
         }
@@ -990,10 +1394,22 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let is_merged = self.store.is_merged(SPACE, task).await?;
         let before = self.store.flags_before(SPACE, task).await?;
-        let (there, now) = ((&*linked, &*before), self.clock());
+        let (there, now) = ((&*linked, &*before, rights), self.clock());
         let plans = schedules.into_iter();
         let plans = plans.map(|one| plan(one, task, is_merged, &all, there, now));
-        Ok(plans.collect())
+        let mut plans: Vec<_> = plans.collect();
+        for logs in plans.iter_mut().filter_map(|one| one.shown.logs.as_mut()) {
+            let project = self.task_view(task).await?.summary.project;
+            logs.agents = self.log_agents(&project, &logs.artifact_id).await?;
+        }
+        if let Some(why) = self.store.holds_task(SPACE, task).await? {
+            let why = refused(why).message;
+            for one in &mut plans {
+                one.shown.missing.insert(0, why.clone());
+                (one.ready, one.shown.shown, one.shown.before) = (None, None, None);
+            }
+        }
+        Ok(plans)
     }
 
     /// The part of a task about its flags.
@@ -1005,33 +1421,41 @@ impl Orchard {
             Some(designing) => designing.design.as_ref(),
             None => Some(&task.design.latest),
         };
-        let approved = &task.design.publication;
-        let approved = approved
+        let approved = task
+            .design
+            .publication
             .as_ref()
-            .filter(|one| design.is_some_and(|design| one.revision == design.number));
-        let mut given = all.iter().filter(|one| {
-            let counts = matches!(one.ended, None | Some((RolloutEnd::Done, ..)));
-            counts && approved.is_some_and(|approved| approved.number == one.publication)
-        });
-        if given.next().is_none() {
-            let text = design.map_or("", |design| &design.text);
-            task.rollout_plans = match rule::named(text) {
-                Ok(all) if all.is_empty() => None,
-                Ok(all) => Some(RolloutPlans {
-                    plans: (self.planned(&id, all).await?.into_iter())
-                        .map(|one| one.shown)
-                        .collect(),
-                    wrong: None,
-                }),
-                Err(why) => Some(RolloutPlans {
-                    plans: vec![],
-                    wrong: Some(why),
-                }),
-            };
-        }
+            .filter(|one| design.is_some_and(|design| one.revision == design.number))
+            .map(|one| one.number);
+        let text = design.map_or("", |design| design.text.as_str());
+        task.rollout_plans = match rule::named(text) {
+            Ok(schedules) => {
+                let open = without_a_right(schedules, &all, approved);
+                let plans = self.planned(&id, open, &all).await?.into_iter();
+                let plans: Vec<_> = plans.map(|one| one.shown).collect();
+                let wrong = None;
+                (!plans.is_empty()).then_some(RolloutPlans { plans, wrong })
+            }
+            // Whoever has their yes needs no other one, whatever this Orchard can read.
+            Err(_) if all.iter().any(|one| needs_no_yes(one, approved)) => None,
+            Err(why) => Some(RolloutPlans {
+                plans: vec![],
+                wrong: Some(why),
+            }),
+        };
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
-            task.rollouts = all.iter().map(|one| shown(one, &titles)).collect();
+            for one in &all {
+                let mut shown = shown(one, &titles);
+                if let Some(logs) = &mut shown.logs {
+                    let agents = self.log_agents(&one.project, &logs.artifact_id).await?;
+                    let mut own = agents
+                        .iter()
+                        .filter(|one| one.account_id == logs.account_id);
+                    logs.gets_them = own.any(|one| one.gets_them);
+                }
+                task.rollouts.push(shown);
+            }
         }
         Ok(task)
     }
@@ -1042,27 +1466,43 @@ impl Orchard {
         &self,
         tap: Tap<'_>,
         task: &str,
-        revision: i64,
+        (approved, revision): (Option<i64>, i64),
         read: &'a [ReadPlan],
     ) -> Reply<Rights<'a>> {
         if read.is_empty() || self.store.was_made(tap).await? {
-            return Ok(Rights::ReadBefore(read));
+            let readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
+            return Ok(Rights::ReadBefore(read, readers.collect()));
         }
         let design = self.store.revision(SPACE, task, revision).await?;
         let design = design.ok_or_else(|| nothing_here("revision"))?;
         let schedules = rule::named(&design);
         let schedules = schedules.map_err(|why| Refusal::new(Problem::Invalid, why))?;
+        let given = self.store.rollouts_of(SPACE, task).await?;
+        let schedules = without_a_right(schedules, &given, approved);
         let mut all = Vec::new();
-        for one in self.planned(task, schedules).await? {
+        let mut readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
+        for one in self.planned(task, schedules, &given).await? {
             let ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
             })?;
-            all.push((one.schedule, ready, one.shown.says));
+            let reader = readers.next().flatten();
+            match (&reader, &ready.logs) {
+                (Some(agent), Some(_)) => {
+                    self.can_ask_later(tap, &agent.account, &agent.asks).await?;
+                }
+                (None, None) => {}
+                (None, Some(_)) => {
+                    let why = "Choose the agent that reads the logs before each step.";
+                    return Err(Refusal::new(Problem::Invalid, why));
+                }
+                (Some(_), None) => return Err(outdated("No agent reads logs for this flag.")),
+            }
+            all.push((one.schedule, ready, one.shown.says, reader));
         }
         let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
         let of_now = all.iter();
-        let of_now = of_now.map(|(_, ready, says)| (says, &ready.digest, &ready.before));
+        let of_now = of_now.map(|(_, ready, says, _)| (says, &ready.digest, &ready.before));
         if !read.eq(of_now) {
             return Err(outdated("What Orchard would do with a flag has changed."));
         }
@@ -1084,7 +1524,8 @@ impl Orchard {
             ));
         }
         let _turn = self.owner_turn.lock().await;
-        let rights = self.rights(tap, task, new.revision, &new.rollouts).await?;
+        let of = (Some(new.publication), new.revision);
+        let rights = self.rights(tap, task, of, &new.rollouts).await?;
         let shown = (new.publication, new.revision);
         did(self
             .store
@@ -1134,18 +1575,22 @@ impl Orchard {
 }
 
 pub(super) enum Rights<'a> {
-    New(Vec<(Schedule, Ready, String)>, i64),
+    New(Vec<(Schedule, Ready, String, Option<store::Agent>)>, i64),
     /// For the same tap once more. Only what the owner read says whether it is the same.
-    ReadBefore(&'a [ReadPlan]),
+    ReadBefore(&'a [ReadPlan], Vec<Option<store::Agent>>),
 }
 
-fn read_before(read: &ReadPlan) -> MayMove<'_> {
+fn read_before<'a>((read, reader): (&'a ReadPlan, &'a Option<store::Agent>)) -> MayMove<'a> {
     MayMove {
         schedule: "",
         flag: "",
         name: None,
         place: None,
         numbers: &[],
+        logs: reader.as_ref().map(|agent| LogReader {
+            artifact: "",
+            agent,
+        }),
         says: &read.says,
         digest: &read.shown,
         share: 0.0,
@@ -1158,14 +1603,18 @@ impl Rights<'_> {
     pub fn given(&self) -> Vec<MayMove<'_>> {
         let (all, now) = match self {
             Self::New(all, now) => (all.iter(), *now),
-            Self::ReadBefore(read) => return read.iter().map(read_before).collect(),
+            Self::ReadBefore(read, readers) => {
+                return read.iter().zip(readers).map(read_before).collect();
+            }
         };
-        all.map(|(schedule, ready, says)| MayMove {
+        all.map(|(schedule, ready, says, reader)| MayMove {
             schedule: &schedule.text,
             flag: &ready.flag,
             name: Some(&ready.name),
             place: ready.place.as_deref(),
             numbers: &ready.numbers,
+            logs: (ready.logs.as_deref().zip(reader.as_ref()))
+                .map(|(artifact, agent)| LogReader { artifact, agent }),
             says,
             digest: &ready.digest,
             share: ready.share,
@@ -1221,12 +1670,16 @@ mod tests {
                 asked_at: 0,
             },
             seen: Some(share),
+            may_be_open: share > 0.0,
+            unwatched: false,
             paused: false,
             needs: None,
             shown: String::new(),
             stands: Some((said, 0)),
             measured: vec![None],
             moves: vec![],
+            logs: None,
+            found: None,
         }
     }
 
@@ -1258,9 +1711,35 @@ mod tests {
         }
         for hold in [Hold::KindChanged, Hold::LinkEnded] {
             let held = Next::Stands(Why::Hold(hold));
-            assert!(asks(&at(10.0, held.clone())).is_some());
-            assert_eq!(asks(&at(0.0, held)), None, "nobody has it");
+            let mut one = at(0.0, held);
+            assert_eq!(asks(&one), None, "nobody has it");
+            one.may_be_open = true;
+            assert!(asks(&one).is_some());
         }
+    }
+
+    /// Its right ended while people had it. The last thing it said is from before that.
+    #[test]
+    fn a_flag_that_an_older_orchard_left_behind_reaches_the_owner() {
+        let mut one = at(10.0, Next::Asks(Ask::NextStep(50.0)));
+        one.ended = Some((RolloutEnd::Over, Some("Orchard".into()), 1));
+        assert_eq!(asks(&one), None, "nobody looked yet, or it is off");
+        assert_eq!((can(&one), asks_although_dropped(&one)), (vec![], None));
+        one.unwatched = true;
+        let says = asks(&one).unwrap();
+        assert!(says.contains("does not watch the flag “menu” any more"));
+        assert!(says.contains("10% have it."), "{says}");
+        assert_eq!(
+            (page(&one).now, can(&one)),
+            (says, vec![RolloutDoes::Leave])
+        );
+        assert_eq!(page(&one).asks, None, "no yes to an old question");
+        assert!(asks_although_dropped(&one).unwrap().contains("dropped"));
+        let told = asks_although_put_away(&one, &BTreeMap::new(), ("A", "B"), true).unwrap();
+        assert!(told.contains("Bring that back first."), "{told}");
+        assert!(told.contains("Its task was dropped."), "{told}");
+        one.seen = None;
+        assert!(asks(&one).unwrap().contains("Nobody can say who has it"));
     }
 
     #[test]
@@ -1289,10 +1768,8 @@ mod tests {
     fn off_is_there_as_soon_as_somebody_can_have_it() {
         let mut one = at(0.0, Next::Stands(Why::Moving));
         assert!(!can(&one).contains(&RolloutDoes::Off));
-        one.moves = vec![moved(10.0, 0.0)];
+        one.may_be_open = true;
         assert!(can(&one).contains(&RolloutDoes::Off));
-        let unknown = at(0.0, Next::Stands(Why::FlagUnknown));
-        assert!(can(&unknown).contains(&RolloutDoes::Off));
     }
 
     fn page(one: &RolloutView) -> Rollout {
@@ -1337,6 +1814,27 @@ mod tests {
         assert_eq!(last(&one), Some(StepIs::Over));
     }
 
+    /// The page writes a time as its owner reads it, so no sentence has one.
+    #[test]
+    fn what_comes_at_a_time_says_it_beside_the_sentence() {
+        for (why, ends) in [
+            (Why::TriesAt(1_000), "Orchard tries again."),
+            (Why::LogsUnknown(1_000), "Orchard asks you."),
+        ] {
+            let page = page(&at(10.0, Next::Stands(why)));
+            assert!(page.now.ends_with(ends), "{}", page.now);
+            assert_eq!(page.next_at, Some(moment(1_000)));
+        }
+        assert_eq!(page(&at(10.0, Next::Up(100.0))).next_at, None);
+    }
+
+    #[test]
+    fn a_reader_promises_no_step() {
+        let mut one = at(10.0, Next::Stands(Why::LogsAreRead));
+        one.schedule.watch.clear();
+        assert_eq!(page(&one).now, "An agent reads the logs of this step.");
+    }
+
     #[test]
     fn it_says_what_comes_after_the_step() {
         let watching = Next::Stands(Why::Watching {
@@ -1377,7 +1875,14 @@ mod tests {
         let lines = LINES.replace("off is enough: yes", enough);
         let schedule = Schedule::read(&lines).unwrap();
         let place = (false, Some(forged));
-        let says = says(&schedule, forged, place, &[forged.into()], 0.0);
+        let says = says(
+            &schedule,
+            forged,
+            place,
+            &[forged.into()],
+            Some(forged),
+            0.0,
+        );
         let mut outside = String::new();
         let mut open = false;
         for c in says.chars() {
@@ -1406,6 +1911,7 @@ mod tests {
                 "menu",
                 (is_merged, None),
                 &["errors".into()],
+                None,
                 0.0,
             )
         };
@@ -1427,6 +1933,7 @@ mod tests {
             off_by_owner: false,
             at: Some(At::given(10.0, 0)),
             tried: None,
+            found: None,
             rollout: "o1".into(),
             waited: false,
         };
@@ -1471,6 +1978,15 @@ mod tests {
         };
         let stays = "This flag stays paused. You let it go on yourself.";
         assert!(says(&paused, 10.0, true).ends_with(stays));
+
+        let found = FlagBefore {
+            found: Some((10.0, "Prices are missing.".into())),
+            ..good.clone()
+        };
+        assert!(says(&found, 10.0, true).contains("waits for your answer"));
+        let was_done = FlagBefore { at: None, ..found };
+        assert!(says(&was_done, 10.0, true).contains("waits for your answer"));
+        assert_eq!(says(&was_done, 30.0, true), "");
 
         let off = |share| FlagBefore {
             at: Some(At {

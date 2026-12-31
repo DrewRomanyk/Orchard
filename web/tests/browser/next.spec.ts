@@ -1,5 +1,6 @@
+// Guards tap: what an approval starts
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, standing, startLater, step, tapRow, test, type Orchard, takes } from "./orchard.ts";
+import { audit, dock, expect, holdRequest, standing, startLater, step, tapRow, test, type Orchard, takes } from "./orchard.ts";
 
 // After a decision the page itself shows what comes next, and says what happened.
 
@@ -89,17 +90,74 @@ test("a result that is sent back shows that its phase goes on", async ({ page, o
   await expect(page.getByRole("region", { name: "Continue Build" })).toBeInViewport();
 });
 
-test("the last accepted result leads to its pull request", async ({ page, orchard }) => {
+function lastResult(orchard: Orchard) {
   passing(orchard);
   const { mock } = orchard;
   mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
   mock.task("t-late").phaseDetails.splice(1);
+}
+
+test("the last accepted result leads to its pull request", async ({ page, orchard }) => {
+  lastResult(orchard);
   await orchard.open("tasks/t-late?phase=t-late-build");
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
   await isAt(page, "Pull request");
+  const choice = orchard.sent().find(({ path }) => path.endsWith("/result"))!.body;
+  expect(choice).toMatchObject({ decision: "only_accept" });
+  expect(choice).not.toHaveProperty("sends");
   await expect(dock(page).getByRole("button", { name: "Open pull request" })).toBeVisible();
+});
+
+test("Only accept stays under the pointer when the draft option arrives", async ({ page, orchard }) => {
+  lastResult(orchard);
+  const proposal = holdRequest(orchard.mock, "GET", "/api/tasks/t-late/pull-request?result=res-late");
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await proposal.asked;
+  const ways = dock(page).getByRole("button", { name: "Other ways" });
+  await ways.click();
+  const only = page.getByRole("menuitemradio", { name: "Only accept" });
+  const draft = page.getByRole("menuitemradio", { name: "As a draft" });
+  await expect(only).toBeVisible();
+  const at = await only.evaluate(async (row) => {
+    await Promise.all(row.closest("[role=menu]")!.getAnimations().map((one) => one.finished));
+    const { x, y, width } = row.getBoundingClientRect();
+    return { x: x + width / 2, y: y + 5 };
+  });
+  await page.mouse.move(at.x, at.y);
+  proposal.release();
+  await expect(dock(page).getByRole("button", { name: "Accept and open the pull request" })).toBeEnabled();
+  await expect(draft).toHaveCount(0);
+  await page.mouse.click(at.x, at.y);
+  await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeEnabled();
+  await ways.click();
+  await expect(only).toBeChecked();
+  await expect(draft).toBeVisible();
+});
+
+test("a menu opened before a pull request appeared cannot choose how to open one", async ({ page, orchard }) => {
+  lastResult(orchard);
+  const task = orchard.mock.task("t-late");
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const ways = dock(page).getByRole("button", { name: "Other ways" });
+  await expect(accept(page)).toBeEnabled();
+  await ways.click();
+  const draft = page.getByRole("menuitemradio", { name: "As a draft" });
+  await expect(draft).toBeEnabled();
+  task.pullRequest = {
+    shown: { id: "s-1", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-older", host: "github.com", repository: "tide/timer", base: "next", branch: "orchard/t-late", commit: "8fb29250",
+    title: task.title, sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7, address: "https://github.com/tide/timer/pull/7",
+  };
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(accept(page)).toHaveText("Accept and send it to #7");
+  await expect(draft).toBeDisabled();
+  await expect(page.getByRole("menuitemradio", { name: "Accept and open the pull request" })).toBeDisabled();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
+  await expect(accept(page)).toHaveText("Accept");
+  await ways.click();
+  await expect(page.getByRole("menuitemradio", { name: "Accept and send it to #7" })).toBeEnabled();
+  await expect(draft).toHaveCount(0);
 });
 
 test("the last accepted result of a project without GitHub leads to where its repository is named", async ({ page, orchard }) => {

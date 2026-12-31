@@ -10,12 +10,12 @@ mod acting;
 mod agents_outside;
 mod artifacts;
 mod asks;
-mod attached;
 mod before_upgrade;
 mod beforehand;
 mod begin;
 mod brief;
 mod bundles;
+mod came_back;
 mod checks;
 mod conversations;
 mod demo;
@@ -23,22 +23,24 @@ mod disk_room;
 mod downloads;
 mod drafts;
 mod evidence;
-mod fault;
+pub(crate) mod fault;
 mod first;
 mod fits;
 mod follow;
 mod found;
 pub mod go_back;
-mod held_room;
 mod holds;
 mod incoming;
+mod interrupts;
 mod kinds;
 mod kinds_copied;
 mod kinds_different;
 mod lead;
+mod left_by_plugins;
 mod limits;
 mod lines;
 mod lists;
+mod log_readers;
 mod may_create;
 mod merges;
 mod moments;
@@ -49,7 +51,6 @@ mod optional;
 mod owner;
 mod places;
 mod plans;
-mod plugins;
 mod previews;
 mod programs;
 mod projects;
@@ -59,12 +60,12 @@ mod repair;
 mod review_text;
 mod reviews;
 mod rollouts;
-mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod steering;
+mod storage;
 mod threads;
-mod through;
 mod tool_logs;
 mod trials;
 mod unsaved;
@@ -74,6 +75,7 @@ mod worker;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ffi::OsStr,
     io,
     ops::Deref,
     path::PathBuf,
@@ -81,7 +83,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{AccountView, PluginAccount, PluginFolder, ProjectView, Store, Worker};
+use orchard_store::{AccountView, OfPlugin, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -90,12 +92,13 @@ use tokio::{
 pub use demo::Demo;
 pub use previews::PREVIEW_PORTS;
 #[cfg(test)]
-pub(crate) use runs::{DESIGN_REVIEWER, DESIGNER, LEAD, THREAD, WORKER};
+pub(crate) use runs::{DESIGN_REVIEWER, DESIGNER, LEAD, LOGS, THREAD, WORKER};
 
 use crate::{
     Feed, Host, HostKey, RoomTools,
     by_use::{All, BY_USE, Is, Kept, Tokens},
     desk::Reply,
+    guard::unless_cut_off,
     panel::Panels,
     types::{Changed, Problem, Refusal},
 };
@@ -124,10 +127,6 @@ pub struct Options {
     pub packs: Vec<PathBuf>,
     /// Private folders that the owner attached. A pack in one is text, and nothing else counts yet.
     pub bundles: Vec<PathBuf>,
-    /// Plugins that start agents. None of their accounts is used before the owner confirms it.
-    pub runners: Vec<PathBuf>,
-    /// The proxy, by its name and port, between a closed room and the internet.
-    pub room_proxy: Option<String>,
     /// The pack that comes with Orchard. How to work in a run is only ever read from here.
     pub own_pack: PathBuf,
     /// The folder of the `run-checks` extension.
@@ -152,16 +151,13 @@ pub struct Parts {
     options: Options,
     tools: Tools,
     programs: programs::Programs,
-    plugins: plugins::Plugins,
-    attached: Vec<Arc<attached::Attached>>,
-    refused_plugins: Vec<orchard_packs::Invalid>,
-    /// Attached before, and not now.
-    missing: Vec<PluginFolder>,
-    confirmed: Mutex<Vec<PluginAccount>>,
-    rooms: rooms::Rooms,
+    /// See [`left_by_plugins::products`].
+    products: BTreeMap<String, String>,
+    /// The owner looked for an agent that a plugin started.
+    looked_after: watch::Sender<()>,
     disk_room: disk_room::DiskRoom,
     /// One change of the owner at a time, so what the Host compared still holds when the store
-    /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
+    /// makes the change.
     owner_turn: Arc<tokio::sync::Mutex<()>>,
     live: runs::Live,
     tokens: Tokens,
@@ -173,8 +169,12 @@ pub struct Parts {
     /// One at a time, so that a file which nothing shows in the end can be removed again.
     attaching: tokio::sync::Mutex<()>,
     artifacts: artifacts::Looks,
+    /// The logs that agents read right now. They are nowhere else.
+    reads_logs: log_readers::Kept,
     /// The rollouts that go on by themselves right now.
     moving: Mutex<BTreeSet<String>>,
+    /// Those whose logs somebody gets now.
+    fetching: Mutex<BTreeSet<String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
     /// Something happened that a kind may want to hear.
@@ -183,6 +183,7 @@ pub struct Parts {
     offering: checks::OneEach,
     trials: trials::Trials,
     previews: previews::Previews,
+    storage: storage::Known,
     /// When each connected tool read last, in Unix milliseconds, by its ID.
     readers_used: Mutex<HashMap<String, i64>>,
     heads: Mutex<HashMap<String, projects::Head>>,
@@ -226,6 +227,8 @@ pub struct Parts {
     stuck: Mutex<BTreeMap<String, (String, String)>>,
     /// Since when a phase waits for the end of a worker that nobody has confirmed.
     unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
+    /// The runs that the owner interrupted, as long as somebody waits for their end.
+    interrupted: Mutex<HashSet<runs::Key>>,
     /// Phases that were to go on after a limit, and what the tools said against it, see [`limits`].
     asked_in_vain: Mutex<BTreeMap<String, limits::InVain>>,
     /// Something changed, so a phase may start by itself now.
@@ -244,8 +247,6 @@ struct Outside {
     feed: Arc<Feed>,
     /// For runs whose own network leads only here and to their gateway.
     tools: RoomTools,
-    /// For runs in a closed room.
-    room_tools: RoomTools,
 }
 
 impl Deref for Orchard {
@@ -260,9 +261,19 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// As one word of a shell.
+fn quoted(word: &OsStr) -> String {
+    let word = word.to_string_lossy();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-=+:,@".contains(c);
+    match !word.is_empty() && word.chars().all(plain) {
+        true => word.into(),
+        false => format!("'{}'", word.replace('\'', r"'\''")),
+    }
+}
+
 /// Git, processes and files block, so they get a thread of their own.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Reply<T> {
-    let done = tokio::task::spawn_blocking(work).await;
+    let done = unless_cut_off(tokio::task::spawn_blocking(work)).await;
     done.map_err(|_| Refusal::new(Problem::Failed, "Orchard could not finish this."))
 }
 
@@ -341,7 +352,7 @@ impl Orchard {
         let stand_in = stand_in.map(|scripts| (&*options.program, scripts));
         // Only then it is certain that the owner took away every account that is not there.
         let mut knows_all = true;
-        let tools = match stand_in.filter(|_| options.demo.is_some()) {
+        let mut tools = match stand_in.filter(|_| options.demo.is_some()) {
             Some((program, scripts)) => Tools::of_demo(program, scripts),
             None => {
                 let kept = Kept::of(&options.data).and_then(|kept| kept.read());
@@ -373,7 +384,18 @@ impl Orchard {
             let by_use: Vec<_> = by_use.filter(|id| id.starts_with(BY_USE)).collect();
             store.forget_by_use(SPACE, BY_USE, &by_use).await?;
         }
+        let of_plugins = store.of_plugins(SPACE).await?;
+        let products = left_by_plugins::products(&of_plugins);
         let there = store.accounts(SPACE).await?;
+        for OfPlugin {
+            account,
+            plugin,
+            product,
+        } in of_plugins
+        {
+            let product = product.unwrap_or_else(|| left_by_plugins::of_plugin(&plugin));
+            tools.through.insert(account, product);
+        }
         for mut one in tools.all() {
             if one.is_unread {
                 // What the owner allowed waits until its settings can be compared again.
@@ -386,19 +408,14 @@ impl Orchard {
                 store.know_account(SPACE, one.id, one.name, one.kind, one.itself, one.by_use);
             known.await?;
         }
-        let loaded = attached::load(&options, &places, &store).await?;
         let orchard = Self(Arc::new(Parts {
             store,
             places,
             options,
             tools,
             programs: programs::Programs::default(),
-            plugins: plugins::Plugins::default(),
-            attached: loaded.attached,
-            refused_plugins: loaded.refused,
-            missing: loaded.missing,
-            confirmed: Mutex::default(),
-            rooms: rooms::Rooms::default(),
+            products,
+            looked_after: watch::Sender::new(()),
             disk_room: disk_room::DiskRoom::default(),
             owner_turn: Arc::default(),
             live: runs::Live::default(),
@@ -407,13 +424,16 @@ impl Orchard {
             panels: Panels::default(),
             attaching: tokio::sync::Mutex::default(),
             artifacts: artifacts::Looks::default(),
+            reads_logs: log_readers::Kept::default(),
             moving: Mutex::default(),
+            fetching: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),
             offering: checks::OneEach::default(),
             trials: trials::Trials::default(),
             previews: previews::Previews::default(),
+            storage: storage::Known::default(),
             readers_used: Mutex::default(),
             heads: Mutex::default(),
             upstreams: Mutex::default(),
@@ -438,6 +458,7 @@ impl Orchard {
             giving: Mutex::default(),
             stuck: Mutex::default(),
             unconfirmed: Mutex::default(),
+            interrupted: Mutex::default(),
             asked_in_vain: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
@@ -445,11 +466,6 @@ impl Orchard {
             work: watch::Sender::new(()),
             closing: watch::Sender::new(false),
         }));
-        for one in &orchard.attached {
-            let started = one.clone();
-            orchard.attach_for(&one.id, move |purpose| started.start(purpose));
-        }
-        orchard.read_confirmed().await?;
         Ok(orchard)
     }
 
@@ -460,7 +476,6 @@ impl Orchard {
             key,
             feed: host.feed(),
             tools: host.tools_of_own_runs(),
-            room_tools: host.room_tools(),
         };
         if self.outside.set(outside).is_err() {
             return Err(Refusal::new(Problem::Failed, "Orchard already runs."));
@@ -480,6 +495,7 @@ impl Orchard {
         self.spawn(Self::start_what_is_approved);
         self.spawn(Self::tell_the_kinds);
         self.ask_tools(Ask::Often);
+        self.go_on_after_interrupts().await?;
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
             // The last Host can have died before it did this.
@@ -632,6 +648,9 @@ impl Orchard {
                     );
                 }
                 self.tidy_again().await;
+                if let Err(refusal) = self.go_on_after_interrupts().await {
+                    eprintln!("Interrupts could not be looked up: {}", refusal.message);
+                }
             }
             if cleaned.is_none_or(|at| at.elapsed() >= clean)
                 && cleaning.as_ref().is_none_or(JoinHandle::is_finished)
@@ -648,9 +667,6 @@ impl Orchard {
     }
 
     fn ask_tools(&self, when: Ask) {
-        if when == Ask::Often {
-            self.spawn(|orchard| async move { orchard.ask_plugins().await });
-        }
         for id in self.tools.to_ask(when) {
             self.begin_to_ask(id, when);
         }
@@ -704,18 +720,6 @@ impl Orchard {
     /// Before a worker starts, the tool has to say that it is ready if it did not do so a moment
     /// ago. This can take long, so call it before any lock.
     async fn ask_before_start(&self, id: &str) -> Reply<()> {
-        if let Some(known) = self.of_plugin(id) {
-            // If it is not attached, that is said in a moment, like all that it answers.
-            let one = self.plugin_called(&known.plugin).ok();
-            // Only a good answer counts for a moment. What was in the way may be settled by now.
-            let is_unsure = |one: &Arc<attached::Attached>| {
-                !one.is_fresh() || self.why_no_plugin(&known).is_some()
-            };
-            return match one.is_some_and(is_unsure) {
-                true => self.ask_its_plugin(&known).await,
-                false => Ok(()),
-            };
-        }
         if self.tools.is_fresh(id) {
             return Ok(());
         }
@@ -724,37 +728,12 @@ impl Orchard {
 
     /// The same, but an answer from a moment ago is not enough.
     async fn ask_right_now(&self, id: &str) -> Reply<()> {
-        if let Some(known) = self.of_plugin(id) {
-            if self.plugin_called(&known.plugin).is_ok() {
-                self.ask_its_plugin(&known).await?;
-            }
-            let why = self.why_no_plugin(&known);
-            return why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)));
-        }
         let called = Instant::now();
         self.ask_in_time(id).await;
         match self.tools.why_still_unsure(id, called) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(()),
         }
-    }
-
-    async fn ask_its_plugin(&self, known: &orchard_store::PluginAccount) -> Reply<()> {
-        if self.ask_plugin_in_time(&known.plugin, Instant::now()).await {
-            return Ok(());
-        }
-        let why = format!("The plugin {} gave no answer in time.", known.plugin);
-        Err(Refusal::new(Problem::Blocked, format!("{why} Try again.")))
-    }
-
-    /// Why no worker can start, if the tool or the plugin was asked a moment ago and was not ready.
-    fn just_said_no(&self, id: &str) -> Option<String> {
-        let Some(known) = self.of_plugin(id) else {
-            return self.tools.just_said_no(id);
-        };
-        let one = self.plugin_called(&known.plugin).ok();
-        let why = self.why_no_plugin(&known)?;
-        one.is_none_or(|one| one.is_fresh()).then_some(why)
     }
 
     async fn account(&self, id: &str) -> Reply<AccountView> {
@@ -789,4 +768,19 @@ impl Orchard {
 
 fn nothing_here(what: &str) -> Refusal {
     Refusal::new(Problem::NotFound, format!("Orchard has no such {what}."))
+}
+
+/// A change can still get this far after the Host has stopped.
+#[tokio::test]
+async fn work_that_a_stop_kept_from_beginning_has_not_failed() {
+    let host = tokio::runtime::Runtime::new().unwrap();
+    let late = host.handle().clone();
+    host.shutdown_background();
+    let mut work = Box::pin(blocking(|| ()));
+    {
+        let _inside = late.enter();
+        assert!(crate::guard::begun(work.as_mut()).is_pending());
+    }
+    let told = tokio::time::timeout(Duration::from_millis(300), work).await;
+    assert!(told.is_err(), "it said {told:?}");
 }

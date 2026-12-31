@@ -1,6 +1,6 @@
+// Guards room, rights, data: a command that is only tried leaves nothing and runs once
 //! The owner corrects a project after adding it, and tries a command before it becomes a check.
 //! All through the real program, with the sandbox of real checks.
-#![cfg_attr(on_a_mac_too, doc = "Its sandbox is another one, also for ports")]
 
 mod program;
 
@@ -169,6 +169,60 @@ fn a_task_never_shows_or_stops_the_check_of_another_one() {
     );
 }
 
+/// They are on one commit, and only the one that was dropped needs the check that waits.
+#[test]
+fn a_check_of_a_dropped_task_never_starts_for_another_one() {
+    let settings = Settings::new(&json!([]));
+    let host = &settings.orchard;
+    let nothing = "call finish_phase {\"summary\": \"As it was\", \"gaps\": []}\nfinish\n";
+    settings.place.script("implement", nothing);
+    let project = settings.path.rsplit('/').next().unwrap();
+    let begin = |title: &str| {
+        let task = host.add_task(project, title);
+        host.start_phase(&task, BUILD);
+        host.until_status(&task, BUILD, "result");
+        task
+    };
+    let without = begin("Without checks");
+    settings.save(&json!([
+        check("Hold", "sleep 600"),
+        check("Second", "sleep 600")
+    ]));
+    let dropped = begin("Dropped");
+    let at = |task: &str| phase(&host.task(task), BUILD)["checks"].clone();
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let began = Instant::now();
+        while !is() {
+            assert!(began.elapsed().as_secs() < 30, "waited too long: {what}");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    until("it holds", &|| at(&dropped)[0]["startedAt"].is_string());
+    let base = phase(&host.task(&without), BUILD)["save"]["commit"].clone();
+    assert_eq!(at(&dropped)[0]["commit"], base, "one commit");
+
+    host.tap(
+        &format!("/api/tasks/{dropped}/drop"),
+        &dropping(&host.task(&dropped)),
+    );
+    let hold = at(&dropped)[0].clone();
+    let stop = json!({ "commit": base, "name": "Hold", "attempt": hold["attempt"] });
+    let id = text(&phase(&host.task(&dropped), BUILD)["id"]).to_owned();
+    host.tap(&format!("/api/phases/{id}/checks/stop"), &stop);
+    until("it ended", &|| at(&dropped)[0]["state"] == "cancelled");
+    sleep(Duration::from_secs(2));
+    let running = || settings.project()["runningCheck"].clone();
+    assert_eq!(running(), Value::Null, "nobody in use needs one");
+    assert_eq!(at(&dropped)[1]["state"], "waiting");
+    assert_eq!(at(&without), json!([]));
+
+    // Another one that needs it starts it under its own name.
+    let needs = begin("Needs it");
+    until("it runs", &|| running()["name"] == "Second");
+    assert_eq!(running()["taskId"], needs.as_str());
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
 #[test]
 fn a_command_is_tried_like_a_check_and_leaves_nothing() {
     let settings = Settings::new(&json!([]));
@@ -260,6 +314,7 @@ fn a_check_is_named_until_it_passed_or_failed_once() {
     assert_eq!(unseen(), json!(["Works"]), "it has another command now");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
 #[test]
 fn a_trial_runs_once_alone_and_until_the_owner_stops_it() {
     let place = Place::new();
@@ -368,6 +423,7 @@ fn the_owner_gets_the_command_that_prepares_the_downloads() {
 }
 
 /// mise asks whether it may trust a folder, and nobody can answer a check or a worker.
+#[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
 #[test]
 fn mise_may_use_the_projects_settings_in_a_check_and_the_worker_is_told_how() {
     let place = Place::new();
@@ -450,6 +506,7 @@ fn how_the_owner_tries_a_result_is_kept_beside_the_checks() {
 
 /// The port belongs to this test, so the trial only has to reach it. On Linux none does, and the
 /// result says why.
+#[cfg_attr(on_a_mac_too, doc = "Its sandbox shares the ports of the computer")]
 #[test]
 fn only_a_check_that_may_use_this_computers_network_does() {
     let settings = Settings::new(&json!([]));

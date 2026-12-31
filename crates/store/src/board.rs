@@ -810,6 +810,12 @@ impl Board {
         self.places.get(task).map(|at| &self.tasks[*at])
     }
 
+    /// How many of its first phases design.
+    pub fn designs(&self, task: &str) -> u32 {
+        let phases = self.find(task).into_iter().flat_map(|known| &known.phases);
+        phases.map(|phase| u32::from(phase.designs)).sum()
+    }
+
     /// The tasks that wait for this one, also those that are finished.
     fn waiting_for<'a>(&'a self, task: &str) -> impl Iterator<Item = &'a Known> + use<'a> {
         let places = self.waiting.get(task).into_iter().flatten();

@@ -9,6 +9,24 @@
     },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
+    "rulesRest": [
+      {
+        "because": "You took this task up again, so your rules ask you first.",
+        "since": 7,
+        "taskId": "t-1",
+        "then": [
+          {
+            "artifactId": "a-1",
+            "changes": "The pull request is merged.",
+            "id": "x-1",
+            "on": "Quiet hours",
+            "stillAsks": true,
+            "title": "Merge"
+          }
+        ],
+        "title": "Quiet hours"
+      }
+    ],
     "running": [
       {
         "generation": 2,
@@ -55,6 +73,24 @@
     },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
+    "rulesRest": [
+      {
+        "because": "You took this task up again, so your rules ask you first.",
+        "since": 7,
+        "taskId": "t-1",
+        "then": [
+          {
+            "artifactId": "a-1",
+            "changes": "The pull request is merged.",
+            "id": "x-1",
+            "on": "Quiet hours",
+            "stillAsks": true,
+            "title": "Merge"
+          }
+        ],
+        "title": "Quiet hours"
+      }
+    ],
     "running": [
       {
         "generation": 2,

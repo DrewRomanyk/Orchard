@@ -1,3 +1,4 @@
+// Guards rights: a test that did not run or hangs never passes
 // node --test scripts/rust-tests.test.mjs
 // What rust-tests.mjs does with programs that speak like tests of Rust, and a stand-in for cargo.
 import assert from "node:assert/strict";
@@ -7,6 +8,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { SHORT, WEIGHTS } from "./divide.mjs";
+import { failedByThemselves, failedTests } from "./what-ran.mjs";
 
 let root, atMetadata, before;
 beforeEach(() => {
@@ -132,6 +135,18 @@ test("what took the longest last time comes first, and nothing stays behind", ()
   assert.deepEqual(readdirSync(join(root, "target/tmp")), []);
 });
 
+test("a computer that has timed nothing yet begins with what weights.json calls long", () => {
+  const [is] = Object.entries(WEIGHTS.tests).find(([, seconds]) => seconds > SHORT), [name, long] = is.split(" "), last = join(root, ".cache/orchard/rust-tests.json"), order = () => readFileSync(join(root, "order"), "utf8").trim().split("\n");
+  const programs = { [name]: { short: "true", [long]: "true" } };
+  run(programs, "--at-once", "1");
+  assert.deepEqual(order(), [long, "short"]);
+  // Any other computer goes by its own times, and what is new there comes first.
+  writeFileSync(last, JSON.stringify({ [is]: 3 }));
+  rmSync(join(root, "order"));
+  run(programs, "--at-once", "1");
+  assert.deepEqual(order(), ["short", long]);
+});
+
 test("only one test of the demo runs at a time, all of them run, and the others go on beside it", () => {
   // The first one stays until the other one was there beside it, so nothing has to come in time.
   const waits = one => `until [ -e "${root}/${one}" ]; do sleep 0.02; done`;
@@ -221,6 +236,7 @@ test("whoever stops it reads which ones still ran, and nothing of them goes on",
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
+  assert.deepEqual([failedTests(said), failedByThemselves(said)], [["hangs"], []], "a signal is no failure of the test");
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
   // It has its signal by now, but on a busy computer it can need a moment to go. Left alone it says that it came to its end.
@@ -254,13 +270,15 @@ test("a program that another build replaces is waited for", () => {
 
 test("the shares of several computers have each test once, and say of all of them what there was", () => {
   const programs = { one: { a: "true", b: "true", c: "true" }, two: { a: "true", d: "false" } }, report = join(root, "written.json");
-  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [];
+  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [], ignored = [];
   for (const at of [1, 2, 3]) {
-    const { status } = run(programs, "--part", `${at}/3`, "--write", report), { share } = JSON.parse(readFileSync(report, "utf8"));
-    assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is");
+    const { status, said } = run(at === 2 ? { two: programs.two, one: programs.one } : programs, "--part", `${at}/3`, "--write", report, "--verbose"), { share } = JSON.parse(readFileSync(report, "utf8"));
+    assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is and whatever its Cargo built first");
     ran.push(...share.ran);
+    ignored.push([Number(/(\d+) ignored; 0 measured/.exec(said)[1]), said.match(/^---- .+ ignored ----$/gm)]);
   }
   assert.deepEqual(ran.sort(), all);
+  assert.deepEqual(ignored, [[2, ["---- one asleep ignored ----", "---- two asleep ignored ----"]], [0, null], [0, null]], "or their sum would count them once for each part");
   // One that passed without being tried is named with its program, as strict.mjs names those, and one that failed is not.
   run({ one: { a: "echo 'Not tried: no systemd here'", b: "true", c: "echo 'Not tried: x'; false" } }, "--part", "1/1", "--write", report);
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.untried, ["one a"]);
@@ -273,6 +291,20 @@ test("the shares of several computers have each test once, and say of all of the
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]], untried: [] });
 });
 
+test("the tests with #[ignore] run only for whoever asks for them, and then nothing else does", () => {
+  const programs = { one: { a: "false", asleep: "echo here" } }, report = join(root, "written.json");
+  const { status, said } = run(programs, "--by-hand", "--only", source("one"), "--write", report, "--verbose");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured/m);
+  assert.match(said, /^---- one asleep stdout ----$/m);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files[source("one")], { ran: 1, wrong: 0, failed: [] });
+  assert.match(run({ one: { a: "true", asleep: "[ \"$4\" = --ignored ]" } }, "--by-hand").said, /ok\. 1 passed/, "or the program would leave it out");
+  const red = run({ one: { a: "true", asleep: "echo 'Not tried: no systemd'; false" } }, "--by-hand");
+  assert.equal(red.status, 1);
+  assert.match(red.said, /Not tried: no systemd/);
+  assert.equal(run({ one: { a: "true", b: "true" } }, "--only", `${source("one")} b`, "--by-hand").status, 1, "none of them has the name");
+});
+
 test("what another computer built runs here without Cargo", () => {
   run({ one: { a: "true" } });
   const built = readFileSync(join(root, "built"), "utf8").split("\n").map(line => JSON.parse(line)), file = join(root, "built.json");
@@ -283,4 +315,15 @@ test("what another computer built runs here without Cargo", () => {
   const { status, said } = run({}, "--built", file, "--only", source("one"));
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 1 passed/m);
+});
+
+test("each part reports every copy it played, including repeats", () => {
+  const report = join(root, "copies.json"), programs = { one: { a: "true", b_demo: "true", c_demo: "true" } };
+  const shares = [1, 2].map(at => {
+    const { status, said } = run(programs, "--part", `${at}/2`, "--times", "5", "--write", report);
+    assert.equal(status, 0, said);
+    return JSON.parse(readFileSync(report, "utf8")).share;
+  });
+  assert.deepEqual(shares.map(one => one.ran.filter(key => key.endsWith("_demo")).length), [5, 5]);
+  assert.deepEqual(shares.flatMap(one => one.ran).sort(), shares[0].all.flatMap(key => Array(5).fill(key)));
 });

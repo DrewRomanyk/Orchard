@@ -2,8 +2,8 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { About, ArtifactSummary, TaskSummary, Thread } from "../api/types.ts";
-import { List, Outside, Talk } from "../components/icons.tsx";
-import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
+import { List, Outside } from "../components/icons.tsx";
+import { Glyph, threadSign } from "../frame/Glyph.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { statesOf } from "../frame/state.ts";
 import { plain, type Address } from "../text/inert.ts";
@@ -12,7 +12,7 @@ import { artifactAt, besideTask, inOneLine, ofArtifact, ofTask, ofThread, ownAt,
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { stateWord, threadWord } from "../ui/words.ts";
+import { stateWord } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
 import { LinkOutside } from "./OpenLink.tsx";
 
@@ -75,9 +75,10 @@ export function TaskChip({ of, ...looks }: { of: TaskSummary } & Looks) {
 
 export function ThreadChip({ of, ...looks }: { of: Thread } & Looks) {
   const { path } = usePlace();
-  const word = threadWord(of) ?? { yours: undefined, working: "At work", snoozed: "Snoozed", settled: "Settled" }[of.place];
+  const needs = useRead(paths.read.inbox).value?.threads;
+  const { sign, word } = threadSign(of, needs);
   const at = ["threads", of.id];
-  return <Chip of={{ ...ofThread(of, addressOf(at)), ...(word !== undefined && { state: { word } }) }} about={`thread.${of.id}`} {...(path[1] === of.id ? { to: href(at) } : { panel: `thread.${of.id}` })} icon={<Talk />} sign={<ThreadGlyph thread={of} />} untitled {...looks} />;
+  return <Chip of={{ ...ofThread(of, addressOf(at)), state: { word } }} about={`thread.${of.id}`} {...(path[1] === of.id ? { to: href(at) } : { panel: `thread.${of.id}` })} icon={sign} untitled {...looks} />;
 }
 
 /** What Orchard knows at this address, as a chip, or else `raw`. */

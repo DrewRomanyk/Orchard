@@ -1,6 +1,6 @@
+// Guards rights, tap, data: a kind runs and acts only after a yes, and once
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
-#![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use switch::*;
 
 /// From the folder of a stranger to an action that happened.
+#[cfg_attr(on_a_mac_too, doc = "It adds a variable to what a program gets")]
 #[test]
 fn a_kind_runs_only_with_a_yes_and_an_action_happens_once() {
     let outside = Outside::new();
@@ -230,7 +231,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
         outside.place.path("until-over.sh").display()
     );
     outside.place.script("implement", &script);
-    let host = Orchard::start(&outside.place);
+    let (host, hold) = Orchard::start_and_hold_at(&outside.place, "looked at the rest");
     let task = a_task(&host, &outside);
     agree(&host);
     let run = host.start_phase(&task, "Implement");
@@ -297,17 +298,83 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(over["ended"], came, "{over}");
     assert!(over["needsTap"].is_string(), "{over}");
 
+    // The tap that allows the account lets it go on, so the page names it there.
+    let allows = host.get("/api/accounts/stand-in/budget");
+    assert_eq!(allows["starts"], json!([]), "{allows}");
+    assert_eq!(allows["goesOn"][0]["name"], "Implement", "{allows}");
+    // Less is left than the owner keeps, so no agent starts here whatever the tap allows.
+    let left = outside.place.scripts().join("left");
+    fs::write(&left, "5 3600").unwrap();
+    let keeps = "/api/accounts/stand-in/keeps";
+    host.tap(keeps, &json!({ "percent": 10 }));
+    let spends = "/api/accounts/stand-in/budget";
+    let unread = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+    assert_eq!(host.refused(spends, &unread).0, 409);
+
     // In a paused project the page names it as soon as the end of the pause lets it go on.
     let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 0 }));
     let then = || host.get(&format!("{project}/pause"));
     assert_eq!(then()["goesOn"], json!([]), "that needs a tap");
-    host.allow_spending();
+    let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
+    host.tap(&format!("{project}/go-on"), &on);
+    let mut read = unread;
+    let agent = &allows["goesOn"][0];
+    // Another agent of the same phase than the one that waits.
+    read["goesOn"] = json!([{ "phaseId": agent["phaseId"], "generation": 2 }]);
+    assert_eq!(host.refused(spends, &read).0, 409);
+    read["goesOn"][0]["generation"] = agent["generation"].clone();
+    // A page that did not say what goes on later.
+    let mut silent = read.clone();
+    silent["later"] = false.into();
+    assert_eq!(host.refused(spends, &silent).0, 409);
+    host.tap(spends, &read);
+    let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 1 }));
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
     let run = |task: &Value| phase(task, "Implement")["run"]["generation"].clone();
     assert_eq!(run(&host.task(&task)), 1);
+    // Less is still left than the owner keeps, so the news alone starts nothing.
+    let detail = then()["goesOn"][0]["detail"].clone();
+    assert!(
+        text(&detail).starts_with("Stand-in has 5% of its limit"),
+        "{detail}"
+    );
     let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
     host.tap(&format!("{project}/go-on"), &on);
+    until("held back", || {
+        let now = host.task(&task);
+        let waits = phase(&now, "Implement")["waitsFor"].to_string();
+        waits.contains("Stand-in has 5% of its limit").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    // Enough is left now, and then the owner keeps more while Orchard gets ready.
+    hold.on();
+    fs::write(&left, "50 3600").unwrap();
+    host.tap(keeps, &json!({ "percent": 40, "was": 10 }));
+    hold.until_there();
+    host.tap(keeps, &json!({ "percent": 60, "was": 40 }));
+    hold.go_on();
+    until("held back once more", || {
+        let waits = phase(&host.task(&task), "Implement")["waitsFor"].to_string();
+        waits.contains("and you keep 60%").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    host.stop();
+    // Or somebody uses the account elsewhere, right before the worker is made.
+    let (host, hold) = Orchard::start_and_hold_at(&outside.place, "the news has its task");
+    hold.on();
+    host.tap(keeps, &json!({ "percent": 40, "was": 60 }));
+    hold.until_there();
+    fs::write(&left, "5 3600").unwrap();
+    hold.go_on();
+    // This start says nothing, and the tap wakes the next look.
+    host.tap(keeps, &json!({ "percent": 30, "was": 40 }));
+    until("held back a third time", || {
+        let waits = phase(&host.task(&task), "Implement")["waitsFor"].to_string();
+        waits.contains("Stand-in has 5% of its limit").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    host.tap(keeps, &json!({ "was": 30 }));
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)
@@ -316,6 +383,85 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(done["result"]["summary"], "It was turned off.", "{done}");
     let news = &host.task(&task)["artifacts"][0]["waiting"];
     assert_eq!(*news, json!([]), "it dealt with all of it");
+    host.stop();
+}
+
+/// The page says "Taken up again. Nothing has started.", and that stays so, also after Orchard died. The agent
+/// reads what it waited for once the owner lets it go on, and reads it once.
+#[test]
+fn an_agent_with_news_does_not_go_on_because_its_task_is_taken_up_again() {
+    let outside = Outside::new();
+    let over = outside.place.path("over");
+    let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", over.display());
+    fs::write(outside.place.path("until-over.sh"), waits).unwrap();
+    let script = format!(
+        "write a.txt One\nrun sh {}\nfinish\n== run 2\ncall take_messages {{}}\nwrite b.txt Two\n\
+         call finish_phase {{\"summary\": \"It was turned off.\", \"gaps\": [], \"handled\": \"$ids\"}}\n\
+         finish\n",
+        outside.place.path("until-over.sh").display()
+    );
+    outside.place.script("implement", &script);
+    let host = Orchard::start(&outside.place);
+    // On this account agents start by themselves.
+    host.allow_spending();
+    let project = host.add_project(&outside.place);
+    let task = host.add_task(&project, "New menu");
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    call(&outside.place, run, "get_brief", &json!({})).unwrap();
+    let on = json!({
+        "note": "The switch is built.",
+        "on": [{"artifact": artifact["id"], "reading": artifact["reading"], "events": ["turned_off"]}],
+    });
+    call(&outside.place, run, "wait_for", &on).unwrap();
+    fs::write(over, "").unwrap();
+    host.until_status(&task, "Implement", "waits");
+
+    let shown = host.task(&task);
+    host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    look(&host, &artifact);
+    until("its wait ended", || {
+        let now = host.task(&task);
+        (phase(&now, "Implement")["waitsFor"]["ended"].is_string()).then_some(())
+    });
+    let up = json!({ "requestId": new_id(), "publication": 1 });
+    host.tap(&format!("/api/tasks/{task}/take-up"), &up);
+
+    // Orchard starts by itself what it may. So once another agent came and went, this one would be there.
+    let stays = |host: &Orchard, other: &str| {
+        let other = host.add_task(&project, other);
+        let (path, yes) = by_itself(host, &host.task(&other), STAND_IN, &["Implement"]);
+        host.tap(&path, &yes);
+        host.until(&other, "Implement", |phase| {
+            phase["run"].is_object() && phase["status"] != "working"
+        });
+        let now = host.task(&task);
+        let now = phase(&now, "Implement");
+        assert_eq!(now["run"]["generation"], 1, "nobody tapped: {now}");
+        assert_eq!(now["status"], "continue", "{now}");
+        let wait = &now["waitsFor"];
+        assert_eq!(wait["ended"], "You dropped the task meanwhile.", "{wait}");
+        let needs =
+            "No agent starts by itself for it now. Look at the news, and continue the phase.";
+        assert_eq!(wait["needsTap"], needs, "{wait}");
+    };
+    stays(&host, "Another");
+    host.signal("-KILL");
+    host.died();
+    let host = Orchard::start(&outside.place);
+    stays(&host, "One more");
+    let news = |host: &Orchard| host.task(&task)["artifacts"][0]["waiting"].clone();
+    assert_ne!(news(&host), json!([]), "it is not lost");
+
+    host.resume(&task, "Implement");
+    let done = host.until_status(&task, "Implement", "result");
+    let done = phase(&done, "Implement");
+    assert_eq!(done["result"]["summary"], "It was turned off.", "{done}");
+    assert_eq!(done["run"]["generation"], 2, "{done}");
+    assert_eq!(news(&host), json!([]), "it dealt with all of it");
     host.stop();
 }
 
@@ -803,6 +949,7 @@ fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
 }
 
 /// A program can take the whole Host down with it, and then it must not get its question for ever.
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn a_moment_during_which_orchard_died_is_not_told_at_once_again() {
     let outside = Outside::new();
@@ -867,6 +1014,7 @@ fn assert_gone(place: &Place, name: &str) {
     assert!(!runs(pid), "{pid} still runs");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn a_crash_while_trying_npm_leaves_no_probe() {
     let outside = Outside::new();
@@ -896,6 +1044,7 @@ fn a_crash_while_trying_npm_leaves_no_probe() {
     host.stop();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A program gets open files in another way")]
 #[test]
 fn a_file_open_in_the_host_does_not_reach_git() {
     let place = Place::new();
@@ -938,6 +1087,7 @@ fn an_update_that_takes_the_program_away_does_not_stop_git() {
     host.stop();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A lock that a guard holds")]
 #[test]
 fn recovery_waits_for_the_last_guard() {
     use orchard_host::data::DataFolder;
@@ -956,6 +1106,301 @@ fn recovery_waits_for_the_last_guard() {
     });
 }
 
+/// The first argument of the guards that the Host with this folder starts.
+fn word_of(data: &std::path::Path) -> String {
+    let said = fs::read_to_string(data.join("programs.lock")).unwrap();
+    said.trim_end_matches('.').to_owned()
+}
+
+/// A thread of the Host can still want something when it closes, and a guard can be so slow that the next
+/// Host works by then. No code may look like an answer.
+#[cfg_attr(on_a_mac_too, doc = "A lock that a guard holds")]
+#[test]
+fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
+    use orchard_host::data::DataFolder;
+    use std::os::unix::process::ExitStatusExt;
+    let place = Place::new();
+    let data = place.data();
+    let ran = place.path("ran");
+    // Whether it started the command, which it reports, and how it ended.
+    let guarded = |word: &str| {
+        let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(["guard-own", word])
+            .arg(data.join("programs.lock"))
+            .args(["/bin/sh", "sh", "-c", "echo > \"$0\""])
+            .arg(&ran)
+            .env("ORCHARD_GUARD_REPORT", "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let began = std::time::Instant::now();
+        while guard.try_wait().unwrap().is_none() {
+            if began.elapsed().as_secs() >= 20 {
+                guard.kill().unwrap();
+                panic!("it waits for a Host that waits for it");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let ended = guard.wait_with_output().unwrap();
+        (ended.stdout == [0; 4], ended.status)
+    };
+    let done = |word: &str| {
+        let (started, ended) = guarded(word);
+        assert!(started && ended.success(), "{ended}");
+        fs::remove_file(&ran).unwrap();
+    };
+    let refused = |word: &str| {
+        let (started, ended) = guarded(word);
+        assert_eq!((started, ended.signal()), (false, Some(9)), "{ended}");
+        assert!(!ran.exists());
+    };
+    let folder = DataFolder::open(&data).unwrap();
+    let first = word_of(&data);
+    done(&first);
+    assert_eq!(folder.end_programs().unwrap(), None);
+    // The Host still has the folder, as while it removes the one of a demo.
+    refused(&first);
+    drop(folder);
+    let _next = DataFolder::open(&data).unwrap();
+    // Its parent is still there, as the one of a guard can be while that is just ending.
+    refused(&first);
+    let now = word_of(&data);
+    done(&now);
+    // The word stands, and only its parent is another one.
+    let lock = data.join("programs.lock");
+    fs::write(&lock, "1-1.").unwrap();
+    refused("1-1");
+    fs::write(&lock, format!("{now}.")).unwrap();
+    // It waits for the lock while the word is still its own, and has it only under the next one.
+    let lock = fs::File::options().read(true).write(true).open(lock);
+    let lock = lock.unwrap();
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| refused(&now));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        orchard_runner::guard::own::begin(&lock).unwrap();
+        lock.unlock().unwrap();
+    });
+}
+
+/// As with a guard that an Orchard without words left behind.
+#[cfg_attr(on_a_mac_too, doc = "Who holds the lock is found in another way")]
+#[test]
+fn a_start_says_what_helps_if_nobody_can_name_what_is_left() {
+    let place = Place::new();
+    Orchard::start(&place).stop();
+    let left = fs::File::open(place.data().join("programs.lock")).unwrap();
+    left.lock_shared().unwrap();
+    let says = Orchard::refuses(&place, &[("ORCHARD_LIMITS", "old programs=100")]);
+    assert!(says.contains("nobody can tell which process"), "{says}");
+    assert!(says.contains("restart your computer"), "{says}");
+}
+
+/// A person has to end it, so they have to hear which one it is, and never one of another Orchard.
+#[cfg_attr(on_a_mac_too, doc = "Who holds the lock is found in another way")]
+#[test]
+fn only_a_guard_of_the_same_data_is_named() {
+    use orchard_host::data::DataFolder;
+    let place = Place::new();
+    let all = ["Müller[", "Müller[/programs.lock extra"].map(|folder| {
+        let folder = DataFolder::open(&place.path(folder)).unwrap();
+        let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(["guard-own", &word_of(folder.path())])
+            .arg(folder.path().join("programs.lock"))
+            .args(["/bin/sh", "sh", "-c", "echo; read -r line"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut began = [0];
+        std::io::Read::read_exact(guard.stdout.as_mut().unwrap(), &mut began).unwrap();
+        (folder, guard)
+    });
+    // As when somebody looks for the guard, with a part of its line or all of it.
+    let [(folder, guard), _] = &all;
+    let ps = std::process::Command::new("/bin/ps")
+        .args(["-ww", "-o", "command=", "-p", &guard.id().to_string()])
+        .output()
+        .unwrap();
+    let line = String::from_utf8(ps.stdout).unwrap();
+    let word = word_of(folder.path());
+    assert!(line.contains(&word), "{line}");
+    let part = format!("guard-own {word} /");
+    let looks = [
+        &["grep", part.as_str()] as &[_],
+        &["grep", "guard-own", word.as_str(), "-"],
+        &["grep", "-F", "-e", line.trim()],
+    ];
+    let looks = looks.map(|words| {
+        let mut looks = std::process::Command::new(words[0]);
+        let looks = looks.args(&words[1..]).stdin(std::process::Stdio::piped());
+        looks.spawn().unwrap()
+    });
+    let named = |folder: &DataFolder| {
+        let lock = fs::File::open(folder.path().join("programs.lock")).unwrap();
+        orchard_runner::guard::own::left(&lock).unwrap()
+    };
+    let named = all.each_ref().map(|(folder, _)| named(folder));
+    for mut one in looks {
+        assert_eq!(one.try_wait().unwrap(), None, "it looks no more");
+        drop(one.stdin.take());
+        one.wait().unwrap();
+    }
+    for ((folder, mut guard), named) in all.into_iter().zip(named) {
+        drop(guard.stdin.take());
+        guard.wait().unwrap();
+        assert_eq!(named, [guard.id()], "{}", folder.path().display());
+    }
+}
+
+/// Only a list of all processes leads to a helper in a session of its own, and only while the command that
+/// started it is there (412). On Linux the system gives the guard such a helper.
+#[cfg(target_os = "macos")]
+mod a_look_that_fails {
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader},
+        process::{Child, Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    use orchard_host::data::DataFolder;
+    use orchard_runner::guard::own;
+
+    use super::program::*;
+
+    const HELPED: &str = "$| = 1; if (!fork) { setsid; print getppid, \" $$\\n\"; \
+                          exec \"/bin/sleep\", \"60\" } sleep 60";
+    /// Ends the first program that this guard starts from then on.
+    const CATCH: &str = r#"
+import ctypes, os, signal, sys
+lib, all_ = ctypes.CDLL("/usr/lib/libproc.dylib"), (ctypes.c_int * 64)()
+guard = int(sys.argv[1])
+def children():
+    return {one for one in all_[:max(lib.proc_listchildpids(guard, all_, ctypes.sizeof(all_)), 0)] if one > 0}
+before = children()
+print("ready", flush=True)
+try:
+    while not (new := children() - before):
+        os.kill(guard, 0)
+    os.kill(new.pop(), signal.SIGKILL)
+    print("caught")
+except ProcessLookupError:
+    print("missed")
+"#;
+
+    struct Helped {
+        guard: Child,
+        command: String,
+        helper: String,
+    }
+
+    impl Helped {
+        fn new(folder: &DataFolder, around: &[&str]) -> Self {
+            let guard = [env!("CARGO_BIN_EXE_orchard"), "guard-own"];
+            let mut words = around.iter().chain(&guard);
+            let mut guard = Command::new(words.next().unwrap())
+                .args(words)
+                .arg(super::word_of(folder.path()))
+                .arg(folder.path().join("programs.lock"))
+                .args(["/usr/bin/perl", "perl", "-MPOSIX", "-e", HELPED])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            let mut says = BufReader::new(guard.stdout.take().unwrap());
+            says.read_line(&mut line).unwrap();
+            let (command, helper) = line.trim().split_once(' ').expect("both numbers");
+            Self {
+                command: command.into(),
+                helper: helper.into(),
+                guard,
+            }
+        }
+
+        fn ends(&mut self) {
+            let began = Instant::now();
+            while self.guard.try_wait().unwrap().is_none() {
+                assert!(began.elapsed().as_secs() < 30, "the guard never ends");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    /// One that stands still would never end by itself. The helper does.
+    impl Drop for Helped {
+        fn drop(&mut self) {
+            if self.guard.try_wait().unwrap().is_none() {
+                let command = Command::new("/bin/kill")
+                    .args(["-9", &self.command])
+                    .status();
+                self.guard.kill().unwrap();
+                self.guard.wait().unwrap();
+                command.unwrap();
+            }
+        }
+    }
+
+    /// Its parent and its state. Empty if it has ended.
+    fn about(id: &str) -> String {
+        let ps = Command::new("/bin/ps")
+            .args(["-p", id, "-o", "ppid=,stat="])
+            .output();
+        let said = String::from_utf8(ps.unwrap().stdout).unwrap();
+        let words: Vec<_> = said.split_whitespace().collect();
+        words.join(" ")
+    }
+
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac has to look")]
+    #[test]
+    fn is_done_again_before_the_command_ends() {
+        let place = Place::new();
+        let folder = DataFolder::open(&place.data()).unwrap();
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .open(folder.path().join("programs.lock"))
+            .unwrap();
+        // On a busy computer the first look can be over before anybody caught it.
+        let caught = (0..10).any(|_| {
+            let word = own::begin(&lock).unwrap();
+            let mut helped = Helped::new(&folder, &[]);
+            let mut catch = Command::new("python3")
+                .args(["-c", CATCH, &helped.guard.id().to_string()])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut says = BufReader::new(catch.stdout.take().unwrap()).lines();
+            assert_eq!(says.next().unwrap().unwrap(), "ready");
+            own::close(&lock, &word).unwrap();
+            helped.ends();
+            let left = about(&helped.helper);
+            assert_eq!(left, "", "the helper goes on");
+            catch.wait().unwrap();
+            says.next().unwrap().unwrap() == "caught"
+        });
+        assert!(caught, "no look ever failed");
+    }
+
+    /// Nobody may take its command for ended then, and nothing may begin beside it.
+    #[cfg_attr(on_a_mac_too, doc = "Only a Mac has to look")]
+    #[test]
+    fn and_never_works_keeps_the_command_and_the_lock() {
+        let place = Place::new();
+        let folder = DataFolder::open(&place.data()).unwrap();
+        let blind = "(version 1)(allow default)(deny process-exec (literal \"/bin/ps\"))";
+        let mut helped = Helped::new(&folder, &["/usr/bin/sandbox-exec", "-p", blind]);
+        let who = folder.end_programs().unwrap().expect("a guard is left");
+        assert!(who.contains(&helped.guard.id().to_string()), "{who}");
+        assert_eq!(helped.guard.try_wait().unwrap(), None);
+        let command = about(&helped.command);
+        assert!(command.contains(" T"), "it stands still: {command:?}");
+        let helper = about(&helped.helper);
+        assert!(helper.starts_with(&helped.command), "{helper:?}");
+    }
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn the_browser_of_a_finished_token_command_can_go_on() {
     let outside = Outside::new();
@@ -1004,6 +1449,7 @@ fn a_missing_program_did_not_start_the_action() {
 }
 
 /// It answers and ends in good order, and nobody needs what it started any more.
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn a_kind_that_has_answered_leaves_nothing() {
     let outside = Outside::new();
@@ -1044,6 +1490,7 @@ fn a_kind_that_has_answered_leaves_nothing() {
 }
 
 /// Git tidies up in a session of its own after it has ended. The rest of what it started ends with it.
+#[cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 #[test]
 fn what_git_detached_goes_on_after_its_end() {
     let place = Place::new();

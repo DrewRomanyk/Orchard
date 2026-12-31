@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
-    contract::{NoAnswer, RoomPlan, is_not_home, stays_out},
+    contract::{RoomPlan, is_not_home, stays_out},
     error::{Error, Result, failed, refused},
     group::{Recorded, Seen, Stopped, this_start},
     guard::{COUNTS_APART, HOLDS, stop_guarded},
@@ -171,6 +171,7 @@ impl AgentRoom {
             env,
             folder: needs.folder.into(),
             stdin: None,
+            talks: false,
         };
 
         // Before the note, because this can be refused only for now.
@@ -199,11 +200,8 @@ impl AgentRoom {
     }
 }
 
-fn not_in_a_room(error: NoAnswer) -> Error {
-    match error {
-        NoAnswer::Contradiction(why) => Error::Refused(format!("Not into a room: {why}")),
-        _ => Error::Refused("Nobody can tell what is in this room".into()),
-    }
+fn not_in_a_room(why: &str) -> Error {
+    Error::Refused(format!("Not into a room: {why}"))
 }
 
 fn servers(needs: &Needs<'_>) -> Result<BTreeMap<String, Route>> {

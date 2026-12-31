@@ -492,7 +492,7 @@
       "type": "boolean"
     },
     "draft": {
-      "description": "One of these can be a draft. Then no rule of the owner acts there, and after that only once the owner said yes to what is there. A kind with this cannot have `share`.",
+      "description": "One of these can be a draft. Then no rule of the owner acts there, and after that only once the owner said yes to what is there. An artifact type with this cannot have `share`.",
       "type": "object",
       "additionalProperties": false,
       "required": ["field", "ever", "again", "ends"],
@@ -566,6 +566,10 @@
     },
     "measures": {
       "description": "Each is one number that its source kept over time. Orchard can ask with `measure` how it was between two moments.",
+      "type": "boolean"
+    },
+    "logs": {
+      "description": "Each is one log that its source kept. Orchard can ask with `logs` for its text between two moments.",
       "type": "boolean"
     },
     "share": {

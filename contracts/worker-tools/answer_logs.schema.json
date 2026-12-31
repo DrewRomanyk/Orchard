@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard answer_logs input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["says", "words"],
+  "properties": {
+    "says": {
+      "type": "string", "enum": ["clear", "found", "cannot_tell"],
+      "description": "`clear` only if you read all of the logs and nothing in them speaks against the next step. `found` if something does. In any doubt `cannot_tell`."
+    },
+    "words": {
+      "type": "string", "pattern": "\\S", "maxLength": 1200,
+      "description": "What you saw, how often and since when, in plain sentences for the owner. Copy no names, addresses, secrets or other personal data out of the logs."
+    }
+  }
+}

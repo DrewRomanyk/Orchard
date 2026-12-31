@@ -6,6 +6,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
+    artifact_links::ends_waits,
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     lines,
@@ -13,7 +14,12 @@ use crate::{
     values::json,
 };
 
-/// The last phases of a change, with the accepted result that is then the one of the whole change.
+/// Why an agent of such a phase waits for nothing any more.
+pub(crate) const WENT_ON: &str = "You went on without this phase meanwhile.";
+pub(crate) const OPENED: &str = "You opened earlier work again meanwhile.";
+pub(crate) const APPROVED: &str = "You approved another brief meanwhile.";
+
+/// The last phases of a task, with the accepted result that is then the one of the whole task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rest {
     /// The approval it is for.
@@ -126,6 +132,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        end_for_line(&mut tx, space, task, &line, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
@@ -231,21 +238,43 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now for the change that this step builds. For a tap that
-/// ends it.
-pub(crate) async fn is_left_out(
+/// Whether what the owner saw is what counts now, for a tap that brings back what they had left out. None of that starts anything, so no later phase goes on by itself with
+/// what it waited for.
+pub(crate) async fn back_to_earlier(
     tx: &mut SqliteConnection,
     space: &str,
-    phase: &str,
+    task: &str,
+    result: &str,
     shown: Option<&str>,
 ) -> Result<bool> {
-    let now: Option<String> = sqlx::query_scalar(
-        "SELECT o.id FROM left_out_now o JOIN phases p ON p.space=o.space AND p.line=o.line
-        WHERE p.space=? AND p.id=?",
-    )
-    .bind(space)
-    .bind(phase)
-    .fetch_optional(tx)
-    .await?;
-    Ok(now.as_deref() == shown)
+    let Some(line) = lines::of_result(tx, space, result).await? else {
+        return Ok(false);
+    };
+    let now = left_out(tx, space, &line).await?;
+    if now.as_ref().map(|now| &*now.id) != shown {
+        return Ok(false);
+    }
+    let why = if shown.is_some() { WENT_ON } else { OPENED };
+    end_for_line(tx, space, task, &line, why).await?;
+    Ok(true)
+}
+
+pub(crate) async fn end_for_line(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    line: &str,
+    why: &str,
+) -> Result<()> {
+    let phases: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM phases WHERE space=? AND task=? AND line=?")
+            .bind(space)
+            .bind(task)
+            .bind(line)
+            .fetch_all(&mut *tx)
+            .await?;
+    for phase in phases {
+        ends_waits(tx, space, task, Some(&phase), why).await?;
+    }
+    Ok(())
 }

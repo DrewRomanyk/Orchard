@@ -12,7 +12,10 @@ use rustix::{
     io::Errno,
 };
 
-use super::{Commit, Git, Project};
+use super::{
+    Commit, Git, Project,
+    inside::{self, FOLDER},
+};
 use crate::{
     claude_names::{is_another_spelling, is_forbidden},
     error::{Error, Result, failed, refused},
@@ -51,7 +54,8 @@ pub struct LeftOut {
 pub enum Reason {
     /// Its name differs from another only in letter case, and this disk holds one of them.
     SameName,
-    /// It holds its own `.git`. Neither its files nor its history are saved.
+    /// It holds its own `.git`, whether git can use that or not. Neither its files nor its history are
+    /// saved.
     Repository,
     /// A submodule with files in it. Only the commit it is pinned to is saved.
     Submodule,
@@ -64,6 +68,12 @@ pub enum Reason {
     HoldsAPlace,
     /// A Mac or Windows can take its name for the settings of Claude Code.
     Steers,
+    /// Edits that the agent put aside in the git of the folder, see [`Project::at_the_end`].
+    Stash,
+    /// A branch, a tag or notes there with commits that the files of the folder do not come from.
+    Branch,
+    /// A commit there that no branch has.
+    Commit,
 }
 
 pub struct Snapshot {
@@ -125,7 +135,7 @@ impl Project {
         let free = disk.f_bavail * disk.f_frsize;
         // The files are written twice, once here and once by git.
         let mut room = free.saturating_sub(leaves) / 2;
-        let mut left_out = self.ignored(folder, last)?;
+        let (mut left_out, mut passed) = self.ignored(folder, last)?;
         let mut lines = Vec::new();
         let mut staged: Vec<(&[u8], &str)> = Vec::new();
         let mut names = Vec::new();
@@ -186,6 +196,9 @@ impl Project {
                 }
             }
         }
+        let submodules = before.iter().filter(|(_, old)| old.mode == "160000");
+        passed.extend(submodules.map(|(path, _)| path.clone()));
+        inside::find(&root.root, &passed, inside::MOST, &mut left_out);
         let ids = self
             .git()
             .args(["hash-object", "-w", "--no-filters", "--stdin-paths"])
@@ -225,7 +238,12 @@ impl Project {
     }
 
     /// The names git finds, and the folders it was not allowed to open.
-    fn list(&self, folder: &Path, index: &Path, which: &[&str]) -> Result<(Vec<u8>, Vec<String>)> {
+    pub(super) fn list(
+        &self,
+        folder: &Path,
+        index: &Path,
+        which: &[&str],
+    ) -> Result<(Vec<u8>, Vec<String>)> {
         // Only `.gitignore` files count. A private exclude list would hide edits unseen.
         let output = self
             .indexed(index)
@@ -251,7 +269,8 @@ impl Project {
         Ok((output.stdout, closed))
     }
 
-    fn ignored(&self, folder: &Path, last: &Commit) -> Result<LeftOut> {
+    /// And the paths of all of them, as [`inside::find`] wants them.
+    fn ignored(&self, folder: &Path, last: &Commit) -> Result<(LeftOut, HashSet<Vec<u8>>)> {
         let index = self.scratch("index");
         self.indexed(&index)
             .args(["read-tree", last.as_str()])
@@ -263,14 +282,16 @@ impl Project {
         // What is made only to be shown is no loss.
         let shown_only = b".orchard-proof/";
         let paths = split(&listed).filter(|path| path != shown_only);
-        Ok(LeftOut {
+        let all = split(&listed).map(|path| path.strip_suffix(b"/").unwrap_or(path).to_vec());
+        let left_out = LeftOut {
             ignored: paths.clone().take(LISTED).map(shown).collect(),
             more_ignored: paths.count().saturating_sub(LISTED),
             other: closed
                 .into_iter()
                 .map(|p| (p, Reason::Unreadable))
                 .collect(),
-        })
+        };
+        Ok((left_out, all.collect()))
     }
 
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.
@@ -378,7 +399,7 @@ pub struct Named {
     pub id: String,
 }
 
-fn split(listed: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
+pub(super) fn split(listed: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
     listed.split(|b| *b == 0).filter(|p| !p.is_empty())
 }
 
@@ -529,32 +550,31 @@ pub fn has_room(folder: &Path, bytes: u64) -> io::Result<bool> {
 }
 
 /// Read one step at a time so that no link is ever followed.
-struct Root {
+pub(super) struct Root {
     root: OwnedFd,
     /// The folder of the last file, because files come sorted.
     near: Option<(PathBuf, OwnedFd)>,
     /// The names in each folder as they are spelled there. A Mac also finds `a` under `A`.
     names: HashMap<PathBuf, HashSet<Vec<u8>>>,
     entered: HashSet<PathBuf>,
+    /// Whether each folder on the way has a `.git` of its own.
+    pub(super) holds_git: HashMap<PathBuf, bool>,
 }
 
-const FOLDER: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
 const FILE: OFlags = OFlags::RDONLY
     .union(OFlags::NONBLOCK)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
 impl Root {
-    fn open(folder: &Path) -> Result<Self> {
+    pub(super) fn open(folder: &Path) -> Result<Self> {
         match rustix::fs::open(folder, FOLDER, Mode::empty()) {
             Ok(root) => Ok(Self {
                 root,
                 near: None,
                 names: HashMap::new(),
                 entered: HashSet::new(),
+                holds_git: HashMap::new(),
             }),
             Err(error) => refused(format!("The worker's folder cannot be read: {error}")),
         }
@@ -581,7 +601,7 @@ impl Root {
             .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
     }
 
-    fn parent(&mut self, path: &Path) -> std::result::Result<&OwnedFd, Errno> {
+    pub(super) fn parent(&mut self, path: &Path) -> std::result::Result<&OwnedFd, Errno> {
         let parent = path.parent().unwrap_or(Path::new(""));
         if parent.as_os_str().is_empty() {
             return Ok(&self.root);
@@ -740,7 +760,7 @@ fn holds_a_place(path: &Path, facts: &fs::Metadata) -> bool {
     cfg!(target_os = "linux") && at_the_top && facts.len() == 0 && mode == 0o444
 }
 
-fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {
+pub(super) fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {
     let mut names = HashSet::new();
     for entry in Dir::read_from(folder)? {
         let entry = entry?;

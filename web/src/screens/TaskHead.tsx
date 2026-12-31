@@ -1,20 +1,19 @@
 import * as paths from "../api/paths.ts";
 import type { Account, InboxItem, Phase, Run, Task } from "../api/types.ts";
 import { Sign } from "../frame/Glyph.tsx";
-import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state.ts";
+import { inWords, isQuiet, statesOf, type State } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
 import { mergedSay, type OneChange } from "../ui/changes.ts";
 import { Title } from "../ui/parts.tsx";
 import { TaskName } from "../ui/project.tsx";
 import { useRead } from "../ui/use.ts";
-import { count, stateWord } from "../ui/words.ts";
-import { newerIn } from "../ui/design.ts";
+import { count, itemWord, stateWord } from "../ui/words.ts";
+import { newerIn, type TextAt } from "../ui/design.ts";
 import { type At, nextIn, wayOf } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { begins, nextOf } from "./Next.tsx";
 import { decides } from "./Question.tsx";
-import { CannotSee } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useHeldBy } from "./Waits.tsx";
 
@@ -27,7 +26,7 @@ const aboutOf = (task: OneChange, items: InboxItem[] | undefined) => items?.filt
 
 /** The step below says which phase that is about, unless there is more than one. */
 const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>
-  (state === "working" || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
+  (state === "approve_design" && task.designing ? itemWord({ kind: state, isDesign: true }) : state === "working" || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
 
 /** The worker that the top of the page names: the last one, unless what stands below names it, as the field does while it works, or whoever goes on. */
 function namedOnTop(task: Task): Run | undefined {
@@ -46,7 +45,6 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
   const held = useHeldBy(task);
   const by = namedOnTop(task);
   const account = accounts?.find(({ id }) => id === by?.accountId);
-  const unseen = now ? unseenIn(task, now.state, now.about).unseen.map((phase) => phase.unseen!.since).sort()[0] : undefined;
   return (
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start text-base">
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
@@ -54,7 +52,7 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
         <TaskName of={task} className="text-sm leading-5" />
         {" "}
         <span data-slot="standing" className="contents">
-          {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
+          {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} /></Sign></span>}
           {task.changesMerged && <span className="text-muted-foreground">{mergedSay(task.changesMerged)}</span>}
           {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
           {/* On its own page the timeline says it. */}
@@ -69,13 +67,22 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
 
 /** What comes by itself after each step that is no phase. */
 const THEN: Record<Exclude<At, object>, string> = {
-  brief: "you accept a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
+  brief: "you send a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
 };
 
-/** The step after the one that the owner decides about now. The rest of the way stands on top of the page. */
-export function Follows({ view: { task, project } }: { view: Pick<TaskView, "task" | "project"> }) {
-  const [next] = nextIn(wayOf(task, project));
-  return next && <>Then {next.at === "design" && !task.designing ? "you approve a brief" : typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
+const thenOf = (at: Exclude<At, object>, task: Task) => (at === "design" && !task.designing ? "you approve a brief" : THEN[at]);
+
+/** Beside an edit, because saving it starts nothing. */
+export const YesFollows = ({ task, to }: { task: Task; to: TextAt }) => <>Then {thenOf(to, task)}</>;
+
+/**
+ * The step after the one that the owner decides about now. The rest of the way stands on top of the page. A yes can
+ * begin at another step than the one after that, also at one that it switches on, and `begins` is the name of that step.
+ */
+export function Follows({ view: { task, project }, begins }: { view: Pick<TaskView, "task" | "project">; begins?: string | undefined }) {
+  if (begins !== undefined) return <>Then <Inert text={begins} /></>;
+  const next = nextIn(wayOf(task, project))[0];
+  return next && <>Then {typeof next.at === "string" ? thenOf(next.at, task) : <Inert text={next.word} />}</>;
 }
 
 /** Beside a start in the side panel. The page of the task says it at its top. */

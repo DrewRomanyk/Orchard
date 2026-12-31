@@ -133,7 +133,7 @@ pub struct Named {
     /// What each of `out` leaves outside. Orchard closes nothing there.
     pub stay: Vec<(String, Stays)>,
     /// The lines for which it ends what the owner went on without, because they are still to do.
-    ends: Vec<String>,
+    pub(crate) ends: Vec<String>,
 }
 
 /// What a tap says about them. Empty without any, as it was before a design could name some.

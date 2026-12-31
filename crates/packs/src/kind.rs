@@ -13,8 +13,8 @@ pub use orchard_core::effective::Action as KindAction;
 use orchard_core::{
     artifact::{
         ByShare, Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How,
-        Input, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value,
-        ValueTitles, Values, When, check_input,
+        Input, Logs, Look, Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION,
+        Value, ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     merging::MergeOf,
@@ -28,10 +28,9 @@ use crate::{
     Checked, FORMAT, Invalid, Loaded, check_format, check_line, check_list, check_name,
     check_version, ensure,
     extension::{check_command, check_kind, command},
-    files::{FINDER, Folder, GIT},
+    files::{FINDER, Folder, GIT, names_left_out},
     is_unsafe, load_all, object_of_this_format,
     program::{Call, Log, Problem, Why, inert},
-    runner::names_left_out,
 };
 
 const FILE: &str = "kind.json";
@@ -50,6 +49,8 @@ pub const MOST_FOLLOWED: usize = 16;
 /// How many changes one artifact can be asked about at most.
 pub const MOST_CHANGES: usize = 16;
 const MOST_RUNS: usize = 20;
+/// Of the text of a log, in bytes. An agent reads all of it at once.
+pub const MOST_LOGS: usize = 200_000;
 /// How long a request goes without an answer if nobody says it, in minutes.
 /// How long to wait for a program that was asked to end.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -134,6 +135,8 @@ pub struct Kind {
     pub merge: Option<MergeOf>,
     /// Each is a number, and it can say how that was between two moments.
     pub measures: bool,
+    /// Each is a log, and it can say what that has between two moments.
+    pub logs: bool,
     /// How it gives something to a part of the people.
     pub share: Option<ByShare>,
     /// The way of one from its beginning to its end.
@@ -209,6 +212,8 @@ pub struct ToLook {
     pub contains: Vec<String>,
     /// The time that somebody wants to know the number of. Only for a kind that measures.
     pub measure: Option<(i64, i64)>,
+    /// The time of which somebody wants to read the log. Only for a kind that has logs.
+    pub logs: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -322,7 +327,7 @@ pub enum Acted {
     Refused(String),
     AccountChanged(String),
     /// Nothing happened, because somebody holds the merge at its source. No look may have seen that.
-    Held(String),
+    Held(String, Option<String>),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -374,6 +379,8 @@ struct KindFile {
     merge: Option<MergeFile>,
     #[serde(default)]
     measures: bool,
+    #[serde(default)]
+    logs: bool,
     share: Option<ShareFile>,
     #[serde(default)]
     steps: Vec<StepFile>,
@@ -811,7 +818,7 @@ impl Kind {
             )?;
         }
         ensure(draft.is_none() || share.is_none(), || {
-            "a kind cannot have both draft and share: a schedule moves a share by itself, and nothing \
+            "an artifact type cannot have both draft and share: a schedule moves a share by itself, and nothing \
              acts by itself at a draft"
                 .into()
         })?;
@@ -851,6 +858,7 @@ impl Kind {
             draft,
             merge,
             measures: file.measures,
+            logs: file.logs,
             share,
             steps,
             asks_before,
@@ -970,6 +978,10 @@ impl Kind {
             if let Some((from, until)) = one.measure {
                 asked["measure"] = json!({"from": moment(from), "until": moment(until)});
             }
+            if let Some((from, until)) = one.logs {
+                let (from, until) = (moment(from), moment(until));
+                asked["logs"] = json!({"from": from, "until": until, "most": MOST_LOGS});
+            }
             asked
         });
         let asked: Vec<_> = asked.collect();
@@ -1053,9 +1065,8 @@ impl Kind {
                 Some(Err(why)) => (Acted::Refused(why), result.1),
                 None => {
                     let acted = match result.0 {
-                        known @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(_)) => {
-                            known
-                        }
+                        known
+                        @ (Acted::Refused(_) | Acted::AccountChanged(_) | Acted::Held(..)) => known,
                         Acted::Unsure(why) => Acted::Refused(format!(
                             "{why} It had not asked for permission to send yet."
                         )),
@@ -1262,9 +1273,21 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 12] = [
-            "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "place",
-            "parts", "contains", "measured",
+        const KNOWN: [&str; 14] = [
+            "title",
+            "link",
+            "version",
+            "changedAt",
+            "fields",
+            "entries",
+            "more",
+            "data",
+            "actsAs",
+            "place",
+            "parts",
+            "contains",
+            "measured",
+            "logs",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1331,6 +1354,7 @@ impl Kind {
             acts_as: acts_as.map(|name| one_line(&name)),
             reading: Reading {
                 version,
+                source_at: body.get("changedAt").map(changed_at).transpose()?,
                 fields,
                 entries,
                 more,
@@ -1341,6 +1365,9 @@ impl Kind {
             contains: self.contained(&asked.contains, body.get("contains"))?,
             measured: (body.get("measured"))
                 .map(|given| self.measured(asked.measure, given))
+                .transpose()?,
+            logs: (body.get("logs"))
+                .map(|given| self.logs(asked.logs, given))
                 .transpose()?,
         };
         Ok(look.with_parts())
@@ -1417,6 +1444,23 @@ impl Kind {
             "measured needs a lowest that is no more than its highest, and samples from 0".into()
         })?;
         Ok(measured)
+    }
+
+    fn logs(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Logs, String> {
+        ensure(self.logs, || {
+            "it has logs, and kind.json does not say so".into()
+        })?;
+        asked.ok_or("it has logs, and nobody asked for a time")?;
+        let given = fields_of(given, &["text", "whole"])?;
+        let text = text_of(given.get("text"), "text")?;
+        ensure(text.len() <= MOST_LOGS, || {
+            format!("logs has more than {MOST_LOGS} bytes, so cut it and say that it is not whole")
+        })?;
+        let whole = given.get("whole").and_then(Json::as_bool);
+        Ok(Logs {
+            text: text.into(),
+            whole: whole.ok_or("logs needs whole, true or false")?,
+        })
     }
 
     fn parts(&self, follow: &[Follow], given: &Json) -> Result<Followed, String> {
@@ -1503,7 +1547,13 @@ impl Kind {
                 Ok(Acted::AccountChanged(says(&body)?))
             }
             ("held", "act") if self.merge.is_some() && self.action(action).is_some() => {
-                Ok(Acted::Held(says(&body)?))
+                if body.is_string() {
+                    return Ok(Acted::Held(says(&body)?, None));
+                }
+                let held = fields_of(&body, &["says", "version"])?;
+                let why = says(&body["says"])?;
+                let version = line_of(held.get("version"), "version", 200)?;
+                Ok(Acted::Held(why, Some(version)))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
@@ -1736,6 +1786,10 @@ fn time_of(value: &Json) -> Result<String, String> {
         "a time must look like 2026-12-25T08:00:00Z".into()
     })?;
     Ok(time.into())
+}
+
+fn changed_at(value: &Json) -> Result<i64, String> {
+    moment_of(&time_of(value)?).ok_or_else(|| "changedAt is no day or hour that there is".into())
 }
 
 fn field_value(field: &Titled, value: &Json) -> Result<Value, String> {

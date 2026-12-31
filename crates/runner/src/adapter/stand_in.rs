@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
-    Adapter, Answered, Antigravity, Assignment, Availability, Claude, Codex, Conversation, Ending,
-    Exit, Failure, Heard, Kind, LineKind, LogLine, Person, Reader, Reset, Stream, WhyNot, at,
-    check, environment, text,
+    Adapter, Answered, Antigravity, Assignment, Availability, Became, Claude, Codex, Conversation,
+    Ending, Exit, Failure, Heard, Kind, LineKind, LogLine, OwnerWords, Person, Reader, Reset,
+    Steered, Stream, Talks, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -68,6 +68,9 @@ impl Adapter for StandIn {
                 args.extend(["--resume".into(), id.into()]);
             }
         }
+        if assignment.only_orchard {
+            args.push("--only-orchard".into());
+        }
         args.push("--mcp".into());
         args.push(text(&assignment.mcp.program));
         args.extend(assignment.mcp.args.iter().cloned());
@@ -77,6 +80,7 @@ impl Adapter for StandIn {
             env: environment(assignment, &[]),
             folder: assignment.folder.clone(),
             stdin: Some(assignment.run.write("task", assignment.task.as_bytes())?),
+            talks: false,
         })
     }
 
@@ -85,6 +89,34 @@ impl Adapter for StandIn {
             model: self.model.clone(),
             ..StandInReader::default()
         })
+    }
+
+    fn why_deaf(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// If its script has a step for that.
+    fn talks(&self, assignment: &Assignment) -> Result<Talks> {
+        let script = std::fs::read_to_string(&self.script).unwrap_or_default();
+        let mut steps = script
+            .lines()
+            .filter_map(|line| line.split_whitespace().next());
+        if !steps.any(|step| ["hear", "refuse"].contains(&step)) {
+            return Ok(Talks::No(
+                "This stand-in takes no words while it works".into(),
+            ));
+        }
+        let launch = Launch {
+            stdin: Some(assignment.run.pipe()?),
+            talks: true,
+            ..self.prepare(assignment)?
+        };
+        let reader = StandInReader {
+            model: self.model.clone(),
+            listens: true,
+            ..StandInReader::default()
+        };
+        Ok(Talks::Yes(launch, Box::new(reader)))
     }
 }
 
@@ -100,6 +132,9 @@ struct StandInReader {
     model: Option<String>,
     /// The tool whose recorded lines it repeats, with the reader of that tool.
     repeats: Option<(String, Box<dyn Reader>)>,
+    listens: bool,
+    to_say: Vec<u8>,
+    steered: Vec<Steered>,
 }
 
 impl StandInReader {
@@ -147,6 +182,15 @@ impl Reader for StandInReader {
                 self.limit = Some(Failure::UsageLimit { resets });
                 return Vec::new();
             }
+            word @ ("heard" | "refused") => {
+                let became = match word {
+                    "heard" => Became::Got,
+                    _ => Became::Refused(at(&event, "/why").into()),
+                };
+                let id = at(&event, "/text").into();
+                self.steered.push(Steered { id, became });
+                return Vec::new();
+            }
             "shortened" => {
                 self.shortened = true;
                 return Vec::new();
@@ -174,6 +218,23 @@ impl Reader for StandInReader {
         .filter(|_| line.kind == LineKind::Orchard)
     }
 
+    fn steer(&mut self, words: OwnerWords) {
+        let line = json!({ "id": words.id, "text": words.text });
+        self.to_say.extend(format!("{line}\n").into_bytes());
+    }
+
+    fn says(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.to_say)
+    }
+
+    fn has_said_all(&self) -> bool {
+        !self.listens || self.finished
+    }
+
+    fn steered(&mut self) -> Vec<Steered> {
+        std::mem::take(&mut self.steered)
+    }
+
     fn shortened(&mut self) -> bool {
         std::mem::take(&mut self.shortened)
     }
@@ -184,6 +245,10 @@ impl Reader for StandInReader {
 
     fn answered(&mut self) -> Option<Answered> {
         Answered::new("", &self.model.take()?)
+    }
+
+    fn limit(&self) -> Option<Ending> {
+        self.repeats.as_ref()?.1.limit()
     }
 
     fn end(&mut self, exit: Exit) -> Ending {

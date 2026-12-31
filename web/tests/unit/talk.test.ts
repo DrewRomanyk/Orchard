@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NOT_ANSWERED, NOT_READ } from "../../src/api/generated.ts";
@@ -63,6 +64,22 @@ test("the rest of a long call belongs to the call and not to the note before it"
   assert.deepEqual([call.step.given, call.until], ["{\"text\":\"long\"}", at(2)]);
 });
 
+test("the end of a run that the owner interrupted with their words stands above them", () => {
+  const { all } = read([
+    line(1, "ran", "npm test", { id: "a", state: "running" }), line(2, "said", "I wait for it."),
+    line(5, "ran", "npm test", { id: "a", state: "running" }), line(5, "orchard", "You interrupted it."), line(5, "orchard", "It goes on with its edits."),
+    line(6, "said", "Then so.", undefined, { run: 2 }), line(7, "orchard", "Saved."),
+  ].map((one) => (one.text === "Saved." ? { ...one, run: 2 } : one)));
+  const talk = [owner(1, 4)];
+  assert.deepEqual(shape(talk, all, run(2), true), ["who", "work 3", "said I wait for it.", "Asks 1", "who", "said Then so.", "work 1 live"]);
+  // While it works, its notes come below whatever was there before them.
+  const works = read([line(1, "ran", "ls", {}), line(5, "orchard", "Saved.")]).all;
+  assert.deepEqual(shape(talk, works, run(1), true), ["who", "work 1", "Asks 1", "who", "work 1 live"]);
+  // Whatever it did or said after them did come after them.
+  const more = read([line(1, "ran", "ls", {}), line(5, "orchard", "Saved."), line(6, "ran", "pwd", {})]).all;
+  assert.deepEqual(shape(talk, more, run(1, { endedAt: at(8), ending: "finished" })), ["who", "work 1", "Asks 1", "who", "work 2"]);
+});
+
 test("a run that is over is one line and its answers, between the words of the owner", () => {
   const { all } = read([
     line(1, "said", "I look."), line(2, "ran", "ls", {}), line(9, "ran", "late", {}),
@@ -89,7 +106,7 @@ test("while it works its words come one by one, and what is at its end is at wor
 test("an agent that wanted to end before it read a message goes on, and nothing of that is in red", () => {
   const refused = `${NOT_READ} Nothing was proposed, and your run goes on. Call take_messages, do what the message needs, and then finish.`;
   const { all } = read([
-    // Of a real tool, and below that of a played one or a plugin.
+    // Of a real tool, and below that of a played one.
     line(1, "orchard", "orchard finish_phase", { id: "end", does: "call", state: "running", given: "{}" }), line(1, "orchard", "orchard finish_phase", { id: "end", does: "call", state: "failed", got: refused }),
     line(2, "problem", `orchard finish_phase: ${refused}`), line(3, "problem", `orchard finish: ${NOT_ANSWERED} Call take_messages`),
     // Another no stays what it is, also a command that only prints these words.

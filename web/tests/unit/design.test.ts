@@ -1,7 +1,8 @@
+// Guards tap: which version a yes on the page is about
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Designing, Phase, Task } from "../../src/api/types.ts";
-import { answersIn, calledOf, nameOf, newerIn, reviewOf, textAt } from "../../src/ui/design.ts";
+import { answersIn, calledOf, isUnreviewed, madeFrom, nameOf, newerIn, reviewOf, textAt } from "../../src/ui/design.ts";
 import { phasesOf } from "../../src/ui/phases.ts";
 import { keyOf, nowAt, placeIn } from "../../src/ui/way.ts";
 
@@ -9,11 +10,11 @@ const at = "2026-12-28T09:00:00Z";
 const line = (number: number) => ({ number, author: "Drew", at });
 const works = { generation: 1, accountId: "a", startedAt: at };
 const run = { ...works, endedAt: at };
-const phase = (id: string, status: string, more: object = {}) => ({ id, name: id, status, yes: 0, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
+const phase = (id: string, status: string, more: object = {}) => ({ id, name: id, status, yes: 0, history: [], ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
 const draft = (status: string, more: object = {}) => phase("draft", status, { designs: true, partOf: "Design", ...more });
 const build = (status = "blocked") => phase("build", status, { partOf: "Build" });
 const yes = (number: number, revision: number) => ({ number, revision, by: "Drew", at });
-const version = (revision: number, more: object = {}) => ({ revision, by: "a", at, forBrief: true, reviews: [], wrote: { phaseId: "draft", generation: 1 }, ...more });
+const version = (revision: number, more: object = {}) => ({ revision, by: "a", at, accepted: 1, forBrief: true, reviews: [], wrote: { phaseId: "draft", generation: 1 }, ...more });
 
 /** A task whose agent designs. `briefs` and `designs` are the numbers of the revisions. */
 const task = (briefs: number[], designs: ReturnType<typeof version>[], phases: Phase[], { accepted, design, ...more }: { accepted?: object; design?: object; [more: string]: unknown } = {}) => ({
@@ -68,12 +69,41 @@ test("an address leads to the text that it names, and to the brief while there i
   assert.deepEqual(place(approved, "show=design"), ["phase-build", "design"]);
 });
 
+test("the address of a step that designs leads to the design", () => {
+  const made = { run, yes: 1, result: { id: "res", decision: { kind: "accepted" } } };
+  const built = { ...approved, phaseDetails: [draft("done", made), build("ready")] };
+  assert.deepEqual(place(built, "phase=draft"), ["phase-build", "design"], "among the changes there is nothing of it");
+  assert.deepEqual(place({ ...written, phaseDetails: [draft("done", made), build()] }, "phase=draft"), ["design", undefined], "it is what is asked");
+  assert.deepEqual(place(built, "phase=draft&show=build"), ["phase-build", "changes"]);
+});
+
 test("whoever comes for the design of an agent that stopped can decide about it", () => {
   assert.deepEqual(place(stopped, "show=design"), ["design", undefined]);
   assert.deepEqual(place(stopped, ""), ["phase-draft", undefined]);
   const atWork = task([1], [version(2)], [draft("working", { run: works, yes: 1 }), build()], { accepted: yes(1, 1) });
   assert.deepEqual(place(atWork, "show=design"), ["phase-draft", "design"], "it may still write another one");
   assert.deepEqual(place({ ...stopped, stage: "dropped" }, "show=design"), ["phase-draft", "design"]);
+  const older = task([1, 3], [version(2, { forBrief: false })], [draft("ready", { yes: 2 }), build()], { accepted: yes(2, 3) });
+  assert.deepEqual(place(older, ""), ["phase-draft", undefined], "its agent writes one for the new brief");
+  assert.deepEqual(place(older, "show=design"), ["design", undefined], "and the owner can still take the one from before");
+});
+
+test("an address leads to what an agent that designed was asked or still needs, also once the design is there", () => {
+  const requests = [{ id: "q", phaseId: "draft", publication: 1, with: "lead" }];
+  const answered = { ...written, requests } as unknown as Task;
+  assert.deepEqual(place(answered, "phase=draft&question=q"), ["phase-draft", undefined]);
+  assert.deepEqual(place(answered, "question=q"), ["phase-draft", undefined]);
+  assert.deepEqual(place(answered, "phase=draft&question=q&show=design"), ["design", undefined], "from there one gets back to it");
+  const own = { ...written, requests: [{ ...requests[0], with: "owner" }] } as unknown as Task;
+  assert.deepEqual(place(own, "phase=draft&question=q"), ["design", undefined], "there the owner waits for it after their own answer");
+  assert.deepEqual(place(own, "phase=draft&question=q&show=asked"), ["phase-draft", undefined], "and here they want to read that");
+  // The owner wrote a design while the agent waits for an answer.
+  const open = task([1], [version(2, { wrote: undefined })], [draft("asks", { run, yes: 1 }), build()], { accepted: yes(1, 1), requests });
+  assert.equal(now(open), "design");
+  assert.deepEqual(place(open, "phase=draft"), ["phase-draft", undefined]);
+  assert.deepEqual(place(byHand, "phase=draft"), ["phase-draft", undefined], "it can still begin");
+  const placed = placeIn(open, undefined, new URLSearchParams("phase=draft"));
+  assert.equal(placed.phase?.id, "draft", "what is asked is about that one");
 });
 
 test("a newer brief waits only until a design is approved", () => {
@@ -81,7 +111,16 @@ test("a newer brief waits only until a design is approved", () => {
   assert.equal(newerIn(newer()), "brief");
   assert.equal(newerIn(written), undefined);
   assert.equal(newerIn(newer({ design: { publication: yes(1, 2) } })), undefined);
+  const over = newer({ design: { publication: yes(1, 2) } });
+  assert.match(says(over), /^Brief r1 past/, "nobody sent r3, so it is not what is built");
+  assert.match(says(newer()), /^Brief r3 now/);
   assert.equal(newerIn({ ...approved, design: { ...approved.design, edit: {} } } as unknown as Task), "design");
+});
+
+test("the brief that a design was made from is named only if that is the one that has the yes", () => {
+  const twice = task([1, 3, 4], [version(2, { forBrief: false }), version(5)], [draft("done", { run, yes: 2 }), build()], { accepted: yes(2, 3) });
+  assert.equal(madeFrom(twice, 2), "an earlier brief than the one that you sent");
+  assert.equal(madeFrom(twice, 5), "r3");
 });
 
 test("the phase Design is one card with the brief, the questions and the design", () => {
@@ -115,7 +154,11 @@ test("a review stands with its own version, and with the ones after it that nobo
   const of = (all: Task, revision: number) => reviewOf(all, revision)?.review.resultId;
   assert.deepEqual([1, 2, 3].map((revision) => of(repairs(), revision)), [undefined, "r-1", "r-1"]);
   assert.equal(of(repairs(review("r-2")), 3), "r-2");
-  assert.equal(of(repairs({ forBrief: false }), 3), undefined, "what was found was about another brief");
+  assert.equal(of(repairs({ accepted: 2 }), 3), undefined, "what was found was about another brief");
+  const older = task([1, 3, 5], [version(2, { ...review("r-1"), forBrief: false }), version(4, { accepted: 2, forBrief: false }), version(6, { accepted: 3 })], [draft("done")], { accepted: yes(3, 5) });
+  assert.deepEqual([2, 3].map((revision) => isUnreviewed(repairs(), revision)), [false, true]);
+  assert.equal(isUnreviewed(older, 6), false, "nobody reviewed any design for this brief");
+  assert.equal(of(older, 4), undefined, "both briefs are over, and they are two");
   const { open, notFollowed, repaired } = answersIn(review("r-1", finding(), finding({ became: "repaired", why: "Now it is.", revision: 3 }), finding({ became: "not_followed", why: "No.", revision: 3 }), finding()).review as never);
   assert.deepEqual([open, notFollowed, repaired].map((all) => all.map(({ number }) => number)), [[1, 4], [3], [2]]);
 });

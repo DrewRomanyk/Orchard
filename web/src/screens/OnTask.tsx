@@ -10,7 +10,7 @@ import { artifactPanel } from "../ui/tabs.ts";
 import { DoneContext, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
-import { Add } from "./Artifacts.tsx";
+import { LinkArtifact } from "./LinkArtifact.tsx";
 import { StopNow } from "./Begin.tsx";
 import { IntoNew } from "./Belongs.tsx";
 import { Arrange, canStart } from "./ByItself.tsx";
@@ -77,7 +77,7 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
     [
       ...is(goes, () => ({ key: "waits", name: "Change what it waits for…", title: "What it waits for", draw: () => <ChangeWaits task={whole} /> })),
       ...is(stays && project, (project) => ({ key: "initiative", name: "New initiative…", title: "New initiative", draw: () => <IntoNew task={whole} project={project} /> })),
-      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <Add task={whole} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
+      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <LinkArtifact task={whole} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
     ],
     [
       ...[

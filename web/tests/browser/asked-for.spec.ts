@@ -1,3 +1,4 @@
+// Guards tap, rights, data: the owner sends, changes or refuses what an agent asks for, and what they wrote stays
 import type { Locator, Page } from "@playwright/test";
 import { audit, dock, expect, part, standing, tapRow, test, type Orchard } from "./orchard.ts";
 
@@ -77,7 +78,7 @@ test("the owner says no, and reads why one waits or is out of date", async ({ pa
   await orchard.open("tasks/t-index");
   await expect(await open(asked(page))).toContainText("Waits for your tap once the task is accepted.");
   mock.asks(task, WORDS, { state: "waits", allowed: true });
-  await expect(asked(page)).toContainText("Opens automatically once the task is accepted.");
+  await expect(asked(page)).toContainText("Opens automatically once the task is accepted, unless you choose “Only accept”.");
   mock.asks(task, {}, { by: "rule", problem: "No check ran on it." });
   await expect(card(page)).toContainText("Project rule waiting for you: No check ran on it.");
   await expect(card(page).getByRole("button", { name: "Use Orchard’s wording" })).toHaveCount(0);
@@ -154,6 +155,24 @@ test("the owner stops one that a rule is just sending", async ({ page, orchard }
   await expect(card(page)).toContainText("You stopped it. The branch was sent to tide/timer, and no pull request for next has this commit.");
   await expect(no(page)).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-9" } });
+});
+
+test("reconnecting the same branch leaves pull requests to the owner", async ({ page, orchard }) => {
+  accepted(orchard);
+  await orchard.open("projects/prj-orchard/settings/connections");
+  await unfold(page);
+  const github = page.getByRole("region", { name: "On GitHub" });
+  const choice = github.getByRole("group", { name: "Who may open one without your tap" }).first();
+  await choice.getByRole("radio", { name: "Orchard, for every task" }).check();
+  await choice.getByRole("button", { name: "Allow this" }).click();
+  await expect(choice).toContainText("You said so");
+  await expect(github).toContainText("allow automatic pull requests again after reconnecting");
+  await github.getByRole("button", { name: "Stop reading it" }).click();
+  await github.getByLabel("Repository on GitHub").fill("tide/timer");
+  await github.getByLabel("Branch you merge into").fill("next");
+  await github.getByRole("button", { name: "Read this branch" }).click();
+  await expect(choice.getByRole("radio", { name: "Only you" })).toBeChecked();
+  await expect(choice).not.toContainText("You said so");
 });
 
 test("the owner allows it in a sentence that says all of it, and takes it back", async ({ page, orchard }) => {
@@ -265,4 +284,13 @@ test("after a no the page proposes only to accept, and the owner can choose the 
   await tapRow(page.getByRole("menuitemradio", { name: "Accept and open the pull request" }));
   await expect(dock(page).getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
   await expect(result(page)).not.toContainText("proposed this pull request");
+});
+
+test("after a decline the preselected Only accept also reserves publication", async ({ page, orchard }) => {
+  orchard.mock.asks(handedIn(orchard), WORDS, { state: "waits" });
+  await orchard.open("tasks/t-index");
+  await (await open(asked(page))).getByRole("button", { name: "Decline" }).click();
+  await expect(no(page)).toBeVisible();
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => orchard.sent().find(({ path }) => path.endsWith("/result"))?.body).toMatchObject({ decision: "only_accept" });
 });

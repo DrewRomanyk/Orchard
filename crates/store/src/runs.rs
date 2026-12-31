@@ -1,13 +1,13 @@
 use orchard_core::{RunFor, lead::Skip};
-use sqlx::{Result, SqliteConnection, SqlitePool};
+use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
 use crate::{
     Store,
     beforehand::started_for,
     commands::{Refusal, Tap, Tapped, Touches},
+    interrupts::{self, Over},
     leads::{Which, hand_up},
     limits,
-    plugins::Yes,
     values::{PhaseFacts, first, json, one_line},
     workers::Worker,
 };
@@ -235,7 +235,10 @@ impl Store {
             phase: phase.into(),
             generation,
         };
-        if !stop_by_owner(&mut tx, &worker).await? {
+        // One that the owner interrupted has stopped already, and only its going on is left to stop.
+        if !stop_by_owner(&mut tx, &worker).await?
+            && !interrupts::end(&mut tx, &worker, Over::Stopped, "").await?
+        {
             return Ok(Refusal::Outdated.into());
         }
         tap.record(&mut tx, &what, phase, facts.is_for.project())
@@ -330,23 +333,6 @@ impl Store {
         tx.commit().await?;
         Ok(n)
     }
-
-    /// How many lines this run has in the log and how many bytes of text, and whether Orchard said
-    /// `words` there.
-    pub async fn log_size(&self, worker: &Worker, words: &str) -> Result<(i64, i64, bool)> {
-        sqlx::query_as(
-            "SELECT count(*), coalesce(sum(length(CAST(text AS BLOB))),0),
-            coalesce(max(kind=? AND text=?),0)
-            FROM log_lines WHERE space=? AND phase=? AND generation=?",
-        )
-        .bind(LogKind::Orchard.name())
-        .bind(words)
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .fetch_one(&self.0)
-        .await
-    }
 }
 
 /// See [`Store::log`].
@@ -430,7 +416,20 @@ pub(crate) async fn close_run(
     close_run_for(tx, worker, ending, None, "", None).await
 }
 
-async fn close_run_for(
+/// The end of a run of which nothing began, so nothing has to be waited for. Its log says it too.
+pub(crate) async fn end_unbegun(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    detail: &str,
+) -> Result<()> {
+    if close_run_for(tx, worker, Ending::Stopped, None, detail, None).await? {
+        add_lines(tx, worker, &[(LogKind::Orchard, detail).into()]).await?;
+    }
+    Ok(())
+}
+
+/// See [`Store::end_run_for`].
+pub(crate) async fn close_run_for(
     tx: &mut SqliteConnection,
     worker: &Worker,
     ending: Ending,
@@ -467,7 +466,10 @@ async fn close_run_for(
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.
     let newest = facts.filter(|facts| facts.generation == worker.generation);
-    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for) {
+    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for)
+        // The same Lead goes on with them in a moment, or whoever ends that hands them up.
+        && !interrupts::waits(tx, &worker.space, &worker.phase).await?
+    {
         // A normal end leaves the questions that came by themselves meanwhile for the next run.
         let which = match ending {
             Ending::Finished => Which::Its,
@@ -479,32 +481,34 @@ async fn close_run_for(
     Ok(true)
 }
 
+/// `workers w` with their phases `p` and the task `t` that each is for. Whoever reads the logs of a flag
+/// is for the task of that flag.
+macro_rules! workers {
+    () => {
+        "workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        LEFT JOIN rollouts o ON o.space=p.space AND o.id=p.rollout
+        LEFT JOIN tasks t ON t.space=p.space AND t.id=coalesce(p.task,o.task)"
+    };
+}
+pub(crate) use workers;
+const WORKERS: &str = workers!();
+
 /// Whose workers something is about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Of<'a> {
+    Phase(&'a str),
     Task(&'a str),
     /// With its Lead.
     Project(&'a str),
-    Yes(Yes<'a>),
 }
 
 impl<'a> Of<'a> {
-    /// What selects them from `workers w` with their phases `p`, and the one value it needs as `?2`.
+    /// What selects them from [`WORKERS`], and the one value it needs as `?2`.
     fn sql(self) -> (&'static str, &'a str) {
         match self {
-            Self::Task(id) => ("p.task=?2", id),
-            Self::Project(id) => ("p.project=?2", id),
-            Self::Yes(Yes::Account(id)) => (
-                "EXISTS (SELECT 1 FROM runs r WHERE r.space=w.space AND r.phase=w.phase
-                    AND r.generation=w.generation AND r.account=?2)",
-                id,
-            ),
-            Self::Yes(Yes::Plugin(id)) => (
-                "EXISTS (SELECT 1 FROM runs r JOIN plugin_accounts a USING(space,account)
-                    WHERE r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
-                    AND a.plugin=?2)",
-                id,
-            ),
+            Self::Phase(id) => ("p.id=?2", id),
+            Self::Task(id) => ("t.id=?2", id),
+            Self::Project(id) => ("coalesce(p.project,t.project)=?2", id),
         }
     }
 }
@@ -522,14 +526,16 @@ pub struct AtWork {
     pub name: String,
 }
 
-/// Every worker that is at work, the Leads and threads last, also one whose agent the Host still prepares.
-pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<Vec<AtWork>> {
+/// Every worker that is at work, those of no step last, also one whose agent the Host still prepares.
+pub(crate) async fn at_work<'e>(
+    db: impl Executor<'e, Database = Sqlite>,
+    space: &str,
+    of: Of<'_>,
+) -> Result<Vec<AtWork>> {
     let (which, id) = of.sql();
     type Row = (String, i64, Option<String>, Option<String>, String);
     let found: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT w.phase, w.generation, coalesce(p.project,t.project), p.task, p.name FROM workers w
-        JOIN phases p ON p.space=w.space AND p.id=w.phase
-        LEFT JOIN tasks t ON t.space=p.space AND t.id=p.task
+        "SELECT w.phase, w.generation, coalesce(p.project,t.project), t.id, p.name FROM {WORKERS}
         WHERE w.space=?1 AND {which} AND w.state='active' ORDER BY p.task IS NULL, w.rowid"
     ))
     .bind(space)
@@ -545,6 +551,28 @@ pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<
         name,
     });
     Ok(found.collect())
+}
+
+/// Ends those of `waits`, each phase with its generation, that are still at work here. They wait for
+/// room on the disk, and nothing of them was made. If a displayed waiter began, the caller must
+/// roll back the tap. One that has ended since is no longer among the active generations.
+pub(crate) async fn end_waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: Of<'_>,
+    waits: &[(String, i64)],
+    shown: &[(String, i64)],
+) -> Result<Option<Vec<Worker>>> {
+    let mut ended = vec![];
+    for one in at_work(&mut *tx, space, of).await? {
+        let key = (one.phase, one.generation);
+        if waits.contains(&key) {
+            ended.extend(cut_off(tx, space, Of::Phase(&key.0)).await?);
+        } else if shown.contains(&key) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(ended))
 }
 
 impl Store {
@@ -578,8 +606,7 @@ pub(crate) async fn cut_off(
 ) -> Result<Vec<Worker>> {
     let (which, id) = of.sql();
     let these = format!(
-        "SELECT w.phase, w.generation FROM workers w JOIN phases p
-            ON p.space=w.space AND p.id=w.phase
+        "SELECT w.phase, w.generation FROM {WORKERS}
             WHERE w.space=?1 AND {which} AND w.state='active'"
     );
     sqlx::query(&format!(

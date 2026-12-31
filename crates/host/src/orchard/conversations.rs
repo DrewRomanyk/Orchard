@@ -23,6 +23,8 @@ const LOOK_AGAIN: Duration = Duration::from_millis(200);
 /// What one start of an agent has to know about it.
 #[derive(Clone, Debug)]
 pub(super) struct Talk {
+    /// What the store decided.
+    pub agent: Agent,
     /// `None` if its tool keeps nothing.
     pub kept: Option<Conversation>,
     /// It goes on with it.
@@ -74,7 +76,8 @@ impl Orchard {
         adapter: &Arc<dyn Adapter>,
         told: &mut watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        let keeps = adapter.goes_on();
+        // A tool that keeps its conversation would write the log down.
+        let keeps = adapter.goes_on() && !self.reads_logs.has(worker);
         let person = match keeps {
             true => self.person(who, adapter).await?,
             false => None,
@@ -137,7 +140,7 @@ impl Orchard {
         (talk, ended): (&Talk, &Ended),
         told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        // A limit, a sign-in or a connection has nothing to do with the conversation.
+        // A limit, a sign-in, a connection or a change of settings has nothing to do with the conversation.
         let because_of_it = matches!(
             &ended.ending,
             Exit::Failed {
@@ -211,6 +214,7 @@ impl Orchard {
             new.id = Some(id);
         }
         Ok(Talk {
+            agent: decided.agent,
             kept,
             goes_on,
             began_step,
@@ -248,7 +252,7 @@ impl Orchard {
     /// Who is signed in to the tool of this account, asked at this moment, as a hash. `None` if it is one
     /// that never says it. Takes long, so call it before any lock.
     pub(super) async fn signed_in_now(&self, account: &AccountView) -> Reply<Option<String>> {
-        let who = self.mark_of(&account.id);
+        let who = self.tools.who(&account.id);
         let adapter = self.tools.adapter(&account.id, "", "", None, None);
         let said = match adapter {
             Some(adapter) => blocking(move || adapter.person()).await?,

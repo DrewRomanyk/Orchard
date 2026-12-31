@@ -7,12 +7,10 @@
 
 use std::{io, path::PathBuf};
 
-use crate::group::{Recorded, Stopped};
+use crate::group::{Recorded, Seen, Stopped};
 
 #[cfg(not(target_os = "linux"))]
 mod mac;
-#[cfg(not(target_os = "linux"))]
-pub(crate) use mac::stop_with;
 
 #[derive(Debug, Clone)]
 pub struct Traces {
@@ -22,16 +20,21 @@ pub struct Traces {
 }
 
 /// Ends what surely belongs to a run whose guard an earlier Host started, after
-/// [`crate::stop_guarded`]. Also says in a line for the log what only may belong to it.
-pub fn stop_hidden(recorded: &Recorded, traces: &Traces) -> io::Result<(Stopped, Option<String>)> {
+/// [`crate::stop_guarded`]. Also says in a line for the log what only may belong to it, however it ends.
+/// `unsure` keeps some of that from one try to the next.
+pub fn stop_hidden(
+    recorded: &Recorded,
+    traces: &Traces,
+    unsure: &mut Vec<Seen>,
+) -> (io::Result<Stopped>, Option<String>) {
     #[cfg(target_os = "linux")]
     {
-        let _ = (recorded, traces);
-        Ok((Stopped::left(vec![]), None))
+        let _ = (recorded, traces, unsure);
+        (Ok(Stopped::left(vec![])), None)
     }
     #[cfg(not(target_os = "linux"))]
     {
         let mut tree = crate::group::Tree::with(recorded, &[]);
-        traces.stop(&mut tree, recorded, &mut || {})
+        traces.stop(&mut tree, recorded, unsure, &mut || {})
     }
 }

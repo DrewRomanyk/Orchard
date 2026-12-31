@@ -94,7 +94,7 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
             return Err(nothing_kept(&why));
         }
     };
-    Ok(Line {
+    let line = Line {
         waits: waits.collect::<Reply<_>>()?,
         key: task.key,
         title,
@@ -116,7 +116,25 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
             account: starts.account,
             phases: starts.phases,
         }),
-    })
+    };
+    check_plan(&line, workflows).map_err(|why| nothing_kept(&why))?;
+    Ok(line)
+}
+
+pub fn check_plan(line: &Line, workflows: &Workflows) -> Result<(), String> {
+    if !line.accept || line.is_brief || line.workflow != brief::SMALL_CHANGE {
+        return Ok(());
+    }
+    let snapshot = workflows
+        .get(&line.workflow)
+        .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
+        .ok_or("Orchard cannot read the workflow.")?;
+    brief::check_plan(
+        &snapshot.workflow.design_template,
+        &line.design,
+        line.draft.is_some(),
+    )
+    .map_err(|why| format!("“{}” — {why}", line.title))
 }
 
 fn wait(wait: ProposedWait, title: &str, workflow: &Workflow) -> Reply<LineWait> {
@@ -470,6 +488,11 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             "The brief of “{its}” cannot be approved with this list, because writing it still \
              waits for “{}”. It has to stay a draft.",
             names.title(on)
+        ),
+        Unfit::BeginsWithList => format!(
+            "The owner's yes to this list lets an agent design “{its}”, so nobody asks them a second time. \
+             Send its `brief` with `accept` true. It stays a draft only if it is one from the owner's \
+             tools, or if the task still waits for another one."
         ),
         Unfit::EmptyFlag => format!("The flag of “{its}” has no name."),
         Unfit::Wait(orchard_core::wait::Refused::NoSuchTask(On::New(key))) => {

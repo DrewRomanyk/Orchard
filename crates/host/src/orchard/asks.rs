@@ -1,7 +1,7 @@
 //! Which model a run asks for, and how hard it thinks. The owner chooses, in the tool's own words.
 //! Orchard never puts another one in the place of what they chose.
 
-use orchard_runner::{Effort, contract::Ability, is_a_model};
+use orchard_runner::is_a_model;
 use orchard_store::{self as store, AccountView};
 
 use super::{Orchard, Reply, blocking};
@@ -65,10 +65,6 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         }
-        if let Some(known) = self.of_plugin(&account.id) {
-            let can = self.offers_now(&known)?.1.can;
-            return by_plugin(can.model, can.effort, asks).map_or(Ok(()), |why| Err(no(why)));
-        }
         let unfit = unfit(account, asks, when != For::Tap);
         let (orchard, id) = (self.clone(), account.id.clone());
         let look = move || {
@@ -88,8 +84,7 @@ impl Orchard {
         account: &AccountView,
         asks: &store::Asks,
     ) -> Reply<()> {
-        // A plugin says what it can choose, and that costs no question. See [`Self::can_ask`].
-        if *asks == store::Asks::NOTHING || self.of_plugin(&account.id).is_some() {
+        if *asks == store::Asks::NOTHING {
             return Ok(());
         }
         let unfit = unfit(account, asks, true);
@@ -139,19 +134,6 @@ fn unfit(
         };
         misfit(offered, &asks).or_else(missing)
     }
-}
-
-/// Why the plugin cannot be asked for this.
-fn by_plugin(model: Ability, effort: Ability, asks: &store::Asks) -> Option<String> {
-    if asks.model.is_some() && model == Ability::No {
-        return Some("The plugin of this account cannot choose a model.".into());
-    }
-    let word = asks.effort.as_ref()?;
-    if effort == Ability::No {
-        return Some("The plugin of this account cannot choose an effort.".into());
-    }
-    let none = Effort::named(word).is_none();
-    none.then(|| format!("A plugin takes only low, medium or high as an effort, and not {word}."))
 }
 
 /// Why no model of the list has this effort. Nobody knows if the list is empty, or says nothing about
@@ -240,6 +222,7 @@ mod tests {
             plugin: None,
             limit: None,
             at_limit: None,
+            keeps: None,
         };
         let offers = |full: &str| {
             [OfferedModel {
@@ -261,20 +244,5 @@ mod tests {
         );
         let wrong = misfit(&offers("claude-opus-5"), &asks("claude-opus-5", "max"));
         assert!(wrong.unwrap().contains("the effort max"));
-    }
-
-    #[test]
-    fn a_plugin_is_asked_only_for_what_it_can_choose() {
-        use Ability::{No, Unknown, Yes};
-        let both = asks("big", "high");
-        for can in [Yes, Unknown] {
-            assert_eq!(by_plugin(can, can, &both), None);
-        }
-        assert!(by_plugin(No, Yes, &both).unwrap().contains("a model"));
-        assert!(by_plugin(Yes, No, &both).unwrap().contains("an effort"));
-        assert_eq!(by_plugin(No, No, &store::Asks::NOTHING), None);
-        // Its contract has no word for this one.
-        let max = by_plugin(Yes, Yes, &asks("", "max")).unwrap();
-        assert!(max.ends_with("not max."), "{max}");
     }
 }

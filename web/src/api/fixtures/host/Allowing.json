@@ -1,0 +1,46 @@
+[
+  {
+    "goesOn": [
+      {
+        "accountId": "codex",
+        "generation": 3,
+        "name": "Build",
+        "phaseId": "p-2",
+        "taskId": "t-2",
+        "title": "Alarms on the watch"
+      },
+      {
+        "accountId": "codex",
+        "afterLimit": true,
+        "detail": "Codex did not answer.",
+        "generation": 3,
+        "name": "Build",
+        "phaseId": "p-2",
+        "taskId": "t-2",
+        "title": "Alarms on the watch"
+      }
+    ],
+    "later": true,
+    "starts": [
+      {
+        "accountId": "codex",
+        "approval": 4,
+        "at": "2026-12-21T22:20:00Z",
+        "name": "Build",
+        "phaseId": "p-1",
+        "taskId": "t-1",
+        "title": "Quiet hours"
+      },
+      {
+        "accountId": "codex",
+        "approval": 4,
+        "at": "2026-12-21T22:20:00Z",
+        "detail": "Codex has reached its limit for now.",
+        "name": "Build",
+        "phaseId": "p-1",
+        "taskId": "t-1",
+        "title": "Quiet hours"
+      }
+    ]
+  }
+]

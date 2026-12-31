@@ -1,7 +1,7 @@
 //! The tools Orchard can run work with, and what the owner is told about each.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -14,11 +14,12 @@ use std::{
 use orchard_core::{
     AccountKind as Plan, Budget as Spending, RoutePolicy,
     beforehand::runs_as,
+    limit::{self, Rest},
     pace::{self, Pace},
 };
 use orchard_runner::{
-    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reader, Route,
-    RunFolder, StandIn, WhyNot,
+    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, LeftOf, OnlyGateway, Reader,
+    Route, RunFolder, StandIn, WhyNot,
 };
 use orchard_store::{AccountView, Reach};
 
@@ -28,13 +29,16 @@ use crate::{
     data::temporary_around,
     secret::{Deadline, hash},
     types::{
-        Account, AccountKind, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
+        Account, AccountKind, Billed, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
         Refusal, Starts, UsageLimit,
     },
 };
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
+/// So long a reading counts that keeps a start waiting, or that a page promises one on. A meter that is read each
+/// minute for something that waits would start the tool all night.
+const HOLDS_BACK: Duration = Duration::from_secs(600);
 
 /// How long a list of models counts if its tool does not say who is signed in. Orchard would not
 /// notice that it is somebody else, with other models.
@@ -69,6 +73,8 @@ pub struct Tools {
     holder: Option<Holder>,
     /// Why Orchard does not know which accounts are paid by use.
     pub unread: Option<String>,
+    /// What the agents ran in of each account whose plugin started them. Nothing starts there any more.
+    pub through: BTreeMap<String, String>,
     /// Nobody wants to know any more what is left.
     stop: AtomicBool,
 }
@@ -147,8 +153,10 @@ type By = (Option<String>, Option<String>);
 #[derive(Clone, Debug)]
 pub struct Read {
     by: By,
+    began: Instant,
     /// Until then a page that is open does not start the tool again.
     counts: Deadline,
+    holds_back: Deadline,
     pub at: String,
     /// The same in seconds since 1970, to compare with.
     pub read: i64,
@@ -454,7 +462,7 @@ impl Tools {
                 name: "Antigravity".into(),
                 kind: Plan::Antigravity,
                 reach: ANTIGRAVITY.into(),
-                pays: "Your Google plan, within its limits. Extra credits stay off.".into(),
+                pays: "Extra credits stay off.".into(),
                 how: installed("agy", Arc::new(Antigravity::installed(path))),
                 by_use: None,
                 named: vec![],
@@ -522,6 +530,7 @@ impl Tools {
             known,
             holder: OnlyGateway::EXISTS.then_some(holder),
             unread: None,
+            through: BTreeMap::new(),
             stop: AtomicBool::new(false),
         }
     }
@@ -674,7 +683,13 @@ impl Tools {
                         .into()
                 }
             }),
-            None => Some("This Orchard was started without it.".into()),
+            None => Some(match self.through.get(id) {
+                Some(product) => format!(
+                    "Orchard started agents here through {product}. Now it starts them only by itself, \
+                     so nothing starts on this account any more."
+                ),
+                None => "This Orchard was started without it.".into(),
+            }),
             // It is part of this program, so there is nothing to ask.
             Some(Tool {
                 how: How::Script { .. },
@@ -743,7 +758,6 @@ impl Tools {
         let unknown = |why: String| Models {
             models: vec![],
             why: Some(why),
-            cut_by: None,
         };
         if let Some(why) = self.why_not(id) {
             return unknown(why);
@@ -757,11 +771,7 @@ impl Tools {
             _ => Some(tool.named()),
         };
         match recorded.or_else(|| tool.models(counts)) {
-            Some(models) => Models {
-                models,
-                why: None,
-                cut_by: None,
-            },
+            Some(models) => Models { models, why: None },
             None => unknown(format!("{} does not say which models it has.", tool.name)),
         }
     }
@@ -771,6 +781,11 @@ impl Tools {
     /// open a browser to sign in.
     /// `now` is for what the demo says about itself.
     pub fn left(&self, id: &str, now: &str) -> Result<LeftNow, String> {
+        self.left_since(id, now, None)
+    }
+
+    /// The same, but only a reading counts that began after that.
+    fn left_since(&self, id: &str, now: &str, since: Option<Instant>) -> Result<LeftNow, String> {
         if let Some(why) = self.why_not(id) {
             return Err(why);
         }
@@ -778,15 +793,17 @@ impl Tools {
         let tool = self.find(id).ok_or_else(silent)?;
         match &tool.how {
             How::Installed(_) => {}
-            How::Script {
-                says: Some(says), ..
-            } => {
+            How::Script { says, scripts, .. } => {
+                let left = says.as_ref().map(|says| says.left.clone());
+                let left = left.or_else(|| played_left(scripts)).ok_or_else(silent)?;
                 let last = Read {
                     by: (None, None),
+                    began: Instant::now(),
                     counts: Deadline::after(FRESH),
+                    holds_back: Deadline::after(HOLDS_BACK),
                     at: now.into(),
                     read: seconds(),
-                    found: Ok(says.left.clone()),
+                    found: Ok(left),
                 };
                 return Ok(LeftNow {
                     last: Some(last),
@@ -804,7 +821,9 @@ impl Tools {
         }
         let by = (definite.version.clone(), definite.who.clone());
         let mut left = lock(&tool.left);
-        let last = left.last.clone().filter(|read| read.by == by);
+        let is_new = |read: &Read| since.is_none_or(|since| read.began >= since);
+        let last = left.last.clone();
+        let last = last.filter(|read| read.by == by && is_new(read));
         let counts = last.as_ref().is_some_and(|read| !read.counts.passed());
         let round = left.round;
         let begins = !counts && !left.is_reading && !self.stop.load(Ordering::Relaxed);
@@ -826,6 +845,7 @@ impl Tools {
             return;
         };
         let (counts, read) = (Deadline::after(FRESH), seconds());
+        let (began, holds_back) = (Instant::now(), Deadline::after(HOLDS_BACK));
         // A page asks again as soon as it hears that nothing is known, so this has to be an answer too.
         let found = catch_unwind(AssertUnwindSafe(|| adapter.what_is_left(&self.stop)));
         let found = found.unwrap_or_else(|_| {
@@ -839,7 +859,9 @@ impl Tools {
         if left.round == round {
             left.last = Some(Read {
                 by,
+                began,
                 counts,
+                holds_back,
                 at,
                 read,
                 found,
@@ -857,19 +879,85 @@ impl Tools {
         }
         // What was read before this run ended can still show something left.
         lock(&tool.left).forget();
+        let read = self.read_now(id, at, None).ok()??;
+        read.found.ok()?.resets_after(seconds())
+    }
+
+    /// Whether this account has more left than the owner keeps, right before a start by itself. An error says
+    /// why nobody knows. It is always read anew: no tool says beforehand if somebody else has signed in since
+    /// the last time. Can take a while. Blocks.
+    pub fn rest(&self, id: &str, at: &str, keeps: u8) -> Result<RestNow, String> {
+        let nobody = || "Its tool gave no answer.".to_owned();
+        let read = self.read_now(id, at, Some(Instant::now()));
+        let read = read?.ok_or_else(nobody)?;
+        Ok(rest_of(
+            read.read,
+            read.found.map_err(|why| why.text)?,
+            keeps,
+        ))
+    }
+
+    /// Whether what [`Self::rest`] read for a start still lets it through, for whatever the owner keeps by
+    /// now. `since` is when that start began to look, because a page can have read it long before. `None` if
+    /// the other questions before the start took so long that the reading is older than a minute. Asks nobody.
+    pub fn rest_still_there(&self, id: &str, keeps: u8, since: Instant) -> Option<bool> {
+        let Some(tool) = self.find(id) else {
+            return Some(false);
+        };
+        if !matches!(tool.how, How::Script { .. }) {
+            let left = lock(&tool.left);
+            let Some(read) = left.last.as_ref().filter(|read| read.began >= since) else {
+                return Some(false);
+            };
+            if read.counts.passed() {
+                return None;
+            }
+        }
+        if fault::fails("the reading is new") {
+            return None;
+        }
+        Some(self.rest_known(id, keeps) == Some(Ok(RestNow::Enough)))
+    }
+
+    /// The same from a reading of the last minutes, for the account that is signed in now. `None` if there is
+    /// none, or if a limit started again since then. Asks nobody.
+    pub fn rest_known(&self, id: &str, keeps: u8) -> Option<Result<RestNow, String>> {
+        let tool = self.find(id)?;
+        if let How::Script { .. } = tool.how {
+            return Some(self.rest(id, "", keeps));
+        }
+        let by = {
+            let known = lock(&tool.answer);
+            let definite = known.definite.as_ref()?;
+            if definite.why_not.is_some() {
+                return None;
+            }
+            (definite.version.clone(), definite.who.clone())
+        };
+        let read = lock(&tool.left).last.clone().filter(|read| read.by == by)?;
+        match read.found {
+            // What passes is over in a minute.
+            Err(why) if why.passing => (!read.counts.passed()).then_some(Err(why.text)),
+            _ if read.holds_back.passed() => None,
+            Err(why) => Some(Err(why.text)),
+            Ok(found) if found.limits.iter().any(|one| started_again(one, read.read)) => None,
+            Ok(found) => Some(Ok(rest_of(read.read, found, keeps))),
+        }
+    }
+
+    /// An answer that is no older than a minute and began after `since`. Asks the tool for it if there is none.
+    /// `None` if it gives none in time.
+    fn read_now(&self, id: &str, at: &str, since: Option<Instant>) -> Result<Option<Read>, String> {
         let until = Instant::now() + SAYS_WHEN;
         while Instant::now() < until {
-            let left = self.left(id, at).ok()?;
-            if let Some(read) = left.last {
-                return read.found.ok()?.resets_after(seconds());
-            }
+            let left = self.left_since(id, at, since)?;
             match left.begins {
                 Some(begins) => self.read_left(id, begins, at.into()),
                 None if left.is_reading => std::thread::sleep(Duration::from_millis(200)),
-                None => return None,
+                None => return Ok(left.last),
             }
         }
-        None
+        Ok(None)
     }
 
     /// Ends every reading within some seconds, and begins no other. For the end of the Host.
@@ -882,12 +970,12 @@ impl Tools {
         Some(&self.find(id)?.by_use.as_ref()?.token)
     }
 
-    /// Whether Orchard starts the tool of this account itself. Not so for a plugin's.
+    /// Whether this Orchard has a tool for this account.
     pub fn knows(&self, id: &str) -> bool {
         self.find(id).is_some()
     }
 
-    /// The command with which the owner signs in to the tool of this account. Not for a plugin's.
+    /// The command with which the owner signs in to the tool of this account.
     pub fn sign_in(&self, id: &str) -> Option<&'static str> {
         match &self.find(id)?.how {
             How::Installed(adapter) => adapter.kind().sign_in(),
@@ -974,7 +1062,9 @@ impl Tools {
             kind,
             available: why.is_none(),
             reach: tool.map_or("", |tool| &tool.reach).into(),
+            extra_access: tool.and_then(Tool::extra_access),
             pays: tool.map_or("", |tool| &tool.pays).into(),
+            billed: billed(&account.id, kind, tool.is_some_and(Tool::is_on_its_plan)),
             budget: show::budget(account.budget),
             starts: if account.balanced && (kind != AccountKind::Claude || by_use.is_some()) {
                 Starts::Balanced
@@ -982,6 +1072,7 @@ impl Tools {
                 Starts::Ask
             },
             at_limit: tool.map(|_| limits::choice(account, all)),
+            keeps: tool.map(|_| limits::keeps(account)),
             why,
             asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
@@ -989,11 +1080,17 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
-            cannot: cannot(kind),
-            plugin: None,
-            confirmed_at: None,
-            risk: None,
-            lost: None,
+            cannot: if account.plugin.is_some() {
+                // Its kind says who paid. A run waiting for the owner has no tool to tell.
+                let why = "Orchard cannot send words to an agent that a plugin started.";
+                Cannot {
+                    steer: Some(why.into()),
+                    interrupt: Some(why.into()),
+                }
+            } else {
+                cannot(kind, tool.map(|tool| &tool.how))
+            },
+            plugin: account.plugin.clone(),
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))
@@ -1009,20 +1106,35 @@ impl Tools {
     }
 }
 
-/// Every tool is started once with all that it gets, and nothing can be sent to it after that. What
-/// each of them could do instead stands in decision 008.
-fn cannot(kind: AccountKind) -> Cannot {
-    let steer = match kind {
-        AccountKind::Codex => "The way Orchard runs Codex today, it takes no words while it works.",
-        AccountKind::Claude => {
-            "The way Orchard runs Claude Code today, it takes no words while it works."
-        }
-        AccountKind::Antigravity => "Antigravity takes no words before it has finished.",
-        AccountKind::StandIn => "A stand-in takes no words while it works.",
+/// An ID says for good that an account is paid by use, also when its settings cannot be read or are gone.
+fn billed(id: &str, kind: AccountKind, is_on_its_plan: bool) -> Billed {
+    match kind {
+        _ if id.starts_with(BY_USE) => Billed::ByUse,
+        AccountKind::StandIn => Billed::Nobody,
+        _ if is_on_its_plan => Billed::Plan,
+        _ => Billed::Unknown,
+    }
+}
+
+/// What holds for each run on such an account. Where the tool can hear, each run says it itself, see
+/// `Run.hears`.
+fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
+    let steer = match how {
+        Some(How::Installed(adapter)) => adapter.why_deaf(),
+        // What cannot be used now has a reason of its own.
+        Some(How::Script { .. } | How::Missing { .. } | How::Refused(_)) | None => None,
     };
+    let goes_on = match how {
+        Some(How::Installed(adapter)) => adapter.goes_on(),
+        Some(How::Script { .. }) => true,
+        // It cannot be used now, and that has a reason of its own.
+        Some(How::Missing { .. } | How::Refused(_)) | None => kind != AccountKind::Antigravity,
+    };
+    let interrupt = "Orchard cannot let this tool go on in the same thread yet. You can stop the \
+                     agent and then write.";
     Cannot {
-        steer: steer.into(),
-        interrupt: "Orchard cannot do this yet. You can stop the agent and then write.".into(),
+        steer: steer.map(sentence),
+        interrupt: (!goes_on).then(|| interrupt.into()),
     }
 }
 
@@ -1081,6 +1193,26 @@ impl Known {
 }
 
 impl Tool {
+    fn extra_access(&self) -> Option<String> {
+        // An unfit account keeps its route for identification only. Never show its settings.
+        if self.reach.is_empty() || matches!(self.how, How::Script { .. }) {
+            return None;
+        }
+        if self.kind == Plan::Antigravity {
+            return Some("Commands can use the shared temporary folder.".into());
+        }
+        let bill = self.by_use.as_ref()?;
+        if !OnlyGateway::EXISTS {
+            return Some("Orchard cannot limit connections to this gateway.".into());
+        }
+        match &bill.route {
+            Some(Route::Proxy { server, .. }) => Some(format!(
+                "Your proxy {server} decides where the gateway leads."
+            )),
+            _ => None,
+        }
+    }
+
     fn by_use(account: &ByUse, how: How) -> Self {
         let address = account.for_runs().address;
         let models = account.models.join(", ");
@@ -1175,6 +1307,14 @@ impl Tool {
             listed: Mutex::default(),
             left: Mutex::default(),
         }
+    }
+
+    /// Whether the last definite answer was that it can be used. Without `by_use` that means on the plan of whoever is
+    /// signed in: signed out, with a key or through a gateway it cannot be. A demo plays its plan.
+    fn is_on_its_plan(&self) -> bool {
+        let known = lock(&self.answer);
+        let said_yes = |known: &Definite| known.why_not.is_none();
+        matches!(self.how, How::Script { .. }) || known.definite.as_ref().is_some_and(said_yes)
     }
 
     /// `called` is when somebody wanted to know it now.
@@ -1285,6 +1425,59 @@ impl Tool {
     }
 }
 
+/// What a tool said about a limit, next to what the owner keeps of it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestNow {
+    Enough,
+    /// This one has the least left.
+    Below(LeftOf),
+    Unknown,
+}
+
+/// `read` is when the tool said it, in Unix seconds. If one of the limits started again since, the reading says
+/// nothing any more: that one can have been the one that decides.
+fn rest_of(read: i64, found: orchard_runner::WhatIsLeft, keeps: u8) -> RestNow {
+    let mut limits = found.limits;
+    if limits.iter().any(|one| started_again(one, read)) {
+        return RestNow::Unknown;
+    }
+    let left: Vec<_> = limits.iter().map(|one| one.left).collect();
+    // Also if the tool forbids the use for a reason that none of these shows.
+    match limit::rest(keeps, &left, found.more) {
+        Rest::Enough => RestNow::Enough,
+        Rest::Below(place) => RestNow::Below(limits.swap_remove(place)),
+        Rest::Unknown => RestNow::Unknown,
+    }
+}
+
+/// What was left of it when the tool said that says nothing any more.
+fn started_again(one: &LeftOf, read: i64) -> bool {
+    one.resets.is_some_and(|at| at > read && at <= seconds())
+}
+
+/// Whatever the file `left` beside the scripts of a stand-in says: the percent, and in how many seconds that
+/// limit starts again.
+fn played_left(scripts: &Path) -> Option<orchard_runner::WhatIsLeft> {
+    let text = std::fs::read_to_string(scripts.join("left")).ok()?;
+    let mut numbers = text.split_whitespace();
+    let left = numbers.next()?.parse().ok()?;
+    let resets = numbers.next().and_then(|after| after.parse::<i64>().ok());
+    let limit = LeftOf {
+        of: None,
+        group: 0,
+        name: "Weekly".into(),
+        left,
+        used_up: left == 0,
+        lasts: None,
+        resets: resets.map(|after| seconds() + after),
+    };
+    Some(orchard_runner::WhatIsLeft {
+        limits: vec![limit],
+        more: false,
+        unsure: false,
+    })
+}
+
 /// The full name of the default, in the list of a tool.
 fn full_default(models: &[OfferedModel]) -> Option<String> {
     let one = models.iter().find(|one| one.is_default == Some(true))?;
@@ -1343,8 +1536,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
     let (pays, limits, mut models) = match kind {
         Plan::Claude => (
-            "Your Claude Max plan, within its limits. It starts by itself only where you approved \
-             that beforehand.",
+            "Claude Max plan",
             vec![limit(None, "5 hours", 62, 3), limit(None, "Weekly", 48, 80)],
             vec![
                 model("opus", "Opus 5.6", Some("claude-opus-5-6"), EFFORTS),
@@ -1353,7 +1545,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Codex | Plan::StandIn => (
-            "Your ChatGPT Pro plan, within its limits.",
+            "ChatGPT Pro plan",
             vec![limit(None, "5 hours", 71, 2), limit(None, "Weekly", 6, 60)],
             vec![
                 model("gpt-6.2-sol", "GPT-6.2 Sol", None, EFFORTS),
@@ -1361,7 +1553,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Antigravity => (
-            "Your Google AI Pro plan, within its limits. Extra credits stay off.",
+            "Extra credits stay off.",
             vec![
                 limit(Some("Gemini Models"), "Five hours", 100, 5),
                 limit(Some("Gemini Models"), "Weekly", 83, 120),
@@ -1438,6 +1630,43 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_named_only_if_the_host_knows_that_it_pays() {
+        let work = format!("{BY_USE}0123456789ab");
+        for (id, kind, is_on_its_plan, is) in [
+            ("codex", AccountKind::Codex, true, Billed::Plan),
+            (&*work, AccountKind::Claude, true, Billed::ByUse),
+            // Its settings cannot be read, or it was taken away.
+            (&*work, AccountKind::Claude, false, Billed::ByUse),
+            ("else", AccountKind::Codex, false, Billed::Unknown),
+            (STAND_IN, AccountKind::StandIn, false, Billed::Nobody),
+        ] {
+            assert_eq!(billed(id, kind, is_on_its_plan), is, "{id}");
+        }
+
+        let (tools, tool) = told();
+        let on_a_plan = || tools.known[0].is_on_its_plan();
+        assert!(!on_a_plan(), "nobody asked it yet");
+        let answers = [
+            ("It is slow", true, false),
+            ("", false, true),
+            ("It is slow", true, true),
+            ("Codex is not signed in with ChatGPT", false, false),
+            ("It is slow", true, false),
+        ];
+        for (text, passing, is) in answers {
+            says(&tool, text, passing);
+            if text.is_empty() {
+                *lock(&tool.says) = None;
+            }
+            tools.ask("codex", Ask::Now, AT);
+            assert_eq!(on_a_plan(), is, "{text}");
+        }
+        // One that is not installed.
+        let plain = plain();
+        assert!(plain.known.iter().all(|tool| !tool.is_on_its_plan()));
+    }
+
+    #[test]
     fn the_stand_in_exists_only_when_asked_for() {
         let ids = |tools: &Tools| tools.all().map(|t| t.id.to_owned()).collect::<Vec<_>>();
         let plain = plain();
@@ -1483,7 +1712,13 @@ mod tests {
                 plugin: None,
                 limit: None,
                 at_limit: None,
+                keeps: None,
             };
+            assert_eq!(demo.show(&account, &[]).extra_access, None);
+            assert_eq!(
+                real.show(&account, &[]).extra_access.is_some(),
+                tool.kind == Plan::Antigravity
+            );
             assert_eq!(demo.reach(&account), Reach::HostOnly);
             assert_eq!(real.reach(&account), Reach::OwnLogins);
             assert_eq!(demo.who(&tool.id), Some(tool.id.clone()));
@@ -1529,6 +1764,7 @@ mod tests {
                     guessed: true,
                 }),
                 at_limit: None,
+                keeps: None,
             };
             tools.show(&account, &[])
         };
@@ -1832,6 +2068,81 @@ mod tests {
         assert_eq!(tools.when_it_resets("codex", AT), None, "and it asks once");
         assert_eq!(*lock(&tool.read), 6);
         assert_eq!(tools.when_it_resets("nobody", AT), None);
+    }
+
+    #[test]
+    fn a_start_by_itself_reads_what_is_left_and_guesses_nothing() {
+        let (tools, tool) = told();
+        assert!(tools.rest("codex", AT, 20).is_err(), "nobody asked it yet");
+        assert_eq!(tools.rest_known("codex", 20), None);
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(tools.rest_known("codex", 20), None, "it did not say it yet");
+        *lock(&tool.left) = Some(Ok(weekly(20)));
+        let start = Instant::now();
+        assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
+        let still = |keeps, since| tools.rest_still_there("codex", keeps, since);
+        assert_eq!(still(20, start), Some(true));
+        assert_eq!(still(21, start), Some(false), "the owner keeps more by now");
+        let later = Instant::now();
+        assert_eq!(
+            still(20, later),
+            Some(false),
+            "it was read for something else"
+        );
+        // Somebody else can have signed in since, and no tool says so.
+        *lock(&tool.left) = Some(Ok(weekly(19)));
+        let below = RestNow::Below(weekly(19).limits.remove(0));
+        assert_eq!(tools.rest("codex", AT, 20), Ok(below), "never an old one");
+        assert_eq!(still(20, start), Some(false));
+        let known = || tools.rest_known("codex", 20);
+        let change =
+            |how: &dyn Fn(&mut Read)| how(lock(&tools.known[0].left).last.as_mut().unwrap());
+        let over = || Deadline::after(Duration::ZERO);
+        // It holds a start back for longer than a minute, and nobody is asked for that.
+        change(&|read| read.counts = over());
+        assert!(matches!(known(), Some(Ok(RestNow::Below(_)))));
+        change(&|read| read.by = (None, Some("somebody else".into())));
+        assert_eq!(known(), None, "it is about another person");
+        tools.ask("codex", Ask::Now, AT);
+        lock(&tools.known[0].left).forget();
+        tools.rest("codex", AT, 20).unwrap();
+        change(&|read| read.read -= 30);
+        change(&|read| read.found.as_mut().unwrap().limits[0].resets = Some(seconds() - 10));
+        assert_eq!(known(), None, "the limit started again");
+        change(&|read| read.found = Ok(weekly(19)));
+        assert!(known().is_some());
+        change(&|read| read.holds_back = over());
+        assert_eq!(known(), None, "never an old one");
+        lock(&tools.known[0].left).forget();
+        let why = WhyNot {
+            text: "It took too long".into(),
+            passing: true,
+        };
+        *lock(&tool.left) = Some(Err(why));
+        let said = tools.rest("codex", AT, 20);
+        assert_eq!(said, Err("It took too long".into()));
+        assert_eq!(known(), Some(said));
+        change(&|read| read.counts = over());
+        assert_eq!(known(), None, "that can have passed");
+
+        // The other questions before a start can take longer than a minute, or the computer slept.
+        *lock(&tool.left) = Some(Ok(weekly(90)));
+        assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
+        change(&|read| read.counts = over());
+        assert_eq!(still(20, start), None);
+
+        // One of them started again after the reading, and it can have been the one with the least left.
+        let now = seconds();
+        let mut two = weekly(90);
+        two.limits.extend(weekly(3).limits);
+        two.limits[1].resets = Some(now - 10);
+        assert_eq!(rest_of(now - 30, two.clone(), 20), RestNow::Unknown);
+        assert!(matches!(rest_of(now - 5, two, 20), RestNow::Below(_)));
+
+        // The tool forbids the use, and no share shows why.
+        let mut forbidden = weekly(90);
+        forbidden.more = true;
+        assert_eq!(rest_of(now, forbidden, 20), RestNow::Unknown);
     }
 
     #[test]
@@ -2149,11 +2460,8 @@ mod tests {
         assert!(why.ends_with(NOT_HELD), "{why}");
     }
 
-    #[test]
-    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("codex"), "").unwrap();
-        let account = ByUse {
+    fn gateway() -> ByUse {
+        ByUse {
             name: "Work".into(),
             program: Program::Codex,
             address: Some("https://gateway.example/v1".into()),
@@ -2162,7 +2470,36 @@ mod tests {
             command: vec!["/bin/token".into()],
             place: Some(Where::Outside),
             proxy: None,
+        }
+    }
+
+    #[test]
+    fn only_a_usable_proxy_appears_in_the_warning_at_a_start() {
+        let mut account = ByUse {
+            place: None,
+            proxy: Some(Proxy {
+                server: "proxy.example:3128".into(),
+                place: Where::OwnNetwork,
+            }),
+            ..gateway()
         };
+        let tool = Tool::by_use(&account, How::Installed(Arc::new(Told::default())));
+        let warning = tool.extra_access().unwrap();
+        assert!(warning.contains(if OnlyGateway::EXISTS {
+            "proxy.example:3128"
+        } else {
+            "cannot limit connections"
+        }));
+        account.proxy.as_mut().unwrap().server = "invalid:example@proxy.example:3128".into();
+        let refused = Tool::unfit(&account, How::Refused("Invalid proxy".into()));
+        assert_eq!(refused.extra_access(), None);
+    }
+
+    #[test]
+    fn an_account_that_is_paid_by_use_has_the_models_that_the_owner_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("codex"), "").unwrap();
+        let account = gateway();
         let path = dir.path().to_str().unwrap();
         let mut tools = Tools::new(
             path,
@@ -2264,8 +2601,6 @@ mod tests {
             program: PathBuf::new(),
             packs: vec![],
             bundles: vec![],
-            runners: vec![],
-            room_proxy: None,
             own_pack: PathBuf::new(),
             run_checks: PathBuf::new(),
             own_kinds: PathBuf::new(),
@@ -2283,7 +2618,6 @@ mod tests {
             key,
             feed: feed.clone(),
             tools: RoomTools::none(),
-            room_tools: RoomTools::none(),
         };
         assert!(parts.outside.set(outside).is_ok());
         (orchard, tool, feed, dir)

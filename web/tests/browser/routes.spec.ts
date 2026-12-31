@@ -1,3 +1,4 @@
+// Guards rights: the code to sign in is gone from the address
 import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
@@ -8,6 +9,9 @@ const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a new initiative became a prompt": [
+    ["#/new-initiative", "New initiative", undefined],
+  ],
   "from when a new task could begin a new project": [
     ["#/new", "New task", undefined],
     ["#/drafts/1", "This draft is not here any more", undefined],
@@ -28,6 +32,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/kinds", "Artifact types", "Settings"],
     ["#/settings/kinds", "Artifact types", "Settings"],
     ["#/kinds/orchard%2Fpull-request", "Pull request", "Settings"],
+    ["#/packs/flow-build", "Build and review", "Settings"],
+    ["#/packs/example-tools-incidents%2Flook-back", "Look back at an incident", "Settings"],
   ],
   "from when a thread could become a task": [
     ["#/threads/h2/task", THREAD, THREAD, "Turn into a task"],
@@ -53,6 +59,9 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/work", "All work", "All work"],
     // What was narrowed to a project is a page of its own now.
     ["#/work?state=waiting&project=prj-orchard", "Orchard", "Orchard"],
+  ],
+  "from when one could see what takes room": [
+    ["#/settings/storage", "Storage", "Settings"],
   ],
   "from when a tool could read": [
     ["#/connected-tools", "Connected tools", "Settings"],
@@ -97,7 +106,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/inbox", "Home", "Home"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
-    ["#/projects/new", "Which repository?", undefined],
+    ["#/projects/new", "New project", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/accounts", "Agents and plans", "Settings"],
     ["#/packs", "Workflows", "Settings"],

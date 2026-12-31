@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the main branch each morning
+
+[Timer]
+OnCalendar=*-*-* 05:00:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

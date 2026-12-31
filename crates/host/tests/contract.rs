@@ -1,3 +1,4 @@
+// Guards tap: the page shows what the Host really sent, and the Host reads what a tap says
 //! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
@@ -32,12 +33,24 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
                 owner: None,
                 page_key: None,
                 demo: None,
+                began: None,
+                left: None,
+            }),
+            json(&Session {
+                signed_in: false,
+                owner: None,
+                page_key: None,
+                demo: Some(true),
+                began: Some(1_798_502_400_000),
+                left: Some(true),
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
                 page_key: Some(s("c")),
                 demo: Some(true),
+                began: Some(1_798_502_400_001),
+                left: None,
             }),
         ],
     );
@@ -53,10 +66,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         path: s("/code/bells"),
     };
     add("NewFolder", vec![json(&free)]);
-    let begun = Begun {
+    let begun = [None, Some(s("i-1"))].map(|initiative_id| Begun {
         project_id: s("project-1"),
-    };
-    add("Begun", vec![json(&begun)]);
+        initiative_id,
+    });
+    add("Begun", begun.iter().map(json).collect());
     add(
         "Repository",
         [None, Some("next")]
@@ -85,6 +99,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("ProjectIdentity", looks);
     let nothing_set = WhoAccepts {
         settings: vec![],
+        lead_acts: false,
         only_by_tap: None,
     };
     let reasons = all(OnlyByTap::ALL, |why| json(&who_accepts(why)));
@@ -158,6 +173,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..named_change()
     };
     add("NamedChange", vec![json(&named_change()), json(&new)]);
+    let free = NeedsPerson {
+        here: None,
+        above: None,
+        ..needs_person(KeptAction::Start)
+    };
+    let mut kept = vec![json(&free)];
+    kept.extend(all(KeptAction::ALL, |one| json(&needs_person(one))));
+    add("NeedsPerson", kept);
+    add(
+        "KeptForPerson",
+        all(KeptAt::ALL, |level| json(&kept_for_person(level))),
+    );
+    add("WouldGoOn", vec![json(&would_go_on())]);
     let parts = all(OptionalPart::ALL, |part| {
         json(&Optional {
             part,
@@ -173,6 +201,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         design: None,
         versions: vec![],
         review_again: None,
+        needs_review: None,
         ..designing()
     };
     add("Designing", vec![json(&designing()), json(&begun)]);
@@ -190,26 +219,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
-    let free = NeedsPerson {
-        here: None,
-        above: None,
-        ..needs_person(KeptAction::Start)
-    };
-    let mut kept = vec![json(&free)];
-    kept.extend(all(KeptAction::ALL, |one| json(&needs_person(one))));
-    add("NeedsPerson", kept);
-    add(
-        "KeptForPerson",
-        all(KeptAt::ALL, |level| json(&kept_for_person(level))),
-    );
-    add("WouldGoOn", vec![json(&would_go_on())]);
     let quiet = Rollout {
         share: None,
         was: None,
         since: None,
+        next_at: None,
         asks: None,
         not_enough: None,
         kept: None,
+        logs: None,
         ..rollout(RolloutState::Waits)
     };
     let states = all(RolloutState::ALL, |state| json(&rollout(state)));
@@ -218,6 +236,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         shown: None,
         before: None,
         not_enough: None,
+        again: None,
+        logs: None,
         ..rollout_plan()
     };
     add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
@@ -255,6 +275,23 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "RolloutAsks",
         vec![json(&rollout_asks()), json(&only_there)],
     );
+    add("PlanLogs", vec![json(&plan_logs())]);
+    let can = LogAgent {
+        why_not: None,
+        ..log_agent()
+    };
+    add("LogAgent", vec![json(&log_agent()), json(&can)]);
+    let as_usual = RolloutLogs {
+        asks: None,
+        ..rollout_logs()
+    };
+    add("RolloutLogs", vec![json(&rollout_logs()), json(&as_usual)]);
+    let wordless = LogReading {
+        words: None,
+        ..log_reading(LogsWere::Reads)
+    };
+    let said = all(LogsWere::ALL, |says| json(&log_reading(says)));
+    add("LogReading", [vec![json(&wordless)], said].concat());
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -297,6 +334,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     choices.extend([json(&over), json(&samples::limit_choice(None, false))]);
     add("LimitChoice", choices);
+    let keeps = [true, false].map(|can| json(&samples::keeps_rest(can)));
+    add("KeepsRest", keeps.into());
     add("Tries", vec![json(&tried), json(&first)]);
     add("Try", vec![json(&tried.all[0]), json(&at_work)]);
     add("FailedCheck", vec![json(&tried.all[0].failed[0])]);
@@ -442,7 +481,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             lines: waiting,
             items,
             asks: vec!["i-1".into()],
-            plugins: 1,
+            left_runs: 1,
             kinds: vec!["example/switch-file".into()],
             leads: vec!["project-1".into()],
             proposals: lists.clone(),
@@ -452,10 +491,46 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         })],
     );
     add("Pausing", vec![json(&pausing())]);
+    add("Allowing", vec![json(&allowing())]);
     add("Archiving", vec![json(&archiving())]);
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
-    add("TaskTitle", vec![json(&archiving().half_sent[0])]);
+    add("TaskTitle", vec![json(&archiving().waited_for_by[0])]);
+    add("UnfinishedRequest", vec![json(&archiving().half_sent[0])]);
+    let mut unknown = archiving().flags.remove(0);
+    unknown.share = None;
+    add(
+        "WatchedFlag",
+        vec![json(&archiving().flags[0]), json(&unknown)],
+    );
+    let blocked = ArchiveBlocked {
+        half_sent: archiving().half_sent,
+        flags: archiving().flags,
+    };
+    add("ArchiveBlocked", vec![json(&blocked)]);
     add("ArchivedProject", vec![json(&archived_project())]);
+    let asked = Storage {
+        is_measuring: true,
+        disk: None,
+        measured: None,
+        cleared: None,
+        ..storage()
+    };
+    let failed = Storage {
+        is_measuring: false,
+        could_not_measure: true,
+        ..asked.clone()
+    };
+    let one = |is| json(&clearable(is));
+    let now = storage();
+    add("DiskNow", vec![json(&now.disk)]);
+    add("Measured", vec![json(&now.measured)]);
+    add(
+        "StorageUse",
+        all(StorageOf::ALL, |is| json(&StorageUse { is, bytes: 0 })),
+    );
+    add("Clearable", all(Clears::ALL, one));
+    add("Cleared", vec![json(&now.cleared)]);
+    add("Storage", vec![json(&asked), json(&failed), json(&now)]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;
@@ -501,6 +576,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     accounts.extend(all(Budget::ALL, |b| {
         account(codex, b, Starts::Balanced, false)
     }));
+    accounts.extend(all(Billed::ALL, |billed| Account {
+        billed,
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    }));
     accounts.push(Account {
         asking: Some(true),
         limit: None,
@@ -518,13 +597,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Models {
         models: vec![],
         why: Some("Codex does not say which models it has.".into()),
-        cut_by: None,
     };
-    let cut = Models {
-        cut_by: Some("Example".into()),
-        ..models()
-    };
-    add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
+    add("Models", vec![json(&models()), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
@@ -558,12 +632,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let over = what_is_left().limits[0].pace.clone();
     add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
-    let risk = Risk {
-        accepted_at: None,
-        ..accounts[0].risk.clone().unwrap()
+    let bare = LeftRun {
+        plugin: None,
+        notes: None,
+        ..left_run()
     };
-    add("Risk", vec![json(&accounts[0].risk), json(&risk)]);
-    add("LostRun", vec![json(&lost_run())]);
+    add("LeftRun", vec![json(&left_run()), json(&bare)]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -573,17 +647,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
+    add("WorkflowUse", vec![json(&workflow_use())]);
     add("Refused", bundles().refused.iter().map(json).collect());
-    add("Plugins", vec![json(&plugins())]);
-    let silent = Plugin {
-        accounts: vec![],
-        agreed_at: None,
-        sign_in: None,
-        why: None,
-        blocked: None,
-        yes_at: None,
-        ..plugin()
-    };
     let unused = Reader {
         last_used_at: None,
         cut_off: true,
@@ -601,26 +666,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Draft", vec![json(&draft()), json(&short), json(&given)]);
     add("Mentions", vec![json(&draft().mentions)]);
-    add("Plugin", vec![json(&plugin()), json(&silent)]);
-    add("MissingPlugin", vec![json(&missing_plugin())]);
-    let unknown = PluginAccount {
-        tool: None,
-        why: None,
-        account: None,
-        confirmed_at: None,
-        changed: None,
-        room: None,
-        ..plugin().accounts.remove(0)
-    };
-    let known = json(&plugin().accounts[0]);
-    add("PluginAccount", vec![known, json(&unknown)]);
-    let mut bare = closed_room();
-    bare.readable[0].sign_in = None;
-    let rooms = [closed_room(), bare];
-    add("ClosedRoom", vec![json(&rooms[0])]);
-    let paths = rooms.iter().map(|room| json(&room.readable[0]));
-    add("RoomPath", paths.collect());
-    add("RoomServer", vec![json(&rooms[0].servers[0])]);
     add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",
@@ -691,6 +736,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
             vec![json(&Refusal {
                 archived_project: Some(s("tide")),
+                archive_blocked: Some(blocked),
                 ..Refusal::new(Problem::Blocked, "No.")
             })],
         ]
@@ -727,6 +773,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let new_one = ArtifactSummary {
         icon: None,
         link: None,
+        place: None,
         version: None,
         acts_as: None,
         read_at: None,
@@ -739,7 +786,6 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         summary: new_one.clone(),
         panel: None,
         began_again_at: None,
-        place: None,
         place_before: None,
         by_itself: None,
         after_draft: None,
@@ -959,12 +1005,13 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "CheckThen",
+    "ClearThis",
     "CheckNews",
     "Fate",
     "Cannot",
+    "Interrupted",
     "ReviewThen",
     "Preparing",
-    "Unseen",
     "TheirFile",
     "Untouched",
     "VersionOf",
@@ -1001,6 +1048,7 @@ const PARTS: &[&str] = &[
     "SetAside",
     "SettingsShown",
     "Skill",
+    "Hears",
     "Steered",
     "SuggestedAccept",
     "WorkflowChange",
@@ -1021,6 +1069,8 @@ const PARTS: &[&str] = &[
     "WarnedTask",
     "Wish",
     "SaidNo",
+    "RulesRest",
+    "RuleWould",
     "WishToSend",
     "WithThread",
     "WishedIn",
@@ -1090,6 +1140,7 @@ fn the_host_reads_what_the_client_sends() {
             "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
+            "ClearStorage" => reads::<ClearStorage>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
@@ -1100,10 +1151,12 @@ fn the_host_reads_what_the_client_sends() {
             "LineOptional" => reads::<LineOptional>(name, &body, required),
             "LetMove" => reads::<LetMove>(name, &body, required),
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
+            "LetLogsGo" => reads::<LetLogsGo>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
+            "SeenDesign" => reads::<SeenDesign>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
             "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
             "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),
@@ -1130,6 +1183,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "RefreshLead" => reads::<RefreshLead>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "InterruptWith" => reads::<InterruptWith>(name, &body, required),
+            "InterruptWithNote" => reads::<InterruptWithNote>(name, &body, required),
             "ChangeWords" => reads::<ChangeWords>(name, &body, required),
             "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
@@ -1137,7 +1192,7 @@ fn the_host_reads_what_the_client_sends() {
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
-            "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "Looked" => reads::<Looked>(name, &body, required),
             "StartThread" => reads::<StartThread>(name, &body, required),
             "WriteInThread" => reads::<WriteInThread>(name, &body, required),
             "SeeThread" => reads::<SeeThread>(name, &body, required),
@@ -1147,11 +1202,8 @@ fn the_host_reads_what_the_client_sends() {
             "LetDraft" => reads::<LetDraft>(name, &body, required),
             "OpenedDraft" => reads::<OpenedDraft>(name, &body, required),
             "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
-            "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
-            "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
-            "AcceptLost" => reads::<AcceptLost>(name, &body, required),
-            "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetAtLimit" => reads::<SetAtLimit>(name, &body, required),
+            "SetKeeps" => reads::<SetKeeps>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetFavorite" => reads::<SetFavorite>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
@@ -1160,6 +1212,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
             "BeginWithLead" => reads::<BeginWithLead>(name, &body, required),
+            "CreateFolder" => reads::<CreateFolder>(name, &body, required),
+            "Checkout" => reads::<Checkout>(name, &body, required),
             "FreshProject" => reads::<FreshProject>(name, &body, required),
             "NewAim" => reads::<NewAim>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),
@@ -1180,6 +1234,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartsShown" => reads::<StartsShown>(name, &body, required),
             "StartByItself" => reads::<StartByItself>(name, &body, required),
             "AskFirst" => reads::<AskFirst>(name, &body, required),
+            "LetRulesAct" => reads::<LetRulesAct>(name, &body, required),
+            "RestShown" => reads::<RestShown>(name, &body, required),
             "TakeUpTask" => reads::<TakeUpTask>(name, &body, required),
             "Rest" => reads::<Rest>(name, &body, required),
             "LeaveOut" => reads::<LeaveOut>(name, &body, required),

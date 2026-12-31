@@ -372,6 +372,13 @@ impl Orchard {
                 }
                 Ok(())
             };
+            // A kind that never asks can write as soon as it starts.
+            if matches!(asked.last, Last::Rollout)
+                && !kind.asks_before.contains(&asked.runs)
+                && let Err(why) = decide()
+            {
+                return (id, Acted::Refused(why), decision);
+            }
             let (acted, _) =
                 kind.act_checked(
                 Ask {
@@ -398,8 +405,10 @@ impl Orchard {
             .await
             .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
         // It can be gone before Orchard looks again, and what was held waits for a tap all the same.
-        if matches!(acted, Acted::Held(_)) {
-            self.store.held_there(SPACE, artifact).await?;
+        if let Acted::Held(_, version) = &acted {
+            self.store
+                .held_there(SPACE, artifact, version.as_deref())
+                .await?;
         }
         if let Some(plan) = pending {
             match (decision, &acted) {
@@ -437,7 +446,7 @@ impl Orchard {
                 (store::ActionState::Asked, says)
             }
             Acted::Did { says, .. } => (store::ActionState::Did, says),
-            Acted::Refused(why) | Acted::AccountChanged(why) | Acted::Held(why) => {
+            Acted::Refused(why) | Acted::AccountChanged(why) | Acted::Held(why, _) => {
                 (store::ActionState::Refused, why)
             }
             Acted::Unsure(why) => (store::ActionState::Unsure, why),

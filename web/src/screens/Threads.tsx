@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -14,22 +14,23 @@ import { afterMenu, PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
-import { arrive, onTab, staysThere } from "../ui/focus.ts";
+import { arriveToWrite, onTab } from "../ui/focus.ts";
+import { beganBefore, beganOn, SETTLES } from "../ui/moved.ts";
 import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
-import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { accountName, clockOnly, tooLong } from "../ui/words.ts";
+import { VoiceContext, useChange, useCreation, useDemo, useDraft, useHost, useRead, useSending, useStatus } from "../ui/use.ts";
+import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
-import { chosenAccount, notReady } from "./facts.ts";
+import { billChanged, chosenAccount, notReady, whoGets } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Became } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { type Paying, Pays, usePayer } from "./Payer.tsx";
+import { type Paying, usePayer } from "./Payer.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
@@ -53,15 +54,9 @@ export function NewThreadPage() {
 function Begin({ last }: { last: Thread | undefined }) {
   const [draft = { text: "" }, keep] = useDraft<Draft>("new-thread");
   const accounts = useAccounts().value;
-  const change = useChange(undefined, true);
+  const { change, unsure, sent: told, send, forget } = useCreation<Thread, StartThread>(paths.threads, "new-thread");
   const tap = useRef<HTMLButtonElement>(null);
-  const unsure = useUnsure(paths.threads);
-  const sending = useSending(paths.threads);
-  // What was sent, as long as nobody knows what became of it. Only the very same is safe to repeat: anything else would be a second thread.
-  const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
-  const over = told !== undefined && !unsure && !sending;
-  useEffect(() => { if (over) tell(undefined); }, [over, tell]);
-  useEffect(() => { if (!staysThere()) arrive(document.getElementById("new-thread")); }, []);
+  useEffect(() => arriveToWrite("new-thread"), []);
   const set = (more: Partial<Draft>) => {
     const next = { ...draft, ...more };
     keep(next.text || next.folder ? next : undefined);
@@ -78,7 +73,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   // While nobody knows what became of a tap, it is about the commit that was sent.
   const reads = !told ? folder.shown : told.folder === undefined ? undefined : { ...folder.shown, path: told.folder, ...(told.git !== undefined && { git: told.git }), ...(told.commit !== undefined && { commit: told.commit }) };
   const shown = useShown(accounts && { payer: payer.facts, folder: reads }, {
-    payer: (was, now) => (text ? payer.changed(was, now, true) : undefined),
+    payer: (was, now) => (text ? payer.changed(was, now, true) : billChanged(payer.of(was), payer.of(now))),
     // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
     // one is a change like any other.
     folder: (was, now) => (told ? undefined : folderChanged(was, now)),
@@ -88,11 +83,10 @@ function Begin({ last }: { last: Thread | undefined }) {
   const [leadsTo, confirm] = useState<string>();
   const { git } = folder.found.value ?? {};
   const confirmed = sure && leadsTo === git;
-  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (!text ? "Write your message first."
+  // A repeat can find a thread that was started before the account or the folder changed.
+  const off = told ? undefined : tooLong("The message", text, LONGEST_MESSAGE) ?? (!text ? "Write your message first."
     : !account ? "Choose who answers first."
-    : notReady(account) ?? payer.off
-    // What was sent once is asked for again as it was, wherever the folder stands by now.
-    ?? (told ? undefined : notFound(folder, confirmed)));
+    : notReady(account) ?? payer.off ?? notFound(folder, confirmed));
   const closed = change.busy || unsure;
   const tries = Boolean(text && account?.limit);
   const reading = (told ?? draft).folder ?? "";
@@ -100,19 +94,18 @@ function Begin({ last }: { last: Thread | undefined }) {
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <Field id="new-thread" label="What do you want to think over?" placeholder="Think something over with an agent…" busy={closed} tap={tap} written={{ text: draft.text, told: undefined, set: (text = "") => set({ text }) }}
         tools={<ThreadTool accounts={accounts} of={paying} sent={told !== undefined} disabled={closed} />}>
-        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={[notesOf("new-thread", account), reading && FOLDER_SAYS].filter(Boolean).join(" ")} onAct={(was) => {
+        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} who={whoGets(payer.of(payer.facts), payer.says, payer.more?.(payer.facts), folder.shown)} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={[notesOf("new-thread", account), reading && FOLDER_SAYS].filter(Boolean).join(" ")} onAct={(was) => {
           const by = payer.of(was.payer);
           if (!by) return;
           const { path, git, commit } = was.folder ?? {};
           const reads = path !== undefined && git !== undefined && commit !== undefined && { folder: path, git, commit };
           const now = told ?? { text, ...chosenAccount(by), ...payer.more?.(was.payer), ...reads };
-          tell(now);
-          void change.send<Thread, StartThread>(paths.threads, now, {
-            say: "The agent has started and gets your message", sent: "new-thread", copies: now.folder !== undefined, done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
+          send(now, {
+            say: "The agent has started and gets your message", copies: now.folder !== undefined, done: choosing.drop, next: ({ id }) => go(href(["threads", id])),
           });
         }}>{tries ? "Try anyway" : SEND}</Act>
       </Field>
-      {unsure && <Unsure at={paths.threads} what="thread" where="the threads" />}
+      {unsure && <Unsure at={paths.threads} what="thread" where="the threads" onForget={forget} />}
       {!demo && (
         <fieldset disabled={closed}>
           <FolderField typed={reading} told={told} unsure={unsure} account={account} folder={folder} onType={(folder) => set({ folder })} confirmed={confirmed} mayConfirm={!shown.changed.length}
@@ -130,7 +123,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
   return (
     <Tool account={account}>
       <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
-        {account && <><Pays account={account} /><Known account={account} who="thread" /></>}
+        {account && <Known account={account} />}
       </ModelPicker>
       {account && <NotListed brief account={account} asks={agent?.asks} />}
     </Tool>
@@ -139,7 +132,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
   is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
-  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
+  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, interrupts: `${paths.read.threadTalk(id)}/interrupt`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
 });
 
 export function ThreadPage({ id }: { id: string }) {
@@ -217,7 +210,7 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const { busy, put } = usePutAway(thread, newest, "thread-tools");
   // Its answer would only bring the thread back.
-  const works = status === "working";
+  const works = status === "working" || isGoingOn(thread.run);
   const settled = place === "settled";
   const settle = settled ? "Take it back" : "Settle";
   const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";
@@ -230,16 +223,16 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
         <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
           <PopoverTrigger ref={sign} render={<Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} />}><Snoozed /><span className={WORDS}>{snoozes}</span></PopoverTrigger>
           <PopoverContent align="end" anchor={() => (sign.current?.checkVisibility() ? sign : menu).current} finalFocus={() => (sign.current?.checkVisibility() ? sign : menu).current} aria-label="Snooze" className="w-72 p-1.5">
-            <Until place={place} until={thread.until} put={(until) => { snooze(false); put(until !== undefined, until); }} />
+            <Until thread={id} place={place} until={thread.until} put={(on, until) => { if (put(on, until !== undefined, until)) snooze(false); }} />
           </PopoverContent>
         </Popover>
-        <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onClick={() => put(!settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
+        <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onKeyDown={notHeld} onClick={({ currentTarget }) => put(currentTarget, !settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
         <PanelLink panel={turn} className={cn(buttonVariants(), SIZE, TURN, ROOM)}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
         <DropdownMenu>
           <DropdownMenuTrigger ref={menu} id="more-thread" render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
-            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(undefined, !settled)}>{settle}</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn)}>Turn into a task</DropdownMenuItem>
             <DropdownMenuItem onClick={() => afterMenu(`log.${id}`)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
@@ -249,12 +242,24 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   );
 }
 
+/** Enter that is still held down was meant for whatever had the focus before, or for what this button did before. */
+const notHeld = (event: KeyboardEvent) => { if (event.repeat && event.key === "Enter") event.preventDefault(); };
+
 /** So long something has to stand on the page before a tap can be meant for it too. */
 const STOOD = 1000;
 
-/** Settles the thread, snoozes it until a time, or takes it back. `near` is where a refusal belongs. */
-export function usePutAway({ id, status, run: { generation } }: Thread, newest: number, near?: string) {
+/**
+ * Settles the thread, snoozes it until a time, or takes it back. "Settle" becomes "Take it back" at the same place, also under a
+ * finger, if that happened elsewhere, and between the two taps of a double tap. So a tap does nothing that began before the
+ * thread stood as it does now, right after it, or on another button. `near` is where a refusal belongs, and `now` is where the
+ * page shows that the thread is, and until when.
+ */
+export function usePutAway({ id, status, run: { generation }, ...thread }: Thread, newest: number, near?: string, { place, until: ends }: Pick<Thread, "place" | "until"> = thread) {
   const change = useChange(near);
+  const at = `${paths.thread(id)}/away`;
+  // The menu and the page of a thread can both send, and the Host's client drops the second one without a word.
+  const sending = useSending(at);
+  const { troubles } = useContext(VoiceContext);
   const clock = useClock();
   const working = status === "working";
   // The Host refuses an older one, so nothing that has just come in goes out of sight with a tap that was meant before it. A
@@ -264,11 +269,29 @@ export function usePutAway({ id, status, run: { generation } }: Thread, newest: 
     const timer = setTimeout(() => stands({ newest, generation, working }), STOOD);
     return () => clearTimeout(timer);
   }, [newest, generation, working]);
-  const put = (away: boolean, until?: Date) => {
+  const from = useRef<number>(undefined);
+  const said = useRef(false);
+  useLayoutEffect(() => {
+    // Nobody aims at anything else where nothing was before.
+    from.current = performance.now() + (from.current === undefined ? 0 : SETTLES);
+    said.current = false;
+  }, [id, place, ends, newest, generation, working]);
+  /** Whether it was sent. A row of the menu names no button, because the menu asks where the tap began, and lets a mouse slide there from its own button. */
+  const put = (on: Element | undefined, away: boolean, until?: Date) => {
+    if (beganBefore(from.current!) || on && !beganOn(on)) {
+      // In a choice of a time that stands above its button the words move the rows as they come.
+      if (!said.current && on?.closest("[data-slot=popover-content]")) {
+        said.current = true;
+        from.current = performance.now() + SETTLES;
+      }
+      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: [untilPlace(id), ...(near !== undefined ? [near] : [])], focus: false, at: paths.thread(id) });
+      return false;
+    }
     const say = !away ? "The thread is back" : until ? `Snoozed. It comes back at ${clock(until)}, or with the next answer` : "Settled. It comes back with the next message";
-    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, { ...stood, away, ...(until && { until: until.getTime() }) }, { say, shows: paths.read.thread(id) });
+    void change.send<Thread, PutAway>(at, { ...stood, away, ...(until && { until: until.getTime() }) }, { say, shows: paths.read.thread(id) });
+    return true;
   };
-  return { busy: change.busy, put };
+  return { busy: change.busy || sending, put };
 }
 
 /** Opens a long menu where its choice is, and not at midnight. */
@@ -279,8 +302,11 @@ function showIt(row: HTMLElement | null) {
   });
 }
 
+/** Two threads can each say something, and a choice shows only what is about its own. */
+const untilPlace = (thread: string) => `thread-until.${thread}`;
+
 /** Until when. Without a time it is back now. */
-export function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (until?: Date) => void }) {
+export function Until({ thread, place, until, put }: { thread: string; place: Thread["place"]; until: string | undefined; put: (on: Element, until?: Date) => void }) {
   const host = useHost();
   const clock = useClock();
   const { hours } = useSettings();
@@ -296,10 +322,11 @@ export function Until({ place, until, put }: { place: Thread["place"]; until: st
   const over = chosen <= now();
   const id = useId();
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+    // The words of a refusal stay in sight also where the choice has no room to grow.
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 [&>.trouble]:sticky [&>.trouble]:bottom-0 [&>.trouble]:z-1" onKeyDown={notHeld}>
       {place === "snoozed" && until !== undefined && <p className="px-2 pt-1 text-sm text-muted-foreground">Snoozed until <When at={until} />.</p>}
-      {place !== "yours" && <Button variant="ghost" className={ONE} onClick={() => put()}>Take it back now</Button>}
-      {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={() => put(at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
+      {place !== "yours" && <Button variant="ghost" className={ONE} onClick={({ currentTarget }) => put(currentTarget)}>Take it back now</Button>}
+      {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={({ currentTarget }) => put(currentTarget, at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
       <Button variant="ghost" className={ONE} aria-expanded={other} aria-controls={other ? id : undefined} onClick={() => choose(!other)}>Another day or time<ChevronRight className={cn("ml-auto size-4 text-muted-foreground", other && "rotate-90")} /></Button>
       {other && (
         <div id={id} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-2 pt-2 pb-1">
@@ -313,11 +340,12 @@ export function Until({ place, until, put }: { place: Thread["place"]; until: st
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button aria-describedby={tried && over ? `${id}-wrong` : undefined} onClick={() => { setTried(true); if (!over) put(chosen); }}>Snooze</Button>
+            <Button aria-describedby={tried && over ? `${id}-wrong` : undefined} onClick={({ currentTarget }) => { setTried(true); if (!over) put(currentTarget, chosen); }}>Snooze</Button>
           </div>
           {tried && over && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">This time is over already.</p>}
         </div>
       )}
+      <Place id={untilPlace(thread)} />
     </div>
   );
 }
@@ -360,7 +388,8 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
   return <div ref={mark} className="h-px" />;
 }
 
-const FIELD = "in-thread";
+/** Two threads can stand beside each other. */
+const fieldOf = (thread: string) => `in-thread-${thread}`;
 
 function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage[]; accounts: Account[] | undefined }) {
   const { id, run, status, isEnding, reads, place, until } = thread;
@@ -373,9 +402,9 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   });
   // An agent at work gets the words without the choice, which stays for the next one.
   const starts = written.told ? !written.told.working : !works;
-  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(FIELD)); }, [id]);
+  useEffect(() => { if (!onTab()) arriveToWrite(fieldOf(id)); }, [id]);
   return (
-    <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
+    <Composer to={theAgent(thread)} talk={talk} written={written} id={fieldOf(id)} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}
       tools={<>
         <ThreadTool accounts={accounts} of={paying} sent={works || written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />

@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection};
 
-use crate::{results::starts_anew, values::json};
+use crate::{artifact_links::ends_waits, results::starts_anew, values::json};
+
+/// Why an agent of a step that was off waits for nothing any more.
+pub(crate) const SWITCHED_OFF: &str = "You approved the brief without this phase meanwhile.";
 
 /// The kind of what is optional. The two can have the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -479,7 +482,7 @@ pub(crate) async fn off_in(
 
 /// After an approval. What a later step did while one before it was off is not built on that one, so it
 /// counts no more once that one is on. Only a later step that is off itself can have done anything, see
-/// [`Fixed::Passed`].
+/// [`Fixed::Passed`]. And whatever an agent waited for before its step was off starts nothing any more.
 pub(crate) async fn came_in(
     tx: &mut SqliteConnection,
     space: &str,
@@ -488,7 +491,11 @@ pub(crate) async fn came_in(
 ) -> Result<()> {
     let still = off_in(tx, space, task).await?;
     let came = (was_off.iter()).filter(|step| still.iter().all(|one| one.id != step.id));
-    let came: Vec<_> = came.map(|step| &step.id).collect();
+    let came: Vec<_> = came.collect();
+    for step in &came {
+        ends_waits(tx, space, task, Some(&step.id), SWITCHED_OFF).await?;
+    }
+    let came: Vec<_> = came.iter().map(|step| &step.id).collect();
     if came.is_empty() {
         return Ok(());
     }

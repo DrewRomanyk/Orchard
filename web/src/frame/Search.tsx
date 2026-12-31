@@ -3,13 +3,13 @@ import { CommandDialog, type Found } from "../components/command.tsx";
 import { Plus } from "../components/icons.tsx";
 import { came, instead, landed } from "../ui/focus.ts";
 import { ProjectLine, ProjectMark, TaskName } from "../ui/project.tsx";
+import { isHeld, mac } from "../ui/keys.ts";
 import { go } from "../ui/route.ts";
 import { find } from "./find.ts";
 import { Glyph } from "./Glyph.tsx";
 import type { Work } from "./Sidebar.tsx";
 import { stateWord } from "../ui/words.ts";
 
-const mac = /^(Mac|iP)/.test(navigator.platform);
 export const SEARCH_KEYS = mac ? "⌘K" : "Ctrl K";
 export const NEW_TASK_KEYS = mac ? "⌥N" : "Alt N";
 export const SIDEBAR_KEYS = mac ? "⌘B" : "Ctrl B";
@@ -19,7 +19,7 @@ export function useCommandKey(letter: string, toggle: () => void, on = true): vo
   useEffect(() => {
     if (!on) return undefined;
     const press = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== letter || event.shiftKey || event.altKey || event.repeat || !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+      if (event.key.toLowerCase() !== letter || event.shiftKey || event.altKey || event.repeat || !isHeld(event)) return;
       event.preventDefault();
       toggle();
     };

@@ -9,8 +9,9 @@ use crate::{
     Store,
     artifact_links::{About, Linked, LinkedBy, NewLink, link, stands_at},
     board::{Board, tick},
+    came_back::linked_late,
     commands::{Refusal, Tap, Tapped, Touches},
-    drafted::{HAS_YES, is_ending},
+    drafted::{GIVEN, is_ending},
     lines,
     read::upstream,
     requests_outside::holds,
@@ -404,7 +405,7 @@ pub(crate) async fn sending(
     let allowed = match allowed {
         None => None,
         Some((says, rule, wish, by_rule)) => {
-            let of = (&*task, row.try_get("result")?);
+            let of = (&*task, row.try_get("result")?, row.try_get("id")?);
             let by = (Gives::of(rule, of_design), &*wish.unwrap_or_default());
             let counts = by_rule && wishes::stops(tx, space, of, by).await?.is_none();
             let tries = row.try_get::<i64, _>("tries")? - row.try_get::<i64, _>("stopped")?;
@@ -718,9 +719,24 @@ async fn try_again(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<(
     )
     .bind(space)
     .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    // A look that found it before says nothing about this time, and still tells of the ones before it.
+    sqlx::query(
+        "UPDATE artifacts SET newest_sent=(SELECT o.id FROM sendings n JOIN sendings o ON o.space=n.space
+            AND o.task=n.task AND o.rowid<n.rowid WHERE n.space=?1 AND n.id=?2 ORDER BY o.rowid DESC LIMIT 1)
+        WHERE space=?1 AND newest_sent=?2",
+    )
+    .bind(space)
+    .bind(id)
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// How the owner's tap on "Finish" is written down. `shown` is the try before it.
+fn goes_on_with(task: &str, shown: (&str, i64)) -> String {
+    json(&("send on", task, shown))
 }
 
 fn tried_again(old: SendingView) -> SendingView {
@@ -758,7 +774,7 @@ async fn what_stops(
     }
     if let Some(rule) = rule {
         let by = (Gives::of(rule, of_design), &*wish.unwrap_or_default());
-        if let Some(why) = wishes::stops(tx, space, (&task, &result), by).await? {
+        if let Some(why) = wishes::stops(tx, space, (&task, &result, id), by).await? {
             return Ok(Some(why));
         }
     }
@@ -772,6 +788,35 @@ async fn what_stops(
     }
     let same_place = same_place(tx, space, &project, &one.what).await?;
     Ok((!same_place).then_some(Stops::Elsewhere))
+}
+
+/// The one with which a right would go on now if the task had not come back: it was cut short, or a try of it is under
+/// way since before that and stops before anything leaves. Once Orchard asks for the pull request nothing holds it back.
+pub(crate) async fn rests(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
+    let one: Option<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT id, result, allowed_by, coalesce(wish,'') FROM sendings
+        WHERE space=? AND task=? AND later IS NULL AND allowed_by IS NOT NULL AND rule_ended=0
+            AND (state='sending' AND asked=0 OR state='half' AND let_be=0 AND tries-stopped<=1)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, result, rule, wish)) = one else {
+        return Ok(None);
+    };
+    let stops = wishes::stops(
+        tx,
+        space,
+        (task, &result, &id),
+        (Gives::Project(rule), &wish),
+    )
+    .await?;
+    Ok(matches!(stops, Some(Stops::CameBack(_))).then_some(id))
 }
 
 /// A try that is stopped here is not the one that a right has, so it goes on once nothing stops it.
@@ -918,6 +963,7 @@ impl Store {
             } else {
                 of.is_new
             }
+            && of.came_back.is_none()
             && of.needs.is_none()
             && wishes::is_due(&mut tx, space, of).await?
             && still_so(&mut tx, space, (&project, task), (new, of_design)).await?;
@@ -936,7 +982,7 @@ impl Store {
             let place = (&*new.host, &*new.repository, onto);
             let artifact = earlier.as_ref().and_then(|old| old.artifact.as_deref());
             if holds(&mut tx, space, place).await?
-                || is_ending(&mut tx, space, place, artifact).await?
+                || is_ending(&mut tx, space, place, (artifact, &new.parent)).await?
             {
                 return Ok(None);
             }
@@ -1001,7 +1047,8 @@ impl Store {
         }
         if let Some(onto) = old.what.onto {
             let place = (&*old.what.host, &*old.what.repository, onto);
-            if is_ending(&mut tx, space, place, old.artifact.as_deref()).await? {
+            let there = (old.artifact.as_deref(), &*old.what.parent);
+            if is_ending(&mut tx, space, place, there).await? {
                 return Ok(None);
             }
         }
@@ -1077,7 +1124,7 @@ impl Store {
         shown: (&str, i64),
     ) -> Result<Tapped<SendingView>> {
         let space = tap.space;
-        let what = json(&("send on", task, shown));
+        let what = goes_on_with(task, shown);
         let mut tx = self.write().await?;
         // Of a complete initiative too, like the first tap.
         let old = this_or_newer(&mut tx, space, (task, shown.0)).await?;
@@ -1119,6 +1166,21 @@ impl Store {
             allowed: None,
             ..tried_again(old)
         }))
+    }
+
+    /// Whether a tap of the owner began this try, and not a right of theirs. One that a right sent first
+    /// can go on with a tap.
+    pub async fn is_by_tap(&self, space: &str, task: &str, now: (&str, i64)) -> Result<bool> {
+        let (id, tries) = now;
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM commands
+                WHERE space=?1 AND (request=?2 OR about=?2 AND what=?3))",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(goes_on_with(task, (id, tries - 1)))
+        .fetch_one(&self.0)
+        .await
     }
 
     /// The owner leaves one as it is that did not get to the end. `was` is what is known of it, and
@@ -1534,9 +1596,9 @@ impl Store {
                 };
                 let is_there = stands_at(&mut tx, space, &new).await?;
                 // Nobody named a rule for a draft, because the yes after it does that. So it must still come.
-                let has_yes: bool = sqlx::query_scalar(&format!(
+                let given: bool = sqlx::query_scalar(&format!(
                     "SELECT EXISTS (SELECT 1 FROM artifacts a
-                        WHERE a.space=? AND a.kind=? AND a.theirs=? AND {HAS_YES})"
+                        WHERE a.space=? AND a.kind=? AND a.theirs=? AND {GIVEN})"
                 ))
                 .bind(space)
                 .bind(kind)
@@ -1544,7 +1606,7 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await?;
                 let agreed = of_design || confirms.as_deref() == Some(kind);
-                let named = is_there && agreed && !(draft && has_yes);
+                let named = is_there && agreed && !(draft && given);
                 let by = (LinkedBy::Owner, &*who, named);
                 let (Linked::New(ids) | Linked::Already(ids)) =
                     link(&mut tx, space, new, by, now).await?
@@ -1561,6 +1623,7 @@ impl Store {
                 .bind(&ids.link)
                 .execute(&mut *tx)
                 .await?;
+                linked_late(&mut tx, space, (&task, id), &ids.artifact).await?;
                 (ids.artifact, LinkedSending::Linked)
             }
         };

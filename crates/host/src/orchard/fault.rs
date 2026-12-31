@@ -213,52 +213,6 @@ pub fn disk(real: orchard_core::room::Disk) -> orchard_core::room::Disk {
     real
 }
 
-/// Whether agents start in closed rooms already, because `ORCHARD_OPENS_ROOMS` is set. Goes once every
-/// owner can start one.
-pub fn opens_rooms() -> bool {
-    let is_set = std::env::var_os("ORCHARD_OPENS_ROOMS").is_some();
-    opens(cfg!(debug_assertions), is_set)
-}
-
-fn opens(is_debug: bool, is_set: bool) -> bool {
-    is_debug && is_set
-}
-
-#[cfg(test)]
-#[test]
-fn only_a_debug_build_opens_rooms() {
-    assert!(opens(true, true) && !opens(true, false));
-    assert!(!opens(false, true) && !opens(false, false));
-}
-
-/// Whether nobody finds this server now, as when the name service is down. `ORCHARD_LOST` names a file
-/// with such servers, one in a line.
-#[cfg(debug_assertions)]
-pub fn is_lost(server: &str) -> bool {
-    let lost = std::env::var_os("ORCHARD_LOST").and_then(|file| std::fs::read_to_string(file).ok());
-    lost.is_some_and(|lost| lost.lines().any(|one| one == server))
-}
-
-#[cfg(not(debug_assertions))]
-pub fn is_lost(_: &str) -> bool {
-    false
-}
-
-/// The search for a server gets no answer while the file that `ORCHARD_HANGS` names has it in a line.
-#[cfg(debug_assertions)]
-pub fn hangs(server: &str) {
-    let Some(file) = std::env::var_os("ORCHARD_HANGS") else {
-        return;
-    };
-    let is_there = |names: String| names.lines().any(|one| one == server);
-    while std::fs::read_to_string(&file).is_ok_and(is_there) {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-}
-
-#[cfg(not(debug_assertions))]
-pub fn hangs(_: &str) {}
-
 /// Whether what a tool said is old at once, because `ORCHARD_ANSWERS_AGE` is set.
 #[cfg(debug_assertions)]
 pub fn answers_age() -> bool {

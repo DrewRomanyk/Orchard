@@ -23,6 +23,8 @@ export function href(path: string[], params: Params = {}): string {
 /** What stands for a project that is not there yet, where one could choose another. */
 export const NEW = "new";
 
+/** Where the owner says what they want to reach in a project, or in a new one. */
+export const initiativeAt = (project: string): string => href(project === NEW ? ["new-initiative"] : ["projects", project, "new-initiative"]);
 /** Where the owner says what a project needs, or what a new one should be. `draft` is the number of what a connected tool wrote. */
 export const promptAt = (project: string, draft?: number): string => href(project === NEW ? [NEW] : ["projects", project, "new"], { draft });
 
@@ -67,11 +69,16 @@ interface Entry {
   from?: string;
   /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
-  /** The step from which the first panel beside this page was opened. Closing the panel goes back there, over all of its tabs. */
-  under?: { at: number; hash: string };
+  under?: Under;
   /** Where the owner was when they opened what Back takes away again. */
   spot?: Spot;
 }
+
+/**
+ * The step from which the first panel beside this page was opened. Closing the panel goes back there, over all of its tabs. If the
+ * page showed something itself then, that step has one of its own, where the page stood without it.
+ */
+interface Under { at: number; hash: string; under?: Under | undefined }
 
 /** Where the owner was on a page, and which link they left it by. */
 interface Spot {
@@ -92,7 +99,7 @@ export const cameBack = (): boolean => returned;
 /** The step that Forward ends at. */
 let last = 0;
 /** After loading the page again only the browser knows whether there is one, if it is new enough to say so. */
-const browser = () => (window as { navigation?: { canGoForward: boolean } }).navigation;
+const browser = () => (window as { navigation?: { canGoForward: boolean; currentEntry: { index: number } | null } }).navigation;
 let link: HTMLAnchorElement | undefined;
 let goal: Spot | undefined;
 /** Whether the tab of this address was closed since. `leaving` goes with this step. */
@@ -103,24 +110,56 @@ export function passBy(closed: WasClosed): () => void {
   wasClosed = closed;
   return () => { wasClosed = () => false; };
 }
+/** Whether the page of this address shows itself what its panel names, because there is no room for one. */
+let unfolded: (place: Place) => boolean = () => false;
+export function showsItself(which: (place: Place) => boolean): () => void {
+  unfolded = which;
+  return () => { unfolded = () => false; };
+}
 /** Between two steps, because the one that came is passed by. */
 let passing = false;
 /** The step that comes next gets this address in place of its own. */
 let becomes: string | undefined;
+
+/** How a step ended that the page takes back by itself. */
+interface Stepped {
+  /** What had the focus right before the page changed. What the page gives the focus as it changes is no step of the owner. */
+  had: Element | null;
+  /** It led to another page, because somebody went there before the browser took it. */
+  away: boolean;
+}
+/** The browser takes a step back only later, and on a busy computer after more than one frame. Until then the page is where it was. */
+let coming: { arrived: Promise<Stepped>; end: (how: Stepped) => void } | undefined;
+function goBack(by = -1): void {
+  if (!coming) {
+    let end: (how: Stepped) => void = () => {};
+    coming = { arrived: new Promise((done) => { end = done; }), end };
+  }
+  history.go(by);
+}
+/** Until the page is where such a step leads, as when a panel is done. Undefined if none is on its way. */
+export const stepping = (): Promise<Stepped> | undefined => coming?.arrived;
+/** Chrome keeps 50 steps, and does nothing at all if one asks for an older one. */
+const isKept = (by = -1): boolean => -by <= (browser()?.currentEntry?.index ?? history.length - 1);
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
 
-const here = () => place;
+/** Where the owner is now. After any step, also one that leads to the same address, it is another object. */
+export const here = (): Place => place;
 
 /** Where the owner is. It changes with every step, so each step draws the page that belongs to it. */
 export const usePlace = (): Place => useSyncExternalStore(subscribe, here, here);
 
-function arrive(): void {
+/** `went` is a step to somewhere new, as by a link, and not one back or forward. */
+function arrive(went = false): void {
+  const [had, was] = [document.activeElement, place.path.join("/")];
   place = parse(location.hash);
   for (const listener of listeners) listener();
+  coming?.end({ had, away: went && place.path.join("/") !== was });
+  coming = undefined;
 }
 
 /** Several links of a page can lead to the same place. */
@@ -168,7 +207,7 @@ export function openAddress(later: (code: string) => void): string | undefined {
     if (!old) history.replaceState(entry, "");
     if (old && becomes === undefined && wasClosed(parse(location.hash), leaving)) {
       // The step before one that `opened` a tab is on the same page. One that a link led to stays a step, without the panel.
-      if (entry.opened && (way < 0 || Number.isFinite(last) && entry.at < last)) {
+      if (entry.opened && (way < 0 ? isKept() : Number.isFinite(last) && entry.at < last)) {
         passing = true;
         history.go(way);
         return;
@@ -183,7 +222,7 @@ export function openAddress(later: (code: string) => void): string | undefined {
     const { path } = place;
     // Back to a page that was left before it was loaded again also starts at the top.
     if (!goal && (!old || parse(location.hash).path.join("/") !== path.join("/"))) scrollTo(0, 0);
-    arrive();
+    arrive(!old);
     if (code) later(code);
   });
   return first;
@@ -235,13 +274,14 @@ export function go(to: string, { replace = false, opened, closes = false }: { re
   } else {
     leave();
     if (opened) history.replaceState({ ...entry, spot: spots.get(entry.key) }, "");
-    const under = !opened || !next.query.has(PANEL) ? undefined : beside !== null && entry.under || { at: entry.at, hash: place.hash };
+    // Closing leads back to the page, and also to what it shows itself.
+    const under = !opened || !next.query.has(PANEL) ? undefined : beside !== null && !unfolded(place) && entry.under || { at: entry.at, hash: place.hash, under: unfolded(place) ? entry.under : undefined };
     entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}), ...(under && { under }) };
     last = entry.at;
     history.pushState(entry, "", to);
     if (!opened) scrollTo(0, 0);
   }
-  arrive();
+  arrive(true);
 }
 
 /** Back and Forward inside Orchard. They never leave it. Whoever shows them also uses `usePlace`. */
@@ -254,7 +294,7 @@ export const step = {
 
 /** Goes to an address by undoing the step that opened this one, if it came from there. */
 export function back(to: string, closes = false): void {
-  if (entry.opened && entry.from !== undefined && same(entry.from) === same(to)) history.back();
+  if (entry.opened && entry.from !== undefined && same(entry.from) === same(to) && isKept()) goBack();
   else go(to, { replace: true, opened: false, closes });
 }
 
@@ -292,11 +332,15 @@ export function swapPanel(from: string, to: string): void {
 export const fillWithPanel = (full: boolean): void => go(withPanel(place.hash, place.query.get(PANEL) ?? undefined, full), { replace: true });
 /** Its tabs are kept. The steps from one to another are undone together, so that Back does not open them again. */
 export function closePanel(): void {
-  const [to, { under }] = [withPanel(place.hash), entry];
-  if (under && under.at < entry.at && same(withPanel(under.hash)) === same(to)) {
-    // A link led to that step with a panel of its own.
-    if (parse(under.hash).query.has(PANEL)) becomes = to;
-    history.go(under.at - entry.at);
+  const to = withPanel(place.hash);
+  // A step with a panel that the page does not show itself, or not any more.
+  const opens = ({ hash }: Under) => { const there = parse(hash); return there.query.has(PANEL) && (!unfolded(there) || wasClosed(there, leaving)); };
+  let { under } = entry;
+  while (under?.under && opens(under)) under = under.under;
+  if (under && under.at < entry.at && same(withPanel(under.hash)) === same(to) && isKept(under.at - entry.at)) {
+    // A link led to that step with its panel, so there is none before it.
+    if (opens(under)) becomes = to;
+    goBack(under.at - entry.at);
   } else back(to, true);
 }
 /** After the tab that was seen is closed, this one is. If the owner came from there, that step is undone. */
@@ -308,6 +352,6 @@ export const closeInto = (panel: string): void => back(withPanel(place.hash, pan
 export function closeThis(panel: string, all = false): void {
   if (place.query.get(PANEL) !== panel) return;
   leavesWithStep([panel]);
-  if (!all && entry.opened && entry.from !== undefined && parse(entry.from).path.join("/") === place.path.join("/")) history.back();
+  if (!all && entry.opened && entry.from !== undefined && parse(entry.from).path.join("/") === place.path.join("/") && isKept()) goBack();
   else closePanel();
 }

@@ -18,25 +18,6 @@
     ]
   },
   {
-    "cutBy": "Example",
-    "models": [
-      {
-        "efforts": [
-          "low",
-          "high",
-          "max"
-        ],
-        "isDefault": true,
-        "name": "big",
-        "standsFor": "maker-big-2",
-        "title": "Big"
-      },
-      {
-        "name": "gateway-model"
-      }
-    ]
-  },
-  {
     "models": [],
     "why": "Codex does not say which models it has."
   }

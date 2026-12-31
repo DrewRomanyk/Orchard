@@ -7,7 +7,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
-    briefs::{designs, is_a_design, is_design},
+    briefs::{designs, is_a_design, is_design, is_reviewed_first, open_reviews, review_for},
     commands::{Refusal, Tap, Tapped, Touches},
     draft_rights::{self, DraftRight},
     drafts::{End, end},
@@ -74,7 +74,8 @@ pub enum Began<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Writes {
     Brief,
-    Design,
+    /// With the number of the yes to a brief that the owner had when they began.
+    Design(i64),
 }
 
 /// The approval button, with everything that was on screen beside it.
@@ -85,6 +86,9 @@ pub struct Approve<'a> {
     pub newest: i64,
     /// The newest approval, or 0.
     pub publication: i64,
+    /// The newest yes to a brief, or 0 where nobody designs. Another one can have come since, and then this
+    /// design is for an earlier brief than the owner thinks.
+    pub accepted: i64,
     /// The version of the flag and the waits, which the owner approves with the design. See
     /// [`crate::PlanView::version`].
     pub plan: i64,
@@ -97,6 +101,8 @@ pub struct Approve<'a> {
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this. With several changes
     /// [`ChangesShown::left_out`] has all of them.
     pub left_out: Option<&'a str>,
+    /// What the owner knows of a review. `None` where no step of the workflow reviews a design.
+    pub review: Option<Reviewed<'a>>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
     /// The right to open a draft without another tap, if the owner gives it with this one.
@@ -108,6 +114,15 @@ pub struct Approve<'a> {
     pub rollouts: &'a [MayMove<'a>],
     /// The changes that the design names, and what becomes of those that are there.
     pub changes: ChangesShown<'a>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reviewed<'a> {
+    /// The one that says the most about this version, by its result. If the design changed since, it is one of
+    /// a version before, and the owner approves this one knowing that.
+    Saw(&'a str),
+    /// The workflow has a review, none is complete, and the owner says that they want none.
+    Without,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -210,15 +225,18 @@ impl Store {
     }
 
     /// The same for the design of a task where an agent designs. The owner can also write the first one
-    /// by hand.
+    /// by hand. It is for the brief that they had `accepted` when they began, and saved only while that
+    /// one still counts.
     pub async fn revise_design(
         &self,
         tap: Tap<'_>,
         task: &str,
         text: &str,
         after: i64,
+        accepted: i64,
     ) -> Result<Tapped<i64>> {
-        self.edit(tap, task, text, after, Writes::Design).await
+        self.edit(tap, task, text, after, Writes::Design(accepted))
+            .await
     }
 
     async fn edit(
@@ -232,7 +250,7 @@ impl Store {
         let what = json(&("revise", task, text, after));
         let what = match writes {
             Writes::Brief => what,
-            Writes::Design => json(&(what, "design")),
+            Writes::Design(accepted) => json(&(what, "design", accepted)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
@@ -260,14 +278,20 @@ impl Store {
         let has_two = designs(&mut tx, tap.space, task).await?;
         match writes {
             // Its only text, or one from which nobody designs any more.
-            Writes::Design if !has_two => return Ok(Refusal::Missing.into()),
+            Writes::Design(_) if !has_two => return Ok(Refusal::Missing.into()),
+            Writes::Design(accepted)
+                if accepted != newest_yes(&mut tx, tap.space, task).await? =>
+            {
+                return Ok(Refusal::Outdated.into());
+            }
             Writes::Brief if has_two && is_approved => return Ok(Refusal::Outdated.into()),
             _ => {}
         }
         add_revision(&mut tx, tap.space, tap.owner, task, after + 1, text).await?;
-        if writes == Writes::Design {
+        if let Writes::Design(_) = writes {
             is_design(&mut tx, tap.space, task, after + 1, None).await?;
             optional::advise_nothing(&mut tx, tap.space, task).await?;
+            open_reviews(&mut tx, tap.space, task).await?;
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
@@ -303,9 +327,18 @@ impl Store {
         )) + &told(shown.starts)
             + &ends(shown.left_out)
             + &draft_rights::told(shown.drafts)
+            + &match shown.review {
+                None => String::new(),
+                Some(Reviewed::Saw(id)) => json(&("review", id)),
+                Some(Reviewed::Without) => json(&["without a review"]),
+            }
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts)
-            + &lines::told(shown.changes);
+            + &lines::told(shown.changes)
+            + &match shown.accepted {
+                0 => String::new(),
+                accepted => json(&("accepted", accepted)),
+            };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -358,13 +391,13 @@ impl Store {
                 Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
                 None => true,
             };
-        if !same
-            || !optional::fits(&mut tx, space, task, shown.optional).await?
-            || (open, working, undecided) != (closes, stops, outdates)
-        {
-            return Ok(Refusal::Outdated.into());
-        }
-        let number = shown.publication + 1;
+        let (saw, without) = match shown.review {
+            None => (None, false),
+            Some(Reviewed::Saw(id)) => (Some(id), false),
+            Some(Reviewed::Without) => (None, true),
+        };
+        let known = review_for(&mut tx, space, task, shown.revision).await?;
+        let needs = known.is_none() && is_reviewed_first(&mut tx, space, task).await?;
         let counted: Option<i64> = sqlx::query_scalar(
             "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
         )
@@ -379,14 +412,55 @@ impl Store {
                 Ok(changes) => changes,
                 Err(refusal) => return Ok(refusal.into()),
             };
+        let is_another = counted != Some(shown.revision);
+        // The same design with another choice of what is optional leaves every step that stays on as it is.
+        if !same
+            || shown.accepted != newest_yes(&mut tx, space, task).await?
+            || known.as_deref() != saw
+            || without && !needs
+            || !optional::fits(&mut tx, space, task, shown.optional).await?
+            || (open, working, undecided) != (closes, stops, outdates)
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        if needs && !without {
+            return Ok(Refusal::NotReviewed.into());
+        }
+        let number = shown.publication + 1;
+        if is_another {
+            crate::artifact_links::ends_waits(
+                &mut tx,
+                space,
+                task,
+                None,
+                crate::left_out::APPROVED,
+            )
+            .await?;
+        } else if shown.left_out.is_some() || !shown.changes.left_out.is_empty() {
+            for line in &changes.ends {
+                if crate::left_out::left_out(&mut tx, space, line)
+                    .await?
+                    .is_some()
+                {
+                    crate::left_out::end_for_line(
+                        &mut tx,
+                        space,
+                        task,
+                        line,
+                        crate::left_out::WENT_ON,
+                    )
+                    .await?;
+                }
+            }
+        }
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;
         let added = lines::approve(&mut tx, space, (task, number), changes).await?;
         let approved = (number, shown.revision);
-        let flags = match counted == Some(shown.revision) {
-            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
-            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        let flags = match is_another {
+            true => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+            false => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
         };
         if let Err(refusal) = flags {
             return Ok(refusal.into());
@@ -585,6 +659,15 @@ pub(crate) async fn insert(
     optional::insert(tx, space, &id, new.optional, new.advice).await?;
     add_revision(tx, space, author, &id, 1, new.design).await?;
     Ok((id, phases))
+}
+
+/// The number of the owner's newest yes to a brief of this task, or 0.
+async fn newest_yes(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<i64> {
+    sqlx::query_scalar("SELECT coalesce(max(number),0) FROM brief_yes WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
 }
 
 /// Tell one phase which revision is approved now.

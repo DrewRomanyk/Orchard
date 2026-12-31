@@ -14,8 +14,9 @@ export class Proxy {
   up = true;
   /** Holds every change for this long before the Host gets it, in milliseconds. */
   slow = 0;
-  /** Drops the connection after the Host made the change, so the answer never arrives. */
-  loseAnswers = false;
+  /** Drops the connection after the Host made the change, so the answer never arrives. With the end of a path only there,
+   *  because the page also says by itself what the owner has seen, and without that answer it sends nothing more for a while. */
+  loseAnswers: boolean | string = false;
   /** Whether a test ended the page's session, so that the Host refuses it with a reason. */
   ended = false;
   readonly #sent: Sent[] = [];
@@ -51,6 +52,18 @@ export class Proxy {
 
   dropStreams(): void {
     for (const stream of this.#streams) stream.destroy();
+  }
+
+  /** What the Host itself says at this address, as a page that signed in through here. It passes by all that a test breaks or slows down. */
+  async ask<T>(path: string): Promise<T> {
+    const headers = [...this.#sessions.values()].at(-1);
+    if (!headers) throw new Error("No page has signed in yet");
+    const answer = await new Promise<IncomingMessage>((done, failed) => {
+      request({ host: "127.0.0.1", port: this.#port, path, headers }, done).on("error", failed).end();
+    });
+    const said = (await buffer(answer)).toString();
+    if (answer.statusCode !== 200) throw new Error(`The Host answered ${answer.statusCode}: ${said}`);
+    return JSON.parse(said) as T;
   }
 
   /** Signs every page out that signed in through here. The Host does it, as if the owner had done it in another tab. */
@@ -89,7 +102,8 @@ export class Proxy {
       if (!change) res.on("close", () => asked.destroy());
       asked.end(body);
     });
-    if (change && this.loseAnswers) {
+    const signOut = req.method === "DELETE" && path === "/api/session" && this.loseAnswers === path;
+    if ((change || signOut) && this.loseAnswers !== false && (this.loseAnswers === true || path.endsWith(this.loseAnswers))) {
       await buffer(answer);
       return void res.destroy();
     }

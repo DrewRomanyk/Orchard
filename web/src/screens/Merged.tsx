@@ -157,7 +157,7 @@ function Say({ task, resultId, focus, done }: { task: OneChange; resultId: strin
         </Choices>
       </fieldset>
       <OldWords words={note} set={set} />
-      <Field label="Note (optional)" hint="Such as the pull request or the commit it became.">
+      <Field label="Note (optional)">
         {(ids) => <Textarea {...ids} rows={2} value={note.text} disabled={change.busy} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {means && (

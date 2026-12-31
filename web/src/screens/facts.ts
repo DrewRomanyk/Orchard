@@ -1,4 +1,4 @@
-import type { Account, Agent, HelpRequest, Id, Message, OlderChecks, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
+import type { Account, Agent, HelpRequest, Id, Message, OlderChecks, Phase, Project, Steered, Task, UsageLimit } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { nameOf, newerIn, textAt } from "../ui/design.ts";
 import { same } from "../ui/shown.ts";
@@ -25,6 +25,9 @@ export function approved(task: Task): Approved | undefined {
   return publication && { number: publication.number, revision: publication.revision, ...(task.designing && { design: nameOf(task, publication.revision) }) };
 }
 
+/** Any step that designs, because all of them work from the same yes. */
+export const DESIGNS = { designs: true } as const;
+
 /** The yes that the work of this step rests on. An agent that designs has the one to the brief, because nobody approved a design yet. */
 export function yesFor(task: Task, phase: Pick<Phase, "designs">): Approved | undefined {
   if (!phase.designs) return approved(task);
@@ -34,7 +37,7 @@ export function yesFor(task: Task, phase: Pick<Phase, "designs">): Approved | un
 
 export function designChanged(was: Approved | undefined, now: Approved | undefined): string {
   const { design, accepted } = now ?? was ?? {};
-  const [what, done] = [design === undefined ? "the brief" : "the design", accepted ? "accepted" : "approved"];
+  const [what, done] = [design === undefined ? "the brief" : "the design", accepted ? "sent" : "approved"];
   const name = (one: Approved) => one.design ?? `r${one.revision}`;
   if (!was || !now) return accepted ? `your yes to ${what}` : `the approval of ${what}`;
   return was.revision === now.revision ? `${what}, ${done} again at ${name(now)}` : `${what}, ${done} at ${name(was)} and now at ${name(now)}`;
@@ -86,10 +89,7 @@ export const LEFT_OUT = "which phases you went on without";
 export const undecided = ({ status, result }: Phase) =>
   (status === "result" && result && !result.decision ? { id: result.id, commit: result.commit } : undefined);
 
-/**
- * That somebody wrote is news, once for each plugin, because its product can get another name. That Orchard cannot
- * tell is none, or nearly every result would hold up a tap when its run closes.
- */
+/** That somebody wrote is news, once for each plugin. That Orchard cannot tell is none. */
 export function steeredChanged(was: Steered | undefined, now: Steered | undefined): string | undefined {
   const known = was?.word === "yes" ? was.plugins : [];
   return now?.word === "yes" && now.plugins.some((id) => !known.includes(id)) ? "whether somebody also wrote to this agent" : undefined;
@@ -101,9 +101,9 @@ export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string
   const older = phase.yes !== request.publication;
   // The work rests on the approved design by now, and no agent designs any more.
   if (phase.designs && task.design.publication) return "You approved a design since, so this can no longer be corrected here.";
-  const what = phase.designs || !task.designing ? "The brief" : "The design";
-  if (phase.status !== "done") return older ? `${what} has a newer approval, so this can no longer be corrected here. Leave the worker a note instead.` : undefined;
-  return older ? `${phase.name} is accepted and ${what.toLowerCase()} has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
+  const newer = phase.designs ? "you sent another brief since" : `the ${task.designing ? "design" : "brief"} has a newer approval`;
+  if (phase.status !== "done") return older ? `${newer[0]!.toUpperCase()}${newer.slice(1)}, so this can no longer be corrected here. Leave the worker a note instead.` : undefined;
+  return older ? `${phase.name} is accepted and ${newer}, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
     : `${phase.name} is accepted, so this answer is final for now. To correct it, reopen ${phase.name} first.`;
 }
 
@@ -124,32 +124,36 @@ export const instructions = (waiting: Message[]) =>
 export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
-/** Why an account never reads what somebody else wrote. The Host refuses it for the same reason. */
-export const tooOpen = ({ plugin }: Account, whose: Whose | undefined): string | undefined =>
-  (whose === "others_copy" && plugin !== undefined ? "An agent through a plugin works outside of Orchard’s sandbox. So it never reads what comes from somebody else’s copy." : undefined);
+/** Whether a run on it uses the owner's Claude plan. Of an account whose settings Orchard could not read, nobody knows who pays. */
+export const onClaudePlan = ({ kind, billed }: Account) => kind === "claude" && billed === "plan";
 
 /** What an account costs and may do, as shown before a start. */
-export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts" | "runsAs" | "plugin"> & {
+export type Terms = Pick<Account, "id" | "name" | "pays" | "billed" | "reach" | "budget" | "starts" | "runsAs"> & {
   /** Absent while Orchard is still asking its tool. Nobody could rely on anything until then. */
   ready?: { available: boolean; why: string | undefined; limit: UsageLimit | undefined };
-  /** What nobody can prove about the end of a run, and whether the owner accepts that now. */
-  risk?: { says: string; accepted: boolean };
-  /** A mark of who is signed in, or of what the owner confirmed about an account of a plugin. The page never shows it. */
+  /** A mark of who is signed in. The page never shows it. */
   signedIn?: string;
 };
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts, runsAs, signedIn, plugin, asking, limit, risk }: Account): Terms =>
-  ({ id, name, pays, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(plugin !== undefined && { plugin }), ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
+export const terms = ({ id, name, available, why, pays, billed, reach, budget, starts, runsAs, signedIn, asking, limit }: Account): Terms =>
+  ({ id, name, pays, billed, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(asking ? {} : { ready: { available, why, limit } }) });
 
-/** The account of a tap, for whoever was signed in, or whatever was confirmed, on screen. */
+/** The account of a tap, for whoever was signed in on screen. */
 export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(signedIn !== undefined && { signedIn }) });
 
 /** Whether anything changed that the owner could rely on. The first answer of a tool is no such change. */
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
 
-/** What does not come from the tool itself. */
-const withoutAnswer = ({ ready: _, signedIn: __, ...rests }: Terms) => rests;
+/** Who gets another bill now. That has to be read also before anything is written, because the word beside the field says only that there is one. */
+export const billChanged = (was: Terms | undefined, now: Terms | undefined): string | undefined =>
+  (was && now && was.id === now.id && was.pays !== now.pays && now.billed !== "plan" && now.billed !== "nobody" ? `what ${now.name} costs or may do` : undefined);
+
+/** Who gets the owner's words and on what terms, as `Act` wants it, with all that the page says about it. */
+export const whoGets = (account: Terms | undefined, ...more: unknown[]): string => JSON.stringify([account, ...more]);
+
+/** What does not come from the tool itself. Who could pay stands in `pays` before it answers. */
+const withoutAnswer = ({ ready: _, signedIn: __, billed: ___, ...rests }: Terms) => rests;
 
 const withoutWho = ({ signedIn: _, runsAs: __, ...rests }: Terms) => rests;
 
@@ -160,8 +164,8 @@ export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): st
     const [before, after] = [was, now].map((terms) => terms.find((a) => a.id === id));
     if (!termsChanged(before, after)) return [];
     const onlyMark = before && after && same(withoutWho(before), withoutWho(after));
-    return [{ name, what: !onlyMark ? "costs" : after.plugin !== undefined ? "confirmed" : "who" }];
+    return [{ name, what: onlyMark ? "who" : "costs" }];
   });
-  const [costs, people, confirmed] = ["costs", "who", "confirmed"].map((what) => list(changed.filter((a) => a.what === what).map((a) => a.name)));
-  return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`, confirmed && `what you confirmed about ${confirmed}`].filter(Boolean).join(" and ") || undefined;
+  const [costs, people] = ["costs", "who"].map((what) => list(changed.filter((a) => a.what === what).map((a) => a.name)));
+  return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`].filter(Boolean).join(" and ") || undefined;
 }

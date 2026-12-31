@@ -13,9 +13,11 @@ use sqlx::{Result, Row, SqliteConnection};
 use crate::{
     AskingInitiative, Store, TaskSummary, Worker,
     board::{Board, Dropped, Known, New, settle, tick},
+    came_back::{ask_no_more, rest_all},
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     home::Priorities,
+    interrupts,
     needs_person::{keep_resting, resting},
     rollouts::{RolloutsOf, watched},
     tasks::project_of,
@@ -206,6 +208,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
+        interrupts::need_person(&mut tx, space).await?;
         keep_resting(&mut tx, space, task, rests).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
@@ -274,6 +277,11 @@ impl Store {
         }
         let dropped: Vec<_> = drops.iter().map(|task| &***task).collect();
         settle(&mut tx, space, &dropped, New::DROPPED).await?;
+        let of_it = members.iter().filter(|(_, initiative)| *initiative == id);
+        for (task, _) in of_it {
+            crate::draft_rights::end(&mut tx, (space, task), tap.owner).await?;
+            ask_no_more(&mut tx, space, task, "Its initiative is complete.").await?;
+        }
         sqlx::query(
             "UPDATE initiatives SET version=version+1, confirmed=?, confirmed_by=?
             WHERE space=? AND id=?",
@@ -538,9 +546,10 @@ async fn open(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
     .bind(now)
     .bind(space)
     .bind(id)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    // Its finished tasks live again, and the rules of the project could act for them in this moment.
+    rest_all(tx, space, id, now).await
 }
 
 /// Before work on a task goes on that was finished. If its initiative is complete, the same tap

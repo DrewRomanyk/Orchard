@@ -1,8 +1,9 @@
+// Guards nothing
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { audit, takes } from "../browser/orchard.ts";
+import { audit, takes, SEND } from "../browser/orchard.ts";
 import { expect, test, type Orchard } from "./orchard.ts";
 
 // What each agent's tool prints, from its adapter to the page. The lines are the samples of the runner's own tests, and a
@@ -14,7 +15,7 @@ const asks = async (page: Page, orchard: Orchard, script: string) => {
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is it slow?");
   await takes(page, /^Stand-in/);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(page.locator("h1")).toHaveText("Why is it slow?");
   return page.getByRole("log", { name: "What you and the agent wrote" });
 };

@@ -2,7 +2,7 @@ import { NOT_ANSWERED, NOT_READ } from "../api/generated.ts";
 import type { AgentEdit, AgentStep, LeadMark, LogLine, Ran, Run } from "../api/types.ts";
 
 // Turns the lines of a log and the messages of a talk into the rows of a conversation. It knows no tool: the Host's
-// runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
+// runner did that. Only lines that a plugin once wrote have no step, so what they are is read from their kind here.
 
 /** The part of a message that a row needs. */
 export interface Spoken { n: number; id?: string; from: string; by: string; at: string; text: string; state?: string; ran?: Ran }
@@ -27,7 +27,7 @@ export type Row<M extends Spoken> =
 
 const CALL = /^orchard (\w+)(?:: ([\s\S]*))?$/;
 
-/** What a line without a step says all the same. Older logs and plugins have only such lines. */
+/** What a line without a step says all the same. Older logs and those of plugins have only such lines. */
 function stepIn({ kind, text }: LogLine): Omit<AgentStep, "id"> | undefined {
   if (kind === "ran") return { does: "command", state: "done" };
   if (kind === "edited") return { does: "edit", state: "done", edits: text.split(", ").map((path): AgentEdit => ({ path })) };
@@ -160,7 +160,8 @@ export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state 
  * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
  * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. A problem and
  * an end that came too early always do. While it works, its words and problems come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
- * A run that a mark ended stands above it with all it did, also with what came a moment later.
+ * A run that a mark ended stands above it with all it did, also with what came a moment later. So does a run that the owner
+ * interrupted with their words, whose end Orchard notes only after them.
  */
 export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean, marks: LeadMark[] = []): Row<M>[] {
   const out: Row<M>[] = [];
@@ -207,10 +208,12 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       out.push({ kind: "owner", key: `m${message.id ?? message.n}`, message });
     } else (part ??= { run: undefined, events: [] }).events.push({ kind: "answer", message });
   };
-  for (const did of all) {
+  const lastDid = new Map(all.flatMap((did, i) => (did.kind === "note" ? [] : [[did.run, i] as const])));
+  for (const [i, did] of all.entries()) {
+    const isEnd = !(live && did.run === run?.generation) && part?.run === did.run && i > (lastDid.get(did.run) ?? -1);
     for (; next < messages.length && messages[next]!.at <= did.at; next++) {
       const one = messages[next]!;
-      if ("what" in one && one.ended !== undefined && did.run <= one.ended) break;
+      if ("what" in one ? one.ended !== undefined && did.run <= one.ended : isEnd && one.from === "owner") break;
       say(one);
     }
     if (part && part.run !== undefined && part.run !== did.run) close();

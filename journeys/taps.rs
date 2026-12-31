@@ -6,7 +6,6 @@ pub struct Tap {
     /// The fields of its body that have to be true when the change is made.
     pub compared: Vec<String>,
     /// The fields that the owner chose or wrote.
-    #[allow(dead_code)] // Only the case about the table itself reads them.
     pub own: Vec<String>,
 }
 
