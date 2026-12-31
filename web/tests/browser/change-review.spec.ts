@@ -7,6 +7,9 @@ import { audit, dock, expect, made, type Orchard, part, test } from "./orchard.t
 const FIRST = "b7c4410e9d2f", SECOND = "c0ffee123456";
 const LIST = "scripts/list-journeys.mjs", README = "journeys/README.md";
 
+const reviewedPanel = "changes.t-index.t-index-build." + FIRST + "~" + JSON.stringify({ from: "66714c6e02ab", to: FIRST, file: LIST });
+const reviewedFile = "#/tasks/t-index?" + new URLSearchParams({ panel: reviewedPanel });
+
 const FOUND: Finding[] = [
   { weight: "blocks", place: { file: LIST, line: 2 }, text: "A folder without a journey ends the list.", evidence: "Ran it with an empty folder." },
   { weight: "matters", place: { file: README, line: 4 }, text: "The command does not run on Linux.", evidence: "Read it." },
@@ -126,6 +129,7 @@ for (const as of ["beside", "inside"] as const) {
       await expect(finding(page, 1)).toBeVisible();
       await expect(finding(page, 1)).toBeFocused();
       await expect(finding(page, 1)).toContainText("Build says that c0ffee1 repairs itIt goes on with the next folder.");
+      await expect(finding(page, 1).getByRole("link", { name: LIST }), "the finding still opens the file as reviewed").toHaveAttribute("href", reviewedFile);
       await expect(finding(page, 1), "its line is gone, and still there to read").toContainText("This line has changed since. The reviewer saw this:");
       await expect(finding(page, 1)).toContainText("for (const one of await journeys())");
       await expect(finding(page, 1).getByRole("radio")).toHaveCount(0);
@@ -295,8 +299,7 @@ test("a review links the commit and the finding to the step that made the change
   const target = "changes.t-index.t-index-build." + FIRST;
   await expect(commit).toHaveAttribute("href", "#/tasks/t-index?panel=" + target);
   const file = finding(page, 1).getByRole("link", { name: LIST });
-  const panel = target + "~" + JSON.stringify({ from: "66714c6e02ab", to: FIRST, file: LIST });
-  await expect(file).toHaveAttribute("href", "#/tasks/t-index?" + new URLSearchParams({ panel }));
+  await expect(file).toHaveAttribute("href", reviewedFile);
   await file.click();
   await expect(page.getByRole("heading", { name: "Changes of Build" })).toBeVisible();
   const tab = page.getByRole("tab", { name: /scripts\/list-journeys\.mjs/ });
