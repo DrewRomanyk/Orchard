@@ -207,6 +207,9 @@ pub(crate) fn kept(touched: &Touched) -> String {
         &touched.unread,
         touched.incomplete,
         touched.uncertain,
+        &touched.programs,
+        &touched.links,
+        &touched.submodules,
     ))
 }
 
@@ -219,9 +222,16 @@ pub(crate) fn read(touched: &str) -> Result<Touched> {
         Vec<String>,
         #[serde(default)] bool,
         #[serde(default)] bool,
+        #[serde(default)] Vec<String>,
+        #[serde(default)] Vec<String>,
+        #[serde(default)] Vec<String>,
     );
-    let Files(steering, checks, others, unread, incomplete, uncertain) = from_json(touched)?;
+    let Files(steering, checks, others, unread, incomplete, uncertain, programs, links, submodules) =
+        from_json(touched)?;
     Ok(Touched {
+        programs,
+        links,
+        submodules,
         uncertain,
         incomplete,
         steering,
@@ -900,4 +910,20 @@ async fn lead_answered(tx: &mut SqliteConnection, space: &str, phase: &str) -> R
     .bind(phase)
     .fetch_one(tx)
     .await
+}
+
+#[test]
+fn a_saved_comparison_keeps_the_names_and_only_the_known_modes() {
+    let old = Touched {
+        others: vec!["src/a.rs".into()],
+        ..Touched::default()
+    };
+    for saved in [
+        r#"[[],[],["src/a.rs"],[]]"#,
+        r#"[[],[],["src/a.rs"],[],false,false]"#,
+    ] {
+        assert_eq!(read(saved).unwrap(), old);
+    }
+    let changed = old.with_modes(vec!["a".into()], vec!["b".into()], vec!["c".into()]);
+    assert_eq!(read(&kept(&changed)).unwrap(), changed);
 }

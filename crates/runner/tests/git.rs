@@ -16,8 +16,9 @@ use std::{
 use common::{Desk, branch, fingerprint, git, phase, written_program::write_program};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
-    Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, begin_repository, park, read_file, remove, sweep_locks, take_back_repository,
+    Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Special, Stood,
+    Toolbox, Upstream, author, begin_repository, park, read_file, remove, sweep_locks,
+    take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -4625,6 +4626,11 @@ fn a_copy_keeps_history_that_the_owner_cannot_read_in_full() {
 #[test]
 fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there() {
     for (path, link) in [("scripts", true), ("vendor/tools", false)] {
+        let mode = if link {
+            Special::Link
+        } else {
+            Special::Submodule
+        };
         let desk = Desk::new();
         if link {
             symlink("elsewhere", desk.owner.join(path)).unwrap();
@@ -4639,7 +4645,10 @@ fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there()
         git(&desk.owner, &["commit", "-qm", "add"]);
         let at = desk.project.fetch_base(&desk.owner, "main").unwrap();
         for (from, to) in [(&desk.base, &at), (&at, &desk.base)] {
-            assert_eq!(desk.project.changes(from, to).unwrap().special, [path]);
+            assert_eq!(
+                desk.project.changes(from, to).unwrap().special,
+                [(path.to_owned(), mode.clone())]
+            );
         }
         let name = path.rsplit('/').next().unwrap();
         let text = desk
@@ -4664,7 +4673,7 @@ fn changes_keep_links_and_submodules_in_both_directions_and_a_walk_stops_there()
         let now = desk.project.fetch_base(&desk.owner, "main").unwrap();
         assert_eq!(
             desk.project.changes(&at, &now).unwrap().special,
-            [path],
+            [(path.to_owned(), mode)],
             "{before} {after}"
         );
     }
@@ -4692,7 +4701,10 @@ fn an_executable_on_either_side_and_text_at_the_result_commit() {
         (&ordinary, &second),
         (&second, &desk.base),
     ] {
-        assert_eq!(desk.project.changes(from, to).unwrap().special, [path]);
+        assert_eq!(
+            desk.project.changes(from, to).unwrap().special,
+            [(path.to_owned(), Special::Program)]
+        );
     }
     for (at, word) in [(&first, "first"), (&second, "second")] {
         let text = desk

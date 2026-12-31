@@ -132,7 +132,7 @@
     "checkUncertain": true,
     "checksLeft": "The result names a gap.",
     "checksTouched": [
-      "tests/ring.rs"
+      "check.sh"
     ],
     "commit": "c1",
     "decision": {
@@ -216,6 +216,9 @@
       ],
       "word": "yes"
     },
-    "summary": "Done."
+    "summary": "Done.",
+    "testsTouched": [
+      "tests/ring.rs"
+    ]
   }
 ]

@@ -13,7 +13,7 @@ import { href } from "../ui/route.ts";
 import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useWords } from "../ui/use.ts";
 import { textAt } from "../ui/design.ts";
-import { acceptedByChecks, TouchedFiles } from "./ChecksAccept.tsx";
+import { acceptedByChecks, ChangedTests } from "./ChecksAccept.tsx";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, short, steeredSays } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
@@ -198,7 +198,7 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.byChecks ? "Orchard, because every check passed" : d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
-      {d.byChecks && d.byChecks.tests.length > 0 && <p className="text-sm text-muted-foreground"><TouchedFiles files={d.byChecks.tests} /></p>}
+      {d.byChecks && d.byChecks.tests.length > 0 && <p className="text-sm text-muted-foreground"><ChangedTests tests={d.byChecks.tests} /></p>}
       {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={3} /></Said>}
       {d.checks && <ChecksThen then={d.checks} now={checksOn(result.commit, phase)?.all ?? []} />}
       {/* Until the next worker takes it, the note stands with whatever else that one gets first. */}

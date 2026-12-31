@@ -254,7 +254,8 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
         checks_first: None,
         check_uncertain: (decision == Some(ResultVerdict::SentBack)).then_some(true),
         files_incomplete: (decision == Some(ResultVerdict::SentBack)).then_some(true),
-        checks_touched: (decision == Some(ResultVerdict::SentBack))
+        checks_touched: (decision == Some(ResultVerdict::SentBack)).then(|| vec![s("check.sh")]),
+        tests_touched: (decision == Some(ResultVerdict::SentBack))
             .then(|| vec![s("tests/ring.rs")]),
         checks_left: (decision == Some(ResultVerdict::SentBack))
             .then(|| s("The result names a gap.")),

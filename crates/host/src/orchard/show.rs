@@ -1305,6 +1305,12 @@ fn not_gone_on(over: store::Over, says: &str) -> String {
 }
 
 fn result(result: &store::ResultView) -> PhaseResult {
+    let (tests, files): (Vec<_>, Vec<_>) = result
+        .looked
+        .iter()
+        .flat_map(|look| &look.tests)
+        .cloned()
+        .partition(|name| orchard_core::touched::test_file(name));
     PhaseResult {
         id: result.id.clone(),
         commit: result.commit.clone(),
@@ -1325,7 +1331,7 @@ fn result(result: &store::ResultView) -> PhaseResult {
             note: some(&decision.note),
             lead_said: decision.lead_said.clone(),
             by_checks: decision.by_checks.then(|| ByChecks {
-                tests: (result.looked.as_ref()).map_or(vec![], |looked| looked.tests.clone()),
+                tests: tests.clone(),
             }),
             checks: decision.rested_on.as_ref().map(|then| {
                 let checks = then.checks.iter();
@@ -1368,14 +1374,10 @@ fn result(result: &store::ResultView) -> PhaseResult {
             .looked
             .as_ref()
             .and_then(|one| one.incomplete.then_some(true)),
-        checks_touched: result
-            .looked
-            .as_ref()
-            .filter(|looked| {
-                !looked.tests.is_empty()
-                    && !result.decision.as_ref().is_some_and(|one| one.by_checks)
-            })
-            .map(|looked| looked.tests.clone()),
+        checks_touched: (!files.is_empty()).then_some(files),
+        tests_touched: (!tests.is_empty()
+            && !result.decision.as_ref().is_some_and(|one| one.by_checks))
+        .then_some(tests),
         test_it: None,
         steered: None,
         findings: (!result.findings.is_empty())

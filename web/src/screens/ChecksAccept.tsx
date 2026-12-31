@@ -57,26 +57,31 @@ export function ChecksAccept({ choice, on, set, steps, commands, busy = false }:
 export function acceptedByChecks(task: Task) {
   const steps: string[] = [];
   const files = new Set<string>();
+  const tests = new Set<string>();
   let incomplete = false, unreadable = false, uncertain = false;
   for (const { name, status, result } of task.phaseDetails) {
     if (status !== "done" || result?.decision?.kind !== "accepted") continue;
     const { byChecks } = result.decision;
     if (byChecks) steps.push(name);
-    const known = byChecks?.tests ?? result.checksTouched ?? [];
+    const recognized = byChecks?.tests ?? result.testsTouched ?? [];
+    const other = result.checksTouched ?? [];
+    const known = recognized.length + other.length;
     uncertain ||= !!result.checkUncertain;
-    incomplete ||= !!result.filesIncomplete && known.length > 0;
-    unreadable ||= !!result.filesIncomplete && !result.checkUncertain && !known.length;
-    for (const file of known) files.add(file);
+    incomplete ||= !!result.filesIncomplete && known > 0;
+    unreadable ||= !!result.filesIncomplete && !result.checkUncertain && !known;
+    for (const test of recognized) tests.add(test);
+    for (const file of other) files.add(file);
   }
-  return { steps, files: [...files], incomplete, uncertain, unreadable };
+  return { steps, tests: [...tests], files: [...files], incomplete, uncertain, unreadable };
 }
 
-export const TouchedFiles = ({ files }: { files: string[] }) => <>This change also touches tests, or files that the checks may use: <Inert text={list(files)} />.</>;
+export const ChangedTests = ({ tests }: { tests: string[] }) => <>Changed tests that Orchard recognizes: <Inert text={list(tests)} />.</>;
 
-export function AcceptedSteps({ steps, files, incomplete, uncertain, unreadable }: ReturnType<typeof acceptedByChecks>) {
+export function AcceptedSteps({ steps, tests, files, incomplete, uncertain, unreadable }: ReturnType<typeof acceptedByChecks>) {
   return <>
     {steps.length > 0 && <p>Orchard accepted <Inert text={list(steps)} /> because every check passed.</p>}
-    {files.length > 0 && <p><TouchedFiles files={files} /></p>}
+    {tests.length > 0 && <p><ChangedTests tests={tests} /></p>}
+    {files.length > 0 && <p>Changed files that the checks may use: <Inert text={list(files)} />.</p>}
     {incomplete && <p>There may be more.</p>}
     {uncertain && <p>Orchard can't tell which files this check uses.</p>}
     {unreadable && <p>Orchard could not read the change.</p>}
