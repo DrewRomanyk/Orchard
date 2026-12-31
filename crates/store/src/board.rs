@@ -785,8 +785,9 @@ impl<'a> Look<'a> {
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
-        let position = next.or(one.may_try())?.position;
-        let agent = one.on(&next.or(one.may_try())?.id);
+        let first = next.or(one.may_try())?;
+        let position = first.position;
+        let agent = one.on(&first.id);
         let says = match one.ended {
             Some(why) => {
                 let what = match next {

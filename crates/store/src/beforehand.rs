@@ -510,20 +510,16 @@ pub(crate) async fn end_because(
     because: Because<'_>,
 ) -> Result<()> {
     let (word, of, id) = match because {
-        Because::Budget(account) => (
-            "budget",
-            "EXISTS (SELECT 1 FROM beforehand_phases a WHERE a.number=beforehand.number AND coalesce(a.agent,beforehand.account)=?3)",
-            account,
-        ),
+        Because::Budget(account) => ("budget", "coalesce(s.agent,beforehand.account)=?3", account),
         Because::StartsFrom(project) => {
-            let of = "task IN (SELECT id FROM tasks WHERE space=?1 AND project=?3)";
+            let of = "beforehand.task IN (SELECT id FROM tasks WHERE space=?1 AND project=?3)";
             ("starts_from", of, project)
         }
     };
     let sql = format!(
         "UPDATE beforehand SET ended='taken_back', because=?2
-        WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
-            WHERE s.number=beforehand.number AND (NOT EXISTS (SELECT 1 FROM workers w
+        WHERE space=?1 AND ended IS NULL AND EXISTS (SELECT 1 FROM beforehand_phases s
+            WHERE s.number=beforehand.number AND {of} AND (NOT EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows)
             OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))"
     );

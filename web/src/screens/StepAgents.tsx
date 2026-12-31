@@ -1,12 +1,11 @@
 import { useRef, useState } from "react";
 import type { Account, Agent, Id, Task, SuggestedModel, PlannedAgent } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
 import { SearchMenu, SearchRows } from "../components/command.tsx";
 import { Inert } from "../text/Text.tsx";
 import { everyStep } from "../ui/optional.ts";
 import { same } from "../ui/shown.ts";
 import * as paths from "../api/paths.ts";
-import { listed } from "../talk/models.ts";
+import { isGone, listed } from "../talk/models.ts";
 import { useDraft, useReads } from "../ui/use.ts";
 import { BeforeStart, NotListed } from "./AgentLine.tsx";
 import { takesChanged, useAllTakes, type Takes } from "./Asks.tsx";
@@ -16,7 +15,7 @@ import { PaidBy } from "./Paid.tsx";
 
 interface Group { id: string; ids: Id[]; names: string[]; label: string }
 interface Step { id: string; name: string; sharesAgent?: boolean; partOf?: string }
-export interface PickedStep { phaseId: Id; takes: Takes; proposed: boolean }
+export interface PickedStep { phaseId: Id; takes: Takes; proposed: boolean; missing: boolean }
 export type Choices = Record<string, Agent | null>;
 
 interface Plan {
@@ -52,8 +51,10 @@ export function changedSteps(was: PickedStep[], now: PickedStep[]) {
 }
 
 export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
-  const needed = plans.some((p) => p.suggestions?.some((s) => s.accountId === undefined));
-  const available = needed ? accounts?.filter((a) => hasLimits(a) && !a.plugin && (a.available || a.limit !== undefined) && (a.signedIn !== undefined || a.runsAs !== undefined)) ?? [] : [];
+  const findModel = plans.some((p) => p.suggestions?.some((s) => s.accountId === undefined));
+  const named = new Set(plans.flatMap((p) => [...p.suggestions ?? [], ...p.previous ?? [], ...Object.values(p.draft ?? {})].map((a) => a?.accountId)));
+  const available = accounts?.filter((a) => (findModel || named.has(a.id)) && hasLimits(a) && !a.plugin
+    && (a.available || a.limit !== undefined) && (a.signedIn !== undefined || a.runsAs !== undefined)) ?? [];
   const offers = useReads(available.map(({ id }) => paths.read.models(id)));
   const propose = (one: SuggestedModel, usual: Agent | undefined): Agent => {
     const asks = { model: one.model };
@@ -78,7 +79,10 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
   return rows.map((rows) => {
     const agents = rows.flatMap(({ ids, proposed }) => {
       const choice = takes[index++];
-      return choice ? ids.map((phaseId) => ({ phaseId, takes: choice, proposed })) : [];
+      if (!choice) return [];
+      const list = offers[available.findIndex((one) => one.id === choice.accountId)]?.value;
+      const missing = isGone(choice.asks?.model, list);
+      return ids.map((phaseId) => ({ phaseId, takes: choice, proposed, missing }));
     });
     return { rows, agents };
   });
@@ -87,10 +91,13 @@ export function usePlans(plans: Plan[], accounts: Account[] | undefined) {
 export function useStepAgents(task: Task, ids: Id[], usual: Agent | undefined, accounts: Account[] | undefined) {
   const [draft, set] = useDraft<Choices>(`steps ${task.id}`);
   const steps = everyStep(task).filter(({ id }) => ids.includes(id));
-  return usePlans([{ steps, usual, suggestions: task.suggestedModels, previous: task.startsItself?.agents, draft, set }], accounts)[0]!;
+  const prior = task.startsItself;
+  const suggestions = task.suggestedModels?.filter((one) => !steps.some((step) => step.name === one.step && prior?.phaseIds.includes(step.id)));
+  return usePlans([{ steps, usual, suggestions, previous: prior?.agents, draft, set }], accounts)[0]!;
 }
 
-export function StepAgents({ of, accounts, usual, whyNot }: {
+export function StepAgents({ of, accounts, usual, whyNot, inline = false }: {
+  inline?: boolean;
   of: ReturnType<typeof useStepAgents>; accounts: Account[] | undefined; usual: Agent | undefined;
   whyNot: (account: Account) => string | undefined;
 }) {
@@ -100,27 +107,28 @@ export function StepAgents({ of, accounts, usual, whyNot }: {
   const { rows } = of;
   const left = rows.filter((row) => !row.choice && row.id !== editing);
   if (!accounts || (rows.length < 2 && !rows.some((row) => row.choice))) return null;
-  return <>
+  return <div className={inline ? "contents" : "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]"}>
     {rows.map(({ id, choice, label, pick }) => {
       if (!choice && id !== editing) return null;
       const account = accounts.find((one) => one.id === choice?.accountId);
-      return <div key={id} className="grid min-w-0 gap-1">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <b><Inert text={label} /></b>
-          <ModelPicker called={`Agent for ${label}`} accounts={accounts} chosen={choice ?? usual} onPick={(next) => { pick(next); edit(undefined); }} whyNot={whyNot} alone />
+      const choose = (next: Agent | null) => { pick(next); edit(undefined); };
+      return <div key={id} className="contents">
+        <span className="font-semibold"><Inert text={label} /><span className="max-sm:hidden">:</span></span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <ModelPicker called={`Agent for ${label}`} accounts={accounts} chosen={choice ?? usual} onPick={choose} whyNot={whyNot} alone
+            first={{ title: "Same as the task", chosen: !choice, onPick: () => choose(null) }} />
           {account && <PaidBy account={account} short className="text-sm text-muted-foreground" />}
-          <Button variant="ghost" size="sm" onClick={() => { pick(null); edit(undefined); }}>{choice ? "Use task agent" : "Cancel"}</Button>
         </div>
-        {choice && !account && <p className="note"><Inert text={choice.asks?.model ?? choice.accountId} /> · Choose an account.</p>}
-        {account && whyNot(account) && <p className="note"><Inert text={whyNot(account)!} /></p>}
-        {account && <><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short /></>}
+        {choice && !account && <p className="note col-span-full"><Inert text={choice.asks?.model ?? choice.accountId} /> · Choose an account.</p>}
+        {account && whyNot(account) && <p className="note col-span-full"><Inert text={whyNot(account)!} /></p>}
+        {account && <div className="col-span-full grid gap-1 empty:hidden"><NotListed account={account} asks={choice?.asks} alone /><BeforeStart account={account} alone short /></div>}
       </div>;
     })}
     {left.length > 0 && <>
-      <Button ref={button} variant="ghost" size="sm" className="justify-self-start" onClick={() => show(true)}>Change agent by step</Button>
+      <button type="button" ref={button} className="link col-span-full justify-self-start text-sm touch:min-h-touch" onClick={() => show(true)}>Another agent for a step</button>
       <SearchMenu open={open} onOpenChange={show} title="Choose a step" button={button}>
         {() => <SearchRows title="Choose a step" placeholder="Search steps" empty="No matching step" groups={(query) => [{ items: left.filter(({ label }) => label.toLowerCase().includes(query.toLowerCase())) }]} onPick={({ id }) => { edit(id); show(false); }} />}
       </SearchMenu>
     </>}
-  </>;
+  </div>;
 }

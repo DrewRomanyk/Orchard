@@ -722,3 +722,31 @@ test("a chosen model is named while the tool's list loads and when it is refused
   await named();
   await audit(page);
 });
+
+test("an ended approval keeps the other choices while the owner replaces a lost reviewer", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  task.startsBefore = { number: 3, holds: false };
+  task.startsItself = {
+    ...task.startsBefore, phaseIds: [build!.id, review!.id], accountId: "acc-codex", asks: { model: "gpt-large", effort: "high" },
+    agents: [{ phaseId: review!.id, accountId: "lost", asks: { model: "former" } }],
+    by: "owner", at: new Date().toISOString(), tries: 1, triesUsed: 0, says: "Review stopped automatic starts. The old account changed.",
+  };
+  task.suggestedModels = [{ step: "Build", accountId: "acc-claude", model: "opus" }];
+  await orchard.open("tasks/t-logs");
+  await expect(start(page)).toContainText(task.startsItself.says);
+  const offer = await more(page, "Let phases start by themselves…");
+  const send = offer.getByRole("button", { name: "Let them start by themselves" });
+  await expect(send).toHaveAccessibleDescription("Choose another agent for the step.");
+  await expect(offer).toContainText("former · Choose an account.");
+  await expect(offer.getByRole("button", { name: /^Agent for Build:/ })).toHaveCount(0);
+  await offer.getByRole("button", { name: /^Agent for Review:/ }).click();
+  const models = page.getByRole("dialog", { name: "Agent for Review" });
+  await takeRow(models.getByRole("button", { name: "Codex, GPT Small", exact: true }).last());
+  await send.click();
+  await expect(offer).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({
+    before: { number: 3, holds: false }, tries: 1, accountId: "acc-codex", asks: { model: "gpt-large", effort: "high" },
+    agents: [{ phaseId: review!.id, accountId: "acc-codex", asks: { model: "gpt-small" } }],
+  });
+});

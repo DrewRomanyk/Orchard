@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
@@ -144,9 +144,10 @@ export const MayGo = ({ name }: { name: string }) =>
   <p className="text-sm text-muted-foreground">If <Inert text={name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 /** Which agent starts, the way to choose another one, and what the owner has to know before the tap. */
-export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, short = false }: {
+export function AgentLine({ steps, does, accounts, of, whyNot, phase, alone = false, short = false }: {
   /** What the agent will do, see `whatItDoes`. Without it nobody knows what the choice is for. */
   does: string;
+  steps?: ReactNode;
   accounts: Account[] | undefined;
   of: AgentChoice;
   whyNot: (account: Account) => string | undefined;
@@ -171,11 +172,13 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, sh
   };
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        {/* On a phone it stands behind the button, beside who pays. Before it, it would take a line of its own and push the button down. */}
-        <span className="font-semibold max-sm:order-1">{does}<span className="max-sm:hidden">:</span></span>
-        <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
-        {account && <PaidBy account={account} short={short} className="text-sm text-muted-foreground max-sm:order-2" />}
+      <div className={steps ? "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]" : "flex flex-wrap items-center gap-x-3 gap-y-1.5"}>
+        <span className={steps ? "font-semibold" : "font-semibold max-sm:order-1"}>{does}<span className="max-sm:hidden">:</span></span>
+        <div className={steps ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" : "contents"}>
+          <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
+          {account && <PaidBy account={account} short={short} className="text-sm text-muted-foreground max-sm:order-2" />}
+        </div>
+        {steps}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}

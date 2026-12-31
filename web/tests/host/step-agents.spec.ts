@@ -11,7 +11,7 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   const project = /projects\/([^/?]+)/.exec((await link.getAttribute("href"))!)![1]!;
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change", design: QUIET_PLAN });
   const approve = page.getByRole("region", { name: "Approve r1" });
-  const change = approve.getByRole("button", { name: "Change agent by step" });
+  const change = approve.getByRole("button", { name: "Another agent for a step" });
   const review = approve.getByRole("button", { name: /^Agent for Review:/ });
   await expect(review).toHaveCount(0);
   await change.click();
@@ -32,5 +32,7 @@ test("one approval names the agent for Review", async ({ page, orchard }) => {
   const step = task.phaseDetails.find((one: { name: string }) => one.name === "Review");
   expect(task.startsItself.agents).toEqual([expect.objectContaining({ phaseId: step.id, accountId: "claude", asks: expect.objectContaining({ model: expect.stringMatching(/sonnet/i) }) })]);
   await page.reload();
-  await expect(page.getByRole("main")).toContainText(/Review.*Sonnet/i);
+  const plan = page.getByRole("list", { name: "The way of this task" });
+  await expect(plan).toContainText(/Review.*Sonnet.*on your Claude plan/i);
+  await expect(page.getByRole("region", { name: "Starts by itself" })).not.toContainText("Sonnet");
 });

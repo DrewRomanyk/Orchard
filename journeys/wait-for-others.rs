@@ -3449,6 +3449,8 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         ("removed", true),
         ("changed", false),
         ("changed", true),
+        ("budget", false),
+        ("budget", true),
     ] {
         let desk = Desk::open().await?;
         let store = &desk.store;
@@ -3482,7 +3484,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 pause: PauseShown::default(),
                 keep: false,
                 starts_from: &desk.starts_from().await?,
-                tries: 1,
+                tries: i64::from(loss != "budget"),
             },
             publication: 1,
             newest: 1,
@@ -3500,7 +3502,17 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
                 .unwrap();
             desk.finish(&work).await?;
         }
-        if loss == "removed" {
+        store
+            .observed_person("home", "paid-test", Some("second"))
+            .await?;
+        assert!(desk.plan(&task).await?.starts.unwrap().ended.is_none());
+        if loss == "budget" {
+            done(
+                store
+                    .set_budget(tap(), "paid-test", Budget::NotSet, Budget::NoLimit)
+                    .await?,
+            );
+        } else if loss == "removed" {
             store.forget_by_use("home", "paid-", &[]).await?;
         } else {
             store
@@ -3513,7 +3525,7 @@ async fn losing_only_a_finished_steps_account_does_not_stop_the_rest() -> Result
         let start = desk.plan(&task).await?.starts.unwrap();
         assert_eq!(start.ended.is_none(), finished, "{loss}: {}", start.says);
         assert_eq!(store.to_start("home").await?.len(), usize::from(finished));
-        if !finished {
+        if !finished && loss != "budget" {
             assert!(start.says.contains("Verify") && start.says.contains("Second"));
         }
     }

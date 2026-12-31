@@ -155,7 +155,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
     const account = accounts?.find((a) => a.id === agent?.accountId);
     const why = !accounts ? undefined : agent === undefined ? "Choose an agent first." : account ? whyNotItself(account) : "Its account is not here any more.";
     const agents = plans[i]!.agents;
-    const blocked = agents.some(({ takes }) => !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
+    const blocked = agents.some(({ takes, missing }) => missing || !accounts?.some((a) => a.id === takes.accountId && !whyNotItself(a)));
     return [{ line, agents, agent, takes: takes[i], phases: line.starts.phases, why: blocked ? "Choose an available agent for each step." : why, from: Object.hasOwn(chosen, line.key) ? "owner" : line.starts.accountId === undefined ? "usual" : "Lead" }];
   });
   const wants = all.filter(({ line }) => !without.has(line.key));

@@ -117,8 +117,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks, mixed: chosen.agents.length > 0 } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
         {begins && <HowOften tries={chosen.tries} set={itself.setTries} runs={chosen.phaseIds.length + chosen.tries} change={[]} />}
       </WholeWay>
-      {begins && <AgentLine short alone does="Designs it" accounts={accounts} of={itself.agent} whyNot={(a) => whyNotItself(a)} />}
-      {begins && <StepAgents of={itself.steps} accounts={accounts} usual={itself.agent.agent} whyNot={whyNotItself} />}
+      {begins && <AgentLine short alone does="Designs it" accounts={accounts} of={itself.agent} whyNot={whyNotItself} steps={<StepAgents inline of={itself.steps} accounts={accounts} usual={itself.agent.agent} whyNot={whyNotItself} />} />}
       {begins && <HeldBack task={task} held={isHeld(task, project)} chosen={chosen} />}
       <p className="text-muted-foreground">{edit && later ? "Saving alone starts nothing. An agent at work goes on with the brief that you sent. Whatever comes after that asks you first." : "It only designs. You approve the design before anything is built."}</p>
       {isUntouched && <p id="untouched" className="note"><Inert text={stillTemplate(isUntouched)} /></p>}

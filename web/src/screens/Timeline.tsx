@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Account, Phase, Task } from "../api/types.ts";
 import * as paths from "../api/paths.ts";
@@ -12,6 +13,7 @@ import { asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
 import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isRunning, stateWord } from "../ui/words.ts";
+import { Paid } from "./Paid.tsx";
 import { PhaseCard, PhaseCards, StepLine } from "./PhaseCards.tsx";
 import { RowLink } from "./RowLink.tsx";
 import { panelOf } from "./Shown.tsx";
@@ -49,16 +51,19 @@ function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
 /** The phases that the task has, each with its steps, so that one look says where it stands. Nothing here has to be opened. */
 export function Timeline({ task, phases, accounts, parts }: { task: Task; phases: TaskPhase[]; accounts: Account[] | undefined; parts: Record<TaskPhase["part"], { to: string; lead: () => void }> }) {
   const now = useStanding(task);
-  const withAgent = (step: PhaseStep) => {
+  const agentFor = (step: PhaseStep) => {
     const phase = step.phase;
     const approved = task.startsItself;
-    if (!phase || !approved?.agents || step.says) return step;
+    if (!phase || !approved?.agents) return null;
     const planned = approved.holds && approved.phaseIds.includes(phase.id)
       ? approved.agents.find((one) => one.phaseId === phase.id) ?? approved : undefined;
     const choice = planned ?? phase.run;
-    if (!choice) return step;
+    if (!choice) return null;
     const model = planned ? planned.asks?.model : phase.run?.models?.findLast((one) => one.answered)?.name;
-    return { ...step, says: [accountName(accounts, choice.accountId), model && modelName(model)].filter(Boolean).join(", ") };
+    const account = accounts?.find((a) => a.id === choice.accountId);
+    return <span className="max-w-3/5 text-right text-muted-foreground">
+      <Inert text={accountName(accounts, choice.accountId)} />{model && <>, <Inert text={modelName(model)} /></>}{planned && account && <Paid account={account} />}
+    </span>;
   };
   const asks = new Map<string, State>();
   for (const item of now?.about.filter(({ section }) => section === "needs_you") ?? []) {
@@ -74,7 +79,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
         const own = part === "rollout" ? asks.get("rollout") ?? pull : pull;
         const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
-          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={withAgent(step)} at={at} />)} head={<>
+          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} agent={agentFor(step)} />)} head={<>
             <h2 className="min-w-0 text-base font-semibold">
               <a href={parts[part].to} onClick={(event) => {
                 if (opensElsewhere(event)) return;
@@ -93,10 +98,11 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
   );
 }
 
-function Step({ step: { word, says, is: own }, at: { is, state } }: { step: PhaseStep; at: At }) {
+function Step({ agent, step: { word, says, is: own }, at: { is, state } }: { step: PhaseStep; at: At; agent: ReactNode }) {
   const end = is === "needs" ? stateWord[state as keyof typeof stateWord] : is === "left" ? own === "left" && says || "Left out" : says;
   return (
     <StepLine word={word} mark={state && is !== "later" && <Glyph state={state} />} now={is === "now" || is === "needs"} later={is === "later"} end={end} urgent={is === "needs" && phaseInk["Needs you"]}>
+      {agent}
       <span className="sr-only">, {SAYS[is]}</span>
     </StepLine>
   );

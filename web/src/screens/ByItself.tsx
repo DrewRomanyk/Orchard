@@ -109,7 +109,8 @@ export const whyNotItself = (account: Account): string | undefined =>
 /** Why nothing can start by itself with this choice. */
 export function whyNotStarting(project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
-  for (const { takes } of chosen.agents) {
+  for (const { takes, missing } of chosen.agents) {
+    if (missing) return "Choose a listed model for the step.";
     const step = accounts?.find((one) => one.id === takes.accountId);
     if (!step) return "Choose another agent for the step.";
     const why = whyNotItself(step);
@@ -122,7 +123,8 @@ export function whyNotStarting(project: Project | undefined, chosen: Chosen, acc
 /** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. Without a new design, the agent of the `first` of them can go on. */
 export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase) {
   const { task, project } = view;
-  const [not, leaveOut] = useState<Id[]>([]);
+  const prior = first && task.startsItself?.agents && task.startsItself.phaseIds.length ? task.startsItself : undefined;
+  const [not, leaveOut] = useState<Id[]>(() => prior ? phases.filter(({ id }) => !prior.phaseIds.includes(id)).map(({ id }) => id) : []);
   const [tries, setTries] = useState(task.startsItself?.agents ? task.startsItself.tries : MOST);
   const phaseIds = phases.flatMap(({ id }) => (not.includes(id) ? [] : [id]));
   const begins = first && task.phaseDetails.find(({ id }) => id === phaseIds[0]);
@@ -166,7 +168,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   };
   return (
     <>
-      <AgentLine short={task.designing !== undefined && !goesOn} does={chosen.agents.length ? "Task agent" : whatItDoes(task, all.filter(inherits))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
+      <AgentLine steps={<StepAgents inline of={choices} accounts={accounts} usual={agent.agent} whyNot={whyNotItself} />} short={task.designing !== undefined && !goesOn} does={chosen.agents.length ? "Task agent" : whatItDoes(task, all.filter(inherits))} alone accounts={accounts} of={agent} phase={first} whyNot={whyNotItself} />
       {account && agent.takes && steps.slice(1).map((step) => {
         const last = goesOn ? lastOfAgent(task, step) : undefined;
         if (asks?.model !== undefined) return last && !isSameAgent(last, account.id, asks) && <p key={step.id} className="note">With this choice a new agent takes over <Inert text={step.name} /> from the saved work.</p>;
@@ -177,7 +179,6 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
           </Fragment>
         );
       })}
-      <StepAgents of={choices} accounts={accounts} usual={agent.agent} whyNot={whyNotItself} />
       {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
       <HeldBack {...{ task, held, chosen }} />
     </>
@@ -194,18 +195,13 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <Stuck kept={task.kept} what="It could not start yet:" says={now.stuck} account={accounts?.find((one) => one.id === next.accountId)} />}
       <p><Inert text={now.says} /></p>
-      {now.agents && task.phaseDetails.filter(({ id }) => now.phaseIds.includes(id)).map(({ id, name }) => {
-        const choice = now.agents!.find((one) => one.phaseId === id) ?? now;
-        const account = accounts?.find((one) => one.id === choice.accountId);
-        return <p key={id}><Inert text={name} /> · {account ? <NextAgent account={account} asks={choice.asks} goesOn={undefined} /> : <Inert text={choice.accountId} />}</p>;
-      })}
       <AskMeFirst task={task} number={now.number} focus="title" />
       <More title="Who and what">{() => (
         <Facts rows={[
-          ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
+          ["Agent", <Inert text={accountName(accounts, next.accountId)} />],
           // Only the stand-in has no model.
-          ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
-            ? [["Model", <><InWords asks={now.asks ?? {}} name={accountName(accounts, now.accountId)} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
+          ...(next.asks || accounts?.some((one) => one.id === next.accountId && one.kind !== "stand_in")
+            ? [["Model", <><InWords asks={next.asks ?? {}} name={accountName(accounts, next.accountId)} />{next.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
           [task.phaseDetails.some(({ id, designs }) => designs && now.phaseIds.includes(id)) ? "Sent" : "Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>

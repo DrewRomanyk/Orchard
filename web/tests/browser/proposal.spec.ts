@@ -633,7 +633,12 @@ test("an ambiguous model and a lost Lead suggestion each wait for the owner's ch
   await expect(page.getByText("sonnet · Choose an account.")).toBeVisible();
   await expect(page.getByText("missing-model · Choose an account.")).toBeVisible();
   await expect(accept(page)).toHaveAccessibleDescription(/Choose an available agent for each step/);
-  for (const name of [first!.title, second!.title]) await line(page, name).getByRole("button", { name: "Use task agent" }).click();
+  for (const name of [first!.title, second!.title]) {
+    await line(page, name).getByRole("button", { name: /^Agent for Review:/ }).click();
+    const picker = page.getByRole("dialog", { name: "Agent for Review" });
+    await expect(picker.locator("[data-row]").first()).toHaveText("Same as the task");
+    await picker.getByRole("button", { name: "Same as the task" }).click();
+  }
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(JSON.stringify(lists(orchard)[0]!.body)).not.toContain("agents");
