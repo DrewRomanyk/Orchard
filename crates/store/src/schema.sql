@@ -1061,11 +1061,13 @@ WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sen
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.action;
 END;
 
--- Those that are not over. An unsure one is over once it was tried again.
+-- A retry carries the question while it runs or is unsure. If it did nothing,
+-- the earlier attempt can still have succeeded and needs an answer again.
 CREATE VIEW IF NOT EXISTS open_actions AS
 SELECT x.space, x.id, x.artifact, x.action, x.state, x.task FROM artifact_actions x
 WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
-    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id))
+    SELECT 1 FROM artifact_actions y WHERE y.space = x.space AND y.again_of = x.id
+    AND y.state IN ('running', 'unsure', 'did', 'asked')))
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 

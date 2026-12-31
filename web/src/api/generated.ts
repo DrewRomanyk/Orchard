@@ -691,7 +691,7 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
-  /** The owner already tried this unsure action again. It only stands in the history. */
+  /** A later attempt has taken over this question or settled it. */
   triedAgain?: boolean,
   /** If it can only ask. `asked` never says that anything happened. */
   request?: AskedOutside,

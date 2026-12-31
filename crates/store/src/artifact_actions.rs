@@ -277,7 +277,7 @@ pub struct ActionView {
     /// The version of the artifact after it, if anybody said that.
     pub after: Option<String>,
     pub again_of: Option<String>,
-    /// An unsure attempt stays in history after the owner tries again.
+    /// A later attempt has taken over this question or settled it.
     pub tried_again: bool,
     /// If it only asks for something.
     pub request: Option<AskedView>,

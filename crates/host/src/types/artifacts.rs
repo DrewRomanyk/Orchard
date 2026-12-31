@@ -713,7 +713,7 @@ sent! {
         made: Id,
         /// It is another try of this one, of which nobody knows whether it happened.
         again_of: Id,
-        /// The owner already tried this unsure action again. It only stands in the history.
+        /// A later attempt has taken over this question or settled it.
         tried_again: bool,
         /// If it can only ask. `asked` never says that anything happened.
         request: AskedOutside,

@@ -190,12 +190,15 @@ test("an older decision stays in reach but a retried attempt stands only in hist
       FROM artifacts WHERE kind='orchard/flag-file' AND theirs=?`);
     const put = (at: number, title: string, state: string, againOf: string | null = null) => {
       const words = JSON.stringify({ title, changes: "", protects: "", seen_by_others: false, can_be_undone: true });
-      expect(add.run(`attempt-${at}`, at ? "switch" : "set_default", words, `call-${at}`, state, at, againOf, `${flagFile}#menu`).changes).toBe(1);
+      const action = title === "Switch the flag" ? "switch" : "set_default";
+      expect(add.run(`attempt-${at}`, action, words, `call-${at}`, state, at, againOf, `${flagFile}#menu`).changes).toBe(1);
     };
     put(0, "Set the default", "unsure");
     for (let i = 1; i <= 48; i++) put(i, "Switch the flag", "declined");
     put(49, "Switch the flag", "unsure");
     put(50, "Switch the flag", "did", "attempt-49");
+    put(51, "Set the default", "refused", "attempt-0");
+    put(52, "Set the default", "did_not", "attempt-0");
     db.exec("COMMIT");
   } finally {
     db.close();
@@ -205,6 +208,9 @@ test("an older decision stays in reach but a retried attempt stands only in hist
   const question = page.getByRole("region", { name: /^Did “/ });
   await expect(question).toHaveCount(1);
   await expect(question).toHaveAccessibleName("Did “Set the default” happen?");
+  await question.getByRole("button", { name: "Try again…" }).click();
+  await expect(page.getByText("The previous attempt may have succeeded. Running again could repeat it.")).toBeVisible();
+  await page.keyboard.press("Escape");
   await question.getByRole("button", { name: "It happened" }).click();
   await expect(question).toHaveCount(0);
 });
