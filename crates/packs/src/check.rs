@@ -85,9 +85,7 @@ enum Question {
     Act(Action),
     DidIt(Action),
     End {
-        #[allow(dead_code, reason = "only has to be there")]
         artifact: At,
-        #[allow(dead_code, reason = "only has to be there")]
         operation: String,
         settings: Option<Json>,
     },
@@ -378,6 +376,8 @@ impl Shown {
 }
 
 struct Play<'a> {
+    /// Only the very next step, without changing any file, can ask about this exact deletion.
+    ended: Option<(String, String, String)>,
     kind: &'a Kind,
     /// Where the files of the case are.
     folder: PathBuf,
@@ -411,6 +411,7 @@ impl<'a> Play<'a> {
             env.push(("ORCHARD_TOKEN".into(), TOKEN.into()));
         }
         Ok(Self {
+            ended: None,
             kind,
             folder: work.join("files"),
             env,
@@ -424,6 +425,9 @@ impl<'a> Play<'a> {
 
     fn step(&mut self, step: Step, shown: &mut Shown) -> Result<(), String> {
         let here = self.folder.display().to_string();
+        if !step.files.is_empty() {
+            self.ended = None;
+        }
         for (name, content) in step.files {
             let place = self.place(&name)?;
             let written = match filled(content, &here) {
@@ -636,6 +640,7 @@ impl<'a> Play<'a> {
         lines: Vec<Line>,
         shown: &mut Shown,
     ) -> Result<Vec<String>, String> {
+        let ended = self.ended.take();
         let refused = |why: String| format!("Orchard refuses the answer: {why}.");
         match question {
             Question::Find { .. } => {
@@ -662,14 +667,36 @@ impl<'a> Play<'a> {
                     .map_err(refused)?
                 {
                     Acted::Did { .. } => shown.did_it.insert(name),
+                    // A case can prove a deletion even when its source keeps no receipt.
+                    Acted::Unsure(_)
+                        if name == END
+                            && ended.as_ref().is_some_and(|(id, version, operation)| {
+                                *id == act.artifact.id
+                                    && *version == act.artifact.version
+                                    && *operation == act.operation
+                            }) =>
+                    {
+                        shown.did_it.insert(name)
+                    }
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
                     Acted::AccountChanged(_) | Acted::Refused(_) => false,
                 };
             }
-            Question::End { .. } => {
+            Question::End {
+                artifact,
+                operation,
+                ..
+            } => {
                 match self.kind.acted_as(END, "act", lines).map_err(refused)? {
-                    Acted::Did { .. } => shown.did.insert(END.into()),
+                    Acted::Did { .. } => {
+                        self.ended = Some((
+                            artifact.id.clone(),
+                            artifact.version.clone(),
+                            operation.clone(),
+                        ));
+                        shown.did.insert(END.into())
+                    }
                     Acted::Refused(_) => shown.refused.insert(END.into()),
                     Acted::AccountChanged(_) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };

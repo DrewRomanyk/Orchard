@@ -32,6 +32,10 @@ fn read(path: &Path) -> Value {
 
 /// A copy of the example that a test can change.
 fn example() -> TempDir {
+    copy_kind(&contract().join("example"))
+}
+
+fn copy_kind(source: &Path) -> TempDir {
     fn copy(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -46,7 +50,7 @@ fn example() -> TempDir {
         }
     }
     let folder = TempDir::new().unwrap();
-    copy(&contract().join("example"), folder.path());
+    copy(source, folder.path());
     folder
 }
 
@@ -92,6 +96,16 @@ fn fits(kind: &str) {
 #[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
 fn the_kind_of_a_flag_in_a_file_fits() {
     fits("flag-file");
+}
+
+#[test]
+#[cfg_attr(on_a_mac_too, doc = "It locks and replaces a file")]
+fn a_look_at_another_operation_cannot_stand_for_a_lost_answer() {
+    let folder = copy_kind(&contract().join("../../kinds/flag-file"));
+    change(&folder, "cases/end.json", |case| {
+        case["steps"][4]["ask"]["operation"] = json!("another");
+    });
+    assert!(why(&folder).contains("`did_it` for `end` after it happened"));
 }
 
 #[test]
