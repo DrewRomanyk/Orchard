@@ -335,11 +335,14 @@ test("the approval explains once why turning off is not enough", async ({ page, 
   const task = orchard.mock.task("t-guide");
   orchard.mock.plans(task);
   const plan = task.rolloutPlans!.plans[0]!;
-  plan.notEnough = "Keep the old tables for a day.";
+  const end = "Keep the old tables for a day.";
+  plan.notEnough = "The new rows still need to be copied. ".repeat(7) + end;
+  expect(plan.notEnough.indexOf(end)).toBeGreaterThan(200);
   plan.says += ` Turning it off is not enough. The schedule says: “${plan.notEnough}”.`;
   await orchard.open("tasks/t-guide");
   const shown = page.getByRole("group", { name: "Rollout of who-pays" });
   await expect(shown).toContainText(plan.says);
+  await expect(shown.getByText(end, { exact: false })).toBeVisible();
   expect((await shown.innerText()).split(plan.notEnough)).toHaveLength(2);
 });
 

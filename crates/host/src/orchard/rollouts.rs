@@ -58,9 +58,13 @@ const MOST_QUOTED: usize = 200;
 
 /// Text of somebody else in a sentence that the owner takes for one of Orchard. It cannot end its own
 /// quotes or begin a new line, so whatever it says stays theirs.
-fn quoted(text: &str) -> String {
+fn inside_quotes(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
-    let text = words.join(" ").replace(['“', '”', '„', '‟', '"'], "'");
+    words.join(" ").replace(['“', '”', '„', '‟', '"'], "'")
+}
+
+fn quoted(text: &str) -> String {
+    let text = inside_quotes(text);
     match text.char_indices().nth(MOST_QUOTED) {
         Some((end, _)) => format!("“{}…”", &text[..end]),
         None => format!("“{text}”"),
@@ -431,8 +435,8 @@ fn says(
     }
     if let Some(why) = &schedule.not_enough {
         says.push(format!(
-            "Turning it off is not enough. The schedule says: {}.",
-            quoted(why)
+            "Turning it off is not enough. The schedule says: “{}”.",
+            inside_quotes(why)
         ));
     }
     says.join(" ")
@@ -1861,6 +1865,27 @@ mod tests {
             assert_eq!(name_of(title), name);
             assert!(plans::flag(&Some(name_of(title))).is_ok(), "{title}");
         }
+    }
+
+    #[test]
+    fn approval_keeps_the_whole_warning_about_turning_off() {
+        let reason = format!(
+            "{}keep the “old” table until Friday",
+            "Remaining rows must be copied. ".repeat(8)
+        );
+        assert!(reason.chars().count() > MOST_QUOTED);
+        let lines = LINES.replace(
+            "off is enough: yes",
+            &format!("off is enough: no, because {reason}"),
+        );
+        let schedule = Schedule::read(&lines).unwrap();
+        let approval = says(&schedule, "menu", (false, None), &[], None, 0.0);
+        assert_eq!(approval.matches("Turning it off is not enough").count(), 1);
+        let whole = reason.replace(['“', '”'], "'");
+        assert!(
+            approval.ends_with(&format!("The schedule says: “{whole}”.")),
+            "{approval}"
+        );
     }
 
     #[test]
