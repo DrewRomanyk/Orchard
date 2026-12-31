@@ -11,6 +11,7 @@ mod briefs;
 mod came_back;
 mod checks;
 mod commands;
+mod confirmed_actions;
 mod contained;
 mod conversations;
 mod copy;
@@ -94,6 +95,7 @@ pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
+pub use confirmed_actions::{Confirmation, ConfirmedStep};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
@@ -130,7 +132,7 @@ pub use limits::{
     ReachedLimit, ToGoOn, WhyAsks,
 };
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
-pub use merge_yes::{MergeBasis, MergeTarget, ReviewAt};
+pub use merge_yes::{MergeBasis, MergeSubject, MergeTarget, ReviewAt};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;

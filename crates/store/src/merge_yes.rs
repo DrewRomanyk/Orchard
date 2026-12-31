@@ -30,6 +30,7 @@ pub struct MergeTarget {
     pub queue: bool,
 }
 
+#[derive(Clone, Copy)]
 pub struct ReviewAt<'a> {
     pub task: &'a str,
     pub artifact: &'a str,
@@ -125,7 +126,11 @@ async fn proof(
 }
 
 impl ReviewAt<'_> {
-    async fn read(&self, tx: &mut SqliteConnection, space: &str) -> Result<Option<MergeBasis>> {
+    pub(crate) async fn read(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+    ) -> Result<Option<MergeBasis>> {
         if Touches::Task(self.task).refused(tx, space).await?.is_some()
             || !drafted::can_name_actions(tx, space, self.artifact, self.kind).await?
         {
@@ -369,6 +374,47 @@ impl Store {
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
+    }
+}
+
+/// A card that belongs to more than one sending cannot stand for any one of them by itself.
+pub struct MergeSubject {
+    pub task: String,
+    pub project: String,
+    pub sending: String,
+    pub result: String,
+    pub summary: String,
+    pub number: i64,
+}
+
+impl Store {
+    pub async fn merge_subject(&self, space: &str, artifact: &str) -> Result<Option<MergeSubject>> {
+        let rows=sqlx::query("SELECT s.id,s.task,t.project,s.number,r.id AS result,r.summary
+            FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+            JOIN phases p ON p.space=s.space AND p.task=s.task AND NOT p.designs
+            JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files AND NOT r.superseded
+            WHERE s.space=?1 AND s.artifact=?2 AND s.state='opened' AND s.stood='open'
+                AND s.as_sent AND s.verified AND s.later IS NULL
+                AND NOT EXISTS(SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+                AND ((r.id=s.result AND r.decision='accepted' AND EXISTS (
+                    SELECT 1 FROM task_results tr WHERE tr.space=s.space AND tr.task=s.task AND tr.result=r.id))
+                    OR (r.decision IS NULL AND s.by_design IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM phases q WHERE q.space=p.space AND q.task=p.task
+                        AND q.position>p.position AND NOT EXISTS (SELECT 1 FROM steps_off o
+                        WHERE o.space=q.space AND o.phase=q.id))))
+                AND r.publication=(SELECT max(number) FROM publications WHERE space=s.space AND task=s.task)
+            LIMIT 2").bind(space).bind(artifact).fetch_all(&self.0).await?;
+        let [row] = rows.as_slice() else {
+            return Ok(None);
+        };
+        Ok(Some(MergeSubject {
+            task: row.try_get("task")?,
+            project: row.try_get("project")?,
+            number: row.try_get("number")?,
+            sending: row.try_get("id")?,
+            result: row.try_get("result")?,
+            summary: row.try_get("summary")?,
+        }))
     }
 }
 
@@ -643,6 +689,130 @@ mod tests {
                 "{state}"
             );
             assert!(store.merge_basis("s", at()).await?.unwrap().accepted);
+        }
+        Ok(())
+    }
+    #[tokio::test]
+    async fn one_confirmation_checks_the_same_work_at_both_permissions() -> Result<()> {
+        use crate::ConfirmedStep;
+        use orchard_core::merging::confirmed::{Progress, Step};
+        for step in [Step::MakeReady, Step::Merge] {
+            for event in [
+                "same", "hold", "withdraw", "checks", "head", "base", "terms", "pause", "new tip",
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let (store, mut db) = reviewed(dir.path()).await?;
+                let kind = OfKind::default();
+                let target = target();
+                let fields = serde_json::json!({"state":"open","base":"main","draft":step==Step::MakeReady,
+                    "merge":"ready","auto_merge":false,"in_queue":false});
+                sqlx::query("UPDATE artifacts SET fields=?")
+                    .bind(fields.to_string())
+                    .execute(&mut db)
+                    .await?;
+                let at = ReviewAt {
+                    task: "one",
+                    artifact: "a",
+                    sending: "sending",
+                    result: "r1",
+                    kind: &kind,
+                    target: &target,
+                    places: &[],
+                };
+                let tap = |request| Tap {
+                    space: "s",
+                    owner: "owner",
+                    request,
+                };
+                let shown = store.merge_basis("s", at).await?.unwrap().shown(&at);
+                let Tapped::Done(number) = store.confirm_merge(tap("yes"), at, &shown).await?
+                else {
+                    panic!("{step:?} {event}")
+                };
+                let words = crate::ActionWords {
+                    title: "One change".into(),
+                    changes: String::new(),
+                    protects: String::new(),
+                    risk: None,
+                    acts_as: None,
+                    seen_by_others: true,
+                    can_be_undone: false,
+                };
+                let order = ConfirmedStep {
+                    number,
+                    step,
+                    at,
+                    operation: "op",
+                };
+                let id = store
+                    .begin_confirmed("s", &order, &words, 5)
+                    .await?
+                    .unwrap_or_else(|| panic!("could not begin {step:?} {event}"));
+                assert!(
+                    store
+                        .begin_confirmed("s", &order, &words, 5)
+                        .await?
+                        .is_none()
+                );
+                let mut changed = target.clone();
+                let sql = match event {
+                    "hold" => "UPDATE artifacts SET hold='yes'",
+                    "withdraw" => {
+                        assert_eq!(
+                            store
+                                .withdraw_merge(tap("withdraw"), "one", "a", number)
+                                .await?,
+                            Tapped::Done(())
+                        );
+                        ""
+                    }
+                    "checks" => "UPDATE checks SET state='fail'",
+                    "head" => "UPDATE artifacts SET version='other'",
+                    "base" => "UPDATE artifacts SET fields=json_set(fields,'$.base','elsewhere')",
+                    "terms" => {
+                        changed.account = "other".into();
+                        ""
+                    }
+                    "pause" => {
+                        "INSERT INTO pauses(space,project,at,by) VALUES ('s','project',1,'owner')"
+                    }
+                    "new tip" => {
+                        changed.tip = "next".into();
+                        ""
+                    }
+                    _ => "",
+                };
+                if !sql.is_empty() {
+                    sqlx::query(sql).execute(&mut db).await?;
+                }
+                let order = ConfirmedStep {
+                    at: ReviewAt {
+                        target: &changed,
+                        ..at
+                    },
+                    ..order
+                };
+                let allowed = matches!(event, "same" | "new tip");
+                assert_eq!(
+                    store.send_confirmed("s", &id, &order).await?,
+                    allowed,
+                    "{step:?} {event}"
+                );
+                assert!(!store.send_confirmed("s", &id, &order).await?);
+                if allowed {
+                    store.cut_off_actions("s", "Lost the answer.", 10).await?;
+                    assert_eq!(
+                        store.confirmation("s", "a").await?.unwrap().progress,
+                        Progress::Unsure(step)
+                    );
+                    assert!(
+                        store
+                            .begin_confirmed("s", &order, &words, 15)
+                            .await?
+                            .is_none()
+                    );
+                }
+            }
         }
         Ok(())
     }

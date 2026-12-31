@@ -1,0 +1,402 @@
+//! A confirmation can survive a wait, but never a second send. Its receipts
+//! are ordinary artifact actions, so recovery asks the same program what it did.
+
+use orchard_core::{
+    artifact::{Value, Values},
+    merging::confirmed::{Changed, Next, Progress, Reading, Repository, Reviewed, Step},
+};
+use sqlx::{Result, Row, SqliteConnection};
+
+use super::{MergeTarget, ReviewAt};
+use crate::{
+    Store,
+    action_rules::finish_attempt,
+    artifact_actions::ActionWords,
+    holds::{self, MergeBy, SAME, Start, Stop},
+    pauses::{For, pace},
+    tasks::project_of,
+    values::from_json,
+};
+
+#[derive(Debug, Clone)]
+pub struct Confirmation {
+    pub number: i64,
+    pub task: String,
+    pub artifact: String,
+    pub sending: String,
+    pub result: String,
+    pub target: MergeTarget,
+    pub progress: Progress,
+    pub ready_action: Option<String>,
+    pub merge_action: Option<String>,
+    pub ended: Option<String>,
+    design: String,
+    evidence: String,
+    terms: String,
+    who: String,
+}
+
+async fn latest(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Option<Confirmation>> {
+    let row = sqlx::query(
+        "SELECT y.*,r.state AS ready_state,r.merge_send AS ready_send,
+            m.state AS merge_state,m.merge_send AS sent
+        FROM merge_yes y
+        LEFT JOIN artifact_actions r ON r.space=y.space AND r.id=y.ready_action
+        LEFT JOIN artifact_actions m ON m.space=y.space AND m.id=y.merge_action
+        WHERE y.space=? AND y.artifact=? ORDER BY y.number DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_optional(tx)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let ended: Option<String> = row.try_get("ended")?;
+    let progress = if ended.is_some() {
+        Progress::Ended
+    } else {
+        let receipt = |step, state: Option<&str>, sent: Option<&str>| match (state, sent) {
+            (None, _) | (_, Some("stopped")) => None,
+            (Some("running"), _) => Some(Progress::Running(step)),
+            (Some("unsure"), _) => Some(Progress::Unsure(step)),
+            (Some("did"), _) if step == Step::MakeReady => Some(Progress::MadeReady),
+            (Some("did" | "asked"), _) => Some(Progress::InQueue),
+            _ => Some(Progress::Ended),
+        };
+        receipt(
+            Step::Merge,
+            row.try_get("merge_state")?,
+            row.try_get("sent")?,
+        )
+        .or(receipt(
+            Step::MakeReady,
+            row.try_get("ready_state")?,
+            row.try_get("ready_send")?,
+        ))
+        .unwrap_or(Progress::Pending)
+    };
+    Ok(Some(Confirmation {
+        number: row.try_get("number")?,
+        task: row.try_get("task")?,
+        artifact: row.try_get("artifact")?,
+        sending: row.try_get("sending")?,
+        result: row.try_get("result")?,
+        design: row.try_get::<i64, _>("design")?.to_string(),
+        target: from_json(row.try_get("comparison")?)?,
+        evidence: row.try_get("evidence")?,
+        terms: row.try_get("terms")?,
+        who: row.try_get("who")?,
+        ready_action: row.try_get("ready_action")?,
+        merge_action: row.try_get("merge_action")?,
+        progress,
+        ended,
+    }))
+}
+
+impl MergeTarget {
+    pub fn input(&self, step: Step) -> Values {
+        match step {
+            Step::MakeReady => Values::new(),
+            Step::Merge => Values::from([
+                ("method".into(), Value::Text(self.method.clone())),
+                ("base".into(), Value::Text(self.base.clone())),
+            ]),
+        }
+    }
+}
+
+fn repository(now: &Values, base: &str) -> Option<Repository> {
+    let text = |name: &str| match now.get(name) {
+        Some(Value::Text(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let flag = |name: &str| match now.get(name) {
+        Some(Value::YesNo(b)) => Some(*b),
+        _ => None,
+    };
+    Some(match text("state")? {
+        "merged" => Repository::Merged,
+        "closed" => Repository::Closed,
+        "open" if text("base")? == base => {
+            if flag("in_queue")? || flag("auto_merge")? {
+                Repository::Queued
+            } else if flag("draft")? {
+                Repository::Draft
+            } else if text("merge")? == "ready" {
+                Repository::Ready
+            } else {
+                Repository::Waiting
+            }
+        }
+        _ => return None,
+    })
+}
+
+impl Confirmation {
+    fn expected(&self) -> Reviewed<'_> {
+        Reviewed {
+            task: &self.task,
+            change: &self.artifact,
+            publication: &self.sending,
+            repository: &self.target.repository,
+            number: self.target.number,
+            head: &self.target.head,
+            base: &self.target.base,
+            difference: &self.target.difference,
+            result: &self.result,
+            design: &self.design,
+            evidence: &self.evidence,
+            terms: &self.terms,
+        }
+    }
+
+    async fn next(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        at: &ReviewAt<'_>,
+        progress: Progress,
+    ) -> Result<Next> {
+        let Some(basis) = at.read(tx, space).await? else {
+            return Ok(Next::Wait);
+        };
+        let Some(project) = project_of(tx, space, at.task).await? else {
+            return Ok(Next::Wait);
+        };
+        if pace(tx, space, For::Lead(&project), None).await? == orchard_core::Pace::Paused {
+            return Ok(Next::Wait);
+        }
+        let now = holds::says_now(tx, space, at.artifact).await?;
+        let Some(repository) = repository(&now, &at.target.base) else {
+            return Ok(Next::Wait);
+        };
+        let kind = ("orchard/pull-request", at.kind);
+        let input = at.target.input(Step::Merge);
+        if !holds::merges(kind, "merge", &input) {
+            return Ok(Next::Wait);
+        }
+        let merging = holds::merging(
+            tx,
+            (space, at.artifact),
+            kind,
+            ("merge", &input),
+            (&at.target.head, &now),
+        )
+        .await?;
+        let design = basis.design.to_string();
+        let reviewed = Reviewed {
+            task: at.task,
+            change: at.artifact,
+            publication: at.sending,
+            repository: &at.target.repository,
+            number: at.target.number,
+            head: &at.target.head,
+            base: &at.target.base,
+            difference: &at.target.difference,
+            result: at.result,
+            design: &design,
+            evidence: &basis.evidence,
+            terms: &basis.terms,
+        };
+        if !basis.accepted || !basis.checked || !basis.reviewed {
+            return Ok(Next::AskAgain(Changed::Evidence));
+        }
+        Ok(self.expected().next(
+            progress,
+            Some(Reading {
+                reviewed,
+                repository,
+                merging,
+                scope: basis.scope,
+            }),
+        ))
+    }
+}
+
+/// One attempt under the numbered decision. The Host reuses these exact
+/// facts when the program has finished its own last reading.
+pub struct ConfirmedStep<'a> {
+    pub number: i64,
+    pub step: Step,
+    pub at: ReviewAt<'a>,
+    pub operation: &'a str,
+}
+
+impl Store {
+    /// Releasing a hold on another card at the same address can unblock this approval too.
+    pub async fn confirmed_after_hold(&self, space: &str, artifact: &str) -> Result<bool> {
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM merge_yes y
+            LEFT JOIN artifact_actions x ON x.space=y.space AND x.id=y.merge_action
+            WHERE y.space=?1 AND y.artifact IN {SAME} AND y.ended IS NULL
+            AND (x.id IS NULL OR x.merge_send IN ('waiting','stopped')))"
+        ))
+        .bind(space)
+        .bind(artifact)
+        .fetch_one(&self.0)
+        .await
+    }
+
+    pub async fn confirmation(&self, space: &str, artifact: &str) -> Result<Option<Confirmation>> {
+        latest(&mut *self.0.begin().await?, space, artifact).await
+    }
+
+    pub async fn begin_confirmed(
+        &self,
+        space: &str,
+        order: &ConfirmedStep<'_>,
+        words: &ActionWords,
+        now: i64,
+    ) -> Result<Option<String>> {
+        let at = &order.at;
+        let mut tx = self.write().await?;
+        let Some(yes) = latest(&mut tx, space, at.artifact).await? else {
+            return Ok(None);
+        };
+        if yes.number != order.number
+            || yes.ended.is_some()
+            || yes.task != at.task
+            || yes.sending != at.sending
+            || yes.result != at.result
+        {
+            return Ok(None);
+        }
+        let step = match yes.next(&mut tx, space, at, yes.progress).await? {
+            Next::Start(step) if step == order.step => step,
+            Next::AskAgain(_) | Next::End => {
+                sqlx::query("UPDATE merge_yes SET ended='changed' WHERE space=? AND number=? AND ended IS NULL")
+                    .bind(space).bind(order.number).execute(&mut *tx).await?;
+                tx.commit().await?;
+                return Ok(None);
+            }
+            _ => return Ok(None),
+        };
+        let busy: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM open_actions
+            WHERE space=?1 AND artifact IN {SAME} AND state IN ('running','asked','unsure'))"
+        ))
+        .bind(space)
+        .bind(at.artifact)
+        .fetch_one(&mut *tx)
+        .await?;
+        if busy {
+            return Ok(None);
+        }
+        let (action, column) = match step {
+            Step::MakeReady => ("make_ready", "ready_action"),
+            Step::Merge => ("merge", "merge_action"),
+        };
+        let start = Start {
+            space,
+            artifact: at.artifact,
+            kind: ("orchard/pull-request", at.kind),
+            version: &at.target.head,
+            action,
+            input: &at.target.input(step),
+            runs: Some(action),
+            words,
+            operation: order.operation,
+            owner: &yes.who,
+            proposal: None,
+            again_of: None,
+            rule: None,
+        };
+        let Ok(id) = start.begin(&mut tx, MergeBy::Confirmed, now).await? else {
+            return Ok(None);
+        };
+        sqlx::query(&format!(
+            "UPDATE merge_yes SET {column}=? WHERE space=? AND number=?"
+        ))
+        .bind(&id)
+        .bind(space)
+        .bind(order.number)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(id))
+    }
+
+    pub async fn send_confirmed(
+        &self,
+        space: &str,
+        id: &str,
+        order: &ConfirmedStep<'_>,
+    ) -> Result<bool> {
+        self.before_request(async |tx| permit(tx, space, id, order).await)
+            .await
+    }
+}
+
+async fn permit(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    order: &ConfirmedStep<'_>,
+) -> Result<bool> {
+    let at = &order.at;
+    let Some(yes) = latest(tx, space, at.artifact).await? else {
+        return Ok(false);
+    };
+    let (action, receipt) = match order.step {
+        Step::MakeReady => ("make_ready", &yes.ready_action),
+        Step::Merge => ("merge", &yes.merge_action),
+    };
+    if order.number != yes.number || receipt.as_deref() != Some(id) {
+        return Ok(false);
+    }
+    let same: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM artifact_actions
+                WHERE space=? AND id=? AND operation=? AND state='running' AND merge_send='waiting'
+                AND action=? AND artifact=? AND version=? AND digest=? AND input=?)",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(order.operation)
+    .bind(action)
+    .bind(at.artifact)
+    .bind(&at.target.head)
+    .bind(&at.kind.digest)
+    .bind(crate::artifacts::values_json(&at.target.input(order.step)))
+    .fetch_one(&mut *tx)
+    .await?;
+    if !same {
+        return Ok(false);
+    }
+    let next = if yes.progress == Progress::Running(order.step) {
+        yes.next(tx, space, at, Progress::Pending).await?
+    } else {
+        Next::End
+    };
+    if next == Next::Start(order.step)
+        && holds::merge_gate(
+            tx,
+            (space, at.artifact),
+            ("orchard/pull-request", at.kind),
+            (action, &at.target.input(order.step)),
+            MergeBy::Confirmed,
+        )
+        .await?
+        .is_none()
+    {
+        return finish_attempt(tx, space, id, true).await;
+    }
+    holds::stop_waiting(
+        tx,
+        space,
+        Stop::One(id, "The confirmation no longer allows this action."),
+    )
+    .await?;
+    if matches!(next, Next::AskAgain(_) | Next::End) {
+        sqlx::query(
+            "UPDATE merge_yes SET ended='changed' WHERE space=? AND number=? AND ended IS NULL",
+        )
+        .bind(space)
+        .bind(order.number)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(false)
+}

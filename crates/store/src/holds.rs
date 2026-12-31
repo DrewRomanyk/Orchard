@@ -36,7 +36,7 @@ pub struct HoldView {
 }
 
 /// The card and the cards at its current address. Prior addresses never connect two changes.
-const SAME: &str =
+pub(crate) const SAME: &str =
     "(SELECT ?2 AS id UNION SELECT s.other FROM same_changes s WHERE s.space=?1 AND s.artifact=?2)";
 
 /// With this in a query, `o` is an artifact that still says something about a hold. Nobody looks any more
@@ -804,6 +804,7 @@ pub(crate) enum MergeBy {
         ends_draft: bool,
     },
     Running,
+    Confirmed,
     Rule,
 }
 
@@ -824,7 +825,7 @@ pub(crate) async fn merge_gate(
     {
         return Ok(Some(Refusal::Outdated));
     }
-    if !merges(kind, action, says) {
+    if !matches!(by, MergeBy::Confirmed) && !merges(kind, action, says) {
         return Ok(None);
     }
     if hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await? {

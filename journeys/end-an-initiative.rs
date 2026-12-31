@@ -1459,6 +1459,27 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         kind: &orchard_store::OfKind::default(),
         places: &[],
     };
+    {
+        let order = orchard_store::ConfirmedStep {
+            number: 1,
+            step: orchard_core::merging::confirmed::Step::Merge,
+            at: merge,
+            operation: "one",
+        };
+        let words = orchard_store::ActionWords {
+            title: "Merge".into(),
+            changes: String::new(),
+            protects: String::new(),
+            risk: None,
+            acts_as: None,
+            seen_by_others: true,
+            can_be_undone: false,
+        };
+        let begun = store.begin_confirmed("home", &order, &words, 1).await?;
+        check("begin_confirmed", begun.is_none()).await?;
+        let sent = store.send_confirmed("home", "one", &order).await?;
+        check("send_confirmed", !sent).await?;
+    }
     let said = store.confirm_merge(tap(), merge, "as shown").await?;
     check("confirm_merge", said == Tapped::Refused(NO)).await?;
     let said = store
