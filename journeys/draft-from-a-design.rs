@@ -416,6 +416,9 @@ fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
     orchard.tap(&format!("{at}/look"), &json!({}));
     sleep(Duration::from_millis(1500));
     assert_eq!((desk.read("readys"), desk.merges()), (String::new(), 0));
+    for action in ["ready", "merge"] {
+        assert_eq!(orchard.action_row(&task, action)["task"], "Ask me");
+    }
     let now = orchard.get(&at);
     let mut rules = now["rules"].as_array().unwrap().iter();
     let old = rules.find(|one| one["action"] == "ready").unwrap();

@@ -454,7 +454,7 @@ pub(super) fn on_task(
                 };
                 accepted_by(
                     key,
-                    task.lead_by_hand.as_deref(),
+                    p.lead_accepts_if.is_some(),
                     task.checks_choice,
                     task.checks_under.as_deref(),
                 )
@@ -481,12 +481,12 @@ pub(super) fn on_task(
 
 fn accepted_by(
     key: &str,
-    lead: Option<&[String]>,
+    lead: bool,
     checked: Option<bool>,
     checks: Option<&[String]>,
 ) -> Option<&'static str> {
     let names = |steps: &[String]| steps.iter().any(|name| name == key);
-    if lead.is_some_and(names) {
+    if lead {
         Some("Lead")
     } else {
         (checked == Some(true) && checks.is_some_and(names)).then_some("Checks")
@@ -515,14 +515,11 @@ mod tests {
         let steps = ["Build".to_owned()];
         for checked in [None, Some(false), Some(true)] {
             assert_eq!(
-                accepted_by(&steps[0], None, checked, Some(&steps)),
+                accepted_by(&steps[0], false, checked, Some(&steps)),
                 (checked == Some(true)).then_some("Checks")
             );
-            assert_eq!(accepted_by("Review", None, checked, Some(&steps)), None);
+            assert_eq!(accepted_by("Review", false, checked, Some(&steps)), None);
         }
-        assert_eq!(
-            accepted_by(&steps[0], Some(&steps), None, None),
-            Some("Lead")
-        );
+        assert_eq!(accepted_by(&steps[0], true, None, None), Some("Lead"));
     }
 }
