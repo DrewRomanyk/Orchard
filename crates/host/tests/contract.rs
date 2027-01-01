@@ -1078,13 +1078,27 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
         ("MadeBy", vec![json(&made_by())]),
         ("ArtifactLink", vec![json(&artifact_link()), json(&link)]),
-        ("ReviewConversation", vec![json(&review_conversation())]),
+        (
+            "ReviewConversation",
+            vec![
+                json(&review_conversation()),
+                json(&ReviewConversation {
+                    answered: None,
+                    assessment: None,
+                    needs_owner: None,
+                    place: None,
+                    ..review_conversation()
+                }),
+            ],
+        ),
         (
             "TaskArtifact",
             vec![
                 json(&task_artifact()),
                 json(&TaskArtifact {
                     conversations: None,
+                    conversation_count: None,
+                    conversations_unread: None,
                     proposal: None,
                     ..task_artifact()
                 }),
@@ -1483,6 +1497,7 @@ fn the_host_reads_what_the_client_sends() {
             "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
             "EndDrafts" => reads::<EndDrafts>(name, &body, required),
             "YesToDrafts" => reads::<YesToDrafts>(name, &body, required),
+            "HandleReviews" => reads::<HandleReviews>(name, &body, required),
             "DeclineWish" => reads::<DeclineWish>(name, &body, required),
             "PutWishAway" => reads::<PutWishAway>(name, &body, required),
             "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),

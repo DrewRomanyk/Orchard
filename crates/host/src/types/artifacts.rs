@@ -762,6 +762,8 @@ sent! {
         partial: bool,
         comments: Vec<ArtifactEntry>,
         ;
+        /// The file and line may still be known when all comments are missing.
+        place: String,
         /// The latest assessment that belongs to this task and conversation.
         assessment: String,
         /// Why this conversation needs the owner. Closed work never asks.
@@ -784,6 +786,10 @@ sent! {
         /// Offered again only beside the tap that approves work.
         proposal: TaskAccess,
         conversations: Vec<ReviewConversation>,
+        /// The total before the reader shortened its list. During an outage this is the last known count.
+        conversation_count: usize,
+        /// No current reading of the conversations. Never infer zero from an absent list.
+        conversations_unread: bool,
     }
 
     /// An agent ended its run to wait for news. Absent once another run began.

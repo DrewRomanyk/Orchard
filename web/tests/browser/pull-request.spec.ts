@@ -1284,3 +1284,38 @@ test("a review can need the owner, or have an answer and still be open", async (
   await expect(pr.getByRole("heading", { name: "Open · Answered", exact: true })).toBeVisible();
   await expect(pr).not.toContainText("Needs you");
 });
+
+test("the task distinguishes missing comments, a shortened review list and a failed reading from none", async ({ page, orchard }) => {
+  const id = mergeable(orchard);
+  const { artifacts } = orchard.mock;
+  const of = artifacts.of.bind(artifacts);
+  const at = "2026-12-20T10:00:00Z";
+  const thread = { id: "thread", comments: [], resolved: false, outdated: false, partial: true, place: "clock.js:3" };
+  const reading = { conversationCount: 3, conversations: [thread] };
+  artifacts.of = (task) => of(task).map((link) => link.artifact.id === id
+    ? { ...link, artifact: { ...link.artifact, readAt: at }, ...reading } : link);
+  await orchard.open("tasks/t-index");
+  const pr = page.getByRole("region", { name: /One index #7/ });
+  await pr.getByText("1 of 3 review conversations").click();
+  await expect(pr.getByRole("heading", { name: "Open · Comments unavailable" })).toBeVisible();
+  await expect(pr.getByText("clock.js:3")).toBeVisible();
+  const last = pr.getByText(/Last read/).locator("time");
+  await expect(last).toHaveAttribute("datetime", at);
+  const refresh = (next: object) => {
+    Object.assign(reading, next);
+    orchard.mock.changed(["t-index"], ["prj-orchard"]);
+  };
+  refresh({ conversationsUnread: true, conversations: undefined });
+  await expect(pr).toContainText("Cannot read review conversations now.");
+  await expect(pr).toContainText("Last seen · 3 review conversations");
+  await expect(last).toHaveAttribute("datetime", at);
+  await expect(pr).not.toContainText("clock.js:3");
+  refresh({ conversationCount: undefined });
+  await expect(pr).not.toContainText("Last seen");
+  await expect(pr).toContainText("Cannot read review conversations now.");
+  await expect(pr).not.toContainText("0 review conversations");
+  refresh({ conversationsUnread: undefined, conversationCount: 0 });
+  await expect(pr).toContainText("0 review conversations");
+  await expect(pr).not.toContainText("Cannot read review conversations now.");
+  await audit(page);
+});
