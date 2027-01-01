@@ -926,7 +926,7 @@ pub(crate) enum Next {
     Refused(Refusal),
 }
 
-async fn same_sign_in(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+pub(crate) async fn same_sign_in(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
     sqlx::query_scalar(concat!(
         "SELECT EXISTS(SELECT 1 FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
         WHERE r.space=? AND r.phase=? AND r.generation=? AND ",

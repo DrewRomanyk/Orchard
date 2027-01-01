@@ -111,6 +111,7 @@ pub struct LimitChoiceView {
 /// What follows after the newest run of a phase, if that ended at a limit while a choice held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AfterLimitView {
+    pub check_account: Option<String>,
     pub generation: i64,
     pub step: Step,
     /// Where it goes on, or would have.
@@ -963,6 +964,7 @@ async fn busy_model(
 
 /// One row of `after_limits` whose phase had no other worker since.
 struct Waiting {
+    check_account: Option<String>,
     task: String,
     phase: String,
     generation: i64,
@@ -1000,7 +1002,7 @@ impl Waiting {
 
     /// When it goes on by itself, whether a person has to start it here or not.
     fn may_go_on(&self) -> Option<i64> {
-        let is_free = !self.asked && !self.changed && !self.taps;
+        let is_free = !self.asked && !self.changed && !self.taps && self.check_account.is_none();
         (is_free && self.over.is_none() && self.rule.is_none()).then_some(self.at)
     }
 }
@@ -1014,9 +1016,9 @@ async fn read(
 ) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(concat!(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
-            coalesce(c.ended, iif(",
+            c.ended, iif(",
         crate::beforehand::confirmed_sign_in!("sign", "r.signed_in", "r.sign_outs"),
-        ",NULL,'person')) AS ended,
+        ",NULL,sign.name) AS check_account,
             c.known_as, c.onto_known_as, c.onto_person,
             coalesce(a.asks, iif(c.step='lighter' AND ",
         same_model!(),
@@ -1088,6 +1090,7 @@ async fn read(
         let rule: Option<&str> = row.try_get("asks")?;
         let phase: String = row.try_get("phase")?;
         all.push(Waiting {
+            check_account: row.try_get("check_account")?,
             needs: held(tx, space, Action::Start, About::Phase(&phase)).await?,
             task: row.try_get("task")?,
             phase,
@@ -1216,6 +1219,7 @@ pub(crate) async fn views(
             next: one.next(),
             guessed: one.guessed,
             needs: one.may_go_on().and(one.needs),
+            check_account: one.check_account,
             account: one.account,
             asks: one.asks,
         };

@@ -1728,3 +1728,39 @@ async fn an_interrupted_lead_waits_for_no_tap() -> Result<()> {
     assert_eq!(waits[0].0, scene.of);
     Ok(())
 }
+
+#[tokio::test]
+async fn going_on_after_an_interruption_keeps_the_chosen_sign_in() -> Result<()> {
+    use orchard_store::SignIn;
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        sqlx::query("UPDATE runs SET signed_in=NULL")
+            .execute(&scene.desk.raw)
+            .await?;
+        let asked = Interrupting {
+            signed_in: None,
+            ..now()
+        };
+        assert_eq!(
+            done(scene.says(tap(), scene.shown().await?, asked).await?),
+            scene.agent
+        );
+        scene.is_over(None).await?;
+        for sign_in in [SignIn::Out, SignIn::In(None)] {
+            scene
+                .desk
+                .store
+                .observed_person("home", "codex", sign_in)
+                .await?;
+        }
+        let again = Interrupted {
+            signed_in: None,
+            ..goes_on()
+        };
+        assert_eq!(scene.goes_on(again).await?, Err(Over::SignedIn));
+        scene
+            .nothing_started(Over::SignedIn, "another person")
+            .await?;
+    }
+    Ok(())
+}

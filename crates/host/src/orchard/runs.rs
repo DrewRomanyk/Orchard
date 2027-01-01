@@ -1160,11 +1160,19 @@ impl Orchard {
             .ok_or_else(not_listening)?
             .lock()
             .await;
-        if observation.is_some()
-            || !self.store.still_signed_in(worker).await?
-            || self.tools.who(account).as_ref() != who
-            || self.tools.why_not_start(account).is_some()
-        {
+        if observation.is_some() {
+            return Err(Refusal::new(
+                Problem::Busy,
+                "Orchard could not save the sign-in. Check the account and try again.",
+            ));
+        }
+        if let Some(why) = self.tools.why_not_start(account) {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        if self.tools.who(account).as_ref() != who {
+            return Err(self.somebody_else(account).await);
+        }
+        if !self.store.still_signed_in(worker).await? {
             let name = self.account(account).await?.name;
             return Err(Refusal::new(Problem::Blocked, super::check_sign_in(&name)));
         }

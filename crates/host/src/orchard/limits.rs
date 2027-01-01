@@ -157,6 +157,17 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
         }
         NextAfterLimit::Asks(why) => (NextAtLimit::Asks, None, Some(why_asks(why))),
     };
+    let mut stuck = stuck;
+    let mut says = says;
+    if let Some(account) = &one.check_account {
+        match one.next {
+            NextAfterLimit::GoesOn(_) => stuck = Some(super::check_sign_in(account)),
+            NextAfterLimit::Asks(WhyAsks::Over(Over::Person)) => {
+                says = Some(super::check_sign_in(account))
+            }
+            _ => {}
+        }
+    }
     AfterLimit {
         generation: one.generation,
         next,
