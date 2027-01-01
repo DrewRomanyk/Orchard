@@ -1528,7 +1528,10 @@ async fn each_flag_input_distinguishes_a_no_from_a_failed_read_even_after_restar
                     if rollback { None } else { finished },
                     "{case} {news:?}"
                 );
-                assert_eq!(starts, answer == Yes || input == Hold, "{case} {news:?}");
+                // A pause forbids moves but leaves a reading intact. Without a usable
+                // kind Orchard cannot tell whether the flag has the agreed meaning.
+                let may_start = answer == Yes || (input == Hold && answer == No);
+                assert_eq!(starts, may_start, "{case} {news:?}");
                 let changed = news
                     .iter()
                     .any(|one| one.contains("waits again") || one.contains("not on for everyone"));
@@ -1536,11 +1539,16 @@ async fn each_flag_input_distinguishes_a_no_from_a_failed_read_even_after_restar
                 if !rollback {
                     assert!(news.is_empty(), "{case} {news:?}");
                 }
-                if answer == CannotTell && by_repo {
-                    menu.desk
-                        .store
-                        .report(repository(&task, help, true))
-                        .await?;
+                if answer == CannotTell && (by_repo || input == Hold) {
+                    if input == Hold {
+                        (menu.is_usable, menu.digest) = (true, DIGEST);
+                        menu.tick().await?;
+                    } else {
+                        menu.desk
+                            .store
+                            .report(repository(&task, help, true))
+                            .await?;
+                    }
                     menu.look_at_flag().await?;
                     assert!(
                         menu.desk
