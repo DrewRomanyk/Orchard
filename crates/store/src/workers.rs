@@ -993,7 +993,7 @@ pub(crate) async fn hand_over(
         return Ok(Next::Refused(Refusal::Outdated));
     }
     // An approval has its own choice for this step. News and a limit continue the old run.
-    if matches!(asker, Asker::News | Asker::Limit) && !same_sign_in(tx, old).await? {
+    if matches!(asker, Asker::News) && !same_sign_in(tx, old).await? {
         return Ok(Next::Refused(Refusal::Outdated));
     }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);

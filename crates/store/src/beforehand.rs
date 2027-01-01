@@ -1695,7 +1695,8 @@ impl Store {
                 .await?;
                 sqlx::query(
                     "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL
-                    AND (account=?2 AND person IS NULL OR onto=?2 AND onto_person IS NULL)",
+                    AND (account=?2 AND person IS NULL AND known_as IS NULL
+                        OR onto=?2 AND onto_person IS NULL AND onto_known_as IS NULL)",
                 )
                 .bind(space)
                 .bind(account)

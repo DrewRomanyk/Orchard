@@ -577,6 +577,19 @@ impl Store {
             NextAfterLimit::GoesOn(at) if at <= now => {}
             _ => return Ok(Err(Refusal::Outdated)),
         }
+        // A tool can name a person only when asked for a limit. The Host asks
+        // both accounts again, but a later sign-out still takes precedence.
+        let signed_out: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE space=? AND id IN (?,?) AND signed_out=1)",
+        )
+        .bind(space)
+        .bind(&row.own)
+        .bind(&row.account)
+        .fetch_one(&mut *tx)
+        .await?;
+        if row.check_account.is_some() || signed_out {
+            return Ok(Err(Refusal::Outdated));
+        }
         if row.known.as_deref() != known {
             end(&mut tx, row.choice, Over::Person).await?;
             tx.commit().await?;
@@ -1018,7 +1031,8 @@ async fn read(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
             c.ended, iif(",
         crate::beforehand::confirmed_sign_in!("sign", "r.signed_in", "r.sign_outs"),
-        ",NULL,sign.name) AS check_account,
+        " OR (r.signed_in IS NULL AND c.account=r.account AND c.known_as IS NOT NULL),
+            NULL,sign.name) AS check_account,
             c.known_as, c.onto_known_as, c.onto_person,
             coalesce(a.asks, iif(c.step='lighter' AND ",
         same_model!(),

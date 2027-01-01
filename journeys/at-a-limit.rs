@@ -3101,3 +3101,44 @@ async fn waiting_for_a_reset_keeps_the_chosen_sign_in() -> Result<()> {
     assert_eq!(desk.go_on().await?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn waiting_for_a_reset_can_use_the_name_given_when_asked() -> Result<()> {
+    use orchard_store::SignIn;
+    for same in [true, false] {
+        let desk = desk().await?;
+        let mut choice = reset();
+        choice.person = None;
+        choice.onto_person = None;
+        done(desk.choose(Some(choice)).await?);
+        let task = desk.ready("One").await?;
+        let worker = done(desk.start(&task, 0).await?).worker;
+        large(&desk, &worker).await?;
+        desk.hits(&worker, desk.soon().await?).await?;
+        desk.time_goes_by().await?;
+        let found = desk.store.to_go_on("home").await?.remove(0);
+        desk.store
+            .observed_person("home", "codex", SignIn::Out)
+            .await?;
+        assert!(desk.go_on_as(&found, BOTH).await?.is_err());
+        desk.store
+            .observed_person("home", "codex", SignIn::In(None))
+            .await?;
+        let again = desk.store.to_go_on("home").await?.remove(0);
+        let known = if same {
+            BOTH
+        } else {
+            KnownAs {
+                own: Some("kim"),
+                onto: Some("kim"),
+            }
+        };
+        let result = desk.go_on_as(&again, known).await?;
+        if same {
+            assert_eq!(result.unwrap().worker.generation, 2);
+        } else {
+            assert_eq!(result, Err(Refusal::Handoff(Blocked::AskOwner)));
+        }
+    }
+    Ok(())
+}

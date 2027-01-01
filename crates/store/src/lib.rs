@@ -1248,7 +1248,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
         tx.execute(
             "UPDATE limit_choices SET ended='person' WHERE ended IS NULL
-            AND (person IS NULL OR onto_person IS NULL)",
+            AND (person IS NULL AND known_as IS NULL OR onto_person IS NULL AND onto_known_as IS NULL)",
         )
         .await?;
     }

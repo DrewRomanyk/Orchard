@@ -1385,10 +1385,7 @@ impl Tool {
         };
         match when {
             Ask::Often => asked.elapsed() >= FRESH,
-            Ask::Waiting => {
-                fault::answers_age()
-                    || asked.elapsed() >= fault::limit("waiting for sign-in", FRESH)
-            }
+            Ask::Waiting => asked.elapsed() >= fault::limit("waiting for sign-in", FRESH),
             Ask::Due => known.miss.as_ref().is_some_and(|miss| {
                 let wait = AGAIN[miss.in_a_row.min(AGAIN.len()) - 1];
                 asked.elapsed() >= wait
