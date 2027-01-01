@@ -634,7 +634,7 @@ export type Archiving = {
 };
 
 export type Artifact = {
-  /** The newest 200, the newest one first. */
+  /** The newest 200 and entries returned in this review, newest first. */
   entries: Array<ArtifactEntry>,
   /** There are older entries that Orchard did not read. */
   more: boolean,
@@ -661,6 +661,8 @@ export type Artifact = {
   kept: Array<KeptForPerson>,
   /** Only ordinary sections from the approved files. Never a requested diff. */
   details?: string,
+  /** Entry IDs returned in the latest review reading. Older entries may still be available. */
+  reviewEntries?: Array<string>,
   /** Only these whole values of `data` may open outside. The rest stays text. */
   dataLinks?: Array<string>,
   /** Absent if the kind has none, or if its files changed. */
@@ -714,8 +716,8 @@ export type Artifact = {
   /** The allowed files whose declaration gives this reading its meaning. */
   reviewFiles?: string,
   /** Outcomes shown in the review and its task card. An absent count proves nothing. */
-  reviewCounts?: {
-  [key in string]: number },
+  reviewCounts?: ReviewCounts,
+  accessDenied?: boolean,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -908,8 +910,8 @@ export type ArtifactSummary = {
   /** The allowed files whose declaration gives this reading its meaning. */
   reviewFiles?: string,
   /** Outcomes shown in the review and its task card. An absent count proves nothing. */
-  reviewCounts?: {
-  [key in string]: number },
+  reviewCounts?: ReviewCounts,
+  accessDenied?: boolean,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -4917,6 +4919,14 @@ export type Review = {
   follow?: FollowStatus,
 };
 
+export type ReviewCounts = {
+  failed?: number,
+  running?: number,
+  passed?: number,
+  opposed?: number,
+  approved?: number,
+};
+
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
 export type ReviewPart = {
   /** For the owner to read before they choose it. */
@@ -7148,13 +7158,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink", reviewCounts: "ReviewCounts" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
-  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink", reviewCounts: "ReviewCounts" },
   AskedNews: { state: "AskedState" },
   AskedOnce: { state: "AskedState", why: "AskedWhy" },
   AskedOutside: { state: "AskedState", tries: "AskedOnce", why: "AskedWhy", stopped: "AskedStop" },

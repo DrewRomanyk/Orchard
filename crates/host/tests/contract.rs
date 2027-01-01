@@ -912,8 +912,13 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let updated = kinds().attached.remove(0);
     let new_one = ArtifactSummary {
+        access_denied: Some(false),
         review_files: Some(s("files")),
-        review_counts: Some([(s("failed"), 1), (s("passed"), 12)].into()),
+        review_counts: Some(ReviewCounts {
+            failed: Some(1),
+            passed: Some(12),
+            ..ReviewCounts::default()
+        }),
         icon: None,
         link: None,
         place: None,
@@ -926,6 +931,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
+        review_entries: Some(vec![]),
         details: Some(s(r#"{"parts":{"votes":{"status":"unknown"}}}"#)),
         summary: new_one.clone(),
         data_links: None,
@@ -1027,6 +1033,18 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     vec![
         ("Kinds", vec![json(&kinds())]),
         ("ArtifactDiff", vec![json(&artifact_diff())]),
+        (
+            "ReviewCounts",
+            vec![
+                json(&new_one.review_counts),
+                json(&ReviewCounts {
+                    running: Some(1),
+                    opposed: Some(1),
+                    approved: Some(2),
+                    ..ReviewCounts::default()
+                }),
+            ],
+        ),
         (
             "ArtifactSupport",
             vec![

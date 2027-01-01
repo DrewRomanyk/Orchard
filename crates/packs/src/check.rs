@@ -777,6 +777,7 @@ impl<'a> Play<'a> {
                 contains: one.contains.clone(),
                 measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
                 logs: one.logs.as_ref().and_then(|one| one.moments().ok()),
+                exact_account: false,
                 diff: one.diff.clone(),
                 why_failed: one.why_failed,
             })
@@ -792,7 +793,7 @@ impl<'a> Play<'a> {
                 .iter()
                 .any(|one| one.id == id && one.diff.is_some())
             {
-                if let Seen::Unknown(why, _) = seen {
+                if let Seen::Unknown(why, _) | Seen::Denied(why, _) = seen {
                     unread.push(why);
                 }
                 continue;
@@ -840,7 +841,7 @@ impl<'a> Play<'a> {
                     (*known, *gone) = (Some(next), false);
                     events.extend(news.into_iter().map(|one| one.event));
                 }
-                Seen::Unknown(why, _) => unread.push(why),
+                Seen::Unknown(why, _) | Seen::Denied(why, _) => unread.push(why),
                 Seen::Gone(_) => {
                     if !std::mem::replace(gone, true) {
                         events.push(GONE.into());

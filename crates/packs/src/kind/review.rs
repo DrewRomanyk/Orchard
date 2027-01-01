@@ -131,6 +131,17 @@ impl Kind {
                 count(name, items.len(), 0, max)?;
                 for item in items {
                     check_item(name, item)?;
+                    if item.get("testMerge").is_some() {
+                        let base = supports
+                            .and_then(|s| s.basis.as_ref())
+                            .and_then(|key| fields.get(key));
+                        ensure(
+                            item.get("version").is_some()
+                                && !version.is_empty()
+                                && matches!(base, Some(Value::Text(base)) if !base.trim().is_empty()),
+                            || "a test merge needs the commit, head and basis".into(),
+                        )?;
+                    }
                     if let Some(id) = item.get("entry").and_then(Json::as_str) {
                         discussion.push(id);
                     }
@@ -163,10 +174,13 @@ struct Shape {
 fn shape(part: &str) -> Result<Shape, String> {
     let (allowed, required): (&[&str], &[&str]) = match part {
         "checks" => (
-            &["id", "title", "result", "version", "required"],
+            &["id", "title", "result", "version", "required", "testMerge"],
             &["title", "result"],
         ),
-        "votes" => (&["voter", "version", "vote", "counts", "title"], &["vote"]),
+        "votes" => (
+            &["voter", "voterType", "version", "vote", "counts", "title"],
+            &["vote"],
+        ),
         "reviewers" => (&["subject", "requested", "required"], &["subject"]),
         "discussion" => (&["entry"], &["entry"]),
         "diff" => (&["path", "patch"], &["patch"]),
@@ -217,10 +231,12 @@ fn check_item(part: &str, item: &Json) -> Checked {
             "result" => word(&[
                 "waiting", "running", "passed", "failed", "skipped", "stopped", "unknown",
             ]),
+            "voterType" => object.contains_key("voter") && word(&["person", "team", "app"]),
             "vote" => word(&["approved", "opposed", "commented", "withdrawn", "unknown"]),
             "counts" | "required" => word(&["yes", "no", "unknown"]),
             "application" => word(&["pending", "applied", "failed", "unknown"]),
             "requested" => value.is_boolean(),
+            "testMerge" => value == true,
             "subject" => subject(value).is_ok(),
             "effects" => {
                 let mut seen = BTreeSet::new();
@@ -306,6 +322,56 @@ mod tests {
     }
 
     #[test]
+    fn review_keeps_account_ids_exact_even_without_a_diff() {
+        for (name, exact_account, expected) in [
+            ("conversation", false, "a  b"),
+            ("legacy", true, "a  b"),
+            ("legacy", false, "a b"),
+        ] {
+            let case = sample(name);
+            let kind = load(&case["manifest"]).unwrap();
+            let ask = ToLook {
+                exact_account,
+                ..Default::default()
+            };
+            let mut body = case["answers"][0]["reading"].clone();
+            for (input, account) in [("a  b", expected), ("a b", "a b")] {
+                body["actsAs"] = json!(input);
+                assert_eq!(
+                    kind.reading(&ask, &body).unwrap().acts_as.as_deref(),
+                    Some(account)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn review_uses_the_exact_id_for_comparisons() {
+        let mut case = sample("github");
+        case["manifest"]["supports"]["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("diff"));
+        let kind = load(&case["manifest"]).unwrap();
+        let mut body = case["answers"][0]["reading"].clone();
+        body["actsAs"] = json!("a  b");
+        assert_eq!(
+            kind.reading(&ToLook::default(), &body)
+                .unwrap()
+                .acts_as
+                .as_deref(),
+            Some("a  b")
+        );
+        let mut trial = body.clone();
+        trial["details"]["parts"]["checks"]["items"][0]["testMerge"] = json!(true);
+        assert!(kind.reading(&ToLook::default(), &trial).is_err());
+        for bad in ["", " ", "a\nb"] {
+            body["actsAs"] = json!(bad);
+            assert!(kind.reading(&ToLook::default(), &body).is_err());
+        }
+    }
+
+    #[test]
     fn review_declarations_and_answers_are_closed() {
         let case = sample("github");
         let manifest = &case["manifest"];
@@ -360,6 +426,14 @@ mod tests {
             let mut reading = body.clone();
             *reading.pointer_mut(pointer).unwrap() = bad;
             assert!(kind.reading(&ask, &reading).is_err(), "{pointer}");
+        }
+        for actor in ["person", "team", "app"] {
+            let mut vote = json!({"vote":"approved","voterType":actor});
+            assert!(check_item("votes", &vote).is_err());
+            vote["voter"] = json!("one");
+            assert!(check_item("votes", &vote).is_ok());
+            vote["voterType"] = json!("company");
+            assert!(check_item("votes", &vote).is_err());
         }
         let batch = ["first", "second"].map(|id| ToLook {
             id: id.into(),

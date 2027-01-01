@@ -1076,6 +1076,7 @@ mod tests {
     #[test]
     fn only_the_places_of_tasks_that_take_it_out_are_read() {
         let at = |id: &str, task: &str| ArtifactView {
+            access_denied: false,
             held_at_source: false,
             draft: orchard_core::artifact::DraftKept::default(),
             id: id.into(),

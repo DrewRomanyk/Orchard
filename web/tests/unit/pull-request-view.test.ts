@@ -315,6 +315,8 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }, failed])]), { says: "Not ready for review yet" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "in_queue", value: true }, failed])]), { says: "In merge queue" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "conflicts", value: true }, failed])]), { says: "Has merge conflicts" });
+  const ready = { ...pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }]), reviewFiles: "read" };
+  assert.deepEqual(onItsWay("t1", [ready]), { says: "Open pull request" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), { says: "Checks passed, not merged" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }])]), { says: "Open pull request" });
   assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);
@@ -357,6 +359,24 @@ test("check and review names stay when the Host offers no link", () => {
   assert.equal(shown?.reviews[0]?.link, link);
 });
 
+test("only an outage offers the last reading on the task card", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  artifact.state = "unknown";
+  const draw = () => renderScreen("OutsideCard", "OutsideCard", {
+    of: { artifact, held: [] }, taskId: artifact.links[0]!.taskId, to: () => "#", open: () => {},
+  }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  assert.match(await draw(), /This is how it was last/);
+  artifact.accessDenied = true;
+  artifact.title = "Access denied";
+  artifact.fields = [];
+  artifact.steps = [];
+  const denied = await draw();
+  assert.match(denied, /Access denied/);
+  assert.doesNotMatch(denied, /This is how it was last/);
+});
+
 test("a failed check on the review card never gets a tick, even after merge", async () => {
   const mock = new Mock();
   mock.artifacts.fill();
@@ -396,14 +416,17 @@ test("the review headings lead with failures while successes fold below the open
   const mock = new Mock();
   mock.artifacts.fill();
   const artifact = mock.artifacts.shown("art-pull");
+  artifact.version = "head";
   artifact.reviewCounts = { failed: 1, passed: 12, opposed: 1, approved: 2 };
   artifact.details = JSON.stringify({ parts: {
     checks: { status: "complete", items: [
-      ...Array.from({ length: 12 }, (_, index) => ({ title: `Passed test ${index}`, result: "passed" })),
-      { title: "Order total", result: "failed" },
+      ...Array.from({ length: 12 }, (_, index) => ({ title: `Passed test ${index}`, result: "passed", version: artifact.version })),
+      { title: "Order total", result: "failed", version: artifact.version },
     ] },
     votes: { status: "complete", items: [
-      { voter: "berry", vote: "approved" }, { voter: "sage", vote: "approved" }, { voter: "mint", vote: "opposed" },
+      { voter: "berry", vote: "approved", version: artifact.version, counts: "yes" },
+      { voter: "sage", vote: "approved", version: artifact.version, counts: "yes" },
+      { voter: "mint", vote: "opposed", version: artifact.version, counts: "yes" },
     ] },
   } });
   const html = await renderScreen("ArtifactReview", "ArtifactReview", {
@@ -417,4 +440,53 @@ test("the review headings lead with failures while successes fold below the open
   assert.match(html, /mint.*<summary[^>]*font-normal.*Approvals/s);
   assert.match(html, /Order total.*<summary[^>]*font-normal.*Passed checks/s);
   assert.doesNotMatch(html, /Passed test 0|berry|sage/);
+});
+
+test("review evidence stays visible without inventing a revision or hiding the destination", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  const destination = "https://unrelated.example.org/comment/17";
+  artifact.entries = [{ id: "late", text: "Latest warning", link: destination, sort: "Comment", edited: false, ours: false }];
+  artifact.entries.push(...["first", "earlier"].map((id) => ({ id, text: id + " remark", sort: "Comment", edited: false, ours: false })));
+  artifact.entries.push({ id: "asked", text: "An old request", sort: "Request", reviewRequested: true,
+    recipient: JSON.stringify({ type: "team", id: "earlier team" }), edited: false, ours: false });
+  artifact.reviewEntries = ["late", "first"];
+  artifact.kindId = "orchard/pull-request";
+  artifact.data = JSON.stringify({ accounts: [{ id: "app/7", name: "helper" }, { id: "person/7", name: "reader" }] });
+  const parts = {
+    checks: { status: "complete", items: [{ title: "Build", testMerge: true, version: "trial", result: "failed" }] },
+    votes: { status: "complete", items: [
+      { voter: "7", voterType: "app", vote: "approved", counts: "no" },
+      { voter: "7", vote: "approved" },
+    ] },
+  };
+  artifact.reviewCounts = { failed: 1 };
+  const draw = (discussion?: object) => {
+    artifact.details = JSON.stringify({ parts: { ...parts, discussion } });
+    return renderScreen("ArtifactReview", "ArtifactReview", {
+      artifact, support: { parts: ["checks", "votes", "discussion"] }, retry: () => {},
+    }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  };
+  for (const section of [undefined, { status: "partial", items: [] }]) {
+    const text = await draw(section);
+    assert.match(text, /Latest warning/);
+    assert.equal(text.split(destination).length, 3);
+    assert.match(text, /test merge/);
+    assert.match(text, /version unknown/);
+    assert.doesNotMatch(text, /older version/);
+    assert.match(text, /1 failed/);
+  }
+  const shown = await draw({ status: "complete", items: [{ entry: "first" }] });
+  assert.match(shown, /first remark.*Other entries.*Latest warning.*Earlier/s);
+  assert.doesNotMatch(shown, /earlier remark|earlier team|An old request/);
+  assert.match(shown, /App <\/span>.*helper/s);
+  assert.doesNotMatch(shown, /Person |reader/);
+  assert.doesNotMatch(await draw({ status: "denied" }), /Latest warning|first remark|Earlier/);
+  parts.checks.status = "partial";
+  parts.checks.items[0]!.testMerge = false;
+  delete artifact.reviewCounts;
+  const partial = await draw();
+  assert.match(partial, /Only some checks are shown.*Build.*failed/s);
+  assert.doesNotMatch(partial, /1 passed|1 failed|test merge/);
 });

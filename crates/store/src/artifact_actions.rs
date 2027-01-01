@@ -879,7 +879,7 @@ async fn actions(
     of: &str,
 ) -> Result<Vec<ActionView>> {
     let rows = sqlx::query(&format!(
-        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs,
+        "SELECT x.*, {COLUMNS}, iif(a.access_denied, 'Access denied', a.title) AS title, a.kind, a.theirs,
             CASE WHEN x.state='unsure' THEN NOT EXISTS
                 (SELECT 1 FROM open_actions o WHERE o.space=x.space AND o.id=x.id)
                 ELSE 0 END AS tried_again,

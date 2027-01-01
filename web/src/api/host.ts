@@ -3,7 +3,7 @@ import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, turnOf, WIS
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import { read } from "./paths.ts";
-import type { Command, LogLine, Project, Refusal, Session } from "./types.ts";
+import type { Artifact, ArtifactSummary, Command, LogLine, Project, Refusal, Session } from "./types.ts";
 
 /** The path of a read, with the type of its answer. */
 export type Read<T> = string & { readonly answer?: T };
@@ -349,6 +349,39 @@ export class Host {
 
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
+
+  /** A new reading loads its own comparison. An unchanged one still has the old refusal. */
+  retryOutdatedDiff({ id, reading, state }: Pick<Artifact, "id" | "reading" | "state">, link: string) {
+    const path = read.artifactDiff(id, link, reading);
+    if (state === "known" && this.peek(path).refusal?.error === "outdated") void this.again(path);
+  }
+
+  /** A comparison can reveal lost access before an ordinary look confirms it. */
+  withholdReview({ id, kindId, theirs, kind, links, reading }: Artifact) {
+    const summary = { id, kindId, theirs, kind, links, reading, title: "Access denied", state: "unknown" as const,
+      fields: [], steps: [], asks: 0, unseen: 0, accessDenied: true };
+    const withheld: Artifact = { ...summary, entries: [], more: false, news: [], can: [], actions: [],
+      rules: [], kindFields: [], contains: [], data: "{}", rulesRest: [], kept: [] };
+    const replace = (one: ArtifactSummary) => one.id === id ? summary : one;
+    const related = new Set<string>([read.artifact(id), read.artifacts, ...links.map(({ taskId }) => read.task(taskId))]);
+    for (const [path, entry] of this.#entries) {
+      // An older request still in flight must not put the contents back.
+      if (related.has(path)) entry.round++;
+      if (path.startsWith(`${read.artifact(id)}/diff?`)) {
+        entry.round++;
+        entry.loaded = NOTHING;
+      }
+    }
+    this.renew(read.artifact(id), () => withheld);
+    this.renew(read.artifacts, (all) => all.map(replace));
+    for (const { taskId } of links) {
+      this.renew(read.task(taskId), (task) => ({
+        ...task,
+        artifacts: task.artifacts.map((row) => row.artifact.id !== id ? row :
+          { ...row, artifact: summary, held: [], waiting: [] }),
+      }));
+    }
+  }
 
   /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
   renew<T>(path: Read<T>, next: (was: T) => T): void {

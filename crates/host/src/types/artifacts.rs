@@ -462,6 +462,16 @@ sent! {
         artifact_id: Id,
     }
 
+    #[derive(Default)]
+    struct ReviewCounts {
+        ;
+        failed: u32,
+        running: u32,
+        passed: u32,
+        opposed: u32,
+        approved: u32,
+    }
+
     struct ArtifactSummary {
         id: Id,
         kind_id: Id,
@@ -487,7 +497,8 @@ sent! {
         /// The allowed files whose declaration gives this reading its meaning.
         review_files: String,
         /// Outcomes shown in the review and its task card. An absent count proves nothing.
-        review_counts: BTreeMap<String, i64>,
+        review_counts: ReviewCounts,
+        access_denied: bool,
         icon: String,
         link: String,
         /// Where it is, as its kind says it.
@@ -505,7 +516,7 @@ sent! {
     struct Artifact {
         #[serde(flatten)]
         summary: ArtifactSummary,
-        /// The newest 200, the newest one first.
+        /// The newest 200 and entries returned in this review, newest first.
         entries: Vec<ArtifactEntry>,
         /// There are older entries that Orchard did not read.
         more: bool,
@@ -531,6 +542,8 @@ sent! {
         ;
         /// Only ordinary sections from the approved files. Never a requested diff.
         details: String,
+        /// Entry IDs returned in the latest review reading. Older entries may still be available.
+        review_entries: Vec<String>,
         /// Only these whole values of `data` may open outside. The rest stays text.
         data_links: Vec<String>,
         /// Absent if the kind has none, or if its files changed.

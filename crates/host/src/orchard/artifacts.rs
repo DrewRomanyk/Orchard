@@ -44,7 +44,7 @@ use super::{
 use crate::{by_use::Token, types::*};
 
 mod diff;
-use diff::CachedDiff;
+use diff::OpenDiffs;
 
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
@@ -70,7 +70,7 @@ pub(super) struct Looks {
     busy: Mutex<BTreeSet<String>>,
     /// Why a kind could read nothing the last time.
     why: Mutex<BTreeMap<String, String>>,
-    diffs: Mutex<BTreeMap<String, CachedDiff>>,
+    diffs: Mutex<OpenDiffs>,
     stop: Arc<AtomicBool>,
 }
 
@@ -110,6 +110,7 @@ pub(super) struct Then {
 
 /// One artifact of a look, with the parts that somebody wants to know about.
 struct Parts {
+    exact_account: bool,
     id: String,
     /// What its program is told where it is.
     settings: Values,
@@ -146,6 +147,7 @@ impl Parts {
         // Nobody knows the others then, so nothing rests on them.
         follow.truncate(MOST_FOLLOWED);
         packs::ToLook {
+            exact_account: self.exact_account,
             id: self.id.clone(),
             settings: self.settings.clone(),
             follow,
@@ -179,6 +181,10 @@ fn in_batches(
         for batch in rest.chunks(MOST_CHANGES) {
             one.contains = batch.to_vec();
             let next = read(std::slice::from_ref(one))?.0.remove(&one.id);
+            if let Some(denied @ Seen::Denied(..)) = next {
+                *first = denied;
+                break;
+            }
             if let (Seen::Reading(a), Some(Seen::Reading(b))) = (&mut *first, next)
                 && a.place == b.place
                 && a.reading == b.reading
@@ -396,8 +402,10 @@ impl Orchard {
         let (mut views, mut parts) = (Vec::new(), Vec::new());
         for (one, _) in &begun {
             let there = self.store.artifact(SPACE, &one.id).await?;
-            let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-            let mut of = self.parts_of(known, &there, flag).await?;
+            let whole = there.ok_or_else(|| nothing_here("artifact"))?;
+            let there = whole.artifact;
+            let exact_account = whole.review_entries.is_some() || there.access_denied;
+            let mut of = self.parts_of(known, &there, flag, exact_account).await?;
             of.over = over;
             parts.push(of);
             views.push(there);
@@ -413,7 +421,9 @@ impl Orchard {
             };
             let mut now = there.clone();
             now.place = there.place.after(look.place.as_deref());
-            let mut now = self.parts_of(known, &now, flag).await?;
+            let mut now = self
+                .parts_of(known, &now, flag, before.exact_account)
+                .await?;
             now.over = over;
             let version = &look.reading.version;
             if now.settings != before.settings {
@@ -458,6 +468,9 @@ impl Orchard {
             };
             let said = match &said {
                 Seen::Reading(look) => store::Seen::Reading(look),
+                Seen::Denied(why, until) => {
+                    store::Seen::Denied(why, until.as_deref().and_then(moment_of))
+                }
                 Seen::Unknown(why, until) => {
                     let until = until.as_deref().and_then(moment_of);
                     store::Seen::Unknown(why, until)
@@ -467,7 +480,6 @@ impl Orchard {
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             let kept = kept.await?;
-            self.artifacts.invalidate(&one.id, &known.kind, said);
             // An older answer says nothing about the time that somebody asked for either.
             if kept != Kept::Older {
                 then = from_look;
@@ -496,8 +508,10 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
         flag: Option<&str>,
+        exact_account: bool,
     ) -> Reply<Parts> {
         let mut all = Parts {
+            exact_account,
             id: there.theirs.clone(),
             settings: known.settings_in(known.place(there)),
             version: there.version.clone(),
@@ -941,7 +955,9 @@ impl Orchard {
         let there = &whole.artifact;
         let mut summary = summary(all, there);
         let mut by_itself = None;
-        if let (Some(known), Some(place)) = (known, there.place.waits_at()) {
+        if !there.access_denied
+            && let (Some(known), Some(place)) = (known, there.place.waits_at())
+        {
             let then = self.acts_once_there(known, there, place).await?;
             by_itself = Some(then).filter(|then| !then.is_empty());
         }
@@ -975,6 +991,7 @@ impl Orchard {
         let (hold, stops) = self.merge_hold(all, there, auto_merge).await?;
         Ok(Artifact {
             details: summary.review_files.as_ref().and(there.details.clone()),
+            review_entries: summary.review_files.as_ref().and(whole.review_entries),
             summary,
             entries: (whole.entries.iter())
                 .map(|one| entry(known, version, one))
@@ -1001,12 +1018,14 @@ impl Orchard {
             },
             rules,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
-            place_before: there.place.before.clone(),
+            place_before: there.place.before.clone().filter(|_| !there.access_denied),
             contains: self.contained(known, there).await?,
             by_itself,
             data: whole.artifact.data.clone(),
             data_links: data_links(&whole.artifact.data),
-            panel: known.and_then(|known| self.panel_at(known)),
+            panel: known
+                .filter(|_| !there.access_denied)
+                .and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
             rules_rest: self.rules_rest(store::RestsAt::Artifact(id)).await?,
             kept: (self.store.kept_at_artifact(SPACE, id).await?.iter())
@@ -1335,43 +1354,74 @@ fn fits_role(role: &str) -> Reply<()> {
     fits("What it is for the task", role, LONGEST_ROLE)
 }
 
-fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> {
+fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
     use serde_json::Value as Json;
     let details = serde_json::from_str::<Json>(details).ok()?;
-    let items = |name: &str| {
+    let complete = |name: &str| {
         let part = &details["parts"][name];
-        matches!(part["status"].as_str(), Some("complete" | "partial"))
+        (part["status"] == "complete")
             .then(|| part["items"].as_array())
             .flatten()
-            .into_iter()
-            .flatten()
-            .filter(|item| item["version"].as_str().is_none_or(|v| v == version))
     };
-    let mut counts = BTreeMap::new();
-    for check in items("checks") {
-        if let Some(result @ ("failed" | "running" | "passed")) = check["result"].as_str() {
-            *counts.entry(result.to_owned()).or_default() += 1;
+    let mut counts = ReviewCounts::default();
+    if let Some(checks) = complete("checks")
+        && checks
+            .iter()
+            .all(|check| check["version"].is_string() && check["result"] != "unknown")
+    {
+        for check in checks {
+            if check["version"] != version && check["testMerge"] != true {
+                continue;
+            }
+            let count = match check["result"].as_str() {
+                Some("failed") => &mut counts.failed,
+                Some("running") => &mut counts.running,
+                Some("passed") => &mut counts.passed,
+                _ => continue,
+            };
+            *count.get_or_insert(0) += 1;
         }
     }
-    // Each identified reviewer has one position. A comment is not a new position.
-    let mut people = BTreeMap::new();
-    for vote in items("votes") {
-        let Some(word @ ("opposed" | "approved" | "withdrawn")) = vote["vote"].as_str() else {
-            continue;
-        };
-        if vote["counts"] == "no" {
-            continue;
+    // History is unordered. Only the source can mark an eligible current position.
+    let positions = || {
+        let mut people = BTreeMap::new();
+        for vote in complete("votes")? {
+            if vote["counts"] == "no" || vote["vote"] == "commented" {
+                continue;
+            }
+            if vote["version"].as_str()? != version {
+                continue;
+            }
+            let word = vote["vote"].as_str()?;
+            if vote["counts"] != "yes" || !matches!(word, "approved" | "opposed") {
+                return None;
+            }
+            let key = (vote["voterType"].as_str(), vote["voter"].as_str()?);
+            if let Some(other) = people.insert(key, word)
+                && other != word
+            {
+                return None;
+            }
         }
-        if let Some(id) = vote["voter"].as_str() {
-            people.insert(id, word);
-        } else if word != "withdrawn" {
-            *counts.entry(word.to_owned()).or_default() += 1;
+        Some(people)
+    };
+    if let Some(people) = positions() {
+        for word in people.into_values() {
+            let count = if word == "approved" {
+                &mut counts.approved
+            } else {
+                &mut counts.opposed
+            };
+            *count.get_or_insert(0) += 1;
         }
     }
-    for word in people.into_values().filter(|word| *word != "withdrawn") {
-        *counts.entry(word.to_owned()).or_default() += 1;
-    }
-    (!counts.is_empty()).then_some(counts)
+    (counts != ReviewCounts::default()).then_some(counts)
+}
+
+fn checks_passed(counts: Option<&ReviewCounts>, overall: Option<&Value>) -> bool {
+    counts.is_some_and(|counts| {
+        counts.passed.is_some() && counts.failed.is_none() && counts.running.is_none()
+    }) && matches!(overall, Some(Value::Text(value)) if matches!(value.as_str(), "passed" | "passed_some_skipped"))
 }
 
 pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
@@ -1387,14 +1437,30 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     };
     let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     let review = known.filter(|k| {
-        k.may_run() && k.kind.supports.is_some() && k.digest == view.digest && !view.gone
+        !view.access_denied
+            && k.may_run()
+            && k.kind.supports.is_some()
+            && k.digest == view.digest
+            && !view.gone
     });
+    let review_counts = review
+        .filter(|_| view.why.is_none() && view.reading > 0)
+        .and(view.details.as_deref())
+        .and_then(|details| review_counts(details, &view.version));
+    let mut progress = known
+        .filter(|_| !view.access_denied)
+        .map_or_else(Vec::new, |known| steps(&known.kind, view));
+    if review.is_some() && view.kind == "orchard/pull-request" {
+        for step in &mut progress {
+            if step.shows.as_deref() == Some("checks") {
+                step.reached &= checks_passed(review_counts.as_ref(), view.fields.get("checks"));
+            }
+        }
+    }
     ArtifactSummary {
+        access_denied: view.access_denied.then_some(true),
         review_files: review.map(|k| k.digest.clone()),
-        review_counts: review
-            .filter(|_| view.why.is_none() && view.reading > 0)
-            .and(view.details.as_deref())
-            .and_then(|details| review_counts(details, &view.version)),
+        review_counts,
         id: view.id.clone(),
         kind_id: view.kind.clone(),
         theirs: view.theirs.clone(),
@@ -1402,14 +1468,18 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         title: view.title.clone(),
         state,
         reading: view.reading,
-        fields: fields(known, view),
-        steps: known.map_or_else(Vec::new, |known| steps(&known.kind, view)),
+        fields: if view.access_denied {
+            vec![]
+        } else {
+            fields(known, view)
+        },
+        steps: progress,
         links: view.links.iter().map(link).collect(),
         asks: view.asks,
         unseen: view.unseen,
         icon: known.and_then(|known| known.kind.icon.clone()),
         link: view.link.clone(),
-        place: view.place.place.clone(),
+        place: view.place.place.clone().filter(|_| !view.access_denied),
         version: some(&view.version),
         acts_as: view.acts_as.clone(),
         read_at: view.read_at.map(moment),
@@ -1651,6 +1721,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn review_counts_include_the_test_merge_only_for_the_displayed_head() {
+        use serde_json::{Value as Json, json};
+        let case: Json = serde_json::from_str(include_str!(
+            "../../../../kinds/pull-request/cases/test-merge.json"
+        ))
+        .unwrap();
+        for (i, expected) in [
+            json!({"failed":1,"passed":1}),
+            json!({"passed":2}),
+            Json::Null,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let read = &case["steps"][i]["answers"][0]["reading"];
+            let counts = review_counts(
+                &read["details"].to_string(),
+                read["version"].as_str().unwrap(),
+            );
+            assert_eq!(json!(counts), expected);
+            let overall = read["fields"]["checks"]
+                .as_str()
+                .map(|s| Value::Text(s.into()));
+            assert_eq!(checks_passed(counts.as_ref(), overall.as_ref()), i == 1);
+            assert!(!checks_passed(counts.as_ref(), None));
+        }
+        let read = &case["steps"][0]["answers"][0]["reading"];
+        let mut details = read["details"].clone();
+        let checks = &mut details["parts"]["checks"];
+        checks["status"] = json!("partial");
+        checks["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("testMerge");
+        let counts = review_counts(&details.to_string(), read["version"].as_str().unwrap());
+        assert!(counts.is_none());
+        assert!(!checks_passed(
+            counts.as_ref(),
+            Some(&Value::Text("passed".into()))
+        ));
+        assert!(!checks_passed(None, Some(&Value::Text("none".into()))));
+    }
+
+    #[test]
     fn review_counts_only_summarize_reported_outcomes() {
         use serde_json::json;
         let parts = json!({
@@ -1667,8 +1781,49 @@ mod tests {
         });
         let totals =
             |parts: serde_json::Value| review_counts(&json!({"parts":parts}).to_string(), "now");
+        assert_eq!(totals(parts), None);
         assert_eq!(
-            json!(totals(parts)),
+            json!(totals(json!({"votes":{"status":"complete","items":[
+                {"voter":"one","voterType":"person","version":"now","vote":"approved","counts":"yes"},
+                {"voter":"one","voterType":"team","version":"now","vote":"opposed","counts":"yes"}
+            ]}}))),
+            json!({"approved":1,"opposed":1})
+        );
+        let mut votes = vec![
+            json!({"version":"now","vote":"approved","voter":"one","counts":"yes"}),
+            json!({"version":"now","vote":"opposed","voter":"one","counts":"yes"}),
+        ];
+        for _ in 0..2 {
+            assert_eq!(
+                totals(json!({"votes":{"status":"complete","items":votes}})),
+                None
+            );
+            votes.reverse();
+        }
+        assert_eq!(
+            totals(
+                json!({"checks":{"status":"partial","items":[{"version":"now","result":"passed"}]}})
+            ),
+            None
+        );
+        assert_eq!(
+            totals(json!({"checks":{"status":"complete","items":[{"result":"passed"}]}})),
+            None
+        );
+        assert_eq!(
+            totals(
+                json!({"votes":{"status":"complete","items":[{"voter":"one","vote":"approved","counts":"yes"}]}})
+            ),
+            None
+        );
+        let reported = json!({
+            "checks":{"status":"complete","items":[{"version":"now","result":"passed"},{"version":"now","result":"running"},
+                {"version":"trial","testMerge":true,"result":"failed"},{"version":"old","result":"failed"}]},
+            "votes":{"status":"complete","items":[{"voter":"one","version":"now","vote":"approved","counts":"yes"},
+                {"voter":"two","version":"now","vote":"opposed","counts":"yes"},{"voter":"two","version":"now","vote":"approved","counts":"no"}]}
+        });
+        assert_eq!(
+            json!(totals(reported)),
             json!({"failed":1,"running":1,"passed":1,"opposed":1,"approved":1})
         );
         for status in ["denied", "unknown", "unsupported"] {

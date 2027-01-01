@@ -1,6 +1,6 @@
 // Reads one pull request, with everything that is so now.
 import { apart, checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf, whyFailed } from "./checks.mjs";
-import { accountsOf, comparison, evidence, requests, withinBudget } from "./evidence.mjs";
+import { accountsOf, comparison, evidence, mayApprove, requests, withinBudget } from "./evidence.mjs";
 import { graphql } from "./github.mjs";
 import { heldBy, LABELS } from "./labels.mjs";
 
@@ -96,9 +96,6 @@ function reviewsOf(pr, opinions) {
   })).sort((one, other) => (other.state === "changes_requested") - (one.state === "changes_requested") || (one.at < other.at ? 1 : -1));
 }
 
-/** Anybody with an account can approve, and an app too. Only the word of people who may write counts. */
-const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
-
 /** Which people and teams were asked and have not approved this commit since. Nobody knows if GitHub does not show one of them. */
 async function withoutApproval(host, id, asked, opinions, version) {
   const last = new Map();
@@ -145,7 +142,12 @@ function entriesOf(host, pr, threads, asked, room) {
   // Another GitHub has accounts with the same numbers.
   const by = (actor) => ({ by: { name: actor?.login ?? "ghost", ...(actor?.databaseId && { id: `${host}/${actor.databaseId}` }) } });
   const about = (commit) => commit && { about: commit.oid };
-  const cut = (text) => (text.length > 16_000 ? `${text.slice(0, 15_999)}…` : text);
+  let shortened = false;
+  const cut = (text) => {
+    if (text.length <= 16_000) return text;
+    shortened = true;
+    return `${text.slice(0, 15_999)}…`;
+  };
   const lists = [pr.comments, pr.reviews, ...threads.map(({ comments }) => comments)];
   const time = (node) => node.submittedAt ?? node.publishedAt ?? node.createdAt;
 
@@ -169,8 +171,12 @@ function entriesOf(host, pr, threads, asked, room) {
 
   // Older than the start of a list that goes on, something is missing between the others.
   const from = lists.filter(({ pageInfo }) => pageInfo.hasPreviousPage).map(({ nodes }) => time(nodes[0])).sort().at(-1) ?? "";
-  const newest = entries.filter(({ at }) => at >= from).slice(-200).reverse().filter((entry) => (room -= size(entry)) > 0).reverse();
-  return { entries: newest, ...((from || newest.length < entries.length) && { more: true }) };
+  const newest = [];
+  for (const entry of entries.reverse()) {
+    if (entry.at < from || newest.length === 200 || (room -= size(entry)) <= 0) break;
+    newest.unshift(entry);
+  }
+  return { shortened, entries: newest, ...((from || newest.length < entries.length) && { more: true }) };
 }
 
 const size = (value) => Buffer.byteLength(JSON.stringify(value));
@@ -234,7 +240,8 @@ async function followed(host, repository, follow) {
     const all = [];
     for (const version of versions) all.push(...await partsOf(host, repository, version, follow.filter((one) => one.version === version).map(({ name }) => name)));
     return { parts: all };
-  } catch {
+  } catch (error) {
+    if (error.invalidSignIn) throw error;
     return {};
   }
 }
@@ -309,6 +316,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     cut: [files.length < pr.changedFiles && "files", pr.reviews.pageInfo.hasPreviousPage && "reviews", pr.reviewRequests?.totalCount > pr.reviewRequests?.nodes.length && "awaited"].filter(Boolean),
   }, Math.min(250_000, room / 2));
 
+  const { shortened, ...conversation } = entriesOf(host, pr, threads, asked, room - size(data) - 10_000);
   const reading = {
     title: pr.title,
     link: pr.url,
@@ -357,10 +365,11 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
       merge_methods: methods(pr.repository).join(", "),
     },
     // The fields need some room too.
-    ...entriesOf(host, pr, threads, asked, room - size(data) - 10_000),
+    ...conversation,
     data,
   };
   const parts = evidence(host, pr, hidden, reading, checks, seen, opinions);
+  if (shortened) parts.discussion.status = "partial";
   if (diff !== undefined) parts.diff = await comparison(host, id, pr, viewer, diff);
   reading.details = { parts };
   return withinBudget(`${host}/${id}`, reading, room);

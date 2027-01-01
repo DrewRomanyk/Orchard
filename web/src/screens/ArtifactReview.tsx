@@ -5,9 +5,9 @@ import { Button } from "../components/button.tsx";
 import { ChangedLine, Inert } from "../text/Text.tsx";
 import { More, When } from "../ui/parts.tsx";
 import { useHost, useRead, useSay } from "../ui/use.ts";
-import { checksOf, decoded, lineCounts, outcomes, partNotice, reviewGroups, reviewsOf, waiting, type Review, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
+import { checksOf, decoded, outcomes, partNotice, reviewGroups, reviewsOf, waiting, type Review, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
 import { ReviewCounts } from "../ui/ReviewCounts.tsx";
-import { LinkOutside } from "./OpenLink.tsx";
+import { Address, LinkOutside } from "./OpenLink.tsx";
 
 export function Revision({ value }: { value: string }) {
   const say = useSay();
@@ -21,8 +21,10 @@ export function Revision({ value }: { value: string }) {
   }}><Inert text={[...value].slice(0, 7).join("")} /></button>;
 }
 
-function Older({ version, artifact }: { version: string | undefined; artifact: Artifact }) {
-  return version && version !== artifact.version ? <span className="text-xs text-muted-foreground"> for an older version <Revision value={version} /></span> : null;
+function RevisionOf({ version, artifact, testMerge }: { version: string | undefined; artifact: Artifact; testMerge?: boolean | undefined }) {
+  if (!version) return <span className="text-xs text-muted-foreground"> · version unknown</span>;
+  if (!testMerge && version === artifact.version) return null;
+  return <span className="text-xs text-muted-foreground"> · {testMerge ? "test merge" : "version"} <Revision value={version} /></span>;
 }
 
 function Block({ title, children, count }: { title: string; children: ReactNode; count?: ReactNode }) {
@@ -47,8 +49,8 @@ function Comment({ entry, artifact }: { entry: ArtifactEntry; artifact: Artifact
         {entry.at && <When at={entry.at} />}
         {entry.replyTo && <span>Reply to <Inert text={entry.replyTo} /></span>}
         {entry.place && <Inert text={entry.place} />}
-        <Older version={entry.about} artifact={artifact} />
-        {entry.link && <LinkOutside url={entry.link} className="link">Open</LinkOutside>}
+        {entry.about && <RevisionOf version={entry.about} artifact={artifact} />}
+        {entry.link && <><Address url={entry.link} /><LinkOutside url={entry.link} className="link">Open</LinkOutside></>}
       </p>
       <p className="whitespace-pre-wrap"><Inert text={entry.text} /></p>
     </li>
@@ -61,7 +63,7 @@ function Checks({ artifact, part }: { artifact: Artifact; part: Part | undefined
   if (!visible.length && !folded.length && !partNotice("checks", part)) return null;
   const list = (items: Item[]) => <ul className="grid w-full list-none divide-y divide-border/60">{items.map((item, i) => (
     <li key={i} className="flex items-baseline justify-between gap-2 py-1.5">
-      <span><Inert text={item.title ?? ""} />{item.required === "yes" && <span className="text-xs text-muted-foreground"> · required</span>}<Older artifact={artifact} version={item.version} /></span>
+      <span><Inert text={item.title ?? ""} />{item.required === "yes" && <span className="text-xs text-muted-foreground"> · required</span>}<RevisionOf artifact={artifact} version={item.version} testMerge={item.testMerge} /></span>
       <span className={item.result === "failed" ? "font-semibold text-destructive" : item.result === "passed" ? "text-done" : "text-muted-foreground"}><Inert text={item.result ?? "unknown"} /></span>
     </li>
   ))}</ul>;
@@ -78,7 +80,7 @@ function voteText(item: Item) {
   return item.vote === "unknown" ? "reviewed" : item.vote ?? "";
 }
 
-function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Parts; supported: string[] }) {
+function Reviews({ artifact, parts, supported, entries }: { artifact: Artifact; parts: Parts; supported: string[]; entries: ArtifactEntry[] }) {
   const names = new Map<string, string>();
   const approval = new Map<string, boolean>();
   if (artifact.kindId === "orchard/pull-request") {
@@ -91,26 +93,26 @@ function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Pa
       }
     }
   }
-  const rows = reviewsOf(parts, artifact.entries, names, approval);
+  const rows = reviewsOf(parts, entries, names, approval);
   const notices = (["reviewers", "votes"] as const).filter((name) => supported.includes(name) && partNotice(name, parts[name]));
   if (!rows.length && !notices.length) return null;
   const counts = outcomes(artifact, "review");
   const { visible, folded } = counts.length ? reviewGroups(rows, artifact.version) : { visible: rows, folded: [] };
-  const list = (group: Review[]) => <ul className="grid w-full list-none divide-y divide-border/60">{group.map(({ name, pending, votes, requests, waiting: owed }, index) => (
+  const list = (group: Review[]) => <ul className="grid w-full list-none divide-y divide-border/60">{group.map(({ name, type, pending, votes, requests, waiting: owed }, index) => (
       <li key={index} className="grid gap-1 py-1.5">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="font-medium"><Inert text={name} /></span>
+          <span className="font-medium">{type && <span className="text-xs font-normal text-muted-foreground">{type === "team" ? "Team" : type === "app" ? "App" : "Person"} </span>}<Inert text={name} /></span>
           <div className="grid gap-1 text-right">
             {waiting(pending, owed) && <span>{waiting(pending, owed)}</span>}
-            {votes.map((vote, i) => <span key={i} className={vote.vote === "opposed" ? "font-semibold text-destructive" : undefined}>
-              <Inert text={voteText(vote)} />{vote.counts === "no" && " · doesn’t count"}
-              <Older version={vote.version} artifact={artifact} />
+            {votes.map((vote, i) => <span key={i} className={vote.vote === "opposed" && vote.counts === "yes" && vote.version === artifact.version ? "font-semibold text-destructive" : undefined}>
+              <Inert text={voteText(vote)} />{vote.counts === "no" && " · doesn’t count"}{vote.counts === "unknown" && " · eligibility unknown"}
+              <RevisionOf version={vote.version} artifact={artifact} />
             </span>)}
           </div>
         </div>
         {requests.map((entry) => <p key={entry.id} className="text-xs text-muted-foreground">
           Requested{entry.by && <> by <Inert text={entry.by} /></>}{entry.at && <> · <When at={entry.at} /></>}
-          <Older version={entry.about} artifact={artifact} />
+          <RevisionOf version={entry.about} artifact={artifact} />
         </p>)}
       </li>
     ))}</ul>;
@@ -121,7 +123,7 @@ function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Pa
   </Block>;
 }
 
-function Diff({ artifact, link }: { artifact: Artifact; link: string }) {
+function Diff({ artifact, link, retry }: { artifact: Artifact; link: string; retry: () => void }) {
   const host = useHost();
   const path = read.artifactDiff(artifact.id, link, artifact.reading);
   const loaded = useRead(path);
@@ -130,10 +132,13 @@ function Diff({ artifact, link }: { artifact: Artifact; link: string }) {
   const items = part?.items ?? [];
   if (!items.length && part?.status === "complete") return null;
   const git = artifact.kindId === "orchard/pull-request" && artifact.link?.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/);
-  const { added, removed } = lineCounts(items);
+  const { added, removed } = part ?? {};
   const counts = items.length > 0 && <span className="flex gap-2 text-xs font-normal text-muted-foreground">
-    {artifact.kindId === "orchard/pull-request" && <span>{items.length} {items.length === 1 ? "file" : "files"}{part?.status === "partial" && " shown"}</span>}
-    <span className="text-done">+{added}</span><span className="text-destructive">−{removed}</span>
+    {artifact.kindId === "orchard/pull-request" && <span>{items.length} {items.length === 1 ? "file" : "files"}</span>}
+    {added !== undefined && removed !== undefined && <>
+      <span className="text-done">+{added}</span><span className="text-destructive">−{removed}</span>
+    </>}
+    {part?.status === "partial" && (git || added !== undefined) && <span>shown</span>}
   </span>;
   return <Block title="Diff" count={counts}>
     {part?.status === "partial" && git
@@ -150,7 +155,8 @@ function Diff({ artifact, link }: { artifact: Artifact; link: string }) {
         </pre>}
       </More>
     ))}
-    {(!part || part.status === "unknown" || part.status === "denied") && <Button className="justify-self-start" variant="outline" onClick={() => void host.again(path)}>Try again</Button>}
+    {loaded.refusal?.error === "outdated" ? <Button className="justify-self-start" variant="outline" onClick={retry}>Look again</Button>
+      : (!part || part.status === "unknown" || part.status === "denied") && <Button className="justify-self-start" variant="outline" onClick={() => void host.again(path)}>Try again</Button>}
   </Block>;
 }
 
@@ -175,22 +181,32 @@ export function ArtifactReview({ artifact, support, link, retry, stateShown }: {
   const state = artifact.fields.find((field) => field.name === support.state);
   const parts = decoded<{ parts: Parts }>(artifact.details)?.parts ?? {};
   const shows = (name: Section) => support.parts.includes(name);
-  const entries = new Map(artifact.entries.map((entry) => [entry.id, entry]));
-  const comments = parts.discussion?.items?.flatMap(({ entry }) => (entry && entries.get(entry)) || []) ?? [];
+  const referenced = new Set(parts.discussion?.items?.map(({ entry }) => entry));
+  const ids = artifact.reviewEntries ? new Set(artifact.reviewEntries) : referenced;
+  const current = artifact.entries.filter(({ id }) => ids.has(id));
+  const comments = parts.discussion?.status === "denied" ? [] : current.filter((entry) => !entry.reviewRequested);
+  const discussion = comments.filter(({ id }) => referenced.has(id));
+  const other = comments.filter(({ id }) => !referenced.has(id));
+  const earlier = parts.discussion?.status === "denied" ? [] : artifact.entries.filter(({ id }) => !ids.has(id));
+  const list = (entries: ArtifactEntry[]) => <ul className="grid list-none divide-y divide-border">{entries.map((entry) => <Comment key={entry.id} entry={entry} artifact={artifact} />)}</ul>;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)]">
       <div className="grid gap-1 border-b border-border px-4 py-2.5 text-sm wrap-anywhere">
         {support.state && !stateShown && <p>State · <Inert text={state?.valueTitle ?? String(state?.value ?? "Unknown")} /></p>}
-        {artifact.version && <p><span className="text-muted-foreground">Current revision</span> <Revision value={artifact.version} /></p>}
+        {artifact.version && <p><span className="text-muted-foreground">{artifact.state === "known" ? "Current revision" : "Last reading"}</span> <Revision value={artifact.version} /></p>}
         {artifact.state === "unknown" && <p>Could not be read · <button type="button" className="link" onClick={retry}>Try again</button></p>}
       </div>
-      <Reviews artifact={artifact} parts={parts} supported={support.parts} />
+      <Reviews artifact={artifact} entries={current} parts={parts} supported={support.parts} />
       {shows("checks") && <Checks artifact={artifact} part={parts.checks} />}
-      {shows("diff") && link && artifact.state === "known" && <Diff artifact={artifact} link={link} />}
-      {shows("discussion") && (comments.length > 0 || partNotice("discussion", parts.discussion)) && <Block title="Comments">
+      {shows("diff") && link && artifact.state === "known" && <Diff artifact={artifact} link={link} retry={retry} />}
+      {shows("discussion") && (discussion.length > 0 || partNotice("discussion", parts.discussion)) && <Block title="Comments">
         <Notice name="discussion" part={parts.discussion} />
-        {comments.length > 0 && <ul className="grid list-none divide-y divide-border">{comments.map((entry, i) => <Comment key={i} entry={entry} artifact={artifact} />)}</ul>}
+        {discussion.length > 0 && list(discussion)}
       </Block>}
+      {shows("discussion") && other.length > 0 && <Block title="Other entries">{list(other)}</Block>}
+      {shows("discussion") && earlier.length > 0 && <div className="px-4 py-2 text-sm">
+        <More title="Earlier">{() => list(earlier)}</More>
+      </div>}
       {shows("targets") && <Targets part={parts.targets} />}
     </div>
   );

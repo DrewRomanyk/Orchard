@@ -128,6 +128,7 @@ fn pulls(files: &str) -> OfKind {
         settings: Values::new(),
         share: None,
         rollout_inputs: None,
+        review: false,
         over: 0,
         draft: Some(DraftOf {
             field: "draft".into(),

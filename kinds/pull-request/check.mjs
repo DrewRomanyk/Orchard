@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { apart, checksOf, countedOn, notPassed, outcome } from "./checks.mjs";
+import { evidence, withinBudget } from "./evidence.mjs";
 import { recorded } from "./recorded.mjs";
 
 for (const commit of ["127327ae2", "a1ed8cd69", "4464e8390", "4070647c7", "1c5f021ed", "dcd923682", "a2df2e4fb"]) {
@@ -289,7 +290,7 @@ const FAULTS = [
   ["skipped.json", "checks.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
   ["whose-check.json", "checks.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
   ["whose-check.json", "checks.mjs", "if (!known) return null;", ""],
-  ["apps-review.json", "look.mjs", ' && author?.__typename === "User"', ""],
+  ["apps-review.json", "evidence.mjs", ' && author?.__typename === "User"', ""],
   ["ask-review.json", "act.mjs", "organization.toLowerCase() !== owner.toLowerCase() || ", ""],
   ["ask-review.json", "act.mjs", "if (!names.some(", "if (false && !names.some("],
   ["merge-unsure.json", "act.mjs", " || pr.timelineItems.nodes.length > 0", ""],
@@ -314,7 +315,7 @@ const FAULTS = [
   ["find.json", "main.mjs", "${ownerNow}/${nameNow}", "${owner}/${repository}"],
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
   ["two-servers.json", "github.mjs", "return tokens.get(host);", 'return tokens.get("github.com");'],
-  ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw new Refused(signIn(host));", ""],
+  ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw denied(signIn(host), true);", ""],
   ["token.json", "github.mjs", ', redirect: "manual"', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
   ["asked.json", "look.mjs", " && submittedAt > at", ""],
@@ -335,7 +336,9 @@ const FAULTS = [
   ["why-failed.json", "checks.mjs", 'lines.findLastIndex((line) => line.startsWith("##[error]"))', "-1"],
   ["why-failed.json", "checks.mjs", "text.length > LONGEST_SAID ?", "false ?"],
   ["why-failed.json", "checks.mjs", "says !== ended && says", "says"],
-  ["why-failed.json", "checks.mjs", ".catch(() => null)", ""],
+  ["why-failed.json", "checks.mjs", "      return null;", "      throw error;"],
+  ["unknown.json", "github.mjs", "throw denied(missing ? HIDDEN", "throw new Refused(missing ? HIDDEN"],
+  ["apps-review.json", "evidence.mjs", 'type: "app"', 'type: "person"'],
   ["why-failed.json", "github.mjs", "await reach(there)", "await reach(there, { headers: { authorization: `Bearer ${token}` } })"],
   ["why-failed.json", "github.mjs", '!there?.startsWith("https://")', "!there"],
   ["whose-check.json", "checks.mjs", "checks_not_run: whole ? ", "checks_not_run: true ? "],
@@ -412,7 +415,67 @@ function panel({ title, link, version, fields, entries, data }, { actions, tappe
   return said.at(-1);
 }
 
+function reviewProof() {
+  const author = { __typename: "User", databaseId: 7 };
+  const before = { author, authorCanPushToRepository: true, commit: { oid: "now" }, state: "APPROVED", fullDatabaseId: "1" };
+  const after = { ...before, state: "CHANGES_REQUESTED", fullDatabaseId: "2" };
+  const pr = { headRefOid: "now", reviews: { pageInfo: {}, nodes: [before, after] } };
+  const parts = () => evidence("example.org", pr, new Set(), { entries: [] }, [], true, [after]);
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["no", "yes"]);
+  pr.reviews.nodes.reverse();
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["yes", "no"]);
+  after.state = "DISMISSED";
+  assert.deepEqual(parts().votes.items.map((item) => item.counts), ["no", "no"]);
+  after.state = "APPROVED";
+  after.author = { __typename: "Bot", databaseId: 7 };
+  assert.equal(parts().votes.items[0].counts, "no");
+  assert.equal(parts().votes.items[0].voterType, "app");
+  after.author.__typename = "Mannequin";
+  assert.equal(parts().votes.items[0].voterType, undefined);
+  for (const key of ["discussion", "votes"]) {
+    const items = Array.from({ length: 80 }, (_, i) => ({ entry: String(i) }));
+    const reading = { details: { parts: { [key]: { items, status: "complete" } } } };
+    withinBudget("one", reading, 400);
+    assert.equal(items.at(-1).entry, "79");
+    assert.equal(reading.details.parts[key].status, "partial");
+  }
+}
+reviewProof();
+
+async function sourceAnswers() {
+  for (const [types, key] of [
+    [["FORBIDDEN", "INTERNAL"], "unsure"],
+    [["INSUFFICIENT_SCOPES", "RATE_LIMITED"], "unsure"],
+    [["FORBIDDEN", "UNPROCESSABLE"], "refused"],
+  ]) {
+    const [, step] = read("merge-queue.json").steps;
+    step.outside.at(-1).body.errors = types.map((type) => ({ type, message: type }));
+    const [answer] = await play(step);
+    assert.deepEqual(Object.keys(answer), [key], JSON.stringify({ types, answer }));
+  }
+  for (const data of [null, { viewer: null, node: null }, { viewer: { id: "one", login: "reader" }, node: null }]) {
+    const step = read("unknown.json").steps.find(({ outside }) => outside?.[0]?.body?.errors?.[0]?.type === "RATE_LIMITED");
+    step.outside[0].body = { data, errors: [{ type: "RATE_LIMITED", message: "Slow down" }] };
+    assert.deepEqual(await play(step), step.answers);
+  }
+}
+
 async function reviewComparison() {
+  for (const name of ["parts.json", "why-failed.json"]) {
+    const [, step] = read(name).steps;
+    step.outside.splice(3);
+    Object.assign(step.outside.at(-1), { status: 401, body: { message: "Expired" } });
+    assert.equal((await play(step))[0].denied, true);
+  }
+  for (const hidden of [true, false]) {
+    const [step] = read("test-merge.json").steps;
+    const { body } = step.outside[0];
+    if (hidden) body.errors = [{ path: ["node", "baseRefOid"] }];
+    else body.data.node.baseRefOid = null;
+    const { checks } = (await play(step))[0].reading.details.parts;
+    assert.equal(checks.status, "partial");
+    assert(checks.items.some((one) => one.result === "failed" && !one.testMerge));
+  }
   const [step] = read("skipped.json").steps;
   const { node, viewer } = step.outside[0].body.data;
   const { headRefOid, baseRefOid, url } = node;
@@ -425,6 +488,26 @@ async function reviewComparison() {
   );
   const [{ reading }] = await play(step);
   assert.deepEqual(reading.details.parts.diff, { status: "complete", items: [{ path: file.filename, patch: file.patch }] });
+  const patchDenied = structuredClone(step);
+  patchDenied.outside.pop();
+  patchDenied.outside.at(-1).status = 403;
+  assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "denied" });
+  patchDenied.outside.at(-1).status = 503;
+  assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "unknown" });
+  patchDenied.outside.at(-1).status = 401;
+  assert.equal((await play(patchDenied))[0].denied, true);
+  for (const type of ["NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES"]) {
+    const refused = structuredClone(step);
+    refused.outside.at(-1).body = { data: { viewer, node: null }, errors: [{ type, message: "Private" }] };
+    assert.equal((await play(refused))[0].denied, true);
+  }
+  for (const status of [401, 403, 404, 503]) {
+    const denied = structuredClone(step);
+    denied.outside = [{ ...step.outside[0], status, body: { message: "Unavailable" } }];
+    assert.equal((await play(denied))[0].denied, status === 503 ? undefined : true);
+  }
+  node.body = "a".repeat(16_001);
+  assert.equal((await play(step))[0].reading.details.parts.discussion.status, "partial");
   for (const field of ["baseRefOid", "headRefOid", "url", "id"]) {
     const one = field === "id" ? after.viewer : after.node;
     const saved = one[field];
@@ -616,6 +699,7 @@ for (const action of ["comment", "answer"]) {
   assert.ok((await play(recover))[0].unsure);
 }
 await fourAtOnce(FAULTS, withFault);
+await sourceAnswers();
 await reviewComparison();
 await longLists();
 names();

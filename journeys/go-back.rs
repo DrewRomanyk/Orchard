@@ -1351,7 +1351,12 @@ fn review_terms_need_their_own_allow_and_going_back_restores_no_right() {
     let previous = if std::env::var_os("ORCHARD_OLDER").is_some() {
         number(place)
     } else {
+        place.rows("DROP VIEW visible_artifact_news; DROP VIEW visible_artifact_entries");
         for column in [
+            "artifacts DROP COLUMN review_account_since",
+            "artifacts DROP COLUMN review_entries",
+            "artifacts DROP COLUMN review_since",
+            "artifacts DROP COLUMN access_denied",
             "artifacts DROP COLUMN details",
             "artifact_entries DROP COLUMN recipient",
             "artifact_news DROP COLUMN recipient",

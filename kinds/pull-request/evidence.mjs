@@ -7,6 +7,11 @@ function subject(host, who) {
   if (type) return { type, id: `${host}/${who.databaseId}` };
 }
 
+function voterOf(host, who) {
+  if (who?.databaseId && who.__typename === "Bot") return { type: "app", id: `${host}/${who.databaseId}` };
+  return subject(host, who);
+}
+
 export function requests(host, asked, by) {
   return asked.filter((event) => event.__typename === "ReviewRequestedEvent" && event.id).map((event) => ({
     id: `request-${event.id}`, type: "request", text: "Review requested", at: event.createdAt,
@@ -15,8 +20,10 @@ export function requests(host, asked, by) {
 }
 
 const line = (text) => text && text.trim() === text && !/[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text) && [...text].length <= 200;
-const section = (items, partial) => ({ status: partial || items.length > 200 ? "partial" : "complete", items: items.slice(0, 200) });
+const section = (items, partial, newest = false) => ({ status: partial || items.length > 200 ? "partial" : "complete", items: newest ? items.slice(-200) : items.slice(0, 200) });
 const answer = (value) => value === true ? "yes" : value === false ? "no" : "unknown";
+
+export const mayApprove = ({ author, authorCanPushToRepository }) => authorCanPushToRepository && author?.__typename === "User";
 
 export function evidence(host, pr, hidden, reading, checks, complete, opinions) {
   const pending = pr.reviewRequests;
@@ -25,23 +32,37 @@ export function evidence(host, pr, hidden, reading, checks, complete, opinions) 
     return who ? [{ subject: who, requested: true }] : [];
   });
   const reviews = new Map([...pr.reviews.nodes, ...opinions].filter((one) => one.state !== "PENDING").map((one) => [one.fullDatabaseId, one]));
-  const votes = [...reviews.values()].map(({ state, author, commit }) => ({
-    voter: author?.databaseId ? `${host}/${author.databaseId}` : undefined,
-    vote: { APPROVED: "approved", CHANGES_REQUESTED: "opposed", COMMENTED: "commented", DISMISSED: "withdrawn" }[state] ?? "unknown",
-    version: commit?.oid,
+  // Only the source can identify the current opinion. Array order, names and a cut history cannot.
+  const current = new Set(opinions.map((one) => one.fullDatabaseId));
+  function counts(review) {
+    if (!["APPROVED", "CHANGES_REQUESTED"].includes(review.state)) return "no";
+    if (hidden.has("opinions") || !review.fullDatabaseId || !review.author?.databaseId) return "unknown";
+    if (!current.has(review.fullDatabaseId)) return "no";
+    if (!review.commit?.oid || typeof review.authorCanPushToRepository !== "boolean") return "unknown";
+    return answer(mayApprove(review) && review.commit.oid === pr.headRefOid);
+  }
+  const votes = [...reviews.values()].map((review) => ({
+    counts: counts(review),
+    voterType: voterOf(host, review.author)?.type,
+    voter: review.author?.databaseId ? `${host}/${review.author.databaseId}` : undefined,
+    vote: { APPROVED: "approved", CHANGES_REQUESTED: "opposed", COMMENTED: "commented", DISMISSED: "withdrawn" }[review.state] ?? "unknown",
+    version: review.commit?.oid,
   }));
+  const trial = pr.potentialMergeCommit?.oid && pr.baseRefOid && !hidden.has("baseRefOid") && !hidden.has("potentialMergeCommit");
+  const uncertain = !trial && checks.some((check) => check.on === "test_merge");
   const runs = checks.filter((check) => line(check.name)).map((check) => ({
     title: check.name,
     version: check.on === "head" ? pr.headRefOid : pr.potentialMergeCommit?.oid,
+    ...(check.on === "test_merge" && trial && { testMerge: true }),
     result: check.state === "missing" ? "waiting" : check.state,
     required: answer(check.required),
   }));
   const discussion = reading.entries.filter(({ type }) => type !== "request").map(({ id }) => ({ entry: id }));
   return {
     reviewers: !pending || hidden.has("reviewRequests") ? { status: "unknown" } : section(reviewers, reviewers.length !== pending.totalCount),
-    votes: section(votes, pr.reviews.pageInfo.hasPreviousPage || hidden.has("reviews") || hidden.has("opinions")),
-    checks: section(runs, runs.length !== checks.length || !complete || hidden.has("statusCheckRollup") || hidden.has("potentialMergeCommit")),
-    discussion: section(discussion, reading.more || hidden.has("threads") || hidden.has("comments") || hidden.has("reviews")),
+    votes: section(votes, pr.reviews.pageInfo.hasPreviousPage || hidden.has("reviews") || hidden.has("opinions"), true),
+    checks: section(runs, uncertain || runs.length !== checks.length || !complete || hidden.has("statusCheckRollup") || hidden.has("potentialMergeCommit")),
+    discussion: section(discussion, reading.more || hidden.has("threads") || hidden.has("comments") || hidden.has("reviews"), true),
   };
 }
 
@@ -51,7 +72,13 @@ export async function comparison(host, id, pr, viewer, version) {
   let partial = pr.changedFiles > 200;
   for (let page = 1; page <= Math.min(2, Math.ceil(pr.changedFiles / 100)); page++) {
     const path = `/repos/${pr.repository.nameWithOwner}/pulls/${pr.number}/files?per_page=100&page=${page}`;
-    const files = await send(host, "GET", path);
+    let files;
+    try {
+      files = await send(host, "GET", path);
+    } catch (error) {
+      if (error.invalidSignIn) throw error;
+      return { status: error.denied ? "denied" : "unknown" };
+    }
     for (const file of files) {
       if (!file.patch || !line(file.filename)) {
         partial = true;
@@ -77,7 +104,9 @@ export function withinBudget(id, reading, room) {
   while (size({ id, reading }) > limit) {
     const biggest = Object.values(parts).filter((part) => part.items?.length).sort((a, b) => size(b) - size(a))[0];
     if (biggest) {
-      biggest.items.length = Math.floor(biggest.items.length * 0.75);
+      const cut = Math.ceil(biggest.items.length / 4);
+      if (biggest === parts.votes || biggest === parts.discussion) biggest.items.splice(0, cut);
+      else biggest.items.length -= cut;
       biggest.status = "partial";
     } else if (reading.entries?.length) {
       reading.entries.splice(0, Math.ceil(reading.entries.length / 4));
@@ -93,7 +122,7 @@ export function accountsOf(host, pr, asked, opinions, unapproved) {
   const names = new Map();
   const waiting = new Map();
   function add(who, voter = false) {
-    const of = voter && who?.databaseId ? { type: "person", id: `${host}/${who.databaseId}` } : subject(host, who);
+    const of = voter ? voterOf(host, who) : subject(host, who);
     const name = who?.login ?? who?.combinedSlug;
     if (!of || !name) return;
     const key = `${of.type}/${of.id}`;

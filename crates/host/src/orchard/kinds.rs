@@ -309,12 +309,16 @@ impl Known {
         let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
-            let who = who.map(|(choice, different)| ChosenOver {
-                says: one.rule(choice, reach(&one), &titled),
-                choice: choice.clone(),
-                by: different.view.by.clone(),
-                at: different.view.at,
-            });
+            let who = who
+                .filter(|(choice, different)| {
+                    !different.view.grants_rest || choice.who == orchard_core::artifact::Who::Owner
+                })
+                .map(|(choice, different)| ChosenOver {
+                    says: one.rule(choice, reach(&one), &titled),
+                    choice: choice.clone(),
+                    by: different.view.by.clone(),
+                    at: different.view.at,
+                });
             let act = CanAct {
                 digest: self.shown(&one),
                 fixed: one.fixed_at(version),
@@ -334,6 +338,7 @@ impl Known {
             suggests: one.suggests,
         });
         OfKind {
+            review: self.kind.supports.is_some(),
             digest: self.digest.clone(),
             fields: self
                 .kind
@@ -596,8 +601,12 @@ impl Orchard {
     pub(super) async fn still_agreed(&self, known: &Arc<Known>) -> Result<(), String> {
         let yeses = self.store.kind_yeses(SPACE).await;
         let yeses = yeses.map_err(|error| Refusal::from(error).message)?;
-        let holds =
-            |yes: &KindYes| yes.kind == known.kind.name && yes.holds && yes.digest == known.digest;
+        let holds = |yes: &KindYes| {
+            yes.kind == known.kind.name
+                && yes.holds
+                && yes.digest == known.digest
+                && known.yes.as_ref().is_some_and(|prior| prior.at == yes.at)
+        };
         if !yeses.iter().any(holds) {
             return Err(format!(
                 "You did not agree to these files of {}",

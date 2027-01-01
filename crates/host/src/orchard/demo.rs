@@ -31,7 +31,7 @@ macro_rules! kind {
 type Files = &'static [(&'static str, &'static [u8])];
 const FLAG_FILE: Files = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
-const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "labels.mjs" "act.mjs" "create.mjs" "panel.html");
+const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "evidence.mjs" "checks.mjs" "labels.mjs" "act.mjs" "create.mjs" "panel.html");
 /// These are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
 const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
 const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");

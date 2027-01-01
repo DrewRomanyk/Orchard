@@ -154,7 +154,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/701","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[{"entry":"review-601"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/701","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"app"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"complete","items":[{"entry":"review-601"}]}} },
             "entries": [
               {
                 "id": "review-601",
@@ -168,7 +168,7 @@
             ],
             "data": {
               "account": "user-sam",
-              "accounts": [{"id":"person/github.com/701","name":"helper"}],
+              "accounts": [{"id":"app/github.com/701","name":"helper"}],
               "postingName": "sam",
               "checks": [],
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
@@ -379,7 +379,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"partial","items":[{"voter":"github.com/703","vote":"opposed","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/704","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},{"voter":"github.com/702","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"partial","items":[{"entry":"review-603"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"partial","items":[{"voter":"github.com/703","vote":"opposed","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"app"},{"voter":"github.com/704","vote":"commented","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"person"},{"voter":"github.com/702","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"yes","voterType":"person"}]},"checks":{"status":"complete","items":[]},"discussion":{"status":"partial","items":[{"entry":"review-603"}]}} },
             "entries": [
               {
                 "id": "review-603",
@@ -394,7 +394,7 @@
             "more": true,
             "data": {
               "account": "user-sam",
-              "accounts": [{"id":"person/github.com/703","name":"helper"},{"id":"person/github.com/704","name":"lou"},{"id":"person/github.com/702","name":"lou"}],
+              "accounts": [{"id":"app/github.com/703","name":"helper"},{"id":"person/github.com/704","name":"lou"},{"id":"person/github.com/702","name":"lou"}],
               "postingName": "sam",
               "checks": [],
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
