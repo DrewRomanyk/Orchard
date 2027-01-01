@@ -1,7 +1,7 @@
 //! A repair spends a try of the original build approval. Taking back the result and
 //! reserving the next generation must succeed together, including after a restart.
 
-use super::{Next, PendingReview, current, may_start, pending};
+use super::{Looking, Next, PendingReview, current, may_start, pending};
 use crate::{
     OfKind, Order, Store, Worker,
     beforehand::{self, Beforehand},
@@ -29,7 +29,6 @@ pub(super) async fn allowance(
         || yes.ended.is_some()
         || yes.working.is_some()
         || yes.decision(Moment::Retry) != Decision::Start
-        || !yes.on(phase).may_spend
     {
         return Ok(None);
     }
@@ -42,6 +41,65 @@ pub(super) async fn allowance(
     };
     let left = yes.tries - builder.used;
     Ok(Some((yes, left)))
+}
+
+/// The budget tap must include a repair it would release, just like an ordinary retry.
+pub(crate) async fn after_budget(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Vec<beforehand::ToStart>> {
+    use crate::needs_person::{About, held};
+    use orchard_core::{needs_person::Action, review_requests::Owner};
+    let mut out = Vec::new();
+    let now = sqlx::query_scalar("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)")
+        .fetch_one(&mut *tx)
+        .await?;
+    for one in current(tx, space, None, now, Looking::Budget).await? {
+        if one.account != account
+            || !matches!(
+                one.next,
+                Next::Ask(Owner::BudgetSpent | Owner::BudgetMissing)
+            )
+            || out
+                .iter()
+                .any(|s: &beforehand::ToStart| s.phase == one.builder)
+            || held(tx, space, Action::Start, About::Phase(&one.builder))
+                .await?
+                .is_some()
+        {
+            continue;
+        }
+        let Some((yes, 1..)) =
+            allowance(tx, space, &one.task, &one.builder, one.starts_with).await?
+        else {
+            continue;
+        };
+        let Some(step) = yes.begun.iter().find(|s| s.id == one.builder) else {
+            continue;
+        };
+        out.push(beforehand::ToStart {
+            task: one.task,
+            phase: one.builder,
+            account: one.account,
+            asks: one.asks,
+            signed_in: one.person,
+            approval: yes.number,
+            at: yes.at,
+            exact_models: yes.exact_models,
+            same_model: one.same_model,
+            follows: step.follows,
+            again: true,
+            answers: false,
+            after_files: false,
+            without: yes.without,
+            limited: false,
+            needs: None,
+            paused: false,
+            away: false,
+        });
+    }
+    Ok(out)
 }
 
 pub(crate) async fn merging(
@@ -245,7 +303,7 @@ async fn authorized(
         .bind(&worker.phase)
         .fetch_one(&mut *tx)
         .await?;
-    let Some(one) = current(tx, &worker.space, Some(&task), 0, Some(seq))
+    let Some(one) = current(tx, &worker.space, Some(&task), 0, Looking::Launch(seq))
         .await?
         .pop()
     else {
@@ -340,6 +398,9 @@ impl Store {
         else {
             return Ok(None);
         };
+        if !yes.on(phase).may_spend {
+            return Ok(None);
+        }
         let Some(result) = Proposal::read(&mut tx, space, &one.result).await? else {
             return Ok(None);
         };

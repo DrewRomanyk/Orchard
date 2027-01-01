@@ -993,19 +993,16 @@ finish
             "tries",
             "No tries remain for this repair.",
             "UPDATE beforehand SET tries=0",
-            "UPDATE beforehand SET tries=1",
         )),
         Some("budget_spent") => Some((
             "spent",
             "The budget is spent.",
             "UPDATE accounts SET budget='spent' WHERE id='stand-in'",
-            "UPDATE accounts SET budget='no_limit' WHERE id='stand-in'",
         )),
         Some("budget_not_set") => Some((
             "not_set",
             "No budget is set.",
             "UPDATE accounts SET budget='not_set' WHERE id='stand-in'",
-            "UPDATE accounts SET budget='no_limit' WHERE id='stand-in'",
         )),
         _ => None,
     };
@@ -1273,7 +1270,7 @@ finish
         );
         place.sql("UPDATE artifact_actions SET state='unsure',merge_send='sent' WHERE operation='merge-this'");
     }
-    if let Some((_, _, change, _)) = wait {
+    if let Some((_, _, change)) = wait {
         place.rows(&format!("CREATE TRIGGER make_repair_wait AFTER UPDATE OF opinion ON review_questions WHEN new.opinion='inside' BEGIN {change}; END"));
     }
     let (at, hold) = Hold::at(&place, "repair prepared");
@@ -1342,7 +1339,7 @@ finish
             assert!(service.questions("act").is_empty());
             return;
         }
-        let orchard = if let Some((why, message, _, restore)) = wait {
+        let orchard = if let Some((why, message, _)) = wait {
             until("the owner can see why the repair waits", || {
                 place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-0'")
                     == Some(1)
@@ -1364,12 +1361,31 @@ finish
             );
             orchard.stop();
             place.rows("DROP TRIGGER make_repair_wait");
-            place.sql(restore);
-            let due = next_reviews(&place, &task);
-            assert!(due.iter().any(|one|one.next==orchard_core::review_requests::Next::Repair),"{why}: {due:?} {:?} {:?}",
-                place.rows("SELECT thread||':'||reason FROM review_referrals"),
-                place.rows("SELECT coalesce(ended,'active')||':'||retired FROM beforehand JOIN beforehand_phases USING(number)"));
-            start()
+            if why == "tries" {
+                place.sql("UPDATE beforehand SET tries=1");
+                let due = next_reviews(&place, &task);
+                assert!(
+                    due.iter()
+                        .any(|one| one.next == orchard_core::review_requests::Next::Repair),
+                    "{due:?}"
+                );
+                start()
+            } else {
+                let restarted = start();
+                let path = "/api/accounts/stand-in/budget";
+                let shown = restarted.get(path);
+                let starts = shown["starts"].as_array().unwrap();
+                assert_eq!(starts.len(), 1, "{why}: {shown}");
+                let repair = &starts[0];
+                assert_eq!(repair["taskId"], task);
+                assert_eq!(repair["name"], STEP);
+                let mut tap = json!({"budget":"no_limit","was":why,"later":true});
+                assert_eq!(restarted.refused(path, &tap).0, 409);
+                tap["starts"] =
+                    json!([{"phaseId":repair["phaseId"],"approval":repair["approval"]}]);
+                restarted.tap(path, &tap);
+                restarted
+            }
         } else {
             orchard
         };

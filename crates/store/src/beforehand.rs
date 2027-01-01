@@ -1083,6 +1083,9 @@ pub(crate) async fn held_by_budget(
     };
     let mut all = ready(tx, space, None, None).await?;
     all.retain(|one| one.account == account && one.needs.is_none() && holds(one));
+    if matches!(budget, Some(Budget::NotSet | Budget::Spent)) {
+        all.extend(Box::pin(crate::review_requests::after_budget(tx, space, account)).await?);
+    }
     Ok(all)
 }
 

@@ -6,7 +6,7 @@ mod repair;
 use orchard_core::review_requests::Opinion;
 pub use repair::RepairHistory;
 pub(crate) use repair::{
-    carry_repair, changing, changing_after, merging, needs_acceptance, recheck,
+    after_budget, carry_repair, changing, changing_after, merging, needs_acceptance, recheck,
 };
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -343,7 +343,13 @@ async fn pending(
     task: Option<&str>,
     now: i64,
 ) -> Result<Vec<PendingReview>> {
-    current(tx, space, task, now, None).await
+    current(tx, space, task, now, Looking::Due).await
+}
+
+enum Looking {
+    Due,
+    Launch(i64),
+    Budget,
 }
 
 async fn current(
@@ -351,8 +357,12 @@ async fn current(
     space: &str,
     task: Option<&str>,
     now: i64,
-    launching: Option<i64>,
+    looking: Looking,
 ) -> Result<Vec<PendingReview>> {
+    let launching = match looking {
+        Looking::Launch(seq) => Some(seq),
+        _ => None,
+    };
     let mut found = vec![];
     let rows = sqlx::query(concat!(
         include_str!("reviews_due.sql"),
@@ -488,7 +498,8 @@ async fn current(
             disagreed,
             progress,
         });
-        if let Some(waiting) = row.try_get::<Option<&str>, _>("waiting")?
+        if !matches!(looking, Looking::Budget)
+            && let Some(waiting) = row.try_get::<Option<&str>, _>("waiting")?
             && let Next::Ask(owner) = next
             && owner.waiting() == Some(waiting)
         {
