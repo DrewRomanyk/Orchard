@@ -391,14 +391,29 @@ fn says(
     if share > 0.0 {
         says.push(format!("{} have it already.", percent(share)));
     }
-    let runs = place.map_or_else(
-        || "you said that it runs".into(),
-        |place| format!("{} says that it runs there", quoted(place)),
-    );
-    says.push(match is_merged {
-        true => format!("The change of this task is merged already, so it begins once {runs}."),
-        false => format!("It begins once this change is merged and {runs}."),
-    });
+    if schedule.needs != [rule::THIS_CHANGE] {
+        let names = schedule.needs.join(", ");
+        let runs = place.map_or_else(
+            || "you say they run".into(),
+            |place| format!("{} confirms they run there", quoted(place)),
+        );
+        says.push(format!("It needs these changes: {names}."));
+        says.push(if is_merged {
+            format!("They are merged already. It begins once {runs}.")
+        } else {
+            format!("It begins once they are merged and {runs}.")
+        });
+        says.push("The schedule ends only once every change is merged and running.".into());
+    } else {
+        let runs = place.map_or_else(
+            || "you said that it runs".into(),
+            |place| format!("{} says that it runs there", quoted(place)),
+        );
+        says.push(match is_merged {
+            true => format!("The change of this task is merged already, so it begins once {runs}."),
+            false => format!("It begins once this change is merged and {runs}."),
+        });
+    }
     if numbers.is_empty() {
         says.push("It asks you before each further step.".into());
     } else {
@@ -606,6 +621,11 @@ fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
             // It never stands still for this, but goes on measuring and then asks.
             Why::Hold(Hold::NeedsPerson) => "Its next step needs your tap.".into(),
             Why::NotMerged => "It waits until this change is merged.".into(),
+            Why::NotLive(why) | Why::CannotTellLive(why)
+                if one.schedule.needs != [rule::THIS_CHANGE] =>
+            {
+                format!("It waits because {why}")
+            }
             Why::NotLive(says) => format!(
                 "The change does not run there yet. There it says: {}",
                 quoted(says)
@@ -680,6 +700,13 @@ fn progress(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
         },
         Next::Asks(ask) => match ask {
+            Ask::IsLive(changes) if one.schedule.needs != [rule::THIS_CHANGE] => {
+                let names = store::RolloutView::asked_changes(changes);
+                format!(
+                    "Say when these changes run where people use them: {}.",
+                    names.join(", ")
+                )
+            }
             Ask::IsLive(changes) if changes.contains(' ') => {
                 "The changes are merged. Say when all of them run where people use them.".into()
             }
@@ -937,6 +964,8 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         was: was.map(|last| percent(last.was)),
         steps,
         now,
+        place_warning: one.unread_place.as_ref().map(|(why, _)| why.clone()),
+        place_read_at: one.unread_place.as_ref().and_then(|(_, at)| at.map(moment)),
         numbers: watched
             .map(|(((watch, id), title), last)| {
                 let last = last.filter(|value| watch.crosses(value) || !missing(one, id));
@@ -1068,6 +1097,25 @@ pub(super) fn asks_although_put_away(
     Some(format!(
         "Its task {task} is in the archived project {project}. Bring that back first. {detail}"
     ))
+}
+
+fn schedule_source(one: &RolloutView) -> Option<&'static str> {
+    if one.unwatched || one.paused || one.ended.is_some() || one.needs.is_some() {
+        return None;
+    }
+    match &one.stands {
+        Some((Next::Asks(_) | Next::Off(_) | Next::Done | Next::Stands(Why::Hold(_)), _)) => None,
+        None
+        | Some((Next::Stands(Why::NotMerged | Why::NotLive(_) | Why::CannotTellLive(_)), _)) => {
+            one.schedule.runs_in.as_ref()?;
+            if one.schedule.needs != [rule::THIS_CHANGE] {
+                Some("Flag schedule · Waiting for changes")
+            } else {
+                Some("Flag schedule")
+            }
+        }
+        _ => Some("Flag schedule"),
+    }
 }
 
 impl Orchard {
@@ -1429,6 +1477,7 @@ impl Orchard {
     async fn planned(
         &self,
         task: &str,
+        revision: i64,
         schedules: Vec<Schedule>,
         rights: &[RolloutView],
     ) -> Reply<Vec<Planned>> {
@@ -1438,11 +1487,24 @@ impl Orchard {
         let mut linked = self.store.artifacts(SPACE).await?;
         linked.retain(|one| one.links.iter().any(|link| link.task == task));
         let all = self.all_kinds().await?;
-        let is_merged = self.store.is_merged(SPACE, task).await?;
+        let is_merged = schedules.iter().any(|one| one.needs == [rule::THIS_CHANGE])
+            && self.store.is_merged(SPACE, task).await?;
+        let merged = if schedules.iter().any(|one| one.needs != [rule::THIS_CHANGE]) {
+            self.store.merged_for_flags(SPACE, task, revision).await?
+        } else {
+            BTreeSet::new()
+        };
         let before = self.store.flags_before(SPACE, task).await?;
         let (there, now) = ((&*linked, &*before, rights), self.clock());
         let plans = schedules.into_iter();
-        let plans = plans.map(|one| plan(one, task, is_merged, &all, there, now));
+        let plans = plans.map(|one| {
+            let ready = if one.needs == [rule::THIS_CHANGE] {
+                is_merged
+            } else {
+                one.needs.iter().all(|name| merged.contains(name))
+            };
+            plan(one, task, ready, &all, there, now)
+        });
         let mut plans: Vec<_> = plans.collect();
         for logs in plans.iter_mut().filter_map(|one| one.shown.logs.as_mut()) {
             let project = self.task_view(task).await?.summary.project;
@@ -1459,7 +1521,11 @@ impl Orchard {
     }
 
     /// The part of a task about its flags.
-    pub(super) async fn with_rollouts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_rollouts(
+        &self,
+        mut task: Task,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<Task> {
         let id = task.summary.id.clone();
         let all = self.store.rollouts_of(SPACE, &id).await?;
         // A brief that an agent designs from opens no flag, whatever it says.
@@ -1474,10 +1540,18 @@ impl Orchard {
             .filter(|one| design.is_some_and(|design| one.revision == design.number))
             .map(|one| one.number);
         let text = design.map_or("", |design| design.text.as_str());
-        task.rollout_plans = match rule::named(text) {
+        let schedules = if approved.is_some() {
+            rule::approved(text)
+        } else {
+            rule::named(text)
+        };
+        task.rollout_plans = match schedules {
             Ok(schedules) => {
                 let open = without_a_right(schedules, &all, approved);
-                let plans = self.planned(&id, open, &all).await?.into_iter();
+                let plans = self
+                    .planned(&id, design.map_or(0, |one| one.number), open, &all)
+                    .await?
+                    .into_iter();
                 let plans: Vec<_> = plans.map(|one| one.shown).collect();
                 let wrong = None;
                 (!plans.is_empty()).then_some(RolloutPlans { plans, wrong })
@@ -1492,6 +1566,9 @@ impl Orchard {
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
             for one in &all {
+                if let Some(source) = schedule_source(one) {
+                    grants.schedule(source);
+                }
                 let mut shown = shown(one, &titles);
                 if one.ended.is_none()
                     && let Some(why) = lock(&self.log_model_waits).get(&one.id)
@@ -1562,13 +1639,17 @@ impl Orchard {
     ) -> Reply<Vec<PlannedRight>> {
         let design = self.store.revision(SPACE, task, revision).await?;
         let design = design.ok_or_else(|| nothing_here("revision"))?;
-        let schedules = rule::named(&design);
+        let schedules = if approved.is_some() {
+            rule::approved(&design)
+        } else {
+            rule::named(&design)
+        };
         let schedules = schedules.map_err(|why| Refusal::new(Problem::Invalid, why))?;
         let given = self.store.rollouts_of(SPACE, task).await?;
         let schedules = without_a_right(schedules, &given, approved);
         let mut all = Vec::new();
         let mut readers = readers.into_iter();
-        for one in self.planned(task, schedules, &given).await? {
+        for one in self.planned(task, revision, schedules, &given).await? {
             let mut ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
@@ -1760,6 +1841,7 @@ mod tests {
             flag_title: "menu".into(),
             flag_source: "/shop/flags.json#menu".into(),
             place: None,
+            unread_place: None,
             numbers: vec!["a2".into()],
             schedule: Schedule::read(LINES).unwrap(),
             says: String::new(),
@@ -1806,6 +1888,20 @@ mod tests {
 
     fn asks(one: &RolloutView) -> Option<String> {
         asks_owner(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn a_named_flag_waiting_for_the_owner_has_no_automatic_step() {
+        let mut one = at(0.0, Next::Stands(Why::NotLive("page is not merged".into())));
+        one.schedule.needs = vec!["page".into()];
+        assert_eq!(schedule_source(&one), None);
+        one.schedule.runs_in = Some("production".into());
+        assert_eq!(
+            schedule_source(&one),
+            Some("Flag schedule · Waiting for changes")
+        );
+        one.stands = Some((Next::Asks(Ask::IsLive("page".into())), 0));
+        assert_eq!(schedule_source(&one), None);
     }
 
     #[test]
@@ -1903,6 +1999,17 @@ mod tests {
 
     fn page(one: &RolloutView) -> Rollout {
         shown(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn a_finished_flag_still_shows_when_the_place_last_answered() {
+        let mut one = at(100.0, Next::Stands(Why::Moving));
+        one.ended = Some((RolloutEnd::Done, None, 100));
+        let why = "Orchard could not read “Production”.";
+        one.unread_place = Some((why.into(), Some(123)));
+        let shown = page(&one);
+        assert_eq!(shown.place_warning.as_deref(), Some(why));
+        assert_eq!(shown.place_read_at, Some(moment(123)));
     }
 
     #[test]
@@ -2050,6 +2157,43 @@ mod tests {
         }
         assert!(outside.contains("10% for 1 day, 100% for 1 day"));
         assert!(quoted(&"a".repeat(1000)).chars().count() < 210);
+    }
+
+    #[test]
+    fn a_schedule_names_every_change_below_the_one_it_waits_for() {
+        let mut schedule = Schedule::read(LINES).unwrap();
+        schedule.needs = vec!["data".into(), "page".into()];
+        let words = says(
+            &schedule,
+            "menu",
+            (true, Some("production")),
+            &[],
+            None,
+            0.0,
+        );
+        assert!(
+            words.contains("data, page")
+                && words.contains("merged already")
+                && words.contains("production"),
+            "{words}"
+        );
+        let words = says(&schedule, "menu", (false, None), &[], None, 0.0);
+        assert!(
+            words.contains("data, page") && words.contains("you say they run"),
+            "{words}"
+        );
+        let mut one = at(
+            0.0,
+            Next::Stands(Why::CannotTellLive(
+                "data is not merged, nobody can tell whether page runs there.".into(),
+            )),
+        );
+        one.schedule = schedule;
+        let why = page(&one).now;
+        assert!(
+            why.contains("data is not merged") && why.contains("whether page runs there"),
+            "{why}"
+        );
     }
 
     #[test]

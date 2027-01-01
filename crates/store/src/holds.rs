@@ -662,12 +662,15 @@ pub(crate) async fn merging(
     kind: (&str, &OfKind),
     (action, says): (&str, &Values),
     (version, now): (&str, &Values),
-) -> Result<Merging> {
+) -> Result<(Merging, Option<(InOrchard, String)>)> {
     if !merges(kind, action, says) {
-        return Ok(Merging::Free);
+        return Ok((Merging::Free, None));
     }
-    let (here, _) = in_orchard(tx, (space, artifact), version, None).await?;
-    Ok(Merging::of(kind.1.merge.as_ref(), now, here))
+    let source = in_orchard(tx, (space, artifact), version, None).await?;
+    Ok((
+        Merging::of(kind.1.merge.as_ref(), now, source.0),
+        Some(source),
+    ))
 }
 
 /// What anybody could take for a merge counts as one, see [`orchard_core::needs_person::Does::all`].

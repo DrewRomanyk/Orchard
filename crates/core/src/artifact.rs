@@ -901,16 +901,23 @@ enum Ends {
 }
 
 macro_rules! reasons {
-    ($($reason:ident => $how:ident, $when:literal);+ $(;)?) => {
+    ($name:ident; $($reason:ident => $how:ident, $when:literal);+ $(;)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Reason { $($reason),+ }
+        pub enum $name { $($reason),+ }
 
-        impl Reason {
+        impl $name {
             pub const ALL: &[Self] = &[$(Self::$reason),+];
 
             fn ends(self) -> Ends {
                 match self {
                     $(Self::$reason => Ends::$how),+
+                }
+            }
+
+            pub fn decided_by(self) -> DecidedBy {
+                match self.ends() {
+                    Ends::Owner => DecidedBy::Person,
+                    Ends::AnotherReading | Ends::Wait => DecidedBy::Itself,
                 }
             }
 
@@ -924,6 +931,7 @@ macro_rules! reasons {
 }
 
 reasons! {
+    Reason;
     AsksFirst => Owner, "you allow the rule to act by itself";
     Access => Owner, "you confirm the link and grant access";
     ProjectLimit => Owner, "you lift the limit";
@@ -957,14 +965,16 @@ reasons! {
     Lower => Wait, "the change below is merged";
 }
 
-impl Reason {
-    pub fn decided_by(self) -> DecidedBy {
-        match self.ends() {
-            Ends::Owner => DecidedBy::Person,
-            Ends::AnotherReading | Ends::Wait => DecidedBy::Itself,
-        }
-    }
+// A schedule can increase before the entire task runs. Neither of the
+// other waits grants a right to remove the flag or to delete it.
+reasons! {
+    FlagWait;
+    Increase => Wait, "the changes the flag needs are merged and live";
+    Everyone => Wait, "everyone has the agreed variant and every change is merged and live";
+    End => Wait, "every change is merged and live and the last step has passed its checks and time";
+}
 
+impl Reason {
     pub fn waits_on_this_version(self) -> bool {
         matches!(self.ends(), Ends::Wait)
     }
@@ -993,17 +1003,12 @@ impl Decision {
         &mut self,
         action: &'a crate::effective::Effective,
         now: &Values,
-        unreadable: bool,
-        draft: DraftKept,
     ) -> Option<&'a Condition> {
         self.add(
             action.rests.is_some() && !action.may_differ,
             Reason::Changed,
         );
         self.add(action.may_differ, Reason::Unplaced);
-        self.add(unreadable, Reason::Unreadable);
-        // Losing a reading does not undo a known draft.
-        self.add(unreadable && draft.was && !draft.yes, Reason::Draft);
         let unmet = action.impossible(now);
         self.add(unmet.is_some(), Reason::Possible);
         unmet

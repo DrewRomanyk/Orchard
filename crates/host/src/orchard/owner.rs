@@ -860,6 +860,7 @@ impl Orchard {
             now: now(),
             places: linked.for_confirmations(),
             behind: None,
+            limits: None,
             choices,
             kinds: linked.for_access(),
         })
@@ -901,8 +902,21 @@ impl Orchard {
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
         let mut shown = self.with_named_changes(shown, &view).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
-        let shown = self.with_rollouts(shown).await?;
-        let mut shown = self.with_artifacts(shown).await?;
+        let mut grants = super::needs_person::Grants::default();
+        let shown = self.with_rollouts(shown, &mut grants).await?;
+        let mut shown = self.with_artifacts(shown, &mut grants).await?;
+        if let Ok(snapshot) = brief::snapshot(&view) {
+            let rules = self.store.task_limits(SPACE, task).await?;
+            if shown.design.publication.is_some() {
+                self.opening_on_task(&project, &view, &mut grants).await?;
+            }
+            shown.limits = Some(super::needs_person::on_task(
+                &rules,
+                &snapshot.workflow,
+                &shown,
+                grants,
+            ));
+        }
         let mut card = ApprovalCard::default();
         let revision = view
             .summary
@@ -3510,6 +3524,7 @@ impl OwnerDesk for Orchard {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let screen = Accept {
+            limits: accept.limits.as_deref().unwrap_or_default(),
             agents: &agents,
             number: accept.proposal,
             leaves: &leaves,
@@ -3700,6 +3715,7 @@ impl OwnerDesk for Orchard {
             starts.and_then(|s| s.checks_shown.clone()),
         )?;
         let shown = store::AcceptBrief {
+            limits: accept.limits.as_deref(),
             revision: accept.revision,
             text: accept.text.as_deref(),
             newest: accept.newest,
@@ -3843,6 +3859,7 @@ impl OwnerDesk for Orchard {
         };
         let mut links = self.approval_links(approval.access).await?;
         links.behind = approval.behind;
+        links.limits = approval.limits;
         let seen = approval.effects.unwrap_or_default();
         let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
         let done = did(self

@@ -121,6 +121,7 @@ impl Trial {
         if brief.is_some() {
             let plan = self.0.plan(&task).await?.version;
             let yes = orchard_store::AcceptBrief {
+                limits: None,
                 revision: 1,
                 text: None,
                 newest: 1,

@@ -393,3 +393,37 @@ test("turning off from the question announces when this flag is still on", async
   await expect(flag(page)).toContainText(answer);
   expect(moves).toMatchObject([{ does: "off" }]);
 });
+
+test("the approval names the changes of this flag and the card says which ones still wait", async ({ page, orchard }) => {
+  const draft = orchard.mock.task("t-guide");
+  orchard.mock.plans(draft);
+  const plan = draft.rolloutPlans!.plans[0]!;
+  plan.says += " It needs these changes: alarms-in-the-data, alarms-on-the-page.";
+  const task = orchard.mock.task("t-index");
+  orchard.mock.rolls(task);
+  const waiting = "It waits because alarms-in-the-data is not running there, nobody can tell whether alarms-on-the-page runs there.";
+  task.rollouts[0]!.now = waiting;
+  await orchard.open("tasks/t-guide");
+  await expect(page.getByRole("group", { name: "Rollout of who-pays" })).toContainText(plan.says);
+  await (await startLater(page)).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ says: plan.says }] });
+  await orchard.open("tasks/t-index");
+  await expect(flag(page).getByText(waiting, { exact: true })).toBeVisible();
+  await audit(page);
+});
+
+test("an unreadable deployment keeps its last reading on the finished flag", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-index");
+  const placeReadAt = "2026-10-04T18:30:00.000Z";
+  const placeWarning = "Orchard could not read “Production”.";
+  const one = orchard.mock.rolls(task, { state: "done", share: "100%", now: "All of its steps are over.", placeWarning, placeReadAt });
+  await orchard.open("tasks/t-index");
+  const note = flag(page).getByRole("status").filter({ hasText: placeWarning });
+  await expect(note).toBeVisible();
+  await expect(note.locator("time")).toHaveAttribute("datetime", placeReadAt);
+  await audit(page);
+  delete one.placeWarning;
+  delete one.placeReadAt;
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(note).toHaveCount(0);
+});

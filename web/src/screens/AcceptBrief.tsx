@@ -1,3 +1,4 @@
+import { TaskActions } from "./TaskActions.tsx";
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { AcceptBrief as Accepting, ByItself, Task } from "../api/types.ts";
@@ -52,6 +53,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const itself = useStarting(view, phases);
   const { latest, untouched } = task.design;
   const now = {
+    limits: task.limits,
     revision: brief.number, text: brief.text, newest: latest.number, accepted: yesFor(task, DESIGNS), plan: task.plan.version,
     ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases, itself.chosen.all),
     closes: task.requests.filter(({ state }) => state === "open").map(({ id, version, ask }) => ({ id, version, ask })),
@@ -64,6 +66,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   const starts = phases.length > 0;
   const begins = starts && !later;
   const shown = useShown((project || projectUnread) && (itself.sure || !begins) ? now : undefined, {
+    limits: "the actions this task allows",
     revision: "the revision", text: "the text", newest: (_, now) => (now === brief.number ? "the newest revision" : "the design, which has a newer version"), accepted: designChanged, plan: "what this task waits for",
     ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", undoes: "what is designed again",
@@ -73,6 +76,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
     setRefused(false);
     const number = edit ? was.newest + 1 : was.revision;
     void change.send<Task, Accepting>(sendsBrief(task), {
+      ...(was.limits?.shown && { limits: was.limits.shown }),
       revision: was.revision, ...(edit && { text: edit.text }), newest: was.newest, accepted: was.accepted?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), undoes: was.undoes.map(({ id }) => id), ...(startsItself && { startsItself }),
     }, {
@@ -99,6 +103,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   );
   return (
     <section aria-label={edit ? "Start the design again" : `Send brief r${brief.number}`} id="send" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
+      <TaskActions limits={task.limits} />
       {closes.length > 0 && !(edit && later) && (
         <>
           <p>This closes {count(closes.length, "open question")}{accepted && ` about r${accepted.revision}`}, without an answer:</p>

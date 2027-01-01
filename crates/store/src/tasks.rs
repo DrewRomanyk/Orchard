@@ -533,6 +533,7 @@ impl Store {
         }
         let before = Box::pin(crate::ApprovalState::read(&mut tx, space, task, links)).await?;
         let change = Publication {
+            limits: links.limits.as_deref(),
             revision: shown.revision,
             publication: shown.publication,
             optional: shown.optional,
@@ -635,7 +636,9 @@ impl Store {
             return Ok(ApprovalPreview::Unavailable);
         };
         let before = Box::pin(crate::ApprovalState::read(&mut tx, space, task, links)).await?;
+        let limits = crate::task_limits::read(&mut tx, space, task).await?;
         let change = Publication {
+            limits: limits.shown.as_deref(),
             revision,
             publication,
             optional,
@@ -663,6 +666,7 @@ pub enum ApprovalPreview {
 }
 
 struct Publication<'a> {
+    limits: Option<&'a str>,
     revision: i64,
     publication: i64,
     optional: &'a [Choice],
@@ -682,6 +686,7 @@ impl Publication<'_> {
         task: &str,
     ) -> Result<std::result::Result<(Published, Vec<String>), Refusal>> {
         let Self {
+            limits,
             revision,
             publication,
             optional,
@@ -693,6 +698,9 @@ impl Publication<'_> {
             access,
         } = self;
         let space = tap.space;
+        if !crate::task_limits::confirm(tx, space, task, limits).await? {
+            return Ok(Err(Refusal::Outdated));
+        }
         let number = publication + 1;
         // The first reason sticks. Going on without a step came before this approval.
         for line in skipped {
@@ -719,7 +727,7 @@ impl Publication<'_> {
         }
         let approved = (number, revision);
         let flags = match is_another {
-            true => begin(tx, tap, task, approved, rollouts).await?,
+            true => begin(tx, tap, task, approved, rollouts, false).await?,
             false => goes_on(tx, space, task, approved, rollouts).await?,
         };
         if let Err(refusal) = flags {
@@ -850,6 +858,15 @@ pub(crate) async fn insert(
     .bind(number)
     .execute(&mut *tx)
     .await?;
+    let limits = crate::task_limits::workflow_limits(tx, space, new.snapshot).await?;
+    if !limits.is_empty() {
+        sqlx::query("INSERT INTO task_limits(space,task,workflow) VALUES(?,?,?)")
+            .bind(space)
+            .bind(&id)
+            .bind(crate::values::json(&limits))
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")
         .bind(space)
         .bind(&id)

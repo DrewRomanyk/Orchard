@@ -42,6 +42,9 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
+    let flag = host.action_row(&task, "flag");
+    assert_eq!(flag["task"], "By itself", "{flag}");
+    assert_eq!(flag["source"], "Flag schedule");
     shop.passes(DAY, 0.01);
     until_share(&shop, &host, &task, 100);
     assert_eq!(waits_for_owner(&host), [""; 0]);
@@ -49,6 +52,7 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     shop.passes(HOUR, 0.4);
     let asks = until_state(&host, &task, "asks");
     assert!(!shop.flag().0, "it is off");
+    assert_eq!(host.action_row(&task, "flag")["task"], "Ask me");
     let now = text(&asks["now"]);
     assert!(now.contains("was 0.4"), "{asks}");
     assert_eq!(waits_for_owner(&host).len(), 1);
@@ -2383,4 +2387,146 @@ fn returning_after_a_merge_while_out_keeps_the_ending_without_starting_work() {
         assert!(shop.moves().is_empty());
         host.stop();
     }
+}
+
+fn menu_changes(mut design: String) -> String {
+    for (name, below) in [("data", "nothing"), ("page", "data"), ("help", "nothing")] {
+        design.push_str(&format!(
+            "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
+        ));
+    }
+    design
+}
+
+#[test]
+fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    let design = menu_changes(shop.design());
+    let to = format!("/api/tasks/{task}/approve");
+    for (after, needs) in [(1, "this change"), (2, "unknown"), (3, "page")] {
+        let text = design.replace("needs: this change", &format!("needs: {needs}"));
+        host.tap(
+            &format!("/api/tasks/{task}/design"),
+            &json!({"after": after, "text": text}),
+        );
+        let shown = host.task(&task);
+        let mut body = approval(&shown);
+        body["changes"] = read_changes(&shown);
+        if needs != "page" {
+            let why = &shown["rolloutPlans"]["wrong"];
+            assert!(
+                why.as_str()
+                    .is_some_and(|why| why.contains("data, page, help")),
+                "{why}"
+            );
+            let (_, refusal) = host.refused(&to, &body);
+            assert!(
+                refusal.to_string().contains("data, page, help"),
+                "{refusal}"
+            );
+            continue;
+        }
+        body["rollouts"] = read_plans(&shown);
+        let says = body["rollouts"][0]["says"].as_str().unwrap();
+        assert!(
+            says.contains("data, page") && !says.contains("help"),
+            "{says}"
+        );
+        assert!(says.contains("once they are merged"), "{says}");
+        assert!(
+            says.contains("every change is merged and running"),
+            "{says}"
+        );
+        let mut stale = body.clone();
+        stale["rollouts"][0]["says"] = says.replace("data, page", "page").into();
+        assert_eq!(host.refused(&to, &stale).0, 409);
+        host.tap(&to, &body);
+        let now = until_seen(&host, &task, |one| {
+            one["now"]
+                .as_str()
+                .is_some_and(|s| s.contains("data is not merged"))
+        });
+        let waiting = &now["now"];
+        assert!(
+            waiting
+                .as_str()
+                .is_some_and(|why| why.contains("data is not merged")
+                    && why.contains("page is not merged")
+                    && !why.contains("help")),
+            "{now}"
+        );
+    }
+}
+
+#[test]
+fn a_copied_workflow_waits_for_the_approved_changes_of_its_flag() {
+    let shop = Shop::new();
+    let host = shop.host();
+    for kind in [FLAG, NUMBER, PLACE] {
+        agree(&host, kind);
+    }
+    let project = host.add_project(&shop.place);
+    let base = host.fingerprint(BUILD_A_CHANGE);
+    let copies = host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":base, "compared":base, "restore":base}),
+    );
+    let fingerprint = &copies[0]["flow"]["fingerprint"];
+    assert_ne!(fingerprint, &base);
+    let task = host.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &json!({
+            "title":"A copied menu", "outcome":"People see it.", "workflow":BUILD_A_CHANGE,
+            "fingerprint":fingerprint, "design":shop.design()
+        }),
+    );
+    let id = text(&task["id"]);
+    let (path, body) = accepting(&host.task(id));
+    let brief = host.tap(&path, &body);
+    assert!(brief["rolloutPlans"].is_null());
+    assert_eq!(brief["rollouts"], json!([]));
+    let design = menu_changes(shop.design()).replace("needs: this change", "needs: page");
+    host.tap(
+        &format!("/api/tasks/{id}/design"),
+        &json!({"after":1,"text":design,"isDesign":true,"accepted":1}),
+    );
+    shop.link_all(&host, id);
+    let shown = host.task(id);
+    let mut yes = without_review(&shown);
+    yes["changes"] = read_changes(&shown);
+    yes["rollouts"] = read_plans(&shown);
+    let says = text(&yes["rollouts"][0]["says"]);
+    assert!(
+        says.contains("data, page") && !says.contains("help"),
+        "{says}"
+    );
+    host.tap(&format!("/api/tasks/{id}/approve"), &yes);
+    let waiting = until_seen(&host, id, |one| {
+        one["now"]
+            .as_str()
+            .is_some_and(|why| why.contains("data is not merged"))
+    });
+    let why = text(&waiting["now"]);
+    assert!(
+        why.contains("data is not merged")
+            && why.contains("page is not merged")
+            && !why.contains("help"),
+        "{why}"
+    );
+    assert_eq!(shop.flag(), (false, 0));
+    let row = host.action_row(id, "flag");
+    assert_eq!(row["task"], "By itself", "{row}");
+    assert_eq!(row["source"], "Flag schedule · Waiting for changes");
+    host.tap(
+        &format!("/api/projects/{project}/needs-person"),
+        &json!({"action":"flag"}),
+    );
+    let held = host.action_row(id, "flag");
+    assert_eq!(held["task"], "Ask me", "{held}");
+    assert_eq!(held["source"], "Project");
+    assert_eq!(shop.flag(), (false, 0));
+    host.stop();
 }

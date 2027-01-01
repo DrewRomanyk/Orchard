@@ -1795,25 +1795,10 @@ impl AllKinds {
                 // The merge in progress already has its own line.
                 continue;
             }
-            let mut decision = one.decision(
-                &kind,
-                if merge {
-                    Merging::Free
-                } else {
-                    one.standing.merging
-                },
-            );
-            let possible = decision.at_action(
-                &action,
-                &one.fields,
-                there.why.is_some() || there.gone,
-                there.draft,
-            );
-            if merge && let (Some(of), Some((here, _))) = (&kind.merge, &at.source) {
-                decision.at_source(of, &one.fields, *here);
-            }
+            let mut decision = one.automatic_decision(&kind);
+            let possible = decision.at_action(&action, &one.fields);
             let follows = follows_rule(rule, &action.title, &fields);
-            let below = at.source.as_ref().map(|(_, title)| title.as_str());
+            let below = one.source.as_ref().map(|(_, title)| title.as_str());
             let Some(words) =
                 approval_words(&decision, merge, &follows.title, possible, &fields, below)
             else {
@@ -1924,6 +1909,9 @@ mod tests {
 
     fn merge_rule() -> store::RuleHere {
         store::RuleHere {
+            source: None,
+            unreadable: false,
+            draft: Default::default(),
             access: store::RuleAccess::Allowed,
             may: Ok(Values::new()),
             merges_by_itself: true,
@@ -2216,9 +2204,11 @@ mod tests {
                     .is_ok()
         };
         let decision = |c: &Case| {
-            let mut d = c.rule.decision(&kind, Merging::Free);
+            let mut rule = c.rule.clone();
+            rule.source = Some((c.here, String::new()));
+            let mut d = rule.automatic_decision(&kind);
             d.add(!c.possible, Possible);
-            d.at_source(&source, &c.rule.fields, c.here);
+            assert_eq!(!rule.actions_without_owner(&kind).is_empty(), d.armed());
             d
         };
         let card = |c: &Case| {

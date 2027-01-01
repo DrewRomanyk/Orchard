@@ -972,6 +972,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- The artifacts of its numbers, in the order of the schedule.
     numbers TEXT NOT NULL CHECK (json_valid(numbers)),
     schedule TEXT NOT NULL,
+    -- NULL keeps the whole task, including every approval from before a flag could name changes.
+    required_lines TEXT CHECK (json_valid(required_lines) OR required_lines IS NULL),
     says TEXT NOT NULL,
     digest TEXT NOT NULL,
     set_by TEXT NOT NULL,
@@ -4637,4 +4639,89 @@ CREATE TRIGGER IF NOT EXISTS earlier_request_closed AFTER UPDATE OF stood ON sen
 WHEN old.stood='open' AND new.stood IS NOT 'open' BEGIN
     DELETE FROM earlier_publications WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task AND artifact=new.artifact);
+END;
+
+-- Only restrictions. The task keeps its original workflow snapshot, including
+-- review requirements. The comparison belongs to one line of one proposal.
+CREATE TABLE IF NOT EXISTS task_limits (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    workflow TEXT NOT NULL CHECK(json_valid(workflow)),
+    asks TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(asks)),
+    current_limits TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(current_limits)),
+    changed_at INTEGER NOT NULL DEFAULT 0,
+    changed TEXT,
+    revision TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    PRIMARY KEY (space,task),
+    FOREIGN KEY (space,task) REFERENCES tasks(space,id) ON DELETE CASCADE
+) STRICT;
+
+-- A restored rule cannot reactivate a link grant. A fresh approval starts unticked.
+CREATE TRIGGER IF NOT EXISTS limits_revoke AFTER UPDATE OF changed ON task_limits
+WHEN new.changed IS NOT NULL BEGIN
+    INSERT INTO clock(only,last) VALUES (1,1) ON CONFLICT(only) DO UPDATE SET last=last+1;
+    UPDATE task_limits SET changed_at=(SELECT last FROM clock)
+        WHERE space=new.space AND task=new.task;
+    UPDATE artifact_links SET number=number+1 WHERE space=new.space AND task=new.task AND ended IS NULL;
+    UPDATE artifacts SET reading=reading+1 WHERE space=new.space AND id IN
+        (SELECT artifact FROM artifact_links WHERE space=new.space AND task=new.task AND ended IS NULL);
+    UPDATE artifact_actions SET kept=1, why=new.changed,
+        reading=(SELECT reading FROM artifacts WHERE space=new.space AND id=artifact_actions.artifact)
+        WHERE space=new.space AND state='asks' AND artifact IN
+        (SELECT artifact FROM artifact_links WHERE space=new.space AND task=new.task AND ended IS NULL);
+    DELETE FROM link_access WHERE space=new.space AND link IN
+        (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
+END;
+
+-- Until the first yes, even a draft with no limits must show the new terms.
+-- A yes to the brief already fixes the workflow for the task.
+CREATE TRIGGER IF NOT EXISTS limits_workflow AFTER INSERT ON workflow_versions BEGIN
+    INSERT INTO task_limits(space,task,workflow,changed,current_limits)
+    SELECT t.space,t.id,'[]','The workflow changed.',(
+            SELECT json_group_array(DISTINCT a.value||':'||json_extract(p.value,'$.name'))
+            FROM workflow_versions v, json_each(v.snapshot,'$.workflow.phases') p, json_each(p.value,'$.askMe') a
+            WHERE v.space=new.space AND v.workflow=new.workflow
+                AND v.scope IN ('',t.project)
+                AND v.revision=(SELECT max(revision) FROM workflow_versions
+                    WHERE space=v.space AND workflow=v.workflow AND scope=v.scope)
+        )
+    FROM tasks t WHERE t.space=new.space AND json_extract(t.snapshot,'$.workflow.id')=new.workflow
+        AND (t.project=new.scope OR new.scope='')
+        AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.space=t.space AND p.task=t.id)
+        AND NOT EXISTS (SELECT 1 FROM brief_yes b WHERE b.space=t.space AND b.task=t.id)
+    ON CONFLICT(space,task) DO UPDATE SET changed=excluded.changed,
+        revision=lower(hex(randomblob(16))),current_limits=excluded.current_limits;
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_person AFTER INSERT ON needs_person
+WHEN new.artifact IS NULL BEGIN
+    UPDATE task_limits SET changed='A limit changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND (new.project IS NULL OR task IN
+        (SELECT id FROM tasks t WHERE t.space=new.space AND t.project=new.project
+        AND (new.initiative IS NULL OR t.id IN (SELECT task FROM members
+        WHERE space=new.space AND initiative=new.initiative))));
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_person_removed AFTER UPDATE OF ended_at ON needs_person
+WHEN new.artifact IS NULL AND old.ended_at IS NOT new.ended_at BEGIN
+    UPDATE task_limits SET changed='A limit changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND (new.project IS NULL OR task IN
+        (SELECT id FROM tasks t WHERE t.space=new.space AND t.project=new.project
+        AND (new.initiative IS NULL OR t.id IN (SELECT task FROM members
+        WHERE space=new.space AND initiative=new.initiative))));
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_sign_in AFTER UPDATE OF ended ON beforehand
+WHEN old.ended IS NULL AND new.ended IN ('account','signed_in') BEGIN
+    UPDATE task_limits SET changed='An account changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND task=new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS limits_account AFTER UPDATE OF kind,by_use,balanced,budget ON accounts
+WHEN old.kind IS NOT new.kind OR old.by_use IS NOT new.by_use OR old.balanced IS NOT new.balanced
+    OR (old.budget IS NOT new.budget AND new.budget='not_set') BEGIN
+    UPDATE task_limits SET changed='An account changed.', revision=lower(hex(randomblob(16)))
+    WHERE space=new.space AND task IN (SELECT b.task FROM beforehand b
+        LEFT JOIN beforehand_phases p ON b.number=p.number
+        WHERE b.space=new.space AND (b.account=new.id OR p.agent=new.id));
 END;

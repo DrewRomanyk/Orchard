@@ -65,12 +65,14 @@ mod runs;
 mod sendings;
 mod sessions;
 mod talk;
+mod task_limits;
 mod tasks;
 mod threads;
 mod tries;
 mod values;
 mod waits;
 mod who_accepts;
+pub use task_limits::TaskLimits;
 mod workflow_versions;
 pub use workflow_versions::{NewWorkflowVersion, WorkflowVersion};
 mod wishes;
@@ -951,6 +953,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "seen_look", "INTEGER"),
         ("rollouts", "expects", "TEXT"),
+        ("rollouts", "required_lines", "TEXT CHECK (json_valid(required_lines) OR required_lines IS NULL)"),
         ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "gone_look", "INTEGER"),

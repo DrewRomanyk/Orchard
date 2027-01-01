@@ -1,4 +1,4 @@
-//! The queued work, the lines a person read, and the receipts after their tap.
+// Guards rights, tap, leaves, data: the approval names all the work it releases, and it happens once
 use super::*;
 use crate::{
     automatic_writes::{BY_ITSELF, ByItself},
@@ -14,6 +14,7 @@ enum Case {
     Open,
     Resume,
     Comment,
+    Change,
     Flag,
     Merge,
     Ready,
@@ -278,15 +279,22 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
             unreachable!()
         };
         for action in *actions {
-            rows.insert(match action {
+            let row = match action {
                 Action::Start => Start,
                 Action::Accept => Finish,
                 Action::Push => Resume,
                 Action::Open => Open,
-                Action::Answer | Action::Outside => Comment,
+                Action::Outside => {
+                    rows.insert(Change);
+                    Comment
+                }
+                Action::Comment | Action::Answer => Comment,
+                Action::Change => Change,
+                Action::Ready => Ready,
                 Action::Flag => Flag,
                 Action::Merge => Merge,
-            });
+            };
+            rows.insert(row);
         }
         for writer in *writers {
             match *writer {
@@ -315,7 +323,9 @@ fn each_effect_of_an_approval_matches_what_happens() {
     let mut failures = vec![];
     for row in inventory(BY_ITSELF) {
         for hold in [Hold::Now, Hold::Paused, Hold::Condition] {
-            if hold == Hold::Condition && !matches!(row, Comment | Flag | Merge | Lower | Ready) {
+            if hold == Hold::Condition
+                && !matches!(row, Comment | Change | Flag | Merge | Lower | Ready)
+            {
                 continue;
             }
             if std::panic::catch_unwind(|| match row {
@@ -331,6 +341,7 @@ fn each_effect_of_an_approval_matches_what_happens() {
                     request_under("afterDraft", hold);
                 }
                 Comment => comments(hold),
+                Change => linked_action(hold, "label"),
                 Lower => removed_dependency(hold),
             })
             .is_err()
@@ -465,8 +476,17 @@ fn resumes(state: Hold) {
 }
 
 fn comments(state: Hold) {
-    let (desk, host, project) = begun(None);
-    works(&desk, "", None);
+    linked_action(state, "comment");
+}
+
+fn linked_action(state: Hold, action: &str) {
+    let (desk, host, project) = if action == "label" {
+        with_request_rules()
+    } else {
+        let (desk, host, project) = begun(None);
+        works(&desk, "", None);
+        (desk, host, project)
+    };
     allow(&host, &project, ("by_itself", false, false));
     let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
     returned::finish_data(&host, &task, || {});
@@ -477,8 +497,10 @@ fn comments(state: Hold) {
     let path = format!("/api/artifacts/{artifact}");
     let look = format!("{path}/look");
     let count = || host.get(&path)["actions"].as_array().unwrap().len();
-    let mut rule = state.rule(&host, "comment");
-    rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
+    let mut rule = state.rule(&host, action);
+    if action == "comment" {
+        rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
+    }
     let add = |rule: &Value| host.tap(&format!("/api/projects/{project}/rules"), rule);
     if state == Hold::Already {
         rule["conditions"] = json!([{"field":"checked","is":true}]);
@@ -498,26 +520,23 @@ fn comments(state: Hold) {
     assert_eq!(count(), before);
     assert_eq!(
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
-        "comment"
+        action
     );
-    compare(
-        &desk.place,
-        &host,
-        &task,
-        &page,
-        &["comment"],
-        state,
-        || {
-            if state == Hold::Already {
-                at_github(&desk, |one| {
-                    one["head"]["sha"] = "0123456789012345678901234567890123456789".into()
-                });
-            }
-            state.release_pull(&host, &project, &desk, &look);
-            until("a comment", || count() == before + 1);
-            assert_eq!(host.get(&path)["actions"][0]["action"], "comment");
-        },
-    );
+    compare(&desk.place, &host, &task, &page, &[action], state, || {
+        if state != Hold::Now {
+            let name = if action == "label" { "change" } else { action };
+            let row = host.action_row(&task, name);
+            assert_eq!(row["task"], "By itself", "{state:?} {row}");
+        }
+        if state == Hold::Already {
+            at_github(&desk, |one| {
+                one["head"]["sha"] = "0123456789012345678901234567890123456789".into()
+            });
+        }
+        state.release_pull(&host, &project, &desk, &look);
+        until(action, || count() == before + 1);
+        assert_eq!(host.get(&path)["actions"][0]["action"], action);
+    });
     host.stop();
 }
 

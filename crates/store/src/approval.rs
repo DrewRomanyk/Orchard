@@ -2,10 +2,7 @@
 //! Read the queues on both sides of the publication, in its own transaction.
 use std::collections::BTreeSet;
 
-use orchard_core::merging::{
-    InOrchard,
-    confirmed::{Next, Step},
-};
+use orchard_core::merging::confirmed::{Next, Step};
 use sqlx::{Connection, Result, SqliteConnection};
 
 use crate::{
@@ -17,7 +14,6 @@ pub struct AtApproval {
     pub artifact: ArtifactView,
     pub lines: BTreeSet<String>,
     pub rules: Vec<RuleHere>,
-    pub source: Option<(InOrchard, String)>,
     pub progress: Option<ActionProgress>,
     pub confirmed: Option<(i64, Step, bool)>,
 }
@@ -121,11 +117,6 @@ impl ApprovalState {
             for one in &mut rules {
                 one.standing.paused = paused.contains(&one.task);
             }
-            let source = if kind.merge.is_some() {
-                Some(crate::holds::in_orchard(tx, (space, id), &artifact.version, None).await?)
-            } else {
-                None
-            };
             let progress = Store::action_progress_in(tx, space, &artifact, "merge").await?;
             let mut confirmed = None;
             if let Some(yes) = confirmed_actions::latest(tx, space, id).await?
@@ -148,7 +139,6 @@ impl ApprovalState {
                 lines: lines.remove(id).unwrap_or_default(),
                 artifact,
                 rules,
-                source,
                 progress,
                 confirmed,
             });

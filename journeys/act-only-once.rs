@@ -740,6 +740,53 @@ async fn nothing_is_done_outside_for_an_archived_project() -> Result<()> {
     Ok(())
 }
 
+// Guards rights, tap: a standing rule may ask, and racing answers can send only that request.
+#[tokio::test]
+async fn a_task_limit_keeps_a_write_for_one_owner_tap() -> Result<()> {
+    let post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["change:Implement"]')"#)
+        .bind(&post.task).execute(&post.desk.raw).await?;
+    let Allowed::No(NotNow::NeedsPerson(by)) = post.by_rule(None, 1).await? else {
+        panic!("a task limit must stop the automatic write")
+    };
+    assert_eq!((by.level, by.action), (Level::Task, Action::Change));
+    let drafts = post.drafts().await?;
+    let [(id, state, _)] = &drafts[..] else {
+        panic!("{drafts:?}")
+    };
+    assert_eq!(state, "asks");
+    let stale = post.reading().await?;
+    sqlx::query("UPDATE task_limits SET changed='The workflow changed.' WHERE task=?")
+        .bind(&post.task)
+        .execute(&post.desk.raw)
+        .await?;
+    assert_eq!(
+        post.taps(stale, Some(id)).await?,
+        Tapped::Refused(Refusal::Outdated)
+    );
+    let screen = post.reading().await?;
+    let (one, two) = tokio::join!(post.taps(screen, Some(id)), post.taps(screen, Some(id)));
+    match (one?, two?) {
+        (Tapped::Done(sent), Tapped::Refused(_)) | (Tapped::Refused(_), Tapped::Done(sent)) => {
+            assert_eq!(&sent, id)
+        }
+        other => panic!("{other:?}"),
+    }
+    post.ends(id, ActionState::Did).await?;
+    post.see(&Letter {
+        signed: false,
+        ..signed(2)
+    })
+    .await?;
+    post.see(&signed(3)).await?;
+    assert!(matches!(
+        post.by_rule(None, 2).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
+    Ok(())
+}
+
 #[tokio::test]
 async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     let post = Post::open().await?;
@@ -4177,5 +4224,200 @@ async fn permission_tracks_the_identity_but_not_the_time_of_a_reading() -> Resul
         store.set_access(tap(), &revoke, &post.kind, 2).await?,
         Refusal::Outdated.into()
     );
+    Ok(())
+}
+
+async fn limited_post() -> Result<Post> {
+    let post = Post::open().await?;
+    done(post.desk.by_itself(&post.task, &[0]).await?);
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&post.task).execute(&post.desk.raw).await?;
+    let granted = post
+        .desk
+        .store
+        .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+        .await?;
+    assert_eq!(granted.unwrap().change, Some(true));
+    Ok(post)
+}
+
+async fn revoked(post: &Post) -> Result<()> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM link_access WHERE link=?")
+        .bind(&post.ids.link)
+        .fetch_one(&post.desk.raw)
+        .await?;
+    assert_eq!(count, 0);
+    assert!(
+        post.desk
+            .store
+            .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+            .await?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_sign_in_ends_the_link_permission() -> Result<()> {
+    let post = limited_post().await?;
+    post.desk
+        .store
+        .observed_person(
+            "home",
+            "codex",
+            orchard_store::SignIn::In(Some("another".into())),
+        )
+        .await?;
+    revoked(&post).await
+}
+
+#[tokio::test]
+async fn moving_to_an_initiative_ends_the_link_permission() -> Result<()> {
+    let post = limited_post().await?;
+    let store = &post.desk.store;
+    let aim = Aim {
+        name: "Careful",
+        goal: "",
+        reached_when: "",
+        wanted_by: None,
+    };
+    let initiative = done(
+        store
+            .create_initiative(tap(), &post.desk.project, aim)
+            .await?,
+    );
+    done(
+        store
+            .move_task(tap(), &post.task, None, Some(&initiative))
+            .await?,
+    );
+    revoked(&post).await
+}
+
+#[tokio::test]
+async fn a_saved_workflow_keeps_an_approved_link_but_a_live_limit_ends_it() -> Result<()> {
+    let post = limited_post().await?;
+    let store = &post.desk.store;
+    let access = || store.link_access("home", &post.ids.artifact, &post.task, &post.kind);
+    let first = access().await?.unwrap();
+    assert_eq!(first.change, Some(true));
+    sqlx::query("UPDATE tasks SET snapshot=json_set(snapshot,'$.workflow.id','w') WHERE id=?")
+        .bind(&post.task)
+        .execute(&post.desk.raw)
+        .await?;
+    sqlx::query("INSERT INTO workflow_versions VALUES('home','w','',1,'A','{}')")
+        .execute(&post.desk.raw)
+        .await?;
+    assert_eq!(access().await?.unwrap().shown, first.shown);
+    done(
+        store
+            .always_needs_person(
+                tap(),
+                orchard_store::NeedsAt::Project(&post.desk.project),
+                Action::Start,
+            )
+            .await?,
+    );
+    revoked(&post).await
+}
+
+#[tokio::test]
+async fn the_change_row_and_the_writer_agree_for_every_rule_source() -> Result<()> {
+    for scope in ["project", "task", "artifact"] {
+        for who in [Who::ByItself, Who::Lead, Who::Worker] {
+            for held in [false, true] {
+                let post = Post::open().await?;
+                let desk = &post.desk;
+                let lead = post.lead().await?;
+                let at = match scope {
+                    "task" => RulePlace::Task(&post.task),
+                    "artifact" => RulePlace::Artifact(&post.ids.artifact),
+                    _ => RulePlace::Project,
+                };
+                post.set_rule_at((at, 0), Some(&if_signed(who)), "Send if signed")
+                    .await?;
+                let handed = done(desk.start(&post.task, 0).await?);
+                let draft = match who {
+                    Who::Lead => Some((post.wants(&lead).await?, Asker::Lead, &lead)),
+                    Who::Worker => Some((
+                        post.wants(&handed.worker).await?,
+                        Asker::Worker,
+                        &handed.worker,
+                    )),
+                    _ => None,
+                };
+                if held {
+                    done(
+                        desk.store
+                            .always_needs_person(tap(), NeedsAt::Space, Action::Outside)
+                            .await?,
+                    );
+                }
+                let before = desk
+                    .store
+                    .without_asking(
+                        "home",
+                        orchard_store::RulesFor::Task(&post.task, None),
+                        ("letter", &post.kind),
+                        &[Who::ByItself, Who::Lead, Who::Worker],
+                    )
+                    .await?;
+                let before = before.iter().any(|(rule, needs, access)| {
+                    needs.always.is_none()
+                        && *access == orchard_store::RuleAccess::Allowed
+                        && rule.choice.who == who
+                        && rule.actions(&post.kind).contains(&Action::Change)
+                });
+                assert_eq!(before, scope != "artifact" && !held, "{scope} {who:?}");
+                let here = desk
+                    .store
+                    .rules_here("home", &post.ids.artifact, &post.kind, 1)
+                    .await?;
+                let row = here.iter().any(|rule| {
+                    rule.actions_without_owner(&post.kind)
+                        .contains(&Action::Change)
+                });
+                let draft = draft.as_ref().map(|(id, asker, worker)| Draft {
+                    id,
+                    asker: *asker,
+                    worker,
+                });
+                let sent = post.by_rule(draft, 1).await?;
+                assert_eq!(row, !held, "{scope} {who:?} {sent:?}");
+                assert_eq!(
+                    row,
+                    matches!(sent, Allowed::Now { .. }),
+                    "{scope} {who:?} {sent:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_limit_alone_keeps_an_otherwise_allowed_merge_for_the_owner() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.declare_merge();
+    post.checked_and_reviewed().await?;
+    post.let_act(Who::ByItself).await?;
+    let store = &post.desk.store;
+    done(
+        store
+            .always_needs_person(tap(), NeedsAt::Space, Action::Merge)
+            .await?,
+    );
+    let rules = store
+        .rules_here("home", &post.ids.artifact, &post.kind, 1)
+        .await?;
+    let rule = rules.iter().find(|one| one.rule.action == SEND).unwrap();
+    assert_eq!(rule.access, orchard_store::RuleAccess::Allowed);
+    assert_eq!(rule.needs.as_ref().unwrap().action, Action::Merge);
+    assert!(!rule.without_owner());
+    assert!(rule.actions_without_owner(&post.kind).is_empty());
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
     Ok(())
 }

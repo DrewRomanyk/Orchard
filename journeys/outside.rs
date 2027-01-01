@@ -341,6 +341,7 @@ pub async fn grant_at_the_end(
         now: 0,
         places: Default::default(),
         behind: None,
+        limits: None,
         kinds: [(ids.artifact.clone(), kind.clone())].into(),
         choices: vec![orchard_store::LinkChoice {
             link: ids.link.clone(),
