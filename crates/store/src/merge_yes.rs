@@ -292,8 +292,11 @@ impl Store {
 }
 
 impl MergeBasis {
-    pub(crate) fn another(&self) -> Option<&str> {
-        (self.here.place == Place::OnAnother).then_some(self.below.as_str())
+    pub(crate) fn warning(&self) -> Option<(Place, &str)> {
+        match self.here.place {
+            Place::OnAnother | Place::Unread => Some((self.here.place, &self.below)),
+            _ => None,
+        }
     }
 
     pub fn can_confirm(&self) -> bool {
@@ -321,7 +324,12 @@ impl MergeBasis {
             ),
             (&t.repository, t.number, &t.head, &t.base, &t.difference),
             (&self.evidence, &self.terms, effects),
-            (self.another(), self.here.place.stops_tap(), &self.below),
+            (
+                self.here.place == Place::OnAnother,
+                self.here.place == Place::Unread,
+                self.here.place.stops_tap(),
+                &self.below,
+            ),
         )))
     }
 }
@@ -408,7 +416,7 @@ impl Store {
                 next.accepted
                     && next.evidence == now.evidence
                     && next.terms == now.terms
-                    && next.another() == now.another()
+                    && next.warning() == now.warning()
             }) {
                 return Ok(Refusal::Outdated.into());
             }
@@ -418,7 +426,7 @@ impl Store {
         let number = sqlx::query_scalar(
             "INSERT INTO merge_yes(space,task,sending,artifact,result,design,head,base,difference,
                 evidence,terms,comparison,who,at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,json_set(?, '$.another', ?),?,?) RETURNING number",
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,json_set(?, '$.another', ?, '$.unread', ?),?,?) RETURNING number",
         )
         .bind(space)
         .bind(at.task)
@@ -432,7 +440,8 @@ impl Store {
         .bind(&now.evidence)
         .bind(&now.terms)
         .bind(json(t))
-        .bind(now.another())
+        .bind((now.here.place == Place::OnAnother).then_some(&now.below))
+        .bind((now.here.place == Place::Unread).then_some(&now.below))
         .bind(tap.owner)
         .bind(when)
         .fetch_one(&mut *tx)

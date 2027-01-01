@@ -4,6 +4,7 @@
 
 use orchard_core::{
     artifact::{Value, Values},
+    merging::Place,
     merging::confirmed::{Changed, Next, Progress, Reading, Repository, Reviewed, Step},
 };
 use sqlx::{Result, Row, SqliteConnection};
@@ -31,7 +32,7 @@ pub struct Confirmation {
     pub ready_action: Option<String>,
     pub merge_action: Option<String>,
     pub ended: Option<String>,
-    another: Option<String>,
+    warning: Option<(Place, String)>,
     design: String,
     evidence: String,
     terms: String,
@@ -44,7 +45,8 @@ pub(crate) async fn latest(
     artifact: &str,
 ) -> Result<Option<Confirmation>> {
     let row = sqlx::query(
-        "SELECT y.*,y.comparison->>'another' AS another,r.state AS ready_state,r.merge_send AS ready_send,
+        "SELECT y.*,y.comparison->>'another' AS another,y.comparison->>'unread' AS unread,
+            r.state AS ready_state,r.merge_send AS ready_send,
             m.state AS merge_state,m.merge_send AS sent
         FROM merge_yes y
         LEFT JOIN artifact_actions r ON r.space=y.space AND r.id=y.ready_action
@@ -56,6 +58,8 @@ pub(crate) async fn latest(
     .fetch_optional(tx)
     .await?;
     let Some(row) = row else { return Ok(None) };
+    let another: Option<String> = row.try_get("another")?;
+    let unread: Option<String> = row.try_get("unread")?;
     let ended: Option<String> = row.try_get("ended")?;
     let sent: Option<&str> = row.try_get("sent")?;
     let merge_state: Option<&str> = row.try_get("merge_state")?;
@@ -84,7 +88,9 @@ pub(crate) async fn latest(
         artifact: row.try_get("artifact")?,
         sending: row.try_get("sending")?,
         result: row.try_get("result")?,
-        another: row.try_get("another")?,
+        warning: another
+            .map(|title| (Place::OnAnother, title))
+            .or_else(|| unread.map(|title| (Place::Unread, title))),
         design: row.try_get::<i64, _>("design")?.to_string(),
         target: from_json(row.try_get("comparison")?)?,
         evidence: row.try_get("evidence")?,
@@ -226,7 +232,7 @@ impl Confirmation {
             fields,
             basis.here,
             &basis.below,
-            self.another.as_deref(),
+            self.expected().warning,
         )
     }
 
@@ -240,7 +246,10 @@ impl Confirmation {
             head: &self.target.head,
             base: &self.target.base,
             difference: &self.target.difference,
-            another: self.another.as_deref(),
+            warning: self
+                .warning
+                .as_ref()
+                .map(|(place, title)| (*place, title.as_str())),
             result: &self.result,
             design: &self.design,
             evidence: &self.evidence,
@@ -268,7 +277,7 @@ impl Confirmation {
             head: &at.target.head,
             base: &at.target.base,
             difference: &at.target.difference,
-            another: basis.another(),
+            warning: basis.warning(),
             result: at.result,
             design: &design,
             evidence: &basis.evidence,

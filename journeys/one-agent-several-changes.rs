@@ -861,6 +861,22 @@ fn merge_by_hand(desk: &opening::Desk, sent: &Value, index: usize) {
 }
 
 fn land(desk: &opening::Desk, sent: &Value, index: usize, squash: bool) {
+    let commit = push_lower(desk, sent, squash);
+    let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+    all[index]["state"] = "closed".into();
+    all[index]["merged_at"] = "2026-01-01T00:00:00Z".into();
+    all[index]["merge_commit_sha"] = commit.into();
+    std::fs::write(desk.github.join("all"), all.to_string()).unwrap();
+    for one in all.as_array().unwrap() {
+        std::fs::write(
+            desk.github.join(one["number"].to_string()),
+            json!([one]).to_string(),
+        )
+        .unwrap();
+    }
+}
+
+fn push_lower(desk: &opening::Desk, sent: &Value, squash: bool) -> String {
     let mine = desk.place.path("mine");
     desk.place.git(&[
         "clone",
@@ -879,18 +895,7 @@ fn land(desk: &opening::Desk, sent: &Value, index: usize, squash: bool) {
         );
     }
     git(&mine, &["push", "--quiet", "origin", "HEAD:main"]);
-    let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
-    all[index]["state"] = "closed".into();
-    all[index]["merged_at"] = "2026-01-01T00:00:00Z".into();
-    all[index]["merge_commit_sha"] = git(&mine, &["rev-parse", "HEAD"]).trim().into();
-    std::fs::write(desk.github.join("all"), all.to_string()).unwrap();
-    for one in all.as_array().unwrap() {
-        std::fs::write(
-            desk.github.join(one["number"].to_string()),
-            json!([one]).to_string(),
-        )
-        .unwrap();
-    }
+    git(&mine, &["rev-parse", "HEAD"]).trim().into()
 }
 
 #[test]
@@ -1591,6 +1596,58 @@ fn confirming_the_upper_result_names_the_rule_after_the_lower_merge() {
     host.stop();
     assert_eq!(desk.read("merges").trim(), "node-8");
     assert_eq!(desk.read("by-rule").trim(), "merge");
+}
+
+#[test]
+fn a_branch_merge_does_not_say_which_commit_github_merged() {
+    let (desk, orchard, _, id) = stack_with(2, true);
+    let task = orchard.task(&id);
+    let lower = &task["changes"][0]["pullRequest"];
+    let upper = &task["changes"][1]["pullRequest"];
+    let at = format!("/api/artifacts/{}", text(&upper["artifactId"]));
+    let review = format!("{at}/review-merge");
+    let confirm = format!("{at}/confirm-merge");
+    let look = format!("{at}/look");
+    orchard.tap(&look, &json!({}));
+    let before = orchard.get(&review);
+    orchard.tap(&confirm, &json!({"shown":before["shown"]}));
+    orchard.stop();
+
+    push_lower(&desk, lower, false);
+    let host = Orchard::start_with(&desk.place.path("build/orchard"), &desk.place, &[]);
+    until("the branch shows the lower work", || {
+        states(&host.task(&id))[0] == "merged"
+    });
+    assert_eq!(
+        host.task(&id)["changes"][0]["pullRequest"]["stands"],
+        "open"
+    );
+    until("the earlier confirmation ends", || {
+        host.tap(&look, &json!({}))["mergeOffer"]["notice"].is_string()
+    });
+    let fresh = host.get(&review);
+    let offer = host.get(&at);
+    let reason = text(&offer["mergeOffer"]["notice"]);
+    let warning = text(&fresh["acceptance"]);
+    assert_ne!(before["changes"]["from"], fresh["changes"]["from"]);
+    assert!(
+        warning.contains("which commit")
+            && !warning.contains("different commit")
+            && reason.contains("comparison changed")
+            && !reason.contains("different commit"),
+        "{warning} / {reason}"
+    );
+    assert_eq!(desk.merges(), 0);
+    host.tap(&confirm, &json!({"shown":fresh["shown"]}));
+    until(
+        "only the fresh confirmation lets the upper change merge",
+        || {
+            host.tap(&look, &json!({}));
+            desk.merges() == 1
+        },
+    );
+    host.stop();
+    assert_eq!(desk.read("merges").trim(), "node-8");
 }
 
 #[test]

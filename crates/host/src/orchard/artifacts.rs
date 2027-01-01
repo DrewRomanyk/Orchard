@@ -966,7 +966,7 @@ impl Orchard {
             }
         }
         let (rules, auto_merge) = self.rules_at(known, there).await?;
-        let (hold, stops) = self.merge_hold(all, there, auto_merge).await?;
+        let (hold, stops, place) = self.merge_hold(all, there, auto_merge).await?;
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())
@@ -986,7 +986,9 @@ impl Orchard {
                 }
                 actions(known, all)
             }),
-            merge_offer: self.merge_offer(known, there, stops.as_deref()).await?,
+            merge_offer: self
+                .merge_offer(known, there, stops.as_deref(), place)
+                .await?,
             hold,
             actions: actions_here(known, there, &whole.actions),
             after_draft: match known {

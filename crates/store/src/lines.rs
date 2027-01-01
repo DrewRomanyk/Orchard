@@ -145,8 +145,13 @@ pub(crate) async fn place(
             .as_ref()
             .expect("there is a change below")
             .merge(&task, &line);
-        let same = matches!(merge, Merge::Accepted(commit) if built_on.as_deref() == Some(commit));
-        let place = Place::of(out, Some(!direct || merge.settled()), Some(same));
+        let same = match merge {
+            // An indirect dependency was already brought along by a known merge above it.
+            Merge::Unread if direct => None,
+            Merge::Accepted(commit) => Some(built_on.as_deref() == Some(commit)),
+            Merge::Open | Merge::Unread | Merge::Otherwise(_) => Some(false),
+        };
+        let place = Place::of(out, Some(!direct || merge.settled()), same);
         places.push((place, title.unwrap_or_default()));
         if let Merge::Accepted(commit) = merge
             && visited.insert(line.clone())
@@ -165,7 +170,8 @@ pub(crate) async fn place(
         Place::OnOpen => 0,
         Place::Out => 1,
         Place::OnAnother => 2,
-        Place::Free => 3,
+        Place::Unread => 3,
+        Place::Free => 4,
     };
     let first = places.into_iter().min_by_key(|(place, _)| order(*place));
     Ok(first.unwrap_or_default())

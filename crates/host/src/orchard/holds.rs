@@ -3,7 +3,7 @@
 
 use orchard_core::{
     artifact::Values,
-    merging::{HeldThere, held_there},
+    merging::{HeldThere, Place, held_there},
 };
 use orchard_store::{self as store, ArtifactView, HeldElsewhere, HoldView};
 
@@ -135,7 +135,7 @@ impl Orchard {
         kinds: &AllKinds,
         there: &ArtifactView,
         mut auto_merge: Vec<String>,
-    ) -> Reply<(Option<MergeHold>, Option<String>)> {
+    ) -> Reply<(Option<MergeHold>, Option<String>, Place)> {
         let known = kinds.named(&there.kind);
         let of_kind = known.map(|known| known.of_kind(there)).unwrap_or_default();
         let kind = (&*there.kind, &of_kind);
@@ -177,11 +177,10 @@ impl Orchard {
             store::TakenBack::Commit => "You took this work back. Orchard will not start a merge by itself.".to_owned(),
             store::TakenBack::OlderDraft => "You took back these files. Orchard cannot tell which commit it was. Accept this result yourself before it can merge by itself.".to_owned(),
         });
-        use orchard_core::merging::Place;
         let below = match view.place {
             Place::Free => String::new(),
             Place::OnOpen => format!("“{}” is merged and ", view.below),
-            Place::Out | Place::OnAnother => {
+            Place::Out | Place::OnAnother | Place::Unread => {
                 auto_merge.clear();
                 String::new()
             }
@@ -214,7 +213,7 @@ impl Orchard {
         }
         let Some(known) = known else {
             let Some(own) = shown else {
-                return Ok((None, None));
+                return Ok((None, None, view.place));
             };
             let only_own = Some(MergeHold {
                 taken_back,
@@ -226,7 +225,7 @@ impl Orchard {
                 under_way: view.under_way || queued,
                 stop_at: stop_at.or_else(|| view.under_way.then_some(view.link).flatten()),
             });
-            return Ok((only_own, None));
+            return Ok((only_own, None, view.place));
         };
         let other = elsewhere(kinds, &view);
         let now = &view.fields;
@@ -246,7 +245,7 @@ impl Orchard {
             !all.is_empty() && all.iter().all(|one| one.holds(now) == Some(true))
         });
         if shown.is_none() && (!can || is_merged) {
-            return Ok((None, None));
+            return Ok((None, None, view.place));
         }
         let source = latest(known, &view);
         let asked = !is_merged && view.under_way;
@@ -272,7 +271,7 @@ impl Orchard {
             own: shown,
         };
         let why = stops((own.as_ref(), other.as_ref()), known, &view);
-        Ok((Some(hold), why))
+        Ok((Some(hold), why, view.place))
     }
 
     pub(super) async fn hold_by_owner(

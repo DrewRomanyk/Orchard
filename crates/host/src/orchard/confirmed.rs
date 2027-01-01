@@ -124,6 +124,7 @@ impl Orchard {
         known: Option<&Arc<Known>>,
         there: &store::ArtifactView,
         stops: Option<&str>,
+        place: Place,
     ) -> Reply<Option<MergeOffer>> {
         if there.kind != "orchard/pull-request" {
             return Ok(None);
@@ -134,7 +135,10 @@ impl Orchard {
                 "This change left the queue without merging. Review it again to confirm another attempt.",
             ),
             Some("lower") => Some(
-                "The change below landed on a different commit. Review this change again before merging.",
+                "The work below came in through a different commit. Review this change again before merging.",
+            ),
+            Some("difference") if place == Place::OnAnother => Some(
+                "The comparison changed. The work below came in through a different commit. Review this change again before merging.",
             ),
             Some("difference") => {
                 Some("The comparison changed. Review the new difference and confirm again.")
@@ -319,8 +323,11 @@ impl Orchard {
                 acceptance.push(' ');
                 acceptance.push_str(LOWER_MERGE);
             }
+            Place::Unread => {
+                acceptance.push_str(" Orchard is still checking which commit was merged below. It cannot confirm the two changes were checked together.");
+            }
             Place::OnAnother => {
-                acceptance.push_str(" The change below landed on a different commit from the one this work was built on. Orchard cannot confirm they were checked together.");
+                acceptance.push_str(" The work below came in through a different commit. Orchard cannot confirm they were checked together.");
             }
             Place::Free | Place::Out => {}
         }
