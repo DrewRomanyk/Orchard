@@ -423,17 +423,27 @@ fn waiting_for_news(name: Option<&str>) -> (Outside, Orchard, String, String, Va
     (outside, host, project, task, artifact)
 }
 
+fn bring_news(outside: &Outside, host: &Orchard, artifact: &Value) {
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    look(host, artifact);
+    // Leave the half minute for more news behind.
+    outside.place.sql("UPDATE news_waits SET since=since-30000");
+    outside.place.sql("UPDATE artifact_news SET at=at-30000");
+}
+
 #[test]
 fn news_asks_again_when_the_sign_in_changed() {
     for name in ["lee", "kim"] {
         let (outside, host, _, task, artifact) = waiting_for_news(Some("kim"));
         let sign_in = outside.place.scripts().join("signed-in");
         fs::write(&sign_in, name).unwrap();
-        outside.change("new-menu", |switch| switch["on"] = false.into());
-        look(&host, &artifact);
+        bring_news(&outside, &host, &artifact);
         if name != "kim" {
             let shown = host.until(&task, "Implement", |p| {
-                p["run"]["generation"] != 1 || p["waitsFor"]["needsTap"].is_string()
+                p["run"]["generation"] != 1
+                    || p["waitsFor"]["needsTap"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("signed in"))
             });
             let step = phase(&shown, "Implement");
             assert_eq!(step["run"]["generation"], 1, "{step}");
@@ -457,8 +467,7 @@ fn earlier_news_says_what_to_check() {
     outside
         .place
         .sql("UPDATE runs SET sign_outs=NULL, signed_in=NULL");
-    outside.change("new-menu", |switch| switch["on"] = false.into());
-    look(&host, &artifact);
+    bring_news(&outside, &host, &artifact);
     let shown = host.until(&task, "Implement", |p| {
         p["waitsFor"]["needsTap"].is_string()
     });
@@ -477,8 +486,7 @@ fn news_checks_the_sign_in_again_at_launch() {
     host.stop();
     let (host, hold) = Orchard::start_and_hold_at(&outside.place, "the news has its task");
     hold.on();
-    outside.change("new-menu", |switch| switch["on"] = false.into());
-    look(&host, &artifact);
+    bring_news(&outside, &host, &artifact);
     hold.until_there();
     fs::write(outside.place.scripts().join("signed-in"), "lee").unwrap();
     hold.go_on();
