@@ -571,12 +571,16 @@ impl Orchard {
         self.places.root().join("kinds")
     }
 
-    pub(super) async fn all_kinds(&self) -> Reply<AllKinds> {
+    pub(super) async fn read_kinds(&self) -> Reply<AllKinds> {
         let yeses = self.store.kind_yeses(SPACE).await?;
         let different = self.store.overrides(SPACE).await?;
         let (own, attached) = (self.options.own_kinds.clone(), self.kinds_folder());
         let copied = self.copied_kinds();
-        let all = blocking(move || read(&own, &attached, &copied, yeses, different)).await?;
+        blocking(move || read(&own, &attached, &copied, yeses, different)).await
+    }
+
+    pub(super) async fn all_kinds(&self) -> Reply<AllKinds> {
+        let all = self.read_kinds().await?;
         let places: Vec<_> = all
             .known
             .iter()
@@ -663,8 +667,11 @@ impl Orchard {
         for known in &all.known {
             let why = self.artifacts.why(&known.kind.name);
             let mut one = show(known, &chosen, why, &there);
-            if known.copied_from.is_some() {
+            if known.copied_from.is_some() || known.asks_again() {
                 one.uses = self.uses_of(known).await?;
+                if let Some(newer) = one.newer.as_mut() {
+                    newer.uses.clone_from(&one.uses);
+                }
             }
             attached.push(one);
         }
@@ -757,6 +764,20 @@ fn show(
         folder: kind.folder().display().to_string(),
         own: known.own,
         command: kind.command.join(" "),
+        service: kind.service.clone(),
+        supports: kind.supports.as_ref().map(|s| ArtifactSupport {
+            family: s.family.clone(),
+            form: s.form.clone(),
+            parts: s.parts.clone(),
+            basis: s.basis.clone(),
+            state: s.state.as_ref().map(|state| state.field.clone()),
+            terminal: s
+                .state
+                .as_ref()
+                .map(|state| state.terminal.clone())
+                .unwrap_or_default(),
+            again: s.state.as_ref().and_then(|state| state.again.clone()),
+        }),
         reaches: kind.reaches.clone(),
         shown: known.digest.clone(),
         finds: (kind.finds.iter())
