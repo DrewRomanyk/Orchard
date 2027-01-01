@@ -4251,3 +4251,64 @@ async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<
     commits(Some(&current), true, false).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_merge_waits_for_the_place_at_each_decision() -> Result<()> {
+    for when in ["look", "prepared", "reserved", "tap"] {
+        let change = Change::open().await?;
+        let store = &change.desk.store;
+        let mut here = good("one");
+        here.place = Some("acme/shop".into());
+        let mut moved = here.clone();
+        moved.place = Some("acme/kitchen".into());
+        if when == "look" {
+            change.reads(&but(here, "green", None)).await?;
+            assert!(change.plan().await?.is_none());
+            change.reads(&moved).await?;
+            assert_eq!(
+                change.by_rule().await?,
+                Allowed::No(NotNow::Rule(No::Unplaced))
+            );
+            assert!(change.plan().await?.is_none());
+            done(
+                store
+                    .confirm_place(tap(), &change.id, "acme/kitchen")
+                    .await?,
+            );
+            goes(change.by_rule().await?);
+            continue;
+        }
+        change.reads(&here).await?;
+        if when == "tap" {
+            change.reads(&moved).await?;
+            let operation = outside::request();
+            let id = done(change.taps_as(MERGE, &operation).await?);
+            assert!(
+                store
+                    .send_tapped("home", &id, &operation, &change.kind, 9)
+                    .await?
+            );
+            continue;
+        }
+        let plan = change.plan().await?.unwrap();
+        if when == "prepared" {
+            change.reads(&moved).await?;
+            assert!(store.send_prepared("home", &plan, 9).await?.is_err());
+            continue;
+        }
+        let id = store.send_prepared("home", &plan, 9).await?.unwrap();
+        let operation: String =
+            sqlx::query_scalar("SELECT operation FROM artifact_actions WHERE id=?")
+                .bind(&id)
+                .fetch_one(&change.desk.raw)
+                .await?;
+        change.reads(&moved).await?;
+        assert_eq!(
+            store
+                .may_still_merge("home", &id, &operation, &change.kind, Some(&plan))
+                .await?,
+            Err("Confirm where it is first.")
+        );
+    }
+    Ok(())
+}

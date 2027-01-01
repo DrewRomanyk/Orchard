@@ -107,7 +107,7 @@ pub use artifact_links::{
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
-    OwnAction, Seen, ToLook, WholeArtifact,
+    OwnAction, Seen, ToLook, WholeArtifact, place_rest,
 };
 pub use beforehand::{
     ByItself, CheckSignIn, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown,

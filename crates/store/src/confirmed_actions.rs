@@ -264,6 +264,12 @@ impl Confirmation {
         at: &ReviewAt<'_>,
         progress: Progress,
     ) -> Result<Next> {
+        if crate::artifacts::place_rest_in(tx, space, at.artifact)
+            .await?
+            .is_some()
+        {
+            return Ok(Next::Wait(Waiting::Reading));
+        }
         let Some(basis) = at.read(tx, space).await? else {
             return Ok(Next::Wait(Waiting::Evidence));
         };

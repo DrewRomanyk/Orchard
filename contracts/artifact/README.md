@@ -701,7 +701,7 @@ An override can name, hide, fill in and allow the actions, add some, name the fi
 The page says where each value comes from, such as "from you, everywhere" or "from you, for github.com/acme/handbook".
 
 - If a kind has `place` and an artifact says none, the defaults still name and fill in the actions, but nothing in the override lets anybody but the owner act there. An exception for the place could forbid it. **An action that is another one at some place, or that is hidden there, then happens by no rule at all,** also by one of the project and also if the owner saved it just now. The owner can still do it, and the question says that nobody knows for sure where this is.
-- If an artifact's place becomes another one, such as after a renaming or because `found` said another one than the first reading, the same holds until the owner confirms the new place on the artifact. Before that yes the page names what the owner's rules let happen there by itself.
+- **When an artifact moves, all automatic actions wait for the owner to confirm its new place**, even actions that are the same everywhere. This includes a first reading that disagrees with `found`. The page lists what can happen after confirmation. If the source stops naming a place, there is nothing to confirm and automatic actions wait. Returning to the last confirmed place needs no tap. The owner can still act by hand.
 - If no artifact is from a place that the override names, the page says so. That finds a wrong spelling.
 
 ### What an action can say

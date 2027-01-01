@@ -619,6 +619,11 @@ fn review_build(place: &Place) -> PathBuf {
 }
 
 #[test]
+fn a_review_answer_waits_for_the_place() {
+    review_permissions(Some(true), Some("moved"));
+}
+
+#[test]
 fn a_chosen_writer_gets_one_answer_after_the_builder_reads_the_accepted_draft() {
     review_permissions(Some(true), None);
 }
@@ -1648,6 +1653,14 @@ finish
     }
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+    if stop == Some("moved") {
+        assert!(!next_reviews(&place, &task).is_empty());
+        place.sql("UPDATE artifacts SET place_before='github.com/old/timer'");
+        assert!(next_reviews(&place, &task).is_empty());
+        place.sql("UPDATE artifacts SET place_before=NULL");
+        place.rows("CREATE TRIGGER move_after_read AFTER UPDATE OF opinion ON review_questions
+            WHEN new.opinion='question' BEGIN UPDATE artifacts SET place_before='github.com/old/timer'; END");
+    }
     if stop == Some("merge") {
         merge_tap(
             &place,
@@ -1667,6 +1680,40 @@ finish
     } else {
         start()
     };
+    if stop == Some("moved") {
+        until("the review is read", || {
+            place.number("SELECT count(*) FROM review_questions WHERE opinion='question'")
+                == Some(1)
+        });
+        orchard.stop();
+        assert!(next_reviews(&place, &task).is_empty());
+        assert!(service.questions("act").is_empty());
+        let orchard = start();
+        let moved = orchard.get(&change);
+        assert_eq!(moved["placeBefore"], "github.com/old/timer");
+        for action in ["reply_reviews", "update_draft"] {
+            assert!(
+                moved["byItself"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["action"] == action),
+                "{moved}"
+            );
+        }
+        orchard.tap(
+            &format!("{change}/place"),
+            &json!({"place":moved["place"],"byItself":moved["byItself"]}),
+        );
+        look(&orchard, &change);
+        until("the reply goes out", || {
+            !service.questions("act").is_empty()
+        });
+        assert_eq!(service.questions("act").len(), 1);
+        assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+        orchard.stop();
+        return;
+    }
     if let Some(action) = interrupt {
         until("a reader starts", || {
             place.number("SELECT count(*) FROM review_batches") == Some(1)

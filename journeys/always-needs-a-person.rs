@@ -1110,3 +1110,128 @@ async fn the_lead_asks_again_when_the_sign_in_changed() -> Result<()> {
     assert!(matches!(start().await?, LeadStarted::New(_)));
     Ok(())
 }
+
+/// Follow each automatic write to the decision made in its transaction.
+/// A fresh opening has no artifact yet. Acceptance and ordinary starts are local.
+#[test]
+fn every_automatic_action_at_an_artifact_checks_its_place() {
+    let mut ways = BY_ITSELF
+        .iter()
+        .filter(|(does, _)| matches!(does, ByItself::Asks(_)))
+        .flat_map(|(_, names)| names.iter().copied())
+        .collect::<BTreeSet<_>>();
+    for local in [
+        "start_is_kept",
+        "start_approved",
+        "continue_awaited",
+        "go_on_after_limit",
+        "start_lead",
+        "accept_as_lead",
+        "accept_by_checks",
+    ] {
+        assert!(ways.remove(local));
+    }
+    ways.extend(["begin_confirmed", "send_confirmed"]);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, steps) in [
+        (
+            "action_rules",
+            &[
+                ("begin_by_rule", "ready("),
+                ("prepare_action", "ready("),
+                ("ready", "allowed("),
+                ("send_prepared", "allowed("),
+                ("allowed", "standing("),
+                ("standing", "there.moved"),
+                ("known", "crate::place_rest("),
+                ("may_still_merge", "last_permission("),
+                ("last_permission", "place_rest_in("),
+            ][..],
+        ),
+        (
+            "confirmed_actions",
+            &[
+                ("begin_confirmed", "yes.next("),
+                ("send_confirmed", "permit("),
+                ("permit", "yes.next("),
+                ("next", "place_rest_in("),
+            ],
+        ),
+        (
+            "review_requests",
+            &[
+                ("begin_review", "pending("),
+                ("may_read_reviews", "pending("),
+                ("send_review_answer", "pending("),
+                ("pending", "current("),
+                ("current", "place_rest_in("),
+            ],
+        ),
+        (
+            "review_repairs",
+            &[
+                ("begin_review_repair", "pending("),
+                ("authorized", "current("),
+                ("recheck", "place_rest_in("),
+            ],
+        ),
+        (
+            "rollouts",
+            &[
+                ("move_on", "place_rest_in("),
+                ("may_still_move", "place_rest_in("),
+                ("forecast", "place_rest_in("),
+            ],
+        ),
+        (
+            "log_readers",
+            &[
+                ("may_dispatch", "place_rest_in("),
+                ("log_reader_rest", "place_rest_in("),
+            ],
+        ),
+        (
+            "sendings",
+            &[
+                ("send_by_rule", "wishes::is_due("),
+                ("send_on_by_rule", "resume_in("),
+                ("resume_in", "Self::retry("),
+                ("retry", "place_rest_in("),
+                ("may_push", "still_goes("),
+                ("may_ask", "still_goes("),
+                ("still_goes", "what_stops("),
+                ("what_stops", "place_rest_in("),
+            ],
+        ),
+        (
+            "wishes",
+            &[("is_due", "due("), ("due", "draft_rights::due(")],
+        ),
+        (
+            "draft_rights",
+            &[("due", "find("), ("find", "place_rest_in(")],
+        ),
+    ] {
+        let source = std::fs::read_to_string(root.join(format!("{file}.rs"))).unwrap();
+        for &(name, asks) in steps {
+            ways.remove(name);
+            let (before, after) = source
+                .split_once(&format!("fn {name}("))
+                .unwrap_or_else(|| panic!("{file}::{name}"));
+            let indent = before
+                .lines()
+                .last()
+                .unwrap()
+                .chars()
+                .take_while(|c| c.is_whitespace())
+                .count();
+            let end = format!("\n{spaces}}\n", spaces = " ".repeat(indent));
+            let body = after.split_once(&end).unwrap().0;
+            assert!(body.contains(asks), "{file}::{name} must ask {asks}");
+        }
+    }
+    assert!(
+        ways.is_empty(),
+        "Does each new action need a confirmed place? {ways:?}"
+    );
+}

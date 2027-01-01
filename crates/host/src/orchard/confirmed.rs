@@ -87,6 +87,9 @@ impl Orchard {
         known: &Known,
         there: &store::ArtifactView,
     ) -> Reply<String> {
+        if let Some(why) = store::place_rest(&there.place) {
+            return Ok(why.into());
+        }
         let kind = known.of_kind(there);
         let places = known.draft_places(there);
         let at = store::ReviewAt {

@@ -1311,6 +1311,7 @@ mod tests {
                 "pause",
                 "new tip",
                 "ordinary tap",
+                "moved",
                 "another publication",
                 "refusal",
             ] {
@@ -1376,6 +1377,20 @@ mod tests {
                     at,
                     operation: "op",
                 };
+                if event == "moved" {
+                    sqlx::query("UPDATE artifacts SET place_before='before',place='now'")
+                        .execute(&mut db)
+                        .await?;
+                    assert!(
+                        store
+                            .begin_confirmed("s", &order, Some(&words), 5)
+                            .await?
+                            .is_none()
+                    );
+                    sqlx::query("UPDATE artifacts SET place_before=NULL")
+                        .execute(&mut db)
+                        .await?;
+                }
                 if event == "another publication" {
                     // A confirmation belongs to its result on its original design,
                     // even if the same change returns with identical files.
@@ -1426,6 +1441,7 @@ mod tests {
                 }
                 let mut changed = target.clone();
                 let sql = match event {
+                    "moved" => "UPDATE artifacts SET place_before='before'",
                     "hold" => "UPDATE artifacts SET hold='yes'",
                     "withdraw" => {
                         assert_eq!(

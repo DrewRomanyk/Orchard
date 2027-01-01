@@ -25,6 +25,10 @@ pub struct ReviewRule {
 }
 
 impl Store {
+    pub async fn reviews_after_move(&self, space: &str, artifact: &str) -> Result<Vec<ReviewRule>> {
+        reviews_if_confirmed(&mut *self.0.begin().await?, space, artifact, None).await
+    }
+
     pub async fn reviews_after_accepting(
         &self,
         space: &str,
@@ -38,6 +42,25 @@ impl Store {
 // Count each grant even if the draft is no longer eligible. As with action rules,
 // a future request can be covered before there is a conversation to act on.
 async fn review_rules(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    accepting: Option<&str>,
+) -> Result<Vec<ReviewRule>> {
+    let mut rules = reviews_if_confirmed(tx, space, artifact, accepting).await?;
+    if !rules.is_empty()
+        && crate::artifacts::place_rest_in(tx, space, artifact)
+            .await?
+            .is_some()
+    {
+        for rule in &mut rules {
+            rule.armed = false;
+        }
+    }
+    Ok(rules)
+}
+
+async fn reviews_if_confirmed(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -240,7 +263,7 @@ impl ApprovalRules {
         there: &ArtifactView,
     ) -> RuleOutcome<Option<&RuleHere>> {
         use RuleOutcome::*;
-        if row.owner_only {
+        if row.owner_only || crate::place_rest(&there.place).is_some() {
             return OwnerOnly;
         }
         // A merged pull request cannot reopen. A merely closed one can.

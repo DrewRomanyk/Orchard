@@ -335,7 +335,9 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
 
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
-      {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
+      {artifact.placeBefore !== undefined && (artifact.place === undefined
+        ? <p className={cardVariants()}>The source no longer says where this is. Rules wait until the place is back.</p>
+        : <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />)}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {here?.access && <TaskPermissions artifact={artifact} link={here} />}
       {hold && <OnHold artifact={artifact} hold={hold} />}
@@ -471,7 +473,7 @@ function Moved({ artifact, place, was }: { artifact: Artifact; place: string; wa
   const shown = useShown({ place, byItself: artifact.byItself ?? [] }, { place: "where it is", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It is somewhere else now">
-      <p><b className="font-semibold">It was in <Inert text={was} />, and now it is in <Inert text={place} />.</b> Until you say that this is right, nobody but you can trigger anything here because of what you chose for everywhere or for a place.</p>
+      <p><b className="font-semibold">It was in <Inert text={was} />, and now it is in <Inert text={place} />.</b> Only you can act here until you confirm the new place.</p>
       <ActsThen of={artifact.byItself ?? []} />
       <Act change={change} shown={shown} look="go" onAct={({ place: seen, byItself }) => void change.send<Artifact, ConfirmPlace>(`${paths.artifact(artifact.id)}/place`, { place: seen, byItself }, { say: "What you chose for this place counts now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>This is right</Act>
     </section>

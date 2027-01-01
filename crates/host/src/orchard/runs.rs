@@ -1237,6 +1237,11 @@ impl Orchard {
                 super::check_sign_in(&change),
             ));
         }
+        if self.reads_logs.has(worker)
+            && let Some(why) = self.store.log_reader_rest(worker).await?
+        {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
         if kind == Kind::Claude
             && let Some(run) = lock(&self.live.0).get_mut(&key(worker))
         {

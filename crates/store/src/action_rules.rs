@@ -668,6 +668,7 @@ fn grounds(text: &str) -> Result<Grounds> {
 
 /// The last reading, as far as a rule can rest on it.
 struct Now {
+    moved: bool,
     kind: String,
     look: i64,
     /// Without any field if nobody could read it the last time, because then nobody knows them.
@@ -1018,7 +1019,8 @@ impl Store {
                 );
                 let asks = for_question(standing, access);
                 let may = answer(asks);
-                let after_hold = if merges
+                let after_hold = if !there.moved
+                    && merges
                     && access == RuleAccess::Allowed
                     && standing.interrupted != Some(true)
                     && questions.always.is_none()
@@ -1318,6 +1320,11 @@ impl Store {
                         "Somebody holds this merge, or nobody can tell."
                     }
                 }
+                Err(NotNow::Rule(No::Unplaced)) => {
+                    crate::artifacts::place_rest_in(tx, space, what.artifact)
+                        .await?
+                        .unwrap_or("The place is unknown.")
+                }
                 Err(NotNow::Rule(No::Paused)) => "The project is paused.",
                 Err(NotNow::NeedsPerson(_)) => "You chose that this needs a person here.",
                 Err(NotNow::TaskIsOver) => "The task or its initiative ended.",
@@ -1579,6 +1586,9 @@ async fn last_permission(
         ));
     }
     if by_rule {
+        if let Some(why) = crate::artifacts::place_rest_in(tx, space, &artifact).await? {
+            return Ok(Err(why));
+        }
         let now = says_now(tx, space, &artifact).await?;
         let (free, _) = merging(tx, here, of_kind, what, (&version, &now)).await?;
         match free {
@@ -2628,7 +2638,7 @@ async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Resu
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
     let row = sqlx::query(&format!(
-        "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
+        "SELECT kind, kept, version, fields, place, place_before, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
             link, was_draft, drafted_again, {HAS_YES}
         FROM artifacts a WHERE space=? AND id=?"
     ))
@@ -2639,6 +2649,7 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     let Some(row) = row else { return Ok(None) };
     let readable = row.try_get("readable")?;
     Ok(Some(Now {
+        moved: crate::place_rest(&crate::artifacts::place_of(&row)?).is_some(),
         kind: row.try_get("kind")?,
         look: row.try_get("kept")?,
         draft: kept_of(&row)?,
@@ -2782,7 +2793,7 @@ async fn standing(
             merging,
             paused,
             rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
-            unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),
+            unplaced: there.moved || (kind.acts.get(action)).is_some_and(|act| act.may_differ),
             acted_on_version,
             same_grounds: same_grounds(tx, place, rule, there, kind).await?,
             last_ago: before.map(|before| now - before),

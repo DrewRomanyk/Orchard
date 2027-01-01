@@ -134,6 +134,7 @@ const ENDS: [(RolloutEnd, &str); 4] = [
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RolloutView {
+    pub place_rest: Option<&'static str>,
     pub id: String,
     pub task: String,
     pub project: String,
@@ -1858,7 +1859,11 @@ async fn forecast(
         turn,
         reads: schedule.logs.is_some(),
     };
-    if row.try_get::<Option<i64>, _>("paused")?.is_some() {
+    if row.try_get::<Option<i64>, _>("paused")?.is_some()
+        || crate::artifacts::place_rest_in(tx, space, target)
+            .await?
+            .is_some()
+    {
         return Ok(FlagForecast::Owner);
     }
     let Some(artifact) = artifacts.iter().find(|one| one.id == target) else {
@@ -2180,6 +2185,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     };
     let seen = observed(row)?.0;
     Ok(RolloutView {
+        place_rest: crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?,
         unread_place: unread_place(tx, row, seen).await?,
         logs,
         last_report: from_json(row.try_get("missing_since")?)?,
@@ -2648,6 +2654,19 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
+        if crate::artifacts::place_rest_in(&mut tx, space, flag)
+            .await?
+            .is_some()
+        {
+            sqlx::query("UPDATE rollouts SET asked_at=?,turn=turn+1 WHERE space=? AND id=?")
+                .bind(now)
+                .bind(space)
+                .bind(looked.rollout)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(FlagMove::Stands);
+        }
         // Nothing is done to a draft by itself. No kind has both, but its files can change.
         let is_draft = drafted(&mut tx, space, flag, looked.kind).await? != Drafted::No;
         let way = looked.way.filter(|_| !is_draft);
@@ -2903,6 +2922,9 @@ impl Store {
             let Some(row) = found else {
                 return Ok(false);
             };
+            if crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
+                return Ok(false);
+            }
             let (to, number): (f64, i64) = sqlx::query_as(
                 "SELECT becomes, number FROM rollout_moves WHERE space=? AND action=? AND rollout=?",
             )

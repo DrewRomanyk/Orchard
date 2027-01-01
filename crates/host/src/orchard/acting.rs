@@ -903,3 +903,35 @@ pub(super) fn by(by: store::ActionBy) -> ActionBy {
         store::ActionBy::Rule => ActionBy::Rule,
     }
 }
+
+#[test]
+fn each_artifact_handoff_has_a_place_decision() {
+    use std::collections::BTreeSet;
+    // Labels are ordinary actions. Tap and End carry the owner's own decision.
+    let acting = include_str!("acting.rs");
+    let variants = acting
+        .split_once("enum Last {")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let names = variants
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with(char::is_uppercase))
+        .map(|s| s.split(['(', ',']).next().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "Tap",
+            "Rule",
+            "Confirmed",
+            "Review",
+            "Rollout",
+            "End",
+            "Already"
+        ])
+    );
+}

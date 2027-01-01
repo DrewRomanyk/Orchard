@@ -875,6 +875,7 @@ mod tests {
             if a number turns bad: turn it off\noff is enough: yes\n\
             clean up: 14 days after everyone has it";
         RolloutView {
+            place_rest: None,
             id: "o1".into(),
             task: "t1".into(),
             project: "p1".into(),

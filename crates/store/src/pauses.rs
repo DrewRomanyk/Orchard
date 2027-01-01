@@ -440,7 +440,9 @@ impl Store {
                 .collect();
         crate::rollouts::after_pause(&mut tx, space, project, artifacts, &mut all).await?;
         for there in crate::artifacts::views(&mut tx, space, None).await? {
-            if !there.links.iter().any(|link| tasks.contains(&link.task)) {
+            if crate::place_rest(&there.place).is_some()
+                || !there.links.iter().any(|link| tasks.contains(&link.task))
+            {
                 continue;
             }
             let id = &there.id;

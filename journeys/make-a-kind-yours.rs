@@ -2141,6 +2141,8 @@ fn the_words_for_each_task_match_what_reaches_the_ticket() {
             wrong["byItself"][1]["taskId"] = acts[0]["taskId"].clone();
             assert_eq!(host.refused(&at(&ticket, "/place"), &wrong).0, 409);
         }
+        desk.waits(&ticket);
+        assert_eq!(desk.says("shared")["column"], "Open");
         assert!(desk.comments("shared").is_empty());
         yes["requestId"] = new_id().into();
         host.tap(&at(&ticket, "/place"), &yes);
@@ -2896,4 +2898,73 @@ fn the_two_choices_at_first_approval_match_the_rules_that_act() {
         assert_eq!(desk.says(name)["column"], "Open");
     }
     desk.host.stop();
+}
+
+#[test]
+fn a_ticket_waits_for_the_place_even_after_the_rules_look_and_a_restart() {
+    for way in ["confirm", "return", "missing"] {
+        let (mut desk, hold) = Desk::and_hold_at("looked for a rule");
+        desk.write("menu", json!({"agreed":false, "ready":true}));
+        let menu = desk.link("menu");
+        let rule = desk.rule(
+            can(&menu, "comment").unwrap(),
+            "by_itself",
+            json!({
+                "input":[{"name":"text","is":"Thanks"}],"conditions":[{"field":"agreed","is":true}]
+            }),
+        );
+        desk.host.tap(&desk.rules(""), &rule);
+        desk.allow(&menu, "comment");
+        desk.waits(&menu);
+        let board = if way == "missing" {
+            Value::Null
+        } else {
+            json!("acme/kitchen")
+        };
+        if way == "confirm" {
+            // The first reading wakes the rule. Its own look finds the new board.
+            desk.change("menu", json!({"agreed":true,"nextBoard":board}));
+            hold.on();
+            desk.look(&menu);
+            hold.until_there();
+            assert_eq!(desk.host.get(&at(&menu, ""))["placeBefore"], "acme/shop");
+            hold.go_on();
+        } else {
+            desk.change("menu", json!({"agreed":true, "board":board, "version":2}));
+        }
+        let moved = desk.waits(&menu);
+        assert_eq!(moved["placeBefore"], "acme/shop");
+        assert_eq!(moved["place"], board);
+        assert!(desk.comments("menu").is_empty());
+        if way == "missing" {
+            assert!(moved.get("byItself").is_none());
+            assert!(
+                text(&moved["rules"][0]["rests"]).contains("back"),
+                "{moved}"
+            );
+        } else {
+            assert_eq!(moved["rules"][0]["rests"], "Confirm where it is first.");
+            assert_eq!(moved["byItself"][0]["action"], "comment");
+        }
+        desk.host.stop();
+        desk.host = Orchard::start(&desk.place);
+        assert_eq!(desk.waits(&menu)["placeBefore"], "acme/shop");
+        assert!(desk.comments("menu").is_empty());
+        if way == "confirm" {
+            desk.host.tap(
+                &at(&menu, "/place"),
+                &json!({"place":board,"byItself":moved["byItself"]}),
+            );
+        } else {
+            desk.change("menu", json!({"board":"acme/shop"}));
+            desk.look(&menu);
+        }
+        until("one comment", || {
+            (desk.comments("menu") == ["Thanks"]).then_some(())
+        });
+        let after = desk.waits(&menu);
+        assert!(after.get("placeBefore").is_none());
+        assert_eq!(desk.comments("menu"), ["Thanks"]);
+        desk.host.stop();
+    }
 }

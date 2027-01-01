@@ -207,7 +207,9 @@ fn plan(
         if there.gone {
             return Some("It is not there any more.".into());
         }
-        match way(known, there, &schedule) {
+        match store::place_rest(&there.place)
+            .map_or_else(|| way(known, there, &schedule), |why| Err(why.into()))
+        {
             Err(why) => Some(why),
             Ok(way) if there.why.is_some() || way.share.now(&there.fields).is_none() => {
                 Some("Nobody knows who gets it now. Look at it again.".into())
@@ -933,6 +935,11 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let said = one.stands.as_ref().filter(|_| one.ended.is_none());
     let state = state(one);
     let now = match (&said, state) {
+        _ if let Some(why) = one.place_rest
+            && one.ended.is_none() =>
+        {
+            why.into()
+        }
         (Some((said, _)), _) => now_says(one, &numbers, said),
         _ if one.unwatched => nobody_watches(one),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
@@ -1165,7 +1172,7 @@ impl Orchard {
             };
             // One in the future is from before the clock was set back.
             let is_due = one.at.asked_at + every <= now || one.at.asked_at > now;
-            let is_new = one.stands.is_none();
+            let is_new = one.stands.is_none() && one.place_rest.is_none();
             if (is_due || is_new) && lock(&self.moving).insert(one.id.clone()) {
                 self.spawn(|orchard| async move {
                     orchard.move_and_say(&one.id).await;
@@ -1833,6 +1840,7 @@ mod tests {
 
     fn at(share: f64, said: Next) -> RolloutView {
         RolloutView {
+            place_rest: None,
             id: "o1".into(),
             task: "t1".into(),
             project: "p1".into(),

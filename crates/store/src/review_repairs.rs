@@ -210,6 +210,10 @@ pub(crate) async fn recheck(
     let Some((artifact, open, seq)) = row else {
         return Ok(None);
     };
+    let open = open
+        && crate::artifacts::place_rest_in(tx, space, &artifact)
+            .await?
+            .is_none();
     Ok(Some((
         artifact,
         open && standing(tx, space, Scope::Request(seq)).await? == Permission::Live,

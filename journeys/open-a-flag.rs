@@ -2782,3 +2782,45 @@ fn resume_names_the_schedule_while_the_flag_type_is_away() {
         host.stop();
     }
 }
+
+#[test]
+fn a_flag_step_waits_for_the_place() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    let flag = shop.link(&host, FLAG, "flags.json#menu", &task);
+    shop.link(&host, PLACE, "shop.json", &task);
+    shop.link(&host, NUMBER, "errors.jsonl", &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    host.stop();
+    shop.place.sql(&format!(
+        "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
+    ));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
+    let before = turn();
+    let host = shop.host();
+    until_seen(&host, &task, |_| turn() > before);
+    let path = format!("/api/artifacts/{flag}");
+    let moved = host.tap(&format!("{path}/look"), &json!({}));
+    assert_eq!(moved["placeBefore"], "old.json");
+    assert_eq!(moved["byItself"][0]["action"], "flag");
+    assert_eq!(rollout(&host, &task)["now"], "Confirm where it is first.");
+    assert_eq!(
+        host.refused(&format!("{path}/place"), &json!({"place":moved["place"]}))
+            .0,
+        409
+    );
+    assert!(shop.moves().is_empty());
+    assert_eq!(shop.flag(), (false, 0));
+    host.tap(
+        &format!("{path}/place"),
+        &json!({"place":moved["place"],"byItself":moved["byItself"]}),
+    );
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    assert_eq!(shop.moves().len(), 1);
+    host.stop();
+}

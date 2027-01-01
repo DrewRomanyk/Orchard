@@ -353,6 +353,9 @@ impl Reader {
         project: &str,
         policy: RoutePolicy,
     ) -> Result<std::result::Result<(), Stop>> {
+        if let Some(why) = crate::artifacts::place_rest_in(tx, &self.space, &self.artifact).await? {
+            return Ok(Err(Stop::Blocked(why.into())));
+        }
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
@@ -558,6 +561,29 @@ impl Store {
         .await?;
         let name = name.flatten();
         Ok(name.map(|name| said(Some(&name))))
+    }
+
+    /// A flag or its log can move while the reader is being prepared.
+    pub async fn log_reader_rest(&self, worker: &Worker) -> Result<Option<&'static str>> {
+        let mut tx = self.0.begin().await?;
+        let pair: Option<(String, String)> = sqlx::query_as(
+            "SELECT r.artifact,l.artifact FROM log_readers l
+            JOIN rollouts r ON r.space=l.space AND r.id=l.rollout
+            WHERE l.space=? AND l.phase=? AND r.ended IS NULL",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((flag, log)) = pair else {
+            return Ok(Some("The flag schedule ended."));
+        };
+        for id in [flag, log] {
+            if let Some(why) = crate::artifacts::place_rest_in(&mut tx, &worker.space, &id).await? {
+                return Ok(Some(why));
+            }
+        }
+        Ok(None)
     }
 
     /// Each account of this space with what it may do about this log in this project.

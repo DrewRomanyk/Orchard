@@ -403,7 +403,10 @@ impl Orchard {
             .await?;
         let at = self.for_task(&look.task_id).await?;
         Ok(RuleLook {
-            decision: at.decision(needs.always.is_some(), access, choice.who, &action.title),
+            decision: store::place_rest(&there.place).map_or_else(
+                || at.decision(needs.always.is_some(), access, choice.who, &action.title),
+                |why| format!("{} — “{}” waits. {why}", at.name, action.title),
+            ),
             rule: for_access(
                 access,
                 rule_words(action.rule(&choice, reach, &fields), needs.asks_to_merge),
@@ -842,7 +845,11 @@ impl Orchard {
                 }
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             };
-            let decision = at.decision(person.is_some(), access, rule.choice.who, title);
+            let wait = store::place_rest(&there.place);
+            let decision = wait.map_or_else(
+                || at.decision(person.is_some(), access, rule.choice.who, title),
+                |why| format!("{} — “{title}” waits. {why}", at.name),
+            );
             all.push(RuleHere {
                 decision: Some(decision),
                 missing: access.missing().map(str::to_owned),
@@ -850,6 +857,7 @@ impl Orchard {
                 conditions: conditions.collect(),
                 waits_for,
                 rests: match access {
+                    _ if wait.is_some() => wait.map(str::to_owned),
                     store::RuleAccess::EndsDraft => Some(ONLY_YOU.to_owned()),
                     store::RuleAccess::PossibleMerge {
                         before_approval: false,
@@ -1026,12 +1034,86 @@ impl Orchard {
         place: &str,
     ) -> Reply<Vec<ActsThen>> {
         let mut all = Vec::new();
-        if known.names_later(there) {
-            return Ok(all);
+        if !known.names_later(there) {
+            for link in there.links.iter().filter(|link| link.confirmed) {
+                let at = store::RulesFor::Task(&link.task, Some(&there.id));
+                all.extend(
+                    self.acts_for(
+                        known,
+                        vec![Place::At(place)],
+                        at,
+                        &[Who::ByItself, Who::Lead, Who::Worker],
+                        &[],
+                    )
+                    .await?,
+                );
+            }
         }
-        for link in there.links.iter().filter(|link| link.confirmed) {
-            let at = store::RulesFor::Task(&link.task, Some(&there.id));
-            all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
+        let mut later = |task: String, action: &str, title: &str, shown: String| {
+            all.push(ActsThen {
+                task_id: Some(task),
+                action: action.into(),
+                title: title.into(),
+                shown,
+                decision: Some(format!("{title}.")),
+                who: None,
+                asks: None,
+                asks_to_merge: None,
+                waits_for_link: None,
+                permission: None,
+            });
+        };
+        for review in self
+            .store
+            .reviews_after_move(SPACE, &there.id)
+            .await?
+            .into_iter()
+            .filter(|r| r.armed)
+        {
+            let (action, title) = super::behind::review_name(review.action);
+            later(review.task, action, title, review.identity);
+        }
+        for (task, number) in self.store.drafts_after_move(SPACE, &there.id).await? {
+            later(
+                task,
+                "update_draft",
+                "Update the draft with new work",
+                number.to_string(),
+            );
+        }
+        if let Some(yes) = self.store.confirmation(SPACE, &there.id).await?
+            && yes.ended.is_none()
+            && matches!(
+                yes.progress,
+                orchard_core::merging::confirmed::Progress::Pending
+                    | orchard_core::merging::confirmed::Progress::MadeReady
+            )
+        {
+            let title = if there.fields.get("draft") == Some(&Value::YesNo(true)) {
+                "Make the draft ready and merge it when your checks pass"
+            } else {
+                "Merge when your checks pass"
+            };
+            later(yes.task, "confirmed_merge", title, yes.number.to_string());
+        }
+        for rollout in self
+            .store
+            .rollouts(SPACE)
+            .await?
+            .into_iter()
+            .filter(|r| r.flag == there.id)
+        {
+            let title = if rollout.logs.is_some() {
+                "Read logs and follow the flag schedule"
+            } else {
+                "Follow the flag schedule"
+            };
+            later(
+                rollout.task,
+                "flag",
+                title,
+                format!("{}@{}", rollout.id, rollout.digest),
+            );
         }
         Ok(in_order(all))
     }
