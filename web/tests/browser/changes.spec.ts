@@ -296,3 +296,23 @@ test("a merged change only lends its steps to the new change", async ({ page, or
     startsItself: { phases: [{ phaseId: build!.id }, { phaseId: review!.id }] },
   });
 });
+
+test("approval leaves a merged change alone even when the design names no changes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  const [build, review] = task.phaseDetails;
+  build!.status = "done";
+  review!.status = "left_out";
+  task.plan.merged = ["accepted"];
+  mock.addRevision(task, task.design.latest.text + "\nKeep the same work.", "Sam");
+  mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { model: "gpt-small" } };
+  await orchard.open("tasks/t-logs?show=design");
+  const card = page.getByRole("region", { name: "Approve r2" });
+  const approve = dock(page).getByRole("button", { name: "Approve r2", exact: true }).first();
+  await expect(approve).toBeEnabled();
+  await expect(card).not.toContainText("up to");
+  await expect(dock(page)).not.toContainText("Then Review");
+  await approve.click();
+  await expect.poll(() => orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).toBeDefined();
+  expect(orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).not.toHaveProperty("startsItself");
+});

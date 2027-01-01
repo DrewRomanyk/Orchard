@@ -589,6 +589,25 @@ export type Approval = {
   changes?: ReadChanges,
 };
 
+export type ApprovalCopy = {
+  title: string,
+  steps: Array<string>,
+};
+
+/**
+ * What a design approval can start with these switches. Each count is indexed
+ * by the number of retries. A new change borrows the IDs of its templates.
+ */
+export type ApprovalPlan = {
+  available: Array<string>,
+  open: Array<string>,
+  copies: Array<ApprovalCopy>,
+  runs: Array<number>,
+  reviewers: number,
+  reviewRuns: Array<number>,
+  changes: number,
+};
+
 export type ArchiveBlocked = {
   halfSent: Array<UnfinishedRequest>,
   flags: Array<WatchedFlag>,
@@ -7229,6 +7248,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
+  ApprovalPlan: { copies: "ApprovalCopy" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
