@@ -1154,7 +1154,7 @@ impl Orchard {
         let task = &view.summary.id;
         let mut card = ApprovalCard::default();
         let mut rows = BTreeMap::<String, Vec<AcceptanceEffect>>::new();
-        for (id, _) in &effects.endings {
+        for id in &effects.endings {
             let Some(line) = view
                 .lines
                 .iter()
@@ -1257,10 +1257,13 @@ impl Orchard {
                     },
                 });
         }
+        let expected = effects.openings.len();
+        let mut openings = Vec::with_capacity(expected);
         for due in effects.openings {
-            let (Some(kind), follows) = self.openings(task, &project, Some(&due)).await? else {
+            if due.needs_owner() {
+                openings.push(store::RuleOutcome::OwnerOnly);
                 continue;
-            };
+            }
             let one = view
                 .change(Some(&due.line))
                 .ok_or_else(|| refused(No::EffectsChanged))?;
@@ -1270,10 +1273,42 @@ impl Orchard {
                 .as_ref()
                 .filter(|r| r.id == due.result)
                 .ok_or_else(|| refused(No::EffectsChanged))?;
-            let after = after_acceptance(&one, result, &project, (Some(kind), follows), vec![]);
-            card.other.extend(after.accept);
+            let opening = self.openings(task, &project, Some(&due)).await?;
+            let effect = if opening.0.is_some() {
+                let after = after_acceptance(&one, result, &project, opening, vec![]);
+                let [effect]: [AcceptanceEffect; 1] = after
+                    .accept
+                    .try_into()
+                    .map_err(|_| refused(No::EffectsChanged))?;
+                effect
+            } else {
+                // An unavailable type can return while the right still stands.
+                AcceptanceEffect {
+                    says: "Your rule for opening a pull request can't be checked now. It may act later.".into(),
+                    rules: None,
+                    fact: AcceptanceFact {
+                        kind: AcceptanceKind::Open,
+                        target: format!("{}@{}@unchecked@{:?}@{}", due.line, due.result, due.rule, due.wish.as_deref().unwrap_or_default()),
+                        later: true,
+                        then: vec![],
+                    },
+                }
+            };
+            openings.push(store::RuleOutcome::OnCard((due.result, effect)));
         }
-        for (id, due) in effects.endings {
+        let mut opening_at_end = BTreeMap::new();
+        for (id, effect) in store::RuleOutcome::account(expected, openings)
+            .ok_or_else(|| refused(No::EffectsChanged))?
+        {
+            if effects.endings.contains(&id) {
+                if opening_at_end.insert(id, effect).is_some() {
+                    return Err(refused(No::EffectsChanged));
+                }
+            } else {
+                card.other.push(effect);
+            }
+        }
+        for id in effects.endings {
             let line = view
                 .lines
                 .iter()
@@ -1285,15 +1320,15 @@ impl Orchard {
             let result = earlier_result(&one)
                 .filter(|r| r.id == id)
                 .ok_or_else(|| refused(No::EffectsChanged))?;
-            let openings = self.openings(task, &project, due.as_ref()).await?;
             let mut linked = rows.remove(&line.id).unwrap_or_default();
             linked.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
             linked.extend(
                 self.audience(&one, &result, Some(revision), &changing)
                     .await?,
             );
-            let mut after =
-                after_acceptance(&one, &result, &project, openings, linked).for_approval(&result);
+            let mut after = after_acceptance(&one, &result, &project, (None, vec![]), linked);
+            after.accept.extend(opening_at_end.remove(&id));
+            let mut after = after.for_approval(&result);
             after.only_accept.clear();
             card.endings
                 .push((line.id.clone(), line.title.clone(), after));

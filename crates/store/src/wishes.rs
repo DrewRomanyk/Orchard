@@ -217,6 +217,10 @@ pub struct ToCreate {
 }
 
 impl ToCreate {
+    pub fn needs_owner(&self) -> bool {
+        self.needs.is_some() || self.came_back.is_some()
+    }
+
     /// A hidden way of opening stops every right. Only a right that needs a request
     /// also needs that request to describe the current way.
     pub fn opens_with(&self, how: Option<&str>) -> bool {
