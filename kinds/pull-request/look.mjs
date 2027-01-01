@@ -240,7 +240,8 @@ async function followed(host, repository, follow) {
     const all = [];
     for (const version of versions) all.push(...await partsOf(host, repository, version, follow.filter((one) => one.version === version).map(({ name }) => name)));
     return { parts: all };
-  } catch {
+  } catch (error) {
+    if (error.invalidSignIn) throw error;
     return {};
   }
 }

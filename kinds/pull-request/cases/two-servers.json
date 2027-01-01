@@ -673,6 +673,7 @@
         },
         {
           "id": "git.nobody.example/PR_kwAE",
+          "denied": true,
           "unknown": "This program finds no sign-in for git.nobody.example. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname git.nobody.example --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
         }
       ]

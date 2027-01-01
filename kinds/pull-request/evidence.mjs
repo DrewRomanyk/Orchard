@@ -68,7 +68,7 @@ export async function comparison(host, id, pr, viewer, version) {
     try {
       files = await send(host, "GET", path);
     } catch (error) {
-      if (error.denied) return { status: "denied" };
+      if (error.denied && !error.invalidSignIn) return { status: "denied" };
       throw error;
     }
     for (const file of files) {

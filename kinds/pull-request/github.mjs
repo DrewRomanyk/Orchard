@@ -8,6 +8,11 @@ let stopped;
 /** GitHub itself said no, so nothing happened there. Any other error leaves that open. */
 export class Refused extends Error {}
 
+const denied = (message, invalidSignIn = false) => Object.assign(new Refused(message), { denied: true, invalidSignIn });
+function checkSignIn(host, answer) {
+  if (answer.status === 401) throw denied(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`, true);
+}
+
 /** gh keeps a token in the keyring of the system if there is one, and a program that Orchard starts may not reach that. */
 export const signIn = (host) => `This program finds no sign-in for ${host}. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname ${host} --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer.`;
 
@@ -44,7 +49,7 @@ function limit(headers, message) {
 /** For one more request to this server. */
 function tokenOf(host) {
   if (stopped) throw stopped;
-  if (!signedIn(host)) throw new Refused(signIn(host));
+  if (!signedIn(host)) throw denied(signIn(host), true);
   return tokens.get(host);
 }
 
@@ -69,6 +74,7 @@ export async function send(host, method, path, body) {
   }).catch(() => {
     throw new Error("GitHub could not be reached, or gave no answer in time.");
   });
+  checkSignIn(host, answer);
   const said = await answer.text().then((text) => JSON.parse(without(token, text))).catch(() => null);
   const message = [said?.message, ...(said?.errors ?? []).map((error) => error.message ?? error)].filter(Boolean).join(" ");
   if (!answer.ok || (said?.errors && !said.data)) limit(answer.headers, message);
@@ -82,8 +88,6 @@ export async function send(host, method, path, body) {
   if (stopped) throw stopped;
   if (answer.ok && said) return said;
   if (answer.status >= 300 && answer.status < 400) throw new Refused("GitHub pointed to another address, and this program does not go there. If the repository just got another name, try again in a minute.");
-  const denied = (message) => Object.assign(new Refused(message), { denied: true });
-  if (answer.status === 401) throw denied(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`);
   if (answer.status === 404) throw denied(HIDDEN);
   if (answer.status === 403) throw denied(`GitHub refused it: ${message}`);
   if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) throw new Refused(`GitHub refused it: ${message}`);
@@ -97,6 +101,7 @@ const MOST_TEXT = 16 * 1024 * 1024;
 export async function textOf(host, path) {
   const token = tokenOf(host);
   const answer = await reach(address(host, path), { headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` } });
+  checkSignIn(host, answer);
   if (!answer.ok && answer.status !== 302) limit(answer.headers, "");
   const there = answer.status === 302 ? answer.headers.get("location") : null;
   if (!there?.startsWith("https://")) throw new Error("GitHub gave no text.");
@@ -120,8 +125,13 @@ const NO = ["NOT_FOUND", "FORBIDDEN", "UNPROCESSABLE", "INSUFFICIENT_SCOPES"];
 export async function graphql(host, query, variables) {
   const { data, errors = [] } = await send(host, "POST", "/graphql", { query, variables });
   if (!data || Object.values(data).includes(null)) {
-    if (errors.some(({ type }) => type === "NOT_FOUND")) throw new Refused(HIDDEN);
     const words = errors.map(({ message }) => message).join(" ");
+    if (data?.viewer === null) throw denied(signIn(host), true);
+    const missing = errors.some(({ type }) => type === "NOT_FOUND");
+    if (!data?.node && (missing || errors.some(({ type }) => ["FORBIDDEN", "INSUFFICIENT_SCOPES"].includes(type)))) {
+      throw denied(missing ? HIDDEN : `GitHub refused it: ${words}`);
+    }
+    if (missing) throw new Refused(HIDDEN);
     throw errors.length && errors.every(({ type }) => NO.includes(type)) ? new Refused(`GitHub refused it: ${words}`) : new Error(`GitHub gave no clear answer. ${words}`.trim());
   }
   return { ...data, hidden: new Set(errors.flatMap(({ path = [] }) => path)) };

@@ -315,7 +315,7 @@ const FAULTS = [
   ["find.json", "main.mjs", "${ownerNow}/${nameNow}", "${owner}/${repository}"],
   ["odd-links.json", "github.mjs", "if (BELOW.test(host)) return false;", ""],
   ["two-servers.json", "github.mjs", "return tokens.get(host);", 'return tokens.get("github.com");'],
-  ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw new Refused(signIn(host));", ""],
+  ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw denied(signIn(host), true);", ""],
   ["token.json", "github.mjs", ', redirect: "manual"', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
   ["asked.json", "look.mjs", " && submittedAt > at", ""],
@@ -454,6 +454,13 @@ async function reviewComparison() {
   patchDenied.outside.pop();
   patchDenied.outside.at(-1).status = 403;
   assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "denied" });
+  patchDenied.outside.at(-1).status = 401;
+  assert.equal((await play(patchDenied))[0].denied, true);
+  for (const type of ["NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES"]) {
+    const refused = structuredClone(step);
+    refused.outside.at(-1).body = { data: { viewer, node: null }, errors: [{ type, message: "Private" }] };
+    assert.equal((await play(refused))[0].denied, true);
+  }
   for (const status of [401, 403, 404, 503]) {
     const denied = structuredClone(step);
     denied.outside = [{ ...step.outside[0], status, body: { message: "Unavailable" } }];
