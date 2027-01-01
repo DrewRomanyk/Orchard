@@ -33,6 +33,7 @@ pub(super) enum Hold {
     Objection,
     Possible,
     Already,
+    OtherPlace,
 }
 
 impl Hold {
@@ -598,6 +599,11 @@ fn a_rule_can_switch_the_flag_again_only_after_its_condition_changes() {
     linked_flag(true, Hold::Already);
 }
 
+#[test]
+fn unchecked_rules_share_a_line_and_leave_the_flag_audience_unknown() {
+    linked_flag(true, Hold::OtherPlace);
+}
+
 fn linked_flag(bound: bool, state: Hold) {
     use crate::{
         places::PLACE,
@@ -633,6 +639,20 @@ fn linked_flag(bound: bool, state: Hold) {
     let link = &host.get(&format!("/api/artifacts/{flag}"))["links"][0];
     if link["access"]["change"] != true {
         host.tap(&format!("/api/links/{}/access", text(&link["id"])), &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
+    }
+    if state == Hold::OtherPlace {
+        let place = shop.path("other.json");
+        let switch = json!({"title":"Enable","says":"Switches the flag on.","does":"switch","with":{"state":"on"},
+            "who":{"may":"by_itself","conditions":[{"field":"state","is":"off"}]}});
+        let text = json!({"format":1,"kind":FLAG,"places":{place.to_str().unwrap():{
+            "actions":{"enable":switch,"enable_again":switch}
+        }}});
+        let now = kind(&host, FLAG);
+        host.tap(
+            &format!("/api/kinds/{}/override", FLAG.replace('/', "%2F")),
+            &json!({"text":text.to_string(),"after":0,"files":now["shown"]}),
+        );
+        agree_to(&host, FLAG);
     }
     let kinds = host.get("/api/kinds");
     let kind = kinds["attached"]
@@ -676,7 +696,7 @@ fn linked_flag(bound: bool, state: Hold) {
         sleep(Duration::from_secs(2));
     }
     returned::leave_out(&host, &task);
-    if state != Hold::Already {
+    if !matches!(state, Hold::Already | Hold::OtherPlace) {
         add();
     }
     state.pause(&host, &project);
@@ -704,6 +724,34 @@ fn linked_flag(bound: bool, state: Hold) {
         assert!(!text(&exposure["says"]).contains("Off for everyone"));
     }
     assert!(!shop.flag().0);
+    if state == Hold::OtherPlace {
+        let lines = returned::plan(&host, &task, &page);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let rule = lines
+            .iter()
+            .find(|line| line["fact"]["kind"] == "action")
+            .unwrap();
+        assert!(
+            text(&rule["says"]).contains("enable, enable_again can't be checked now"),
+            "{rule}"
+        );
+        let mut yes = returned::yes(&page);
+        let approve = format!("/api/tasks/{task}/approve");
+        yes["effects"] = json!([lines
+            .iter()
+            .find(|line| line["fact"]["kind"] == "exposure")
+            .unwrap()["fact"]]);
+        assert_eq!(host.refused(&approve, &yes).0, 409);
+        yes["effects"] = lines
+            .iter()
+            .map(|line| line["fact"].clone())
+            .collect::<Vec<_>>()
+            .into();
+        host.tap(&approve, &yes);
+        assert!(!shop.flag().0);
+        host.stop();
+        return;
+    }
     assert_eq!(
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
         name
@@ -866,4 +914,189 @@ fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
     assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
     assert_eq!(desk.asked("create").len(), 1);
     host.stop();
+}
+
+fn stored_rule(case: &str) {
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    allow(&host, &project, ("by_itself", false, false));
+    let at = "github.com/tide/timer";
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || {});
+    until("linked", || {
+        host.task(&task)["changes"][0]["pullRequest"]["artifactId"].is_string()
+    });
+    let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
+    let path = format!("/api/artifacts/{artifact}");
+    let look = || {
+        let _ = host.try_tap(&format!("{path}/look"), &json!({}));
+    };
+    returned::leave_out(&host, &task);
+    let who = json!({"may":"by_itself","conditions":[{"field":"state","is":"open"}]});
+    match case {
+        "place who" | "place moves" => {
+            differs(
+                &host,
+                json!({}),
+                json!({at:{"actions":{"merge":{"who":who}}}}),
+            );
+            agree(&host);
+        }
+        "place own" => {
+            differs(
+                &host,
+                json!({}),
+                json!({at:{"actions":{"greet":{"title":"Greet","says":"Writes it there.","does":"comment","with":{"text":"Hello"},"who":who}}}}),
+            );
+            agree(&host);
+        }
+        _ => {
+            host.tap(
+                &format!("/api/projects/{project}/rules"),
+                &rule_by_itself(&host, "merge"),
+            );
+        }
+    }
+    look();
+    let file = desk.place.data().join("kinds/pull/main.mjs");
+    let was = fs::read(&file).unwrap();
+    let first = kind(&host, KIND);
+    let agreed = || {
+        let now = kind(&host, KIND);
+        now["shown"] == first["shown"] && now["agreed"] == first["agreed"]
+    };
+    match case {
+        "type changed" => {
+            let mut new = was.clone();
+            new.extend(b"\n// Another line.\n");
+            fs::write(&file, new).unwrap();
+            until("another type", || !agreed());
+        }
+        "type missing" => {
+            let f = desk.place.data().join("kinds/pull");
+            fs::rename(&f, desk.place.data().join("pull.away")).unwrap();
+        }
+        "closed" => at_github(&desk, |one| one["state"] = "closed".into()),
+        "merged" => at_github(&desk, |one| {
+            one["state"] = "closed".into();
+            one["merged_at"] = "2026-01-01T00:00:00Z".into();
+            one["merge_commit_sha"] = "2".repeat(40).into();
+        }),
+        "place who" | "place own" => desk.set("kind-no-place", true),
+        "place moves" => desk.set("kind-moves", true),
+        _ => {}
+    }
+    look();
+    let acted = || {
+        host.get(&path)["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| format!("{} {}", a["action"], a["state"]))
+            .collect::<Vec<_>>()
+    };
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let lines = returned::plan(&host, &task, &page);
+    assert_eq!(lines.len(), 1, "{case}: {lines:?}");
+    let says = text(&lines[0]["says"]);
+    let action = if case == "place own" {
+        "greet"
+    } else {
+        "merge"
+    };
+    if case == "merged" {
+        assert!(
+            !says.contains("Orchard may merge") && !says.contains("will merge"),
+            "{says}"
+        );
+    } else if case == "closed" {
+        assert!(says.contains("reopen"), "{says}");
+    } else {
+        assert!(
+            says.contains("can't be checked now") && says.contains(action),
+            "{case}: {says}"
+        );
+    }
+    let approve = format!("/api/tasks/{task}/approve");
+    let mut yes = returned::yes(&page);
+    assert_eq!(host.refused(&approve, &yes).0, 409);
+    yes["effects"] = json!([lines[0]["fact"]]);
+    host.tap(&approve, &yes);
+    assert!(acted().is_empty(), "{case}");
+    if !matches!(case, "merged" | "closed") {
+        let row = host.action_row(&task, if action == "greet" { "comment" } else { action });
+        if case.starts_with("place") {
+            // The next request can still open in the known place.
+            assert_eq!(row["task"], "By itself", "{case}: {row}");
+            assert!(
+                text(&row["source"]).contains("Can't tell for “Quiet hours in the data”"),
+                "{case}: {row}"
+            );
+            assert!(
+                !text(&row["source"]).contains("Ask me for “Quiet hours in the data”"),
+                "{case}: {row}"
+            );
+        } else {
+            assert_eq!(row["task"], "Can't tell", "{case}: {row}");
+        }
+    }
+    match case {
+        "closed" => at_github(&desk, |one| one["state"] = "open".into()),
+        "type changed" => {
+            fs::write(&file, &was).unwrap();
+            until("the same type again", agreed);
+        }
+        "type missing" => fs::rename(
+            desk.place.data().join("pull.away"),
+            desk.place.data().join("kinds/pull"),
+        )
+        .unwrap(),
+        "place who" | "place own" => desk.set("kind-no-place", false),
+        "place moves" => desk.set("kind-moves", false),
+        _ => {}
+    }
+    look();
+    if case != "merged" {
+        until(action, || !acted().is_empty());
+        assert_eq!(acted().len(), 1);
+        assert_eq!(host.get(&path)["actions"][0]["action"], action);
+    } else {
+        assert_eq!(desk.merges(), 0);
+    }
+    host.stop();
+}
+
+#[test]
+fn stored_rule_when_files_change() {
+    stored_rule("type changed");
+}
+
+#[test]
+fn stored_rule_when_folder_disappears() {
+    stored_rule("type missing");
+}
+
+#[test]
+fn stored_rule_when_place_is_unknown() {
+    stored_rule("place who");
+}
+
+#[test]
+fn stored_rule_when_action_is_missing() {
+    stored_rule("place own");
+}
+
+#[test]
+fn stored_rule_when_place_changes() {
+    stored_rule("place moves");
+}
+
+#[test]
+fn stored_rule_when_closed_request_reopens() {
+    stored_rule("closed");
+}
+
+#[test]
+fn stored_rule_when_request_has_merged() {
+    stored_rule("merged");
 }

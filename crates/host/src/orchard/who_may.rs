@@ -1735,13 +1735,23 @@ fn approval_words(
     }
 }
 
+#[derive(Default)]
+pub(super) struct ApprovalLines {
+    pub checked: Vec<AcceptanceEffect>,
+    pub unchecked: Option<AcceptanceEffect>,
+}
+
 impl AllKinds {
-    pub(super) fn at_approval(&self, task: &str, at: &store::AtApproval) -> Vec<AcceptanceEffect> {
+    pub(super) fn at_approval(&self, task: &str, at: &store::AtApproval) -> Option<ApprovalLines> {
         use orchard_core::merging::confirmed::Step;
+        use store::RuleOutcome::{Impossible, OnCard, OwnerOnly};
+        enum Line<'a> {
+            Action(AcceptanceEffect),
+            Unchecked(&'a store::StoredRule),
+            InProgress,
+        }
         let there = &at.artifact;
-        let Some(known) = self.named(&there.kind).filter(|k| k.may_run()) else {
-            return vec![];
-        };
+        let known = self.named(&there.kind).filter(|k| k.may_run());
         let mut list = vec![];
         let target = format!("{}@{}", there.id, there.version);
         let progress = merge_progress(ongoing(there), at.progress);
@@ -1783,26 +1793,40 @@ impl AllKinds {
                 rules: None,
             });
         }
-        let fields = known.fields_at(there);
-        let kind = known.of_kind(there);
-        for one in &at.rules {
-            let rule = &one.rule;
-            let Some(action) = known.action_at(there, &rule.action) else {
-                continue;
+        let resolved = known.map(|k| (k, k.of_kind(there), k.fields_at(there)));
+        let rows = at.rules.stored.iter().map(|stored| {
+            let unchecked = OnCard(Line::Unchecked(stored));
+            let one = match at.rules.resolve(stored, there) {
+                OwnerOnly => return OwnerOnly,
+                Impossible => return Impossible,
+                OnCard(None) => return unchecked,
+                OnCard(Some(one)) => one,
             };
+            let rule = &one.rule;
+            let Some((known, kind, fields)) = &resolved else {
+                return unchecked;
+            };
+            let Some(action) = known.action_at(there, &rule.action) else {
+                return unchecked;
+            };
+            let state = there.fields.get("state");
             let merge = rule.action == "merge" && kind.merge.is_some();
-            if merge && progress.is_some() {
-                // The merge in progress already has its own line.
-                continue;
+            if merge && progress.is_some() && super::show::is_open_for(task, there) {
+                return OnCard(Line::InProgress);
             }
-            let mut decision = one.automatic_decision(&kind);
+            let mut decision = one.automatic_decision(kind);
             let possible = decision.at_action(&action, &one.fields);
-            let follows = follows_rule(rule, &action.title, &fields);
+            let follows = follows_rule(rule, &action.title, fields);
             let below = one.source.as_ref().map(|(_, title)| title.as_str());
             let Some(words) =
-                approval_words(&decision, merge, &follows.title, possible, &fields, below)
+                approval_words(&decision, merge, &follows.title, possible, fields, below)
             else {
-                continue;
+                return OwnerOnly;
+            };
+            let words = if merge && matches!(state, Some(Value::Text(s)) if s == "closed") {
+                "The merge rule waits for this pull request to reopen.".into()
+            } else {
+                words
             };
             let (what, says) = if merge {
                 (
@@ -1822,7 +1846,7 @@ impl AllKinds {
                 rule.action,
                 crate::hash(&says)
             );
-            list.push(AcceptanceEffect {
+            OnCard(Line::Action(AcceptanceEffect {
                 fact: AcceptanceFact {
                     kind: what,
                     target,
@@ -1831,9 +1855,44 @@ impl AllKinds {
                 },
                 rules: Some(vec![rule.says.clone()]),
                 says,
-            });
+            }))
+        });
+        let mut unknown = Vec::new();
+        for line in at.rules.account(rows)? {
+            match line {
+                Line::Action(effect) => list.push(effect),
+                Line::InProgress => {}
+                Line::Unchecked(row) => unknown.push(row),
+            }
         }
-        list
+        let unchecked = (!unknown.is_empty()).then(|| {
+            let names = unknown
+                .iter()
+                .map(|r| r.action.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let names = names.into_iter().collect::<Vec<_>>().join(", ");
+            let says = if unknown.len() == 1 {
+                format!("Your rule for {names} can't be checked now. It may act later.")
+            } else {
+                format!("Your rules for {names} can't be checked now. They may act later.")
+            };
+            let keys: Vec<_> = unknown.iter().map(|r| &r.identity).collect();
+            let key = crate::hash(&serde_json::to_string(&keys).expect("rule identities are text"));
+            AcceptanceEffect {
+                says,
+                fact: AcceptanceFact {
+                    kind: AcceptanceKind::Action,
+                    target: format!("{target}@unchecked@{key}"),
+                    later: true,
+                    then: vec![],
+                },
+                rules: None,
+            }
+        });
+        Some(ApprovalLines {
+            checked: list,
+            unchecked,
+        })
     }
 }
 
@@ -2078,6 +2137,10 @@ mod tests {
                             c.rule.access = store::RuleAccess::Allowed;
                         }
                     })
+                }
+                OtherCard => {
+                    c.here.held_on_other_card = true;
+                    Outside(|c| c.here.held_on_other_card = false)
                 }
                 SourceHold => {
                     r.fields.insert("hold".into(), Value::YesNo(true));

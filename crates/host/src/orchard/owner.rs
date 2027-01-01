@@ -1172,16 +1172,21 @@ impl Orchard {
                     .before
                     .iter()
                     .find(|old| old.artifact.id == at.artifact.id);
-                let before = previous
-                    .map(|old| kinds.at_approval(task, old))
-                    .unwrap_or_default();
+                let lines = |row| {
+                    kinds
+                        .at_approval(task, row)
+                        .ok_or_else(|| refused(No::EffectsChanged))
+                };
+                let before = previous.map(lines).transpose()?.unwrap_or_default();
                 let line = rows.keys().find(|line| at.lines.contains(*line)).cloned();
-                for effect in kinds.at_approval(task, at) {
+                let after = lines(at)?;
+                // An unresolved rule on both sides is no proof that nothing changes.
+                for effect in after.checked.into_iter().chain(after.unchecked) {
                     if effect.fact.kind == AcceptanceKind::Action {
                         changing.insert(at.artifact.id.clone());
                     }
                     // An existing queue entry matters to someone bringing a change back, too.
-                    if before.iter().any(|old| old.fact == effect.fact)
+                    if before.checked.iter().any(|old| old.fact == effect.fact)
                         && !(line.is_some()
                             && effect.fact.kind == AcceptanceKind::Merge
                             && effect.fact.then.is_empty())

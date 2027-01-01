@@ -980,6 +980,19 @@ async fn a_hold_follows_the_card_and_only_its_current_address() -> Result<()> {
             change.at(&card, ADDRESS, good("one")).await?;
             let number = done(change.desk.store.hold_merge(tap(), &card).await?);
             change.rests_as(Merging::Held, "same address").await?;
+            let rules = change
+                .desk
+                .store
+                .rules_here("home", &change.id, &change.kind, 9)
+                .await?;
+            let decision = rules[0].decision(&change.kind, rules[0].standing.merging);
+            assert!(rules[0].automatic_decision(&change.kind).armed());
+            assert!(decision.armed(), "{decision:?}");
+            assert!(
+                decision
+                    .reasons
+                    .contains(&orchard_core::artifact::Reason::OtherCard)
+            );
             let third = change.letter("8", MOVED).await?;
             change.at(&third, MOVED, good("another")).await?;
             assert_eq!(change.held_at(&third).await?, None);

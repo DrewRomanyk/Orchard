@@ -177,28 +177,35 @@ impl RuleHere {
         let part = kind
             .later(&self.rule.action)
             .and_then(|one| one.later.part.as_deref());
+        // The first stop alone cannot tell whose hold it is. Only a hypothetical
+        // standing (for example, after release) supersedes the current reading.
+        let source = self
+            .source
+            .as_ref()
+            .zip(kind.merge.as_ref())
+            .filter(|_| merging == self.standing.merging);
         let mut decision = self.rule.choice.decision(
             Standing {
-                merging,
+                merging: if source.is_some() {
+                    Merging::Free
+                } else {
+                    merging
+                },
                 ..self.standing
             },
             &self.fields,
             part,
         );
+        if let Some(((here, _), of)) = source {
+            decision.at_source(of, &self.fields, *here);
+        }
         self.rights(&mut decision);
         decision
     }
 
     /// Both the task and an approval count every wait that can clear without a tap.
     pub fn automatic_decision(&self, kind: &OfKind) -> Decision {
-        let mut decision = match (&*self.rule.action, &kind.merge, &self.source) {
-            ("merge", Some(of), Some((here, _))) => {
-                let mut d = self.decision(kind, Merging::Free);
-                d.at_source(of, &self.fields, *here);
-                d
-            }
-            _ => self.decision(kind, self.standing.merging),
-        };
+        let mut decision = self.decision(kind, self.standing.merging);
         decision.add(self.unreadable, Reason::Unreadable);
         // Losing a reading does not undo a known draft.
         decision.add(
@@ -2579,7 +2586,7 @@ async fn ask_owner(
 /// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
 /// because a merge often can only happen then. It ends with a dropped task, a complete initiative and a
 /// design that left out the change that this is the pull request of.
-async fn is_over(
+pub(crate) async fn is_over(
     tx: &mut SqliteConnection,
     space: &str,
     (task, artifact): (&str, &str),

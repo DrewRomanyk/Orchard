@@ -85,7 +85,7 @@ pub use action_rules::{
     RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
 use approval::ApprovalState;
-pub use approval::{ApprovalEffects, AtApproval};
+pub use approval::{ApprovalEffects, ApprovalRules, AtApproval, RuleOutcome, StoredRule};
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,

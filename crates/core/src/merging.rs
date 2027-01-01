@@ -39,6 +39,7 @@ pub enum Work {
 pub struct InOrchard {
     /// The owner holds it in Orchard.
     pub held: bool,
+    pub held_on_other_card: bool,
     /// This or another linked copy last reported a hold at the source.
     pub held_at_source: bool,
     /// Something else that knows the same change cannot tell whether somebody holds it.
@@ -182,7 +183,10 @@ impl Merging {
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
         let stops = [
             (
-                here.held || here.held_at_source || held == HeldThere::Yes,
+                here.held
+                    || here.held_on_other_card
+                    || here.held_at_source
+                    || held == HeldThere::Yes,
                 Self::Held,
             ),
             (
@@ -269,6 +273,7 @@ mod tests {
 
     const NOTHING: InOrchard = InOrchard {
         held: false,
+        held_on_other_card: false,
         held_at_source: false,
         hold_unknown: false,
         opposed: false,
@@ -282,6 +287,7 @@ mod tests {
     };
     const ALL: InOrchard = InOrchard {
         held: false,
+        held_on_other_card: false,
         held_at_source: false,
         hold_unknown: false,
         opposed: false,

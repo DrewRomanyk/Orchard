@@ -950,6 +950,7 @@ reasons! {
     Acceptance => AnotherReading, "the work is accepted";
     Unlisted => AnotherReading, "Orchard sees a change since you let the rules act";
     Unplaced => AnotherReading, "Orchard knows where it is";
+    OtherCard => Wait, "the hold on the other card no longer applies";
     SourceHold => Wait, "nobody holds it at GitHub";
     SourceObjection => Wait, "the objection at GitHub is cleared";
     Unreadable => Wait, "Orchard can read it again";
@@ -1024,6 +1025,7 @@ impl Decision {
             match why {
                 Merging::Held => {
                     self.add(here.held, Reason::Held);
+                    self.add(here.held_on_other_card, Reason::OtherCard);
                     self.add(
                         here.held_at_source || kind.held(now) == crate::merging::HeldThere::Yes,
                         Reason::SourceHold,
