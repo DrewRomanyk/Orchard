@@ -2716,3 +2716,69 @@ fn a_copied_workflow_waits_for_the_approved_changes_of_its_flag() {
     assert_eq!(shop.flag(), (false, 0));
     host.stop();
 }
+
+#[test]
+fn resume_names_the_schedule_while_the_flag_type_is_away() {
+    for loss in ["changed files", "restart", "approval taken back"] {
+        let shop = Shop::new();
+        let mut host = shop.host();
+        let task = shop.task(&host);
+        let kind = links_a_flag_that_can_hang(&shop, &host, &task);
+        approve(&host, &task);
+        shop.merged(&task);
+        shop.passes(HOUR, 0.01);
+        until_share(&shop, &host, &task, 10);
+        let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+        let pause = format!("{project}/pause");
+        host.tap(&pause, &json!({"newest":0}));
+        let main = shop.place.data().join("kinds/slow-flag/main.py");
+        let original = fs::read_to_string(&main).unwrap();
+        let attached = || {
+            host.get("/api/kinds")["attached"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|one| one["id"] == kind)
+                .unwrap()
+                .clone()
+        };
+        let first = attached();
+        if loss == "approval taken back" {
+            host.tap(
+                &format!("/api/kinds/{}/take-back", kind.replace('/', "%2F")),
+                &json!({"at":first["yesAt"]}),
+            );
+        } else {
+            fs::write(&main, format!("{original}\n# changed\n")).unwrap();
+            let end = Instant::now() + Duration::from_secs(20);
+            while attached()["shown"] == first["shown"] {
+                assert!(Instant::now() < end, "the type did not change");
+                sleep(Duration::from_millis(50));
+            }
+        }
+        let page = host.get(&pause);
+        assert_eq!(shop.flag().1, 10);
+        host.tap(
+            &format!("{project}/go-on"),
+            &json!({"pause":page["newest"],"starts":[]}),
+        );
+        if loss == "approval taken back" {
+            agree(&host, kind);
+        } else {
+            fs::write(&main, original).unwrap();
+        }
+        if loss == "restart" {
+            host.stop();
+            host = shop.host();
+        }
+        shop.passes(DAY + HOUR, 0.01);
+        until_share(&shop, &host, &task, 100);
+        let line = &page["actions"][0];
+        assert_eq!(line["taskId"], task, "{loss}: {page}");
+        assert!(
+            text(&line["says"]).contains("can't be checked now. It may go on after Resume."),
+            "{loss}: {page}"
+        );
+        host.stop();
+    }
+}

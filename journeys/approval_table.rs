@@ -869,6 +869,23 @@ fn waiting(state: Hold) {
     let (path, body) = by_itself(&host, &waiting, STAND_IN, &["Implement"]);
     host.tap(&path, &body);
     state.pause(&host, &project);
+    if state == Hold::Paused {
+        let preview = host.get(&format!("/api/projects/{project}/pause"));
+        assert!(
+            preview["starts"].as_array().unwrap().is_empty(),
+            "{preview}"
+        );
+        assert!(
+            preview["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|line| {
+                    line["taskId"] == next && text(&line["says"]).contains("approved start")
+                }),
+            "{preview}"
+        );
+    }
     let only = TWO_CHANGES.split("```change\nname: page").next().unwrap();
     let page = returned::back(&host, &task, only);
     assert_eq!(phase(&host.task(&next), "Implement")["status"], "blocked");
@@ -1416,4 +1433,240 @@ fn resume_previews_an_opening_before_its_type_returns() {
 #[test]
 fn resume_previews_a_merge_after_opening_with_the_type_back() {
     unavailable_opening(true, Return::Resume, Some("merge"));
+}
+
+/// A new exit needs a reason here and a case in the table. Check the
+/// reads as well as the loops that turn their answers into lines.
+fn resume_exits(source: &str, names: &[&str], questions: usize, known: &[&str]) {
+    let mut code = String::new();
+    for name in names {
+        let mut found = false;
+        for (at, _) in source.match_indices(&format!("fn {name}(")) {
+            found = true;
+            let prefix = source[..at].rsplit_once('\n').unwrap().1;
+            let indent = prefix.len() - prefix.trim_start().len();
+            let end = format!("\n{}}}", " ".repeat(indent));
+            let body = source[at..].split_once(&end).unwrap().0;
+            for line in body.lines() {
+                code.extend(line.split("//").next().unwrap().split_whitespace());
+            }
+        }
+        assert!(found, "where did {name} move?");
+    }
+    // Count ? outside strings too. In a closure it can silently discard
+    // one input, even in a function whose own errors go to the owner.
+    let count: usize = code
+        .split('"')
+        .step_by(2)
+        .map(|s| s.matches('?').count())
+        .sum();
+    assert_eq!(count, questions, "check every ? in {names:?}");
+    for exit in known {
+        assert!(code.contains(exit), "review the exit {exit} in {names:?}");
+        code = code.replacen(exit, "", 1);
+    }
+    for exit in [
+        "continue;",
+        "continue,",
+        "returnNone",
+        "Ok(None)",
+        "return}",
+        "return;",
+        ".filter",
+        ".retain(",
+        ".then_some(",
+        "=>{}",
+        "returnOk(vec![])",
+        "returnOk((by_rule,vec![]))",
+    ] {
+        assert!(!code.contains(exit), "new silent exit {exit} in {names:?}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "new silent exit")]
+fn resume_notices_an_unexplained_skip() {
+    resume_exits(
+        "\nfn forecast() {\n    if missing { continue; }\n}",
+        &["forecast"],
+        0,
+        &[],
+    );
+}
+
+#[test]
+fn resume_accounts_for_each_silent_exit() {
+    let host = include_str!("../crates/host/src/orchard/resume.rs");
+    // Unknown type evidence never drops a stored schedule. The other
+    // skips are a line already shown or an owner-only action.
+    resume_exits(
+        host,
+        &["read_for_resume", "after_pause"],
+        12,
+        &[
+            "there.title),);continue;",
+            "Forecast::NotAutomatic=>continue,",
+            "shown.contains(phase.as_str()){continue;",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/host/src/orchard/owner.rs"),
+        &["pausing"],
+        12,
+        &[
+            "(!actions.is_empty()).then_some(actions)",
+            "any(is_it).then_some(true)",
+        ],
+    );
+    let open = include_str!("../crates/host/src/orchard/may_create.rs");
+    // Withdrawn or finished change, or reserved for the owner.
+    resume_exits(
+        open,
+        &["change_to_send", "opening_after_pause"],
+        4,
+        &[
+            "view.change(Some(&one.line))else{returnOk(None)",
+            "Stage::Dropped|Stage::Done){returnOk(None)",
+            "may_go_on(&view.summary,&one.line){returnOk(None)",
+            "one.needs_owner(){returnOk(None)",
+            "change_to_send(one).await?else{returnOk(None)",
+        ],
+    );
+    // These leave the opening on the page as unchecked.
+    resume_exits(
+        open,
+        &["selected_rule", "opening_with"],
+        3,
+        &[
+            "rule.filter(",
+            "how.as_str())){returnOk(None)",
+            "selected_rule(one).await?else{returnOk(None)",
+            "Some(new)))=currentelse{returnOk(None)",
+            "opens_by(new,&rule)else{returnOk(None)",
+            ".filter(|wish|",
+        ],
+    );
+    // A draft, an update or a foreign place has no automatic follow-up.
+    resume_exits(
+        open,
+        &[
+            "openings",
+            "following_resume",
+            "following_at",
+            "after_opening",
+        ],
+        5,
+        &[
+            "project.upstream.as_ref()else{returnOk((by_rule,vec![]))",
+            "due.filter(|one|!one.needs_owner())",
+            "Some(name)=nameelse{returnOk((by_rule,vec![]))",
+            "what.draft{returnOk(vec![])",
+            "Some(name)=nameelse{returnOk(vec![])",
+            "new.filter(|new|new.known.kind.name==name)",
+            ".filter_map(|(rule,needs,access)|",
+            "RuleAccess::Allowed).then_some(rule)",
+        ],
+    );
+    let store = include_str!("../crates/store/src/pauses.rs");
+    // Foreign or ended grant, Ask me, or the owner kept starts here.
+    resume_exits(
+        store,
+        &["starts_for"],
+        8,
+        &[
+            "grant.ended.is_some(){continue;",
+            "Decision::AskAgain=>continue,",
+            "Decision::Refuse(_)=>{}",
+            "grant.answers.then_some(grant.at)",
+            "About::Phase(&phase),None).await?.is_some(){continue;",
+            "Some(Disposition::Inbox)=>continue,",
+        ],
+    );
+    // A missing type has already accounted for every stored rule.
+    resume_exits(
+        store,
+        &["rules_for", "after_pause"],
+        15,
+        &[
+            "!tasks.contains(&row.task){continue;",
+            "OwnerOnly|Impossible=>{}",
+            "Some(kind)=kindelse{return}",
+            "unchecked.contains(&key){continue;",
+            "Retry::Ended|Retry::Owner=>{}",
+            "openings.retain(|one|one.project==project)",
+            "tasks.contains(&link.task)){continue;",
+            "there.read_at.is_some(){continue;",
+        ],
+    );
+    // Wrong repository, owner-only override, or a rule already counted.
+    resume_exits(
+        include_str!("../crates/store/src/approval.rs"),
+        &["resolve", "unchecked_after_opening", "stored_rules"],
+        13,
+        &[
+            "stored.retain(|row|",
+            "name.to_lowercase()!=*here){continue;",
+            "automatic.then_some(StoredRule",
+            "owner_only:false,}),);}continue;",
+            "following.into_values().filter_map(",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/wishes.rs"),
+        &["due"],
+        17,
+        &[
+            "Some(&one.line)){continue;",
+            "one.line==line){continue;",
+            "there.filter(|one|one.state==WishState::Asks)",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/draft_rights.rs"),
+        &["due", "find"],
+        8,
+        &[],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/sendings.rs"),
+        &["retry"],
+        5,
+        &["SendingState::Half{..}=>{}"],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/limits.rs"),
+        &["waiting_after_pause", "follows", "may_go_on"],
+        6,
+        &[
+            "one.may_go_on().filter(|_|one.needs.is_some()==needs)else{continue;",
+            "self.rule.is_none()).then_some(self.at)",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/rollouts.rs"),
+        &["after_pause", "forecast"],
+        24,
+        &["FlagForecast::Owner|FlagForecast::Ended=>{}", "Ok(())=>{}"],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/log_readers.rs"),
+        &["may_dispatch"],
+        4,
+        &[],
+    );
+    resume_exits(
+        include_str!("../crates/core/src/rollout.rs"),
+        &["after_pause", "ask_after_pause"],
+        4,
+        &[],
+    );
+    resume_exits(
+        include_str!("../crates/core/src/resume.rs"),
+        &["rule", "confirmed"],
+        0,
+        &[
+            "Next::Wait(Waiting::Running(Step::Merge))=>returnNone",
+            "(when!=NotAutomatic).then_some(",
+        ],
+    );
 }

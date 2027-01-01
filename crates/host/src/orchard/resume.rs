@@ -29,84 +29,68 @@ struct Preview {
 }
 
 impl Orchard {
-    async fn read_for_resume(&self, project: &ProjectView, tasks: &[TaskLine]) -> Reply<Preview> {
+    async fn read_for_resume(&self, project: &ProjectView) -> Reply<Preview> {
         let all = self.all_kinds().await?;
         let artifacts = self.store.artifacts(SPACE).await?;
-        let in_project = |task: &str| tasks.iter().any(|one| one.id == task);
-        // The store also checks saved rules while their kind is away.
-        let mut places: Vec<_> = artifacts
-            .iter()
-            .filter(|one| one.links.iter().any(|link| in_project(&link.task)))
-            .filter_map(|there| {
-                let known = all.named(&there.kind).filter(|known| known.may_run())?;
-                Some(store::PauseArtifact {
+        // Missing evidence leaves a stored schedule or rule unchecked.
+        let mut places = vec![];
+        for there in &artifacts {
+            if let Some(known) = all.named(&there.kind)
+                && known.may_run()
+            {
+                places.push(store::PauseArtifact {
                     id: there.id.clone(),
                     kind: known.of_kind(there),
                     places: known.draft_places(there),
                     flags: vec![],
-                })
-            })
-            .collect();
+                });
+            }
+        }
         let mut reader_waits = std::collections::BTreeMap::new();
         let of = store::RolloutsOf::Project(&project.id);
         for one in self.store.rollouts_there(SPACE, of).await? {
-            // This task already goes on independently of Resume.
-            if project
-                .pause
-                .now
-                .as_ref()
-                .is_some_and(|pause| pause.goes_on.contains(&one.task))
-            {
-                continue;
-            }
-            let Some(place) = places.iter_mut().find(|one_place| one_place.id == one.flag) else {
-                // No linked flag with an approved kind in this project.
-                continue;
-            };
-            let there = artifacts
+            let place = places.iter_mut().find(|place| place.id == one.flag);
+            let way = artifacts
                 .iter()
                 .find(|there| there.id == one.flag)
-                .expect("a place is built from this flag");
-            let Some(way) = all
-                .named(&there.kind)
-                .and_then(|known| super::rollouts::way(known, there, &one.schedule).ok())
-            else {
-                // No approved pair of actions can run this schedule.
-                continue;
-            };
-            // Without its chosen account or model the grant names no usable reader.
-            let mut reader = None;
-            if let Some(logs) = &one.logs
-                && let Ok(account) = self.account(&logs.agent.account).await
-                && self
-                    .is_known_to_have(&account, &logs.agent.asks)
-                    .await
-                    .is_ok()
-            {
-                let mut policy = self.tools.policy(&account);
-                let mut waits = vec![];
-                if self.tools.awaiting_sign_in(&account.id) {
-                    policy.provider_allowed = true;
-                    waits.push("Orchard can confirm the sign-in".to_string());
-                }
-                if let Some(percent) = super::limits::keeps(&account).percent
-                    && self.known_to_be_kept(&account).await?.is_some()
+                .and_then(|there| {
+                    let known = all.named(&there.kind)?;
+                    super::rollouts::way(known, there, &one.schedule).ok()
+                });
+            if let (Some(place), Some(way)) = (place, way) {
+                let mut reader = None;
+                if let Some(logs) = &one.logs
+                    && let Ok(account) = self.account(&logs.agent.account).await
+                    && self
+                        .model_confirmed(&account, &logs.agent.asks)
+                        .await
+                        .unwrap_or(false)
                 {
-                    waits.push(format!("it can leave the {percent}% you keep"));
+                    let mut policy = self.tools.policy(&account);
+                    let mut waits = vec![];
+                    if self.tools.awaiting_sign_in(&account.id) {
+                        policy.provider_allowed = true;
+                        waits.push("Orchard can confirm the sign-in".to_string());
+                    }
+                    if let Some(percent) = super::limits::keeps(&account).percent
+                        && self.known_to_be_kept(&account).await?.is_some()
+                    {
+                        waits.push(format!("it can leave the {percent}% you keep"));
+                    }
+                    if self.take_room(0).is_err() {
+                        waits.push("there is room on the disk".to_string());
+                    }
+                    reader_waits.insert(one.id.clone(), waits);
+                    reader = Some(policy);
                 }
-                if self.take_room(0).is_err() {
-                    waits.push("there is room on the disk".to_string());
-                }
-                reader_waits.insert(one.id.clone(), waits);
-                reader = Some(policy);
+                place.flags.push(store::PauseFlag {
+                    id: one.id,
+                    turn: one.turn,
+                    now: self.clock(),
+                    digest: way.digest,
+                    reader,
+                });
             }
-            place.flags.push(store::PauseFlag {
-                id: one.id,
-                turn: one.turn,
-                now: self.clock(),
-                digest: way.digest,
-                reader,
-            });
         }
         super::fault::point("flags for resume");
         let then = self
@@ -125,13 +109,14 @@ impl Orchard {
         &self,
         project: &ProjectView,
         tasks: &[TaskLine],
+        shown: &std::collections::BTreeSet<&str>,
     ) -> Reply<(Vec<store::SendingView>, Vec<WouldGoOn>)> {
-        let mut preview = self.read_for_resume(project, tasks).await?;
+        let mut preview = self.read_for_resume(project).await?;
         for _ in 0..2 {
             if preview.then.changed_flags.is_empty() {
                 break;
             }
-            preview = self.read_for_resume(project, tasks).await?;
+            preview = self.read_for_resume(project).await?;
         }
         let Preview {
             all,
@@ -150,7 +135,18 @@ impl Orchard {
                 says,
             });
         };
-        for one in &then.retries {
+        for one in &then.checking {
+            add(
+                one.id.clone(),
+                one.what.commit.clone(),
+                one.task.clone(),
+                format!(
+                    "Sending {} to {} can't be checked now. It may go on after Resume.",
+                    one.what.branch, one.what.repository
+                ),
+            );
+        }
+        for one in then.retries.iter().chain(&then.checking) {
             let steps = self.following_resume(&one.task, project, &one.what).await?;
             if !steps.is_empty() {
                 add(
@@ -204,7 +200,7 @@ impl Orchard {
             decision.at_action(&action, &one.fields);
             let when = match Forecast::rule(&decision) {
                 Forecast::NotAutomatic => continue,
-                forecast => wait(forecast),
+                forecast @ (Forecast::Now | Forecast::When(_)) => wait(forecast),
             };
             let says = format!(
                 "Orchard can run “{}” on “{}”{when}.",
@@ -229,7 +225,7 @@ impl Orchard {
                 format!("Orchard can {what} “{}”{when}.", there.title),
             );
         }
-        for one in then.changed_flags {
+        for one in then.changed_flags.into_iter().chain(then.unchecked_flags) {
             let mut says = format!(
                 "The schedule for “{}” can't be checked now. It may go on after Resume.",
                 one.title
@@ -274,8 +270,32 @@ impl Orchard {
                         waits.join(" and ")
                     ));
                 }
+            } else if one.may_read_later {
+                says.push_str(" An agent may read the logs as this schedule continues.");
             }
             add(one.id, one.shown, one.task, says);
+        }
+        // Only the exact starts above are compared by the Resume tap.
+        for (phase, (task, cause)) in then.starts {
+            if shown.contains(phase.as_str()) {
+                continue;
+            }
+            let name = tasks
+                .iter()
+                .flat_map(|one| &one.phases)
+                .find(|one| one.id == phase)
+                .map_or("this step", |one| one.name.as_str());
+            let what = match cause {
+                store::StartAfterPause::Approved => "The approved start",
+                store::StartAfterPause::News => "The wait for news",
+                store::StartAfterPause::Limit => "The wait for the limit to reset",
+            };
+            add(
+                phase,
+                what.into(),
+                task,
+                format!("{what} for “{name}” can't be checked now. It may go on after Resume."),
+            );
         }
         Ok((then.retries, actions))
     }

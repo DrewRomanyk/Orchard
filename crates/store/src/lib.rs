@@ -167,7 +167,7 @@ pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
 pub use pauses::{
     AfterPause, ENDED_BY_PAUSE, PauseArtifact, PauseShown, PauseView, Paused, Running,
-    UncheckedRule,
+    StartAfterPause, UncheckedRule,
 };
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};

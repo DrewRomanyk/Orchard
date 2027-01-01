@@ -2077,7 +2077,6 @@ impl OwnerDesk for Orchard {
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         let (mut sendings, mut actions) = (vec![], vec![]);
         if view.pause.now.is_some() {
-            (sendings, actions) = self.after_pause(&view, &tasks).await?;
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
                 let why = self.why_not_right_then(&one, &account).await?;
@@ -2123,6 +2122,12 @@ impl OwnerDesk for Orchard {
                 };
                 goes_on.push((then, true, why));
             }
+            let shown = starts
+                .iter()
+                .map(|(one, _)| one.phase.as_str())
+                .chain(goes_on.iter().map(|(one, _, _)| one.phase.as_str()))
+                .collect();
+            (sendings, actions) = self.after_pause(&view, &tasks, &shown).await?;
         }
         let mut now = show::pausing(&view.pause, running, starts, goes_on, sendings, &tasks);
         now.actions = (!actions.is_empty()).then_some(actions);

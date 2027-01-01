@@ -87,7 +87,7 @@ impl InProject {
 mod tests {
     use super::*;
     use crate::artifact::Drafted;
-    use crate::rollout::{Crossed, Hold, WaitFor, Why};
+    use crate::rollout::{Crossed, Hold, PauseStop, WaitFor, Why};
 
     #[test]
     fn a_temporary_wait_does_not_hide_the_need_for_an_owner() {
@@ -197,15 +197,15 @@ mod tests {
         );
         assert_eq!(here.confirmed(Next::Reconcile(Step::Merge)), None);
         assert!(here.confirmed(Next::Reconcile(Step::MakeReady)).is_some());
-        for hold in [
-            Hold::Owner,
-            Hold::Project,
-            Hold::NewerDesign,
-            Hold::TaskIsOver,
-            Hold::KindChanged,
-            Hold::LinkEnded,
+        for (hold, stop) in [
+            (Hold::Owner, PauseStop::Owner),
+            (Hold::Project, PauseStop::Owner),
+            (Hold::NewerDesign, PauseStop::Owner),
+            (Hold::TaskIsOver, PauseStop::Ended),
+            (Hold::KindChanged, PauseStop::Unchecked),
+            (Hold::LinkEnded, PauseStop::Ended),
         ] {
-            assert_eq!(Why::Hold(hold).after_pause(), None);
+            assert_eq!(Why::Hold(hold).after_pause(), Err(stop));
         }
         for (why, wait) in [
             (Why::Hold(Hold::NeedsPerson), WaitFor::Checks),
@@ -231,7 +231,7 @@ mod tests {
             (Why::LogsAreRead, WaitFor::Logs),
             (Why::LogsUnknown(0), WaitFor::Logs),
         ] {
-            assert_eq!(why.after_pause(), Some(wait), "{why:?}");
+            assert_eq!(why.after_pause(), Ok(wait), "{why:?}");
         }
     }
 }

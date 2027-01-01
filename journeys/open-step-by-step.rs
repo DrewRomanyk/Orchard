@@ -2589,7 +2589,10 @@ async fn resume_leaves_a_scheduled_flag_to_its_schedule() -> Result<()> {
             )
             .await
     };
-    assert!(page().await?.rules.is_empty());
+    let scheduled = page().await?;
+    assert!(scheduled.rules.is_empty());
+    assert_eq!(scheduled.unchecked.len(), 1);
+    assert_eq!(scheduled.unchecked[0].action, "turn_off");
     done(menu.leaves().await?);
     let rules = page().await?.rules;
     assert_eq!(rules.len(), 1);

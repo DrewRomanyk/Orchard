@@ -854,6 +854,13 @@ const OWNER_SENT: &str = "UPDATE result_decisions SET pending_send=NULL
     WHERE space=?1 AND pending_send IS NOT NULL
     AND result IN (SELECT result FROM task_results WHERE space=?1 AND line=?2)";
 
+pub(crate) enum Retry {
+    Ready(Box<SendingView>),
+    Checking(Box<SendingView>),
+    Ended,
+    Owner,
+}
+
 impl Store {
     /// Writes down what the owner sends, before anything is sent. `instead` is the one on screen,
     /// see [`may_follow`], and `wish` what an agent asked for, if that was on screen. Gives what has to
@@ -1062,30 +1069,57 @@ impl Store {
         task: &str,
         shown: (&str, i64),
     ) -> Result<Option<SendingView>> {
-        let goes_on = |old: &SendingView| {
-            let half = matches!(old.state, SendingState::Half { .. });
-            half && (&*old.id, old.tries) == shown
-                && old.allowed.as_ref().is_some_and(|one| one.goes_on)
+        Ok(match Self::retry(tx, space, task, shown).await? {
+            Retry::Ready(old) => Some(*old),
+            Retry::Checking(_) | Retry::Ended | Retry::Owner => None,
+        })
+    }
+
+    pub(crate) async fn retry(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        shown: (&str, i64),
+    ) -> Result<Retry> {
+        let Some(old) = this_or_newer(tx, space, (task, shown.0)).await? else {
+            return Ok(Retry::Ended);
         };
-        let old = this_or_newer(tx, space, (task, shown.0)).await?;
-        let (Some(old), Some(project)) = (old.filter(goes_on), project_of(tx, space, task).await?)
-        else {
-            return Ok(None);
+        if (&*old.id, old.tries) != shown {
+            return Ok(Retry::Ended);
+        }
+        match old.state {
+            SendingState::Opened { .. } => return Ok(Retry::Ended),
+            // A pause can still give this try back. Only a half-finished
+            // sending has a final count of the tries it spent.
+            SendingState::Sending => {
+                return Ok(if old.allowed.is_some() {
+                    Retry::Checking(Box::new(old))
+                } else {
+                    Retry::Owner
+                });
+            }
+            SendingState::Half { .. } => {}
+        }
+        if !old.allowed.as_ref().is_some_and(|one| one.goes_on) {
+            return Ok(Retry::Owner);
+        }
+        let Some(project) = project_of(tx, space, task).await? else {
+            return Ok(Retry::Ended);
         };
         let touches = Touches::Accepted(&old.what.result);
         if touches.refused(tx, space).await?.is_some()
             || !still_so(tx, space, (&project, task), (&old.what, old.of_design)).await?
         {
-            return Ok(None);
+            return Ok(Retry::Owner);
         }
         if let Some(onto) = old.what.onto {
             let place = (&*old.what.host, &*old.what.repository, onto);
             let there = (old.artifact.as_deref(), &*old.what.parent);
             if is_ending(tx, space, place, there).await? {
-                return Ok(None);
+                return Ok(Retry::Checking(Box::new(old)));
             }
         }
-        Ok(Some(old))
+        Ok(Retry::Ready(Box::new(old)))
     }
 
     /// The last question before the commit leaves, after looks at the place that can have taken minutes.

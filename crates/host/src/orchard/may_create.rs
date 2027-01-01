@@ -1329,8 +1329,7 @@ impl Orchard {
         one: &ToCreate,
         project: &ProjectView,
     ) -> Reply<Option<String>> {
-        // A send already in the owner's hands is not waiting for Resume.
-        if owner_sends(&lock(&self.accepting), one) || one.needs_owner() {
+        if one.needs_owner() {
             return Ok(None);
         }
         // A withdrawn change or one that needs a person cannot be sent.
@@ -1338,9 +1337,8 @@ impl Orchard {
             return Ok(None);
         };
         let when = match waits_for_below(&view) {
-            // A closed lower change goes to the owner, as in create_one.
-            Err(_closed) => return Ok(None),
-            Ok(true) => " once the change below is ready",
+            // The source can reopen it before create_one sees it.
+            Err(_) | Ok(true) => " once the change below is ready",
             Ok(false) => "",
         };
         let branch = show::change_branch(&view.summary, &one.line);

@@ -1735,6 +1735,7 @@ pub struct FlagAfterPause {
     pub to: f64,
     pub moves: bool,
     pub reads: bool,
+    pub may_read_later: bool,
     pub waits: orchard_core::rollout::WaitFor,
     pub reader_limited: bool,
     pub reader_busy: bool,
@@ -1803,53 +1804,90 @@ pub struct ChangedFlag {
     pub reads: bool,
 }
 
-pub(crate) enum FlagForecast {
+enum FlagForecast {
     CheckAgain(ChangedFlag),
+    Unchecked(ChangedFlag),
     Step(FlagAfterPause),
+    Owner,
+    Ended,
 }
 
+/// Read the work from the store. The Host supplies evidence for describing
+/// it, never the list of schedules to describe.
 pub(crate) async fn after_pause(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
-    artifact: &crate::PauseArtifact,
-    flag: &PauseFlag,
-) -> Result<Option<FlagForecast>> {
-    let Some(row) = row(tx, space, &flag.id).await? else {
-        return Ok(None);
-    };
-    if row.try_get::<&str, _>("project")? != project
-        || row.try_get::<&str, _>("artifact")? != artifact.id
-        || row.try_get::<Option<&str>, _>("ended")?.is_some()
-    {
-        return Ok(None);
+    artifacts: &[crate::PauseArtifact],
+    all: &mut crate::AfterPause,
+) -> Result<()> {
+    let rows = sqlx::query(&format!(
+        "{COLUMNS} WHERE r.space=? AND t.project=? AND r.ended IS NULL ORDER BY r.rowid"
+    ))
+    .bind(space)
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    for row in &rows {
+        match forecast(tx, space, project, artifacts, row).await? {
+            FlagForecast::Step(step) => all.flags.push(step),
+            FlagForecast::CheckAgain(one) => all.changed_flags.push(one),
+            FlagForecast::Unchecked(one) => all.unchecked_flags.push(one),
+            FlagForecast::Owner | FlagForecast::Ended => {}
+        }
     }
+    Ok(())
+}
+
+async fn forecast(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    artifacts: &[crate::PauseArtifact],
+    row: &SqliteRow,
+) -> Result<FlagForecast> {
+    use orchard_core::rollout::PauseStop;
+    let id: &str = row.try_get("id")?;
+    let target: &str = row.try_get("artifact")?;
+    let schedule = schedule_of(row.try_get("schedule")?)?;
     let turn = row.try_get("turn")?;
+    let unknown = ChangedFlag {
+        id: id.into(),
+        task: row.try_get("task")?,
+        title: row.try_get("title")?,
+        turn,
+        reads: schedule.logs.is_some(),
+    };
+    if row.try_get::<Option<i64>, _>("paused")?.is_some() {
+        return Ok(FlagForecast::Owner);
+    }
+    let Some(artifact) = artifacts.iter().find(|one| one.id == target) else {
+        return Ok(FlagForecast::Unchecked(unknown));
+    };
+    let Some(flag) = artifact.flags.iter().find(|one| one.id == id) else {
+        return Ok(FlagForecast::Unchecked(unknown));
+    };
     if turn != flag.turn {
         // Even a look that changes no share advances the turn. Never use its old reader policy.
-        return Ok(Some(FlagForecast::CheckAgain(ChangedFlag {
-            id: flag.id.clone(),
-            task: row.try_get("task")?,
-            title: row.try_get("title")?,
-            turn,
-            reads: schedule_of(row.try_get("schedule")?)?.logs.is_some(),
-        })));
+        return Ok(FlagForecast::CheckAgain(unknown));
     }
-    let unread = match drafted(tx, space, &artifact.id, &artifact.kind).await? {
-        Drafted::Still | Drafted::Unapproved | Drafted::Untold => return Ok(None),
+    let unread = match drafted(tx, space, target, &artifact.kind).await? {
+        Drafted::Still | Drafted::Unapproved | Drafted::Untold => return Ok(FlagForecast::Owner),
         Drafted::Unknown => true,
         Drafted::No => false,
     };
-    let schedule = schedule_of(row.try_get("schedule")?)?;
     let State {
         last,
         stood,
         reader,
         logs,
         ..
-    } = state(tx, &row, &schedule, flag.now).await?;
-    let (share, as_agreed) = match flag_ends::observation(&row)? {
-        flag_ends::Observation::Present => observed(&row)?,
+    } = state(tx, row, &schedule, flag.now).await?;
+    if schedule.logs.is_some() && reader.is_none() {
+        return Ok(FlagForecast::Unchecked(unknown));
+    }
+    let (share, as_agreed) = match flag_ends::observation(row)? {
+        flag_ends::Observation::Present => observed(row)?,
         // As in `there`, an unread flag is not evidence of a manual change.
         flag_ends::Observation::Gone
         | flag_ends::Observation::AwaitingLook
@@ -1861,42 +1899,47 @@ pub(crate) async fn after_pause(
         logs,
         share,
         as_agreed,
-        live: &live_now(tx, &row, flag_wait(&schedule, share)).await?,
+        live: &live_now(tx, row, flag_wait(&schedule, share)).await?,
         numbers: &measured_of(row.try_get("measured")?)?,
-        hold: match held(tx, &row, &flag.digest).await? {
+        hold: match held(tx, row, &flag.digest).await? {
             Yes(()) => None,
             No(why) | Unknown(why) => Some(why),
         },
         tried: last.map(|(_, tried)| tried),
-        off: may_turn_off(&row, &flag.digest)?,
+        off: may_turn_off(row, &flag.digest)?,
     };
-    let Some(step) = orchard_core::rollout::after_pause(&schedule, &given) else {
-        return Ok(None);
+    let step = match orchard_core::rollout::after_pause(&schedule, &given) {
+        Ok(step) => step,
+        Err(PauseStop::Owner) => return Ok(FlagForecast::Owner),
+        Err(PauseStop::Ended) => return Ok(FlagForecast::Ended),
+        Err(PauseStop::Unchecked) => return Ok(FlagForecast::Unchecked(unknown)),
     };
     let mut reader_limited = false;
     let mut reader_busy = false;
     if step.reads {
         let (Some(reader), Some(policy)) = (reader, flag.reader) else {
-            return Ok(None);
+            return Ok(FlagForecast::Unchecked(unknown));
         };
-        if reader_kept(tx, &row, &reader).await? {
-            return Ok(None);
+        if reader_kept(tx, row, &reader).await? {
+            return Ok(FlagForecast::Owner);
         }
         match reader.may_dispatch(tx, project, policy).await? {
             Ok(()) => {}
             Err(log_readers::Stop::Limit) => reader_limited = true,
             Err(log_readers::Stop::Busy) => reader_busy = true,
-            Err(log_readers::Stop::Blocked(_)) => return Ok(None),
+            Err(log_readers::Stop::Owner(_)) => return Ok(FlagForecast::Owner),
+            Err(log_readers::Stop::Blocked(_)) => return Ok(FlagForecast::Unchecked(unknown)),
         }
     }
-    Ok(Some(FlagForecast::Step(FlagAfterPause {
+    Ok(FlagForecast::Step(FlagAfterPause {
         id: flag.id.clone(),
-        shown: on_screen(&row)?,
+        shown: on_screen(row)?,
         task: row.try_get("task")?,
         title: row.try_get("title")?,
         to: step.to,
         moves: step.moves,
         reads: step.reads,
+        may_read_later: schedule.logs.is_some() && given.logs.left > 0,
         waits: if unread {
             orchard_core::rollout::WaitFor::Flag
         } else {
@@ -1904,7 +1947,7 @@ pub(crate) async fn after_pause(
         },
         reader_limited,
         reader_busy,
-    })))
+    }))
 }
 
 /// A rollout with a step that waited for the owner only because a person opens flags there, whatever else
