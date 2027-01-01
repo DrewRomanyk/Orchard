@@ -1995,7 +1995,23 @@ impl Office {
         commit: &str,
         (draft, ever, again): (Option<bool>, Option<bool>, Option<u32>),
     ) -> Result<()> {
-        let mut look = outside::Letter::default().look();
+        self.reads_in(id, at, commit, (draft, ever, again), Some("tide/timer"))
+            .await
+    }
+
+    async fn reads_in(
+        &self,
+        id: &str,
+        at: &str,
+        commit: &str,
+        (draft, ever, again): (Option<bool>, Option<bool>, Option<u32>),
+        place: Option<&'static str>,
+    ) -> Result<()> {
+        let mut look = outside::Letter {
+            place,
+            ..Default::default()
+        }
+        .look();
         look.link = Some(at.to_owned()).filter(|at| !at.is_empty());
         look.reading.version = commit.into();
         let says = [
@@ -2081,7 +2097,11 @@ impl Office {
 
     /// A look at this time finds the commit that was sent, which was a draft at least once.
     async fn sees(&self, id: &str, kind: &OfKind, link: &str, at: i64, draft: bool) -> Result<()> {
-        let mut look = outside::Letter::default().look();
+        let mut look = outside::Letter {
+            place: Some("tide/timer"),
+            ..Default::default()
+        }
+        .look();
         (look.link, look.reading.version) = (Some(link.into()), "sent".into());
         look.reading.fields.extend([
             ("unfinished".to_owned(), Value::YesNo(draft)),
@@ -3165,6 +3185,26 @@ async fn with_a_rule() -> Result<(Office, String, String)> {
     let task = office.drafts("A").await?;
     let other = office.desk.ready("Other").await?;
     Ok((office, task, other))
+}
+
+#[tokio::test]
+async fn a_draft_yes_waits_for_the_place_to_return() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads_all(&id, ADDRESS, "sent", WAS_ONE).await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [&*task]);
+    office.reads_in(&id, ADDRESS, "sent", WAS_ONE, None).await?;
+    office
+        .nothing_acts("the source no longer names the place")
+        .await?;
+    assert_eq!(
+        office.begins(&task, &id).await?,
+        Allowed::No(NotNow::Rule(No::Unplaced))
+    );
+    office.reads_all(&id, ADDRESS, "sent", WAS_ONE).await?;
+    assert_eq!(office.acts().await?, [task]);
+    Ok(())
 }
 
 #[tokio::test]
