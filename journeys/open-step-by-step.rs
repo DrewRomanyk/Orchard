@@ -1527,6 +1527,7 @@ async fn only_the_owner_can_answer_for_the_place_or_take_back_a_merge() -> Resul
                 assert!(starts(&menu).await?, "{case}");
                 assert!(menu.desk.plan(&task).await?.done.is_some(), "{case}");
                 done(menu.desk.say(&task, Point::Merged, false).await?.unwrap());
+                menu.look_at_place().await?;
                 menu.look_at_flag().await?;
                 assert!(!starts(&menu).await?, "{case}");
                 assert!(menu.desk.plan(&task).await?.done.is_none(), "{case}");
@@ -1536,6 +1537,10 @@ async fn only_the_owner_can_answer_for_the_place_or_take_back_a_merge() -> Resul
                     "{case} {news:?}"
                 );
                 done(menu.desk.say(&task, Point::Merged, true).await?.unwrap());
+                menu.look_at_flag().await?;
+                // Changing the merge invalidates the last deployment reading.
+                assert!(!starts(&menu).await?, "{case}");
+                menu.look_at_place().await?;
                 menu.look_at_flag().await?;
             }
             assert!(starts(&menu).await?, "{case}");
