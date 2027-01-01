@@ -1057,6 +1057,12 @@ async fn read(
             iif(c.step='reset', r.asked_model, c.model) AS asked_model,
             iif(c.step='reset', r.asked_effort, c.effort) AS asked_effort,
             p.redo_after>=a.generation
+                -- A pause after approval ends that draft right, including its repair.
+                OR EXISTS (SELECT 1 FROM review_repairs f JOIN review_questions q USING(space,seq)
+                    JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+                    JOIN review_rights y ON y.number=b.allowed_by
+                    JOIN pauses stop ON stop.space=y.space AND stop.project=p.project AND stop.number>y.pause
+                    WHERE f.space=a.space AND f.phase=a.phase AND f.generation=a.generation)
                 OR a.plan<>coalesce((SELECT version FROM plans v WHERE v.space=p.space AND v.task=p.task), 0)
                 -- Its own versions are no other brief for an agent that designs, and another brief is no
                 -- other design for one that builds.

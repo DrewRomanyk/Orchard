@@ -337,6 +337,8 @@ impl Store {
                     WHERE l.space=f.space AND l.phase=f.phase AND l.generation=f.generation
                     AND l.next IS NULL AND l.asked_by IS NULL AND l.asks IS NULL AND y.ended IS NULL
                     AND a.builder=f.phase AND a.space=f.space AND a.task=s.task AND a.draft=s.by_design
+                    AND NOT EXISTS (SELECT 1 FROM pauses stop JOIN tasks t ON t.space=stop.space AND t.project=stop.project
+                        WHERE t.space=a.space AND t.id=a.task AND stop.number>a.pause)
                     AND q.ended IS NULL AND b.head=live.version)
                     THEN 'Waiting for the limit to reset'
                WHEN made.id IS NULL THEN 'Repair stopped'

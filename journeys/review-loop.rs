@@ -937,6 +937,11 @@ fn a_reset_cannot_continue_a_repair_on_a_closed_draft() {
 }
 
 #[test]
+fn resume_cannot_offer_a_limited_repair_whose_permission_the_pause_ended() {
+    review_permissions(Some(true), Some("reset_pause"));
+}
+
+#[test]
 fn two_small_requests_both_have_an_outcome_after_the_draft_moves() {
     review_permissions(Some(true), Some("two"));
 }
@@ -1447,6 +1452,30 @@ finish
                 orchard.task(&task)["reviewRepairs"][0]["state"],
                 "Waiting for the limit to reset"
             );
+            if stop == Some("reset_pause") {
+                let path = format!("/api/projects/{project}/pause");
+                let paused = orchard.tap(&path, &json!({"newest":0}));
+                let shown = orchard.get(&path);
+                assert_eq!(shown["starts"], json!([]), "{shown}");
+                assert_eq!(shown["goesOn"], json!([]), "{shown}");
+                assert!(!shown.to_string().contains(REVIEW_ACTIONS[2]));
+                orchard.tap(
+                    &format!("/api/projects/{project}/go-on"),
+                    &json!({"pause":paused["paused"]["number"],"starts":[]}),
+                );
+                let after = orchard.task(&task);
+                assert_eq!(after["reviewRepairs"][0]["state"], "Repair stopped");
+                review_rows(&after, &[]);
+                orchard.stop();
+                place.sql("UPDATE runs SET limited_until=1 WHERE limited_until IS NOT NULL");
+                let database = place.data().join("private/orchard.db");
+                tokio::runtime::Runtime::new().unwrap().block_on(async {
+                    let store = orchard_store::Store::open(&database).await.unwrap();
+                    assert!(store.to_go_on("home").await.unwrap().is_empty());
+                    store.close().await;
+                });
+                return;
+            }
             if stop == Some("reset_end") {
                 orchard.tap(
                     &format!("/api/tasks/{task}/end-drafts"),
