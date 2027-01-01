@@ -5,7 +5,7 @@
 mod repair;
 use orchard_core::review_requests::Opinion;
 pub use repair::RepairHistory;
-pub(crate) use repair::{changing, merging, needs_acceptance, recheck};
+pub(crate) use repair::{changing, changing_after, merging, needs_acceptance, recheck};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{

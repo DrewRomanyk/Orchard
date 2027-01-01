@@ -752,6 +752,24 @@ fn merge_tap(place: &Place, artifact: &str, version: &str, allowed: bool) {
             tasks: &[],
             retry_of: None,
         };
+        if !allowed {
+            let there = store
+                .artifacts("home")
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|item| item.id == artifact)
+                .unwrap();
+            let rules = store.approval_rules("home", &there, None, 1).await.unwrap();
+            assert_eq!(rules.reviews.len(), 3);
+            assert!(rules.reviews.iter().all(|right| !right.armed));
+            assert!(
+                rules
+                    .stored
+                    .iter()
+                    .any(|r| r.action == "merge" && r.owner_only)
+            );
+        }
         let result = store.begin_action(tap, action, 1).await.unwrap();
         if allowed {
             assert!(matches!(result, Tapped::Done(_)), "{result:?}");
@@ -866,6 +884,39 @@ fn next_reviews(place: &Place, task: &str) -> Vec<orchard_store::PendingReview> 
     })
 }
 
+const REVIEW_ACTIONS: [&str; 3] = [
+    "Read reviews from chosen people",
+    "Reply to reviews",
+    "Repair within the approved design",
+];
+
+fn review_effects(page: &Value, expected: &[&str]) {
+    for choice in ["accept", "onlyAccept"] {
+        let shown = page["afterAcceptance"][choice].as_array().unwrap();
+        let actions = shown
+            .iter()
+            .map(|e| text(&e["says"]))
+            .filter(|s| REVIEW_ACTIONS.contains(s))
+            .collect::<Vec<_>>();
+        assert_eq!(actions, expected, "{shown:?}");
+    }
+}
+
+fn review_rows(page: &Value, expected: &[&str]) {
+    let rows = page["limits"]["rows"].as_array().unwrap();
+    let all = rows
+        .iter()
+        .filter(|r| REVIEW_ACTIONS.contains(&text(&r["title"])))
+        .collect::<Vec<_>>();
+    assert_eq!(all.len(), 3, "{rows:?}");
+    let enabled = all
+        .iter()
+        .filter(|r| r["task"] == "By itself")
+        .map(|r| text(&r["title"]))
+        .collect::<Vec<_>>();
+    assert_eq!(enabled, expected, "{all:?}");
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
@@ -960,6 +1011,11 @@ finish
         &format!("/api/projects/{project}/upstream"),
         &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
     );
+    if stop == Some("stopped") {
+        let rule = json!({"kindId":reader["id"],"action":"merge","who":"by_itself","input":[],
+            "conditions":[{"field":"state","is":"open"}],"shown":named(&reader["actions"],"merge")["shown"],"number":0});
+        orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    }
     let task = orchard.draft_task(&project, "Quiet at night", workflow, DESIGN);
     let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
     let view = orchard.task(&task);
@@ -1003,7 +1059,22 @@ finish
     orchard.tap(&approve, &yes);
     orchard.until_status(&task, STEP, "result");
     let first = sent(&orchard, &service, &task);
+    let expected = &REVIEW_ACTIONS[..usize::from(answer.is_some())
+        + usize::from(answer == Some(true))
+        + usize::from(yes["reviews"]["repair"] == true)];
+    if !repeat {
+        let page = orchard.until(&task, STEP, checks_ended);
+        review_effects(&page, expected);
+        if stop == Some("repair") {
+            let (path, mut body) = decide(&page, STEP, "accept");
+            body["effects"].as_array_mut().unwrap().pop();
+            orchard.refused(&path, &body);
+        }
+    }
     orchard.accept(&task, STEP, true);
+    if !repeat {
+        review_rows(&orchard.task(&task), expected);
+    }
     if repeat {
         orchard.until_status(&task, "Review", "result");
         orchard.accept(&task, "Review", true);
@@ -1071,8 +1142,10 @@ finish
         assert_eq!(now["drafts"]["number"], 1);
         if action == "answer" {
             assert_eq!(now["drafts"]["reviews"]["answer"], false);
+            review_rows(&now, &REVIEW_ACTIONS[..1]);
         } else {
             assert!(now["drafts"].get("reviews").is_none());
+            review_rows(&now, &[]);
         }
     }
     orchard.stop();
@@ -1248,6 +1321,16 @@ finish
             until("it stopped", || {
                 orchard.task(&task)["reviewRepairs"][0]["state"] == "Repair stopped"
             });
+            let page = orchard.task(&task);
+            review_rows(&page, &[]);
+            let rows = page["limits"]["rows"].as_array().unwrap();
+            for action in ["merge", "accept"] {
+                assert!(
+                    rows.iter()
+                        .any(|r| r["action"] == action && r["task"] == "Ask me"),
+                    "{rows:?}"
+                );
+            }
             orchard.stop();
             assert_eq!(
                 place.number(
@@ -1283,6 +1366,11 @@ finish
         assert_eq!(second["artifactId"], first["artifactId"]);
         look(&orchard, &change);
         assert!(service.questions("act").is_empty());
+        if stop == Some("repair") {
+            let page = orchard.until(&task, STEP, checks_ended);
+            review_rows(&page, &[]);
+            review_effects(&page, &REVIEW_ACTIONS[..2]);
+        }
         if stop == Some("end") {
             let now = orchard.task(&task);
             orchard.tap(

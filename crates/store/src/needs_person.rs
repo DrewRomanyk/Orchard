@@ -602,8 +602,9 @@ pub(crate) async fn resting_outside(tx: &mut SqliteConnection, space: &str) -> R
 // No later tap separates a waiting review from the next one. As with a draft,
 // loosening a setting or leaving an initiative cannot release what rested there.
 async fn held_reviews(tx: &mut SqliteConnection, space: &str) -> Result<BTreeSet<(i64, Action)>> {
-    let rows: Vec<(i64, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT DISTINCT r.number,r.task,r.answer,s.artifact FROM review_rights r
+    type Right = (i64, String, String, bool, Option<String>);
+    let rows: Vec<Right> = sqlx::query_as(
+        "SELECT DISTINCT r.number,r.task,r.builder,r.answer,s.artifact FROM review_rights r
          LEFT JOIN sendings s ON s.space=r.space AND s.task=r.task AND s.by_design=r.draft
             AND s.artifact IS NOT NULL AND s.later IS NULL
          WHERE r.space=? AND r.ended IS NULL",
@@ -612,14 +613,16 @@ async fn held_reviews(tx: &mut SqliteConnection, space: &str) -> Result<BTreeSet
     .fetch_all(&mut *tx)
     .await?;
     let mut found = BTreeSet::new();
-    for (number, task, answer, artifact) in rows {
-        let about = About::Task(&task);
-        if held(tx, space, Action::Start, about).await?.is_some() {
+    for (number, task, builder, answer, artifact) in rows {
+        if held(tx, space, Action::Start, About::Phase(&builder))
+            .await?
+            .is_some()
+        {
             found.insert((number, Action::Start));
         }
         let about = artifact
             .as_deref()
-            .map_or(about, |artifact| About::Artifact {
+            .map_or(About::Task(&task), |artifact| About::Artifact {
                 artifact,
                 task: &task,
             });

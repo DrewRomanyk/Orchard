@@ -10,6 +10,145 @@ use crate::{
     ToStart, beforehand, confirmed_actions, wishes,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewAction {
+    Read,
+    Reply,
+    Repair,
+}
+
+pub struct ReviewRule {
+    pub task: String,
+    pub action: ReviewAction,
+    pub identity: String,
+    pub armed: bool,
+}
+
+impl Store {
+    pub async fn reviews_after_accepting(
+        &self,
+        space: &str,
+        artifact: &str,
+        result: &str,
+    ) -> Result<Vec<ReviewRule>> {
+        review_rules(&mut *self.0.begin().await?, space, artifact, Some(result)).await
+    }
+}
+
+// Count each grant even if the draft is no longer eligible. As with action rules,
+// a future request can be covered before there is a conversation to act on.
+async fn review_rules(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    accepting: Option<&str>,
+) -> Result<Vec<ReviewRule>> {
+    use crate::needs_person::{About, held};
+    use ReviewAction::*;
+    use orchard_core::needs_person::Action;
+    let rows=sqlx::query(concat!(
+        "SELECT a.task,a.number,a.builder,a.answer,a.starts_with,s.id,s.commit_id,
+         EXISTS(SELECT 1 FROM repair_rights WHERE number=a.number) repair,
+         a.starts>(SELECT count(*) FROM review_batches b WHERE b.allowed_by=a.number) reads,
+         s.state='opened' AND s.stood='open' AND s.as_sent AND s.verified AND s.is_draft AND s.by_us
+         AND NOT s.let_be AND s.unsure_since IS NULL AND EXISTS (
+             SELECT 1 FROM artifacts d JOIN kind_yes y ON y.space=d.space AND y.number=a.kind_yes
+             WHERE d.space=s.space AND d.id=s.artifact AND d.version=s.commit_id AND NOT d.gone
+             AND d.kind=y.kind AND d.digest=y.digest AND y.ended_at IS NULL
+             AND d.fields->>'state'='open' AND d.fields->>'draft'=1)
+         AND EXISTS (SELECT 1 FROM beforehand f JOIN beforehand_phases h ON h.number=f.number
+             JOIN accounts payer ON payer.space=f.space AND payer.id=coalesce(h.agent,f.account)
+             JOIN plans plan ON plan.space=f.space AND plan.task=f.task AND plan.version=f.plan AND plan.done IS NULL
+             WHERE f.number=a.starts_with AND f.ended IS NULL AND h.phase=a.builder AND NOT h.retired
+             AND h.request_stop IS NULL AND ",crate::beforehand::confirmed_sign_in!(
+                "payer","iif(h.agent IS NULL,f.signed_in,h.person)","a.sign_outs","a.known_as"
+             ),")
+         AND a.overrides=(SELECT coalesce(max(number),0) FROM kind_overrides
+             WHERE space=a.space AND kind='orchard/pull-request')
+         AND NOT EXISTS(SELECT 1 FROM kind_overrides WHERE space=a.space AND kind='orchard/pull-request'
+             AND number=a.overrides AND ended_at>=a.at)
+         AND EXISTS (SELECT 1 FROM results r WHERE r.space=a.space AND r.phase=a.builder
+             AND r.publication=a.publication AND r.files=s.files AND NOT r.superseded
+             AND (r.decision='accepted' OR r.id=?3 AND r.decision IS NULL))
+         AND EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=s.space AND l.artifact=s.artifact
+             AND l.task=a.task AND l.confirmed AND l.ended IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=s.space AND l.artifact=s.artifact
+             AND l.task=a.task AND l.ended IS NOT NULL) AS current
+         FROM review_rights a JOIN sendings s ON s.space=a.space AND s.task=a.task AND s.by_design=a.draft
+         WHERE a.space=?1 AND s.artifact=?2 AND s.later IS NULL AND a.ended IS NULL
+         ORDER BY a.number,s.id"
+    )).bind(space).bind(artifact).bind(accepting).fetch_all(&mut *tx).await?;
+    let mut rules = vec![];
+    for row in rows {
+        let task: String = row.try_get("task")?;
+        let builder: &str = row.try_get("builder")?;
+        let sending: &str = row.try_get("id")?;
+        let head: &str = row.try_get("commit_id")?;
+        let number: i64 = row.try_get("number")?;
+        let starts: i64 = row.try_get("starts_with")?;
+        let (_, work) = crate::holds::work_when(tx, space, artifact, head, accepting).await?;
+        let preview = work
+            .as_ref()
+            .filter(|(_, id)| Some(id.as_str()) == accepting);
+        let current = row.try_get::<bool, _>("current")?
+            && work.as_ref().is_some_and(|(id, _)| id == sending)
+            && (accepting.is_none() || preview.is_some())
+            && !crate::review_requests::changing_after(tx, space, artifact, preview).await?
+            && crate::draft_rights::view(tx, space, &task)
+                .await?
+                .is_some_and(|d| d.reviews.is_some());
+        let start = current
+            && held(tx, space, Action::Start, About::Phase(builder))
+                .await?
+                .is_none();
+        let mut add = |action: ReviewAction, armed| {
+            rules.push(ReviewRule {
+                task: task.clone(),
+                action,
+                armed,
+                identity: format!("{artifact}@{head}@reviews{number}@{sending}"),
+            })
+        };
+        add(Read, start && row.try_get("reads")?);
+        if row.try_get("answer")? {
+            add(
+                Reply,
+                current
+                    && held(
+                        tx,
+                        space,
+                        Action::Answer,
+                        About::Artifact {
+                            artifact,
+                            task: &task,
+                        },
+                    )
+                    .await?
+                    .is_none(),
+            );
+        }
+        if row.try_get("repair")? {
+            let left = start
+                && beforehand::read(tx, space, Some(&task))
+                    .await?
+                    .get(&task)
+                    .is_some_and(|yes| {
+                        yes.number == starts
+                            && yes.ended.is_none()
+                            && yes.on(builder).may_spend
+                            && yes.begun.iter().any(|p| {
+                                p.id == builder
+                                    && p.is_change
+                                    && !p.unidentified
+                                    && p.used < yes.tries
+                            })
+                    });
+            add(Repair, left);
+        }
+    }
+    Ok(rules)
+}
+
 pub struct AtApproval {
     pub artifact: ArtifactView,
     pub lines: BTreeSet<String>,
@@ -37,6 +176,7 @@ pub enum RuleOutcome<T> {
 #[derive(Default)]
 pub struct ApprovalRules {
     pub stored: Vec<StoredRule>,
+    pub reviews: Vec<ReviewRule>,
     pub effective: Vec<RuleHere>,
     merged: bool,
 }
@@ -62,7 +202,13 @@ impl ApprovalRules {
         now: i64,
     ) -> Result<Self> {
         let id = &there.id;
-        let stored = stored_rules(tx, space, id).await?;
+        let mut stored = stored_rules(tx, space, id).await?;
+        let reviews = review_rules(tx, space, id, None).await?;
+        if crate::review_requests::changing(tx, space, id).await? {
+            for row in stored.iter_mut().filter(|r| r.action == "merge") {
+                row.owner_only = true;
+            }
+        }
         let merged = there.kind == "orchard/pull-request"
             && matches!(there.fields.get("state"), Some(orchard_core::artifact::Value::Text(s)) if s == "merged")
             || sqlx::query_scalar(
@@ -79,6 +225,7 @@ impl ApprovalRules {
         };
         Ok(Self {
             stored,
+            reviews,
             effective,
             merged,
         })
@@ -143,7 +290,7 @@ impl ApprovalRules {
                 RuleOutcome::Impossible => impossible += 1,
             }
         }
-        (card.len() + owner + impossible == self.stored.len()).then_some(card)
+        (card.len() + owner + impossible == self.stored.len() + self.reviews.len()).then_some(card)
     }
 }
 
@@ -400,6 +547,32 @@ impl ApprovalState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_includes_each_review_right_even_when_it_cannot_act() {
+        use RuleOutcome::*;
+        let rules = ApprovalRules {
+            reviews: [
+                ReviewAction::Read,
+                ReviewAction::Reply,
+                ReviewAction::Repair,
+            ]
+            .into_iter()
+            .map(|action| ReviewRule {
+                task: "task".into(),
+                action,
+                identity: "draft".into(),
+                armed: action != ReviewAction::Repair,
+            })
+            .collect(),
+            ..ApprovalRules::default()
+        };
+        assert_eq!(rules.account([OnCard("read"), OnCard("reply")]), None);
+        assert_eq!(
+            rules.account([OnCard("read"), OnCard("reply"), OwnerOnly]),
+            Some(vec!["read", "reply"])
+        );
+    }
 
     #[test]
     fn a_rule_missing_from_the_account_refuses_the_card() {

@@ -893,6 +893,10 @@ impl Orchard {
                 .push_str(" (newer copy saved)");
         }
         let repairs = self.store.repair_history(SPACE, &view.summary.id).await?;
+        let mut grants = super::needs_person::Grants::default();
+        for repair in &repairs {
+            grants.repair(&repair.phase, repair.generation);
+        }
         shown.review_repairs = (!repairs.is_empty()).then(|| {
             repairs
                 .into_iter()
@@ -928,7 +932,6 @@ impl Orchard {
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
         let mut shown = self.with_named_changes(shown, &view).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
-        let mut grants = super::needs_person::Grants::default();
         let shown = self.with_rollouts(shown, &mut grants).await?;
         let mut shown = self.with_artifacts(shown, &mut grants).await?;
         if let Ok(snapshot) = brief::snapshot(&view) {

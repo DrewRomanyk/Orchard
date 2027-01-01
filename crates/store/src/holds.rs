@@ -698,7 +698,7 @@ pub(crate) async fn work_at(
 
 /// Only the preview supplies the final result. It can become the result of this sending
 /// through the draft triggers or record_acceptance, even when no further push is needed.
-async fn work_when(
+pub(crate) async fn work_when(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -754,7 +754,7 @@ pub(crate) async fn after_hold(
 ) -> Result<Option<orchard_core::merging::Place>> {
     use orchard_core::merging::Place;
     let (back, sending) = sending_state(tx, space, artifact, version, None).await?;
-    if back.is_some() {
+    if back.is_some() || crate::review_requests::changing(tx, space, artifact).await? {
         return Ok(None);
     }
     let (place, _) = place(tx, (space, artifact), version).await?;
@@ -947,7 +947,8 @@ pub(crate) async fn in_orchard(
     let (place, below) = place(tx, (space, artifact), version).await?;
     Ok((
         InOrchard {
-            taken_back: back.is_some(),
+            taken_back: back.is_some()
+                || crate::review_requests::changing_after(tx, space, artifact, preview).await?,
             work,
             sending,
             held: hold.as_ref().is_some_and(|h| h.on.is_none()),

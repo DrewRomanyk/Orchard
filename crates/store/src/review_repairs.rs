@@ -78,19 +78,31 @@ pub(crate) async fn changing(
     space: &str,
     artifact: &str,
 ) -> Result<bool> {
+    changing_after(tx, space, artifact, None).await
+}
+
+/// Only work_when can supply the matching sending and final result of a preview.
+pub(crate) async fn changing_after(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    preview: Option<&(String, String)>,
+) -> Result<bool> {
     sqlx::query_scalar(&format!("SELECT EXISTS (
         SELECT 1 FROM review_repairs f JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
         JOIN review_batches b ON b.space=q.space AND b.id=q.batch
         JOIN sendings old ON old.space=b.space AND old.id=b.sending
         WHERE f.space=?1 AND old.artifact IN {} AND NOT EXISTS (
             SELECT 1 FROM sendings s JOIN artifacts a ON a.space=s.space AND a.id=s.artifact AND a.version=s.commit_id
-            JOIN sending_results sr ON sr.space=s.space AND sr.sending=s.id AND sr.commit_id=s.commit_id
-            JOIN task_results t ON t.space=s.space AND t.task=s.task AND t.line=s.line AND t.result=sr.result AND t.files=s.files AND NOT t.is_out
-            JOIN results r ON r.space=t.space AND r.phase=f.phase AND r.files=t.files AND r.generation>=f.generation
-                AND r.decision='accepted' AND NOT r.superseded
+            JOIN results r ON r.space=s.space AND r.phase=f.phase AND r.files=s.files AND r.generation>=f.generation
+                AND NOT r.superseded AND (r.decision='accepted' OR (s.id=?3 AND r.id=?4 AND r.decision IS NULL))
             WHERE s.space=old.space AND s.task=old.task AND s.artifact=old.artifact AND s.line=old.line
-                AND s.later IS NULL AND s.state='opened' AND s.as_sent AND s.verified))",holds::SAME))
-        .bind(space).bind(artifact).fetch_one(tx).await
+                AND s.later IS NULL AND s.state='opened' AND s.as_sent AND s.verified
+                AND (s.id=?3 OR EXISTS (
+                    SELECT 1 FROM sending_results sr JOIN task_results t ON t.space=sr.space AND t.result=sr.result
+                    WHERE sr.space=s.space AND sr.sending=s.id AND sr.commit_id=s.commit_id
+                    AND t.task=s.task AND t.line=s.line AND t.files=s.files AND NOT t.is_out))))",holds::SAME))
+        .bind(space).bind(artifact).bind(preview.map(|p|&p.0)).bind(preview.map(|p|&p.1)).fetch_one(tx).await
 }
 
 /// A repair's outcome always goes back to a person. A standing acceptance rule
@@ -184,6 +196,8 @@ pub(super) async fn checked(
 }
 
 pub struct RepairHistory {
+    pub phase: String,
+    pub generation: i64,
     pub accepted_at: String,
     pub owner: bool,
     pub head: String,
@@ -196,7 +210,7 @@ pub struct RepairHistory {
 
 impl Store {
     pub async fn repair_history(&self, space: &str, task: &str) -> Result<Vec<RepairHistory>> {
-        let rows=sqlx::query("SELECT b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
+        let rows=sqlx::query("SELECT f.phase,f.generation,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
           coalesce(n.by_name,n.by_id) AS writer, n.text, a.version AS draft,
           CASE WHEN w.state='active' THEN 'Changing the work'
                WHEN made.id IS NULL THEN 'Repair stopped'
@@ -218,6 +232,8 @@ impl Store {
         rows.into_iter()
             .map(|r| {
                 Ok(RepairHistory {
+                    phase: r.try_get("phase")?,
+                    generation: r.try_get("generation")?,
                     accepted_at: r.try_get("decided_at")?,
                     owner: r.try_get("owner")?,
                     head: r.try_get("head")?,

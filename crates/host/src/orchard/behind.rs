@@ -26,6 +26,29 @@ fn named(one: &Binding, change: Option<&str>) -> String {
     parts.join(" · ")
 }
 
+pub(super) fn review_name(action: orchard_store::ReviewAction) -> (&'static str, &'static str) {
+    use orchard_store::ReviewAction::*;
+    match action {
+        Read => ("read_reviews", "Read reviews from chosen people"),
+        Reply => ("reply_reviews", "Reply to reviews"),
+        Repair => ("repair_reviews", "Repair within the approved design"),
+    }
+}
+
+pub(super) fn review_effect(rule: &orchard_store::ReviewRule) -> AcceptanceEffect {
+    let (action, title) = review_name(rule.action);
+    AcceptanceEffect {
+        says: title.into(),
+        fact: AcceptanceFact {
+            kind: AcceptanceKind::Action,
+            target: format!("{}@{action}", rule.identity),
+            later: false,
+            then: vec![],
+        },
+        rules: None,
+    }
+}
+
 impl Orchard {
     pub(super) async fn behind(
         &self,
@@ -86,6 +109,25 @@ impl Orchard {
         revision: Option<i64>,
     ) -> Reply<Vec<AcceptanceEffect>> {
         let mut effects = self.linked_merges(view, &result.id).await?;
+        if revision.is_none()
+            && let Some(artifact) = view
+                .line
+                .sending
+                .as_ref()
+                .filter(|s| s.of_design)
+                .and_then(|s| s.artifact.as_deref())
+        {
+            let rules = self
+                .store
+                .reviews_after_accepting(SPACE, artifact, &result.id)
+                .await?;
+            effects.extend(
+                rules
+                    .iter()
+                    .filter(|r| r.task == view.summary.id && r.armed)
+                    .map(review_effect),
+            );
+        }
         effects.extend(
             self.audience(view, result, revision, &BTreeSet::new())
                 .await?,

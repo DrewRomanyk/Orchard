@@ -1857,7 +1857,14 @@ impl AllKinds {
             }))
         });
         let mut unknown = Vec::new();
-        for line in at.rules.account(rows)? {
+        let reviews = at.rules.reviews.iter().map(|rule| {
+            if rule.armed {
+                OnCard(Line::Action(super::behind::review_effect(rule)))
+            } else {
+                OwnerOnly
+            }
+        });
+        for line in at.rules.account(rows.chain(reviews))? {
             match line {
                 Line::Action(effect) => list.push(effect),
                 Line::InProgress => {}

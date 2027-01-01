@@ -379,9 +379,15 @@ pub(super) struct Grants {
     unchecked: BTreeMap<Action, BTreeSet<String>>,
     asks: BTreeMap<Action, BTreeSet<String>>,
     opens_ready: bool,
+    repairs: BTreeSet<(String, i64)>,
+    reviews: BTreeSet<store::ReviewAction>,
 }
 
 impl Grants {
+    pub(super) fn repair(&mut self, phase: &str, generation: i64) {
+        self.repairs.insert((phase.to_owned(), generation));
+    }
+
     fn record(&mut self, action: Action, who: Who, source: &'static str) {
         let name = match who {
             Who::Owner => return,
@@ -415,6 +421,13 @@ impl Grants {
         rules: &store::ApprovalRules,
     ) {
         use store::RuleOutcome::OnCard;
+        self.reviews.extend(
+            rules
+                .reviews
+                .iter()
+                .filter(|r| r.task == task && r.armed)
+                .map(|r| r.action),
+        );
         let target = super::rollouts::quoted(&there.title);
         let mut unknown = |action| {
             self.unchecked
@@ -532,11 +545,8 @@ pub(super) fn on_task(
     grants: Grants,
 ) -> ActionComparison {
     let mut limits = comparison(rules, flow.steps.iter().map(|s| s.name.as_str()));
-    if task.design.publication.is_none() {
-        return limits;
-    }
     for row in &mut limits.rows {
-        if row.source.is_some() {
+        if task.design.publication.is_none() || row.source.is_some() {
             continue;
         }
         let phases = || task.phase_details.iter().filter(|p| p.name == row.step);
@@ -547,6 +557,12 @@ pub(super) fn on_task(
                 .filter(|s| s.holds && phases().any(|p| s.phase_ids.contains(&p.id)))
                 .map(|_| "Approval".into()),
             Some(Action::Accept) => phases().find_map(|p| {
+                if p.run
+                    .as_ref()
+                    .is_some_and(|run| grants.repairs.contains(&(p.id.clone(), run.generation)))
+                {
+                    return None;
+                }
                 let key = if task.changes.is_some() {
                     &p.id
                 } else {
@@ -577,6 +593,51 @@ pub(super) fn on_task(
         }
         .into();
         row.source = source;
+    }
+    use store::ReviewAction::*;
+    let builder = task
+        .drafts
+        .as_ref()
+        .and_then(|d| d.reviews.as_ref())
+        .and_then(|right| task.phase_details.iter().find(|p| p.id == right.phase_id))
+        .map(|p| p.name.as_str())
+        .or_else(|| {
+            flow.steps
+                .iter()
+                .rev()
+                .find(|p| !p.read_only && p.designs != Some(true))
+                .map(|p| p.name.as_str())
+        })
+        .unwrap_or("This task");
+    for (review, guard) in [
+        (Read, Action::Start),
+        (Reply, Action::Answer),
+        (Repair, Action::Start),
+    ] {
+        let (action, title) = super::behind::review_name(review);
+        let mut one = row(
+            if guard == Action::Start {
+                builder
+            } else {
+                "This task"
+            },
+            guard,
+            rules,
+        );
+        one.action = action.into();
+        one.title = title.into();
+        if one.source.is_none() {
+            one.task = if task.design.publication.is_none() {
+                "If approved"
+            } else if grants.reviews.contains(&review) {
+                one.source = Some("Approved design".into());
+                "By itself"
+            } else {
+                "Ask me"
+            }
+            .into();
+        }
+        limits.rows.push(one);
     }
     limits
 }
