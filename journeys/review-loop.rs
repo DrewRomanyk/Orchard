@@ -670,6 +670,23 @@ fn a_repair_with_no_change_waits_for_the_owner_without_an_answer() {
 }
 
 #[test]
+fn pausing_with_stop_ends_a_review_repair() {
+    review_permissions(Some(true), Some("repair_pause"));
+}
+
+#[test]
+fn archiving_and_deleting_leave_no_review_repair_behind() {
+    for action in ["repair_archive", "repair_delete"] {
+        review_permissions(Some(true), Some(action));
+    }
+}
+
+#[test]
+fn a_second_request_cannot_spend_the_same_repair_try_twice() {
+    review_permissions(Some(true), Some("spent"));
+}
+
+#[test]
 fn a_stopped_repair_loses_the_old_acceptance_and_cannot_be_merged() {
     review_permissions(Some(true), Some("stopped"));
 }
@@ -877,14 +894,17 @@ finish
     }
     place.script("implement", WORKER);
     let preparing = matches!(stop, Some("revoked" | "closed" | "merged"));
+    let interrupt_repair = stop.and_then(|mode| mode.strip_prefix("repair_"));
     let repair = repeat
+        || interrupt_repair.is_some()
+        || stop == Some("spent")
         || preparing
         || matches!(
             stop,
             Some("repair" | "failed" | "read_only" | "merge" | "unchanged" | "stopped")
         );
     if repair {
-        // $ids would also pick up the external comment IDs within the two messages.
+        // $ids would also pick up the external comment IDs within the messages.
         place.script(
             "implement",
             &WORKER
@@ -893,11 +913,12 @@ finish
                     match stop {
                         Some("unchanged") => "",
                         Some("stopped") => "finish",
+                        _ if interrupt_repair.is_some() => "hang",
                         _ => "append quiet.txt An alarm still does.",
                     },
                 )
                 .replace("== run 2", "== run 2\ncall get_brief {}")
-                .replace("\"$ids\"", r#"["m1","m2"]"#),
+                .replace("\"$ids\"", r#"["m1","m2","m3"]"#),
         );
         place.script("review-request",r#"
 call get_brief {}
@@ -1152,6 +1173,37 @@ finish
             place.number("SELECT sum(review_rounds) FROM beforehand_phases"),
             Some(1)
         );
+        assert_eq!(
+            place.rows("SELECT thread FROM review_questions ORDER BY position"),
+            ["thread-0", "thread-1"]
+        );
+        if let Some(action) = interrupt_repair {
+            let builder = text(&phase(&now, STEP)["id"]);
+            stop_review_run(&place, &orchard, &project, &task, action, builder, 2);
+            orchard.stop();
+            assert!(next_reviews(&place, &task).is_empty());
+            let _restarted = start();
+            assert_eq!(
+                place.number("SELECT count(*) FROM workers WHERE state='active'"),
+                Some(0)
+            );
+            assert_eq!(
+                place.number(
+                    "SELECT count(*) FROM results WHERE decision='accepted' AND NOT superseded"
+                ),
+                Some(0)
+            );
+            assert_eq!(
+                place.number("SELECT count(*) FROM review_repairs"),
+                Some(i64::from(action != "delete"))
+            );
+            assert_eq!(
+                place.number("SELECT count(*) FROM runs WHERE generation>2"),
+                Some(0)
+            );
+            assert!(service.questions("act").is_empty());
+            return;
+        }
         if preparing {
             hold.until_there();
             assert_eq!(
@@ -1281,6 +1333,34 @@ finish
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0]["input"]["comment"], "line-0");
         assert!(text(&answers[0]["input"]["text"]).contains(text(&second["commit"])));
+        if stop == Some("spent") {
+            place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"inside","words":"Check the alarm once more."}]}
+finish
+"#);
+            service.change(|now| {
+                now["comments"].as_array_mut().unwrap().push(json!({
+                    "id":"line-4","type":"line_comment","by":{"id":"github.com/102","name":"Sam"},
+                    "text":"Check the alarm once more.","about":second["commit"],"where":"quiet.txt:1"
+                }));
+                now["conversations"].as_array_mut().unwrap().push(json!({
+                    "id":"thread-4","comments":["line-4"],"resolved":false,"partial":false,"outdated":false,
+                    "request":{"entry":"line-4","writer":"github.com/102","viewer":"github.com/12","updated":"2026-02-01T14:00:00Z"}
+                }));
+            });
+            look(&orchard, &change);
+            orchard.stop();
+            place.sql("UPDATE artifact_news SET at=at-60000 WHERE entry='line-4'");
+            let again = start();
+            until("the owner gets the request after the last repair", || {
+                place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-4' AND reason='No tries remain for this repair.'") == Some(1)
+            });
+            assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(2));
+            assert_eq!(place.number("SELECT count(*) FROM review_repairs"), Some(1));
+            assert_eq!(*generation(&again.task(&task)), 2);
+            assert_eq!(service.questions("act").len(), 1);
+        }
         return;
     }
     if answer == Some(false) || stop == Some("answer") {
