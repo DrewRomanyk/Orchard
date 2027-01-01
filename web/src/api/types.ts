@@ -171,6 +171,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
  * POST   /api/left-runs/:id/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
+ * GET    /api/workflow-copies              WorkflowCopy[]  Current copies of Build a change
+ * POST   /api/workflow-copies/:id SaveWorkflow → WorkflowCopy[]  A project or all projects
  * GET    /api/workflow-uses                WorkflowUse[]  How many tasks that are not over use each workflow
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
  * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force

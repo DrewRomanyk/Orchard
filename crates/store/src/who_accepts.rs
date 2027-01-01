@@ -3,11 +3,12 @@
 use std::collections::BTreeSet;
 
 use orchard_core::accept::{Misfit, Need, Phase, Who, may_be_set};
+use sha2::{Digest, Sha256};
 use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    commands::{Refusal, Tap, Tapped, Touches},
+    commands::{Earlier, Refusal, Tap, Tapped, Touches},
     lead_accepts::{Which, to_owner},
     values::{from_json, json},
 };
@@ -33,6 +34,7 @@ pub struct SetPhase {
 pub struct SetWhoAccepts<'a> {
     /// Its ID, such as `engineering/build-a-change`.
     pub workflow: &'a str,
+    pub fingerprint: &'a str,
     /// The whole of it as JSON, as a task keeps it. The setting is only for tasks with exactly this
     /// one, so nobody gets a softer review by editing a file.
     pub snapshot: &'a str,
@@ -163,7 +165,67 @@ impl WhoAcceptsView {
     }
 }
 
+async fn agreement(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    project: &str,
+    workflow: (&str, &str),
+    phases: &str,
+    lead: Option<&str>,
+    was: Option<SeenSetting>,
+) -> Result<(String, Option<Earlier>)> {
+    let key = |id: serde_json::Value| {
+        json(&(
+            "who accepts",
+            project,
+            (id, phases, lead),
+            was.map(|was| (was.number, was.ended)),
+        ))
+    };
+    let what = key(serde_json::json!(workflow));
+    let touches = Touches::Project(project);
+    let earlier = tap.earlier(tx, &what, touches).await?;
+    if matches!(earlier, Some(Earlier::Other))
+        && let Some(Earlier::Same(about)) = tap
+            .earlier(tx, &key(serde_json::json!(workflow.0)), touches)
+            .await?
+    {
+        // Older receipts omit the fingerprint. The tap created the first setting of
+        // this workflow after the one on screen, even if that grant has since ended.
+        let snapshot: Option<String> = sqlx::query_scalar(
+            "SELECT snapshot FROM who_accepts WHERE space=? AND project=? AND workflow=?
+             AND number>? ORDER BY number LIMIT 1",
+        )
+        .bind(tap.space)
+        .bind(project)
+        .bind(workflow.0)
+        .bind(was.map_or(0, |seen| seen.number))
+        .fetch_optional(tx)
+        .await?;
+        if snapshot.is_some_and(|text| format!("{:x}", Sha256::digest(text)) == workflow.1) {
+            return Ok((what, Some(Earlier::Same(about))));
+        }
+    }
+    Ok((what, earlier))
+}
+
 impl Store {
+    /// Compare only the facts sent in the tap, before looking up the current steps.
+    pub async fn agreed_before(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        workflow: (&str, &str),
+        choices: &[Accepts],
+        lead: Option<&str>,
+        was: Option<SeenSetting>,
+    ) -> Result<Option<Tapped<SetNow>>> {
+        let phases = json(&choices.iter().map(stored).collect::<Vec<_>>());
+        let mut tx = self.0.begin().await?;
+        let (_, earlier) = agreement(&mut tx, tap, project, workflow, &phases, lead, was).await?;
+        Ok(earlier.map(Into::into))
+    }
+
     /// The owner sets who accepts each phase of a workflow. `was` is the newest one on the screen,
     /// also if that had ended. A screen from before it ended brings nothing back. It ends with this,
     /// also for tasks with an older text of the workflow.
@@ -176,18 +238,18 @@ impl Store {
     ) -> Result<Tapped<SetNow>> {
         let phases: Vec<_> = new.phases.iter().map(|one| stored(&one.accepts)).collect();
         let phases = json(&phases);
-        // The pack may have changed since, so only what the client sent has to match.
-        let what = json(&(
-            "who accepts",
-            project,
-            (new.workflow, &phases, new.lead),
-            was.map(|was| (was.number, was.ended)),
-        ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap
-            .earlier(&mut tx, &what, Touches::Project(project))
-            .await?
-        {
+        let (what, earlier) = agreement(
+            &mut tx,
+            tap,
+            project,
+            (new.workflow, new.fingerprint),
+            &phases,
+            new.lead,
+            was,
+        )
+        .await?;
+        if let Some(earlier) = earlier {
             return Ok(earlier.into());
         }
         type Known = (bool, Option<String>, i64);
@@ -202,6 +264,17 @@ impl Store {
         .await?;
         if !known || new.phases.is_empty() {
             return Ok(Refusal::Missing.into());
+        }
+        if !crate::workflow_versions::still_current(
+            &mut tx,
+            tap.space,
+            project,
+            new.workflow,
+            new.snapshot,
+        )
+        .await?
+        {
+            return Ok(Refusal::Outdated.into());
         }
         let rules: Vec<_> = (new.phases.iter())
             .map(|one| Phase {

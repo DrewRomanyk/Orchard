@@ -307,7 +307,9 @@ function Task({ line, list, project, initiative, shows, fold, agent, left, toggl
         </div>
         {gone ? <p id={whyOf(list, line)} tabIndex={-1}>{because === undefined ? "Left out. No task is made of it." : <>Left out too, because it waits for “<Inert text={because} />”.</>}</p> : (
           <>
-            {workflow.packFrom !== "orchard" && <p>Its workflow <Inert text={workflow.name} /> comes from the pack <Inert text={workflow.pack} />, which is not Orchard’s own.</p>}
+            {workflow.packFrom === undefined ? <p>The source of <Inert text={workflow.name} /> was not recorded.</p> : workflow.packFrom !== "orchard" && <p>Its workflow <Inert text={workflow.name} /> comes from the pack <Inert text={workflow.pack} />, which is not Orchard’s own.</p>}
+            {workflow.version && <p><Inert text={workflow.version} /></p>}
+            {workflow.stale && <p role="alert"><Inert text={workflow.stale} /></p>}
             <WholeWay workflow={workflow.name} steps={stepsOf(line, list)} agent={agent} />
             {open.length > 0 && <Waits of={open} />}
             {undecided && after.length > 0 && <p><Titles of={after} /> {after.length === 1 ? "waits" : "wait"} for this one.</p>}
@@ -570,7 +572,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
-    <Act look="go" change={change} shown={shown} about={untouched.length > 0 ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : missing ?? stuck} onAct={(was) =>
+    <Act look="go" change={change} shown={shown} about={untouched.length > 0 ? "untouched" : undefined} off={tasks.find(({ workflow }) => workflow.stale)?.workflow.stale ?? (declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : missing ?? stuck)} onAct={(was) =>
       void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
         proposal: was.list.number, ...(was.leaves.length > 0 && { leaves: was.leaves }), ...was.from, flags: was.flags,
         starts: begins.flatMap(({ line }) => {

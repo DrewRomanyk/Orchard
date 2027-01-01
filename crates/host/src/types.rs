@@ -1039,6 +1039,7 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        workflow_version: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
         /// The checks may accept these steps if this approval starts both the step and its successor.
@@ -2756,6 +2757,8 @@ sent! {
         /// As they were when the Lead sent the list. The tap is refused if they are others now.
         phases: Vec<WorkflowPhase>,
         ;
+        version: String,
+        stale: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
         /// The checks may accept these steps if this approval starts both the step and its successor.
@@ -3064,6 +3067,19 @@ sent! {
     }
 
     struct BundlePart { part: PartKind, name: String, description: String, }
+
+    struct WorkflowCopy {
+        scope: String,
+        revision: i64,
+        source: String,
+        flow: Workflow,
+        step_ids: Vec<String>,
+        removable: Vec<String>,
+        changes: Vec<WorkflowChange>,
+        ;
+        target: String,
+        blocked: String,
+    }
 
     struct Workflow {
         id: Id,
@@ -3811,6 +3827,14 @@ received! {
         how_to_try: Option<HowToTry>,
         /// `Project.howToTry` as it was on screen.
         was: Option<HowToTry>,
+    }
+
+    struct SaveWorkflow {
+        request_id: RequestId,
+        base: String,
+        restore: Option<String>,
+        compared: String,
+        steps: Option<Vec<EditedStep>>,
     }
 
     /// Starts nothing. It is only for results that come after it, of tasks that keep exactly this
@@ -5031,5 +5055,52 @@ received! {
         goes_on: Option<Vec<SeenWorker>>,
         /// `Allowing.later` on screen. Refused if it is true by now and was not there.
         later: Option<bool>,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EditedStep {
+    #[cfg_attr(test, ts(optional))]
+    pub id: Option<String>,
+    pub name: String,
+    pub lane: String,
+    pub purpose: String,
+    pub proof: String,
+}
+
+// Keep the step name in refusals for fields (such as roles) that the owner cannot edit.
+impl<'de> Deserialize<'de> for EditedStep {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            id: Option<String>,
+            name: String,
+            lane: String,
+            purpose: String,
+            proof: String,
+            #[serde(flatten)]
+            other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+        }
+        let Fields {
+            id,
+            name,
+            lane,
+            purpose,
+            proof,
+            other,
+        } = Fields::deserialize(d)?;
+        if let Some(field) = other.keys().next() {
+            return Err(serde::de::Error::custom(format!(
+                "{name} cannot change {field}"
+            )));
+        }
+        Ok(Self {
+            id,
+            name,
+            lane,
+            purpose,
+            proof,
+        })
     }
 }

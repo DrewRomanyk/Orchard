@@ -24,6 +24,7 @@
           "key": { "$ref": "#/$defs/ref", "description": "Its name inside this list only." },
           "title": { "type": "string", "pattern": "\\S", "maxLength": 200 },
           "outcome": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+          "fingerprint": { "type": "string", "description": "Copy fingerprint from read_plan when present.", "maxLength": 128 },
           "workflow": {
             "description": "The ID of a workflow.",
             "type": "string", "pattern": "\\S", "maxLength": 128

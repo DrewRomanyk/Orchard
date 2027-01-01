@@ -120,6 +120,7 @@ impl Trial {
             phase("Review", Who::Owner, true, true),
         ];
         let set = SetWhoAccepts {
+            fingerprint: "shown",
             workflow: "engineering/build-a-change",
             snapshot: "{}",
             phases: &phases,
