@@ -1539,6 +1539,20 @@ impl Orchard {
             let reader = readers.next().flatten();
             match (&reader, &ready.logs) {
                 (Some(agent), Some(_)) => {
+                    if let Some(why) = one
+                        .shown
+                        .logs
+                        .as_ref()
+                        .and_then(|logs| {
+                            logs.agents
+                                .iter()
+                                .find(|one| one.account_id == agent.account)
+                        })
+                        .and_then(|one| one.why_not.as_ref())
+                    {
+                        let why = format!("This agent may not read the logs. {why}");
+                        return Err(Refusal::new(Problem::Blocked, why));
+                    }
                     self.confirm_sign_in(&agent.account).await?;
                     self.can_ask_later(tap, &agent.account, &agent.asks).await?;
                 }

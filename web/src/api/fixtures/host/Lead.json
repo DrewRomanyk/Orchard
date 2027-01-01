@@ -58,7 +58,8 @@
     "accountId": "codex",
     "had": 9,
     "isEnding": false,
-    "startsItself": true,
+    "signInChanged": true,
+    "startsItself": false,
     "status": "stopped",
     "waiting": [
       {

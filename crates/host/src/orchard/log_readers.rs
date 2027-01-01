@@ -353,15 +353,35 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         let project = self.task_view(task).await?.summary.project;
         self.project_view(&project).await?;
-        if new.yes && !self.store.was_made(tap).await? {
+        // Permission for a provider alone does not choose an agent. Only a
+        // reader already on this task can have its sign-in renewed here.
+        let renew = new.yes
+            && !self.store.was_made(tap).await?
+            && self
+                .store
+                .rollouts_of(SPACE, task)
+                .await?
+                .iter()
+                .any(|one| {
+                    one.ended.is_none()
+                        && one.logs.as_ref().is_some_and(|logs| {
+                            logs.artifact == new.artifact_id && logs.agent.account == new.account_id
+                        })
+                });
+        if renew {
             self.confirm_sign_in(&new.account_id).await?;
         }
         {
             let _turn = self.owner_turn.lock().await;
             let of = (&*new.artifact_id, &*new.account_id);
-            let kept = self
-                .store
-                .let_logs_go(tap, &project, of, new.yes, self.clock());
+            let kept = self.store.let_logs_go(
+                tap,
+                &project,
+                of,
+                new.yes,
+                renew.then_some(task),
+                self.clock(),
+            );
             did(kept.await?)?;
         }
         self.changed();

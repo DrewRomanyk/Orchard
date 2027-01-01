@@ -69,7 +69,9 @@ impl Menu {
         let log = &self.logs.as_ref().unwrap().artifact;
         let (store, project) = (&self.desk.store, &self.desk.project);
         let of = (&**log, account);
-        store.let_logs_go(tap(), project, of, yes, self.now).await
+        store
+            .let_logs_go(tap(), project, of, yes, Some(&self.task), self.now)
+            .await
     }
 
     /// Ten of a hundred have it, and the time of that step is over.
@@ -954,6 +956,23 @@ async fn the_reader_asks_again_when_the_sign_in_changed() -> Result<()> {
             .store
             .observed_person("home", "codex", sign_in)
             .await?;
+    }
+    let store = &menu.desk.store;
+    let log = &menu.logs.as_ref().unwrap().artifact;
+    for renew_on in [None, Some("another task")] {
+        done(
+            store
+                .let_logs_go(
+                    tap(),
+                    &menu.desk.project,
+                    (log, "codex"),
+                    true,
+                    renew_on,
+                    menu.now,
+                )
+                .await?,
+        );
+        assert!(menu.view().await?.logs.unwrap().sign_in_changed);
     }
     menu.later(DAY).await?;
     assert_eq!(menu.agents().await?, 0);

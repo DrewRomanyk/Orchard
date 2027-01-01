@@ -547,6 +547,7 @@ impl Store {
         project: &str,
         (artifact, account): (&str, &str),
         yes: bool,
+        renew_on: Option<&str>,
         now: i64,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
@@ -590,14 +591,12 @@ impl Store {
             .bind(tap.owner)
             .execute(&mut *tx)
             .await?;
-        if yes {
-            // The yes covers this log across the project. Only the account named on
-            // the button gets a new sign-in, even when two share a provider.
+        if yes && let Some(task) = renew_on {
             sqlx::query(
                 "UPDATE log_readers AS l SET (person,sign_outs)=(a.observed_person,a.sign_outs)
                 FROM accounts a, rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
                 WHERE l.space=?1 AND t.project=?2 AND l.artifact=?3 AND l.account=?4
-                AND r.space=l.space AND r.id=l.rollout AND r.ended IS NULL
+                AND r.space=l.space AND r.id=l.rollout AND r.ended IS NULL AND r.task=?5
                 AND a.space=l.space AND a.id=l.account
                 AND a.signed_out IS NOT 1",
             )
@@ -605,9 +604,10 @@ impl Store {
             .bind(project)
             .bind(artifact)
             .bind(account)
+            .bind(task)
             .execute(&mut *tx)
             .await?;
-        } else {
+        } else if !yes {
             stop_readers(&mut tx, space, project, (artifact, &provider)).await?;
         }
         tap.record(&mut tx, &what, artifact, Some(project)).await?;

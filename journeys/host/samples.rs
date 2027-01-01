@@ -1521,9 +1521,9 @@ pub fn folders(up: Option<&str>) -> Folders {
 pub fn lead(status: LeadStatus) -> Lead {
     let working = status == LeadStatus::Working;
     Lead {
-        sign_in_changed: None,
+        sign_in_changed: (status == LeadStatus::Stopped).then_some(true),
         account_id: s("codex"),
-        starts_itself: true,
+        starts_itself: status != LeadStatus::Stopped,
         asks: working.then(asks),
         status,
         had: 9,
