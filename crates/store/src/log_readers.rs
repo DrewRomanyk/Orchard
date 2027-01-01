@@ -202,6 +202,7 @@ pub(crate) struct Reader {
     asks: Asks,
     pub waits_since: Option<i64>,
     pub kept: bool,
+    recognises_return: bool,
     sign_in_notice: Option<&'static str>,
 }
 
@@ -228,9 +229,11 @@ impl Reader {
             bool,
             bool,
             bool,
+            bool,
         );
         let row: Option<Row> = sqlx::query_as(concat!(
-            "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept,l.sign_outs IS NULL, NOT ",
+            "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept,
+            l.person IS NOT NULL OR l.known_as IS NOT NULL, l.sign_outs IS NULL, NOT ",
             crate::beforehand::confirmed_sign_in!("a", "l.person", "l.sign_outs", "l.known_as"),
             " FROM log_readers l JOIN accounts a ON a.space=l.space AND a.id=l.account
             WHERE l.space=? AND l.rollout=?"
@@ -240,7 +243,19 @@ impl Reader {
         .fetch_optional(tx)
         .await?;
         Ok(row.map(
-            |(phase, artifact, account, model, effort, waits_since, kept, earlier, changed)| Self {
+            |(
+                phase,
+                artifact,
+                account,
+                model,
+                effort,
+                waits_since,
+                kept,
+                recognises_return,
+                earlier,
+                changed,
+            )| Self {
+                recognises_return,
                 sign_in_notice: crate::beforehand::sign_in_notice(changed, earlier),
                 space: space.into(),
                 rollout: rollout.into(),
@@ -344,9 +359,12 @@ impl Reader {
             return Ok(Err(Stop::Blocked(why.into())));
         }
         if let Some(notice) = self.sign_in_notice {
-            return Ok(Err(Stop::Owner(format!(
-                "{notice} Check who is signed in and allow the reader again."
-            ))));
+            let why = format!("{notice} Check who is signed in and allow the reader again.");
+            return Ok(Err(if self.recognises_return {
+                Stop::Blocked(why)
+            } else {
+                Stop::Owner(why)
+            }));
         }
         let trigger = Trigger::LogsBeforeStep;
         let account = &self.account;

@@ -5057,24 +5057,73 @@ fn unchecked_schedule(page: &orchard_store::AfterPause, task: &str, reads: bool)
     assert_eq!((flag.task.as_str(), flag.reads), (task, reads));
 }
 
+async fn confirmed_release() -> Result<(Menu, String)> {
+    let mut menu = named_menu("data", "ask me", &block(STEPS)).await?;
+    let mut result = String::new();
+    for phase in 0..PHASES.len() {
+        result = menu.desk.accept(&menu.task, phase).await?;
+    }
+    menu.desk
+        .store
+        .report(repository(&menu.task, &result, true))
+        .await?;
+    let first = menu.tick().await?;
+    assert!(matches!(first, Next::Asks(Ask::IsLive(_))), "{first:?}");
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0]);
+    Ok((menu, result))
+}
+
+#[tokio::test]
+async fn resume_has_no_next_step_at_the_final_share_even_without_merge_evidence() -> Result<()> {
+    let (mut menu, result) = confirmed_release().await?;
+    menu.later(DAY).await?;
+    menu.later(2 * DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+    for lost in [false, true] {
+        if lost {
+            menu.desk.restart().await?;
+            menu.look_at_flag().await?;
+        }
+        let pause = i64::from(lost);
+        done(
+            menu.desk
+                .store
+                .pause(tap(), &menu.desk.project, pause, Running::MayFinish)
+                .await?,
+        );
+        menu.tick().await?;
+        let page = menu.paused_flag(pause + 1).await?;
+        done(
+            menu.desk
+                .store
+                .go_on(tap(), &menu.desk.project, pause + 1, &[])
+                .await?,
+        );
+        if lost {
+            menu.desk
+                .store
+                .report(repository(&menu.task, &result, true))
+                .await?;
+        }
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+        assert!(
+            page.flags.is_empty()
+                && page.unchecked_flags.is_empty()
+                && page.changed_flags.is_empty(),
+            "lost={lost}"
+        );
+    }
+    Ok(())
+}
+
 /// The owner said that it is live. Then nobody can tell for a while whether it is merged.
 #[tokio::test]
 async fn resume_remembers_the_release_yes_while_the_merge_is_unknown() -> Result<()> {
     for lost in [false, true] {
-        let mut menu = named_menu("data", "ask me", &block(STEPS)).await?;
-        let mut result = String::new();
-        for phase in 0..PHASES.len() {
-            result = menu.desk.accept(&menu.task, phase).await?;
-        }
-        menu.desk
-            .store
-            .report(repository(&menu.task, &result, true))
-            .await?;
-        let first = menu.tick().await?;
-        assert!(matches!(first, Next::Asks(Ask::IsLive(_))), "{first:?}");
-        done(menu.yes(&menu.asked().await?).await?);
-        menu.tick().await?;
-        assert_eq!(menu.wrote, [10.0]);
+        let (mut menu, result) = confirmed_release().await?;
         if lost {
             menu.desk.restart().await?;
             menu.look_at_flag().await?;

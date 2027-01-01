@@ -1020,6 +1020,7 @@ pub fn after_pause(
     if at.off || matches!(given.live, Live::OwnerSays(_)) {
         return Err(PauseStop::Owner);
     }
+    let to = schedule.after(at.share).ok_or(PauseStop::Ended)?.share;
     // A missing merge reading can hide a release the owner already confirmed.
     if schedule.runs_in.is_none() && !matches!(given.live, Live::Yes) {
         return Err(if live_confirmed {
@@ -1036,7 +1037,6 @@ pub fn after_pause(
     };
     // Apply the same step and log permissions even if the rollout stopped
     // before it reached them. A reader already running need not start again.
-    let to = schedule.after(at.share).ok_or(PauseStop::Ended)?.share;
     let automatic = !schedule.needs_tap(at.share, given.hold == Some(Hold::NeedsPerson));
     let (moves, reads) = match after_checks(schedule, given, at).1 {
         Next::Up(_) => (true, false),
