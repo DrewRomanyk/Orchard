@@ -5,9 +5,9 @@ import { heldBy, LABELS } from "./labels.mjs";
 
 const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
 const PAGE = "pageInfo { hasNextPage endCursor }";
-const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository commit { oid } author { ${WHO} }`;
+const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository commit { oid } author { ${WHO} ... on Node { id } }`;
 
-const ASKED = "__typename ... on Actor { login } ... on Team { combinedSlug }";
+const ASKED = "__typename ... on Node { id } ... on Actor { login } ... on Team { combinedSlug }";
 
 // Of the commit itself. The rollup has them too, but there is none while every workflow waits for somebody's yes.
 const SUITES = "checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion updatedAt workflowRun { runNumber event workflow { databaseId name } } } }";
@@ -102,22 +102,32 @@ async function withoutApproval(host, id, asked, opinions, version) {
   const last = new Map();
   for (const { __typename, createdAt, requestedReviewer: one } of asked) {
     if (!one) return null;
-    if (one.__typename !== "Bot") last.set(`${one.__typename}/${one.login ?? one.combinedSlug}`, { ...one, at: createdAt, waits: __typename === "ReviewRequestedEvent" });
+    if (one.__typename !== "Bot") {
+      if (!one.id) return null;
+      last.set(one.id, { ...one, at: createdAt, waits: __typename === "ReviewRequestedEvent" });
+    }
   }
   const waits = [...last.values()].filter((one) => one.waits);
   const since = ({ at }) => opinions.filter(({ state, commit, submittedAt }) => state === "APPROVED" && commit?.oid === version && submittedAt > at);
-  const people = waits.filter(({ login }) => login);
-  const teams = waits.filter(({ login }) => !login);
-  const left = people.filter((one) => !since(one).some(({ author }) => author?.login === one.login)).map(({ login }) => login);
+  const people = waits.filter((one) => one.__typename !== "Team");
+  const teams = waits.filter((one) => one.__typename === "Team");
+  if (waits.some((one) => since(one).some(({ author }) => !author?.id))) return null;
+  const left = people.filter((one) => !since(one).some(({ author }) => author.id === one.id)).map(({ login }) => login);
   const names = (all) => [...left, ...all.map(({ combinedSlug }) => combinedSlug)];
   if (!teams.some((team) => since(team).length)) return names(teams);
   // Only this needs a right to see teams.
   const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid
-    behalf: latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { fullDatabaseId onBehalfOf(first: 100) { pageInfo { hasNextPage } nodes { combinedSlug } } } } } } }`, { id });
+    behalf: latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { fullDatabaseId onBehalfOf(first: 100) { pageInfo { hasNextPage } nodes { id } } } } } } }`, { id });
   const { pageInfo, nodes } = node.behalf ?? {};
-  if (hidden.size || node.headRefOid !== version || !nodes || [pageInfo, ...nodes.map(({ onBehalfOf }) => onBehalfOf.pageInfo)].some(({ hasNextPage }) => hasNextPage)) return null;
-  const of = new Map(nodes.map(({ fullDatabaseId, onBehalfOf }) => [fullDatabaseId, onBehalfOf.nodes]));
-  return names(teams.filter((team) => !since(team).some(({ fullDatabaseId }) => of.get(fullDatabaseId)?.some((one) => one?.combinedSlug === team.combinedSlug))));
+  if (hidden.size || node.headRefOid !== version || !nodes || pageInfo?.hasNextPage !== false) return null;
+  const of = new Map();
+  for (const review of nodes) {
+    const named = review?.onBehalfOf;
+    if (!review?.fullDatabaseId || named?.pageInfo?.hasNextPage !== false || !named.nodes || named.nodes.some((one) => !one?.id)) return null;
+    of.set(review.fullDatabaseId, named.nodes);
+  }
+  if (teams.some((team) => since(team).some(({ fullDatabaseId }) => !of.has(fullDatabaseId)))) return null;
+  return names(teams.filter((team) => !since(team).some(({ fullDatabaseId }) => of.get(fullDatabaseId).some((one) => one.id === team.id))));
 }
 
 export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed }) {
