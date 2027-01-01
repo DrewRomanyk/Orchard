@@ -1520,7 +1520,7 @@ sent! {
         onto: bool,
         /// It was opened as a draft, or should be.
         draft: bool,
-        /// The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+        /// The approved design let Orchard send it, and this change has no accepted result yet.
         /// `result_id` can then be one that waits for its checks, or that was sent back.
         before_yes: bool,
         /// The save whose files it has, as in `PhaseResult.commit`.

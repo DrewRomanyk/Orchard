@@ -5815,7 +5815,7 @@ export type SentPullRequest = {
   /** It was opened as a draft, or should be. */
   draft: boolean,
   /**
-   * The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+   * The approved design let Orchard send it, and this change has no accepted result yet.
    * `result_id` can then be one that waits for its checks, or that was sent back.
    */
   beforeYes: boolean,

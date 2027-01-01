@@ -841,6 +841,10 @@ impl Earlier<'_> {
             Stood::Open if same => {
                 format!("Pull request #{number} was opened for this result already.")
             }
+            Stood::Merged if same && !self.as_sent => format!(
+                "Pull request #{number} was merged after its branch changed. Check whether your work is in {}.",
+                what.base
+            ),
             Stood::Merged if same => format!(
                 "Pull request #{number} was merged with this result, so there is nothing to send. \
                  If Orchard does not find your work in {}, say it by hand.",
@@ -2112,7 +2116,8 @@ impl Orchard {
                     Some(project) if is_base(project, &one.what.base) => &one.what.base,
                     _ => "the project's base branch",
                 },
-                newest: one.accepted.as_deref() == Some(result),
+                // The acceptance read with the sending can be newer than the one in the inbox.
+                newest: one.accepted.is_some(),
                 let_be: one.let_be,
             });
             all.insert(change.clone(), show::after_yes(last, way));

@@ -4041,9 +4041,8 @@ fn opened_for_review(by_rule: bool) -> (Desk, Orchard, String, Value) {
     (desk, orchard, task, sent)
 }
 
-fn review_again(by_rule: bool) {
-    let (desk, orchard, task, sent) = opened_for_review(by_rule);
-    let was = orchard.task(&task);
+fn accept_review_again(orchard: &Orchard, task: &str) {
+    let was = orchard.task(task);
     let review = phase(&was, "Review");
     let body = json!({ "resultId": review["result"]["id"], "publication": 1, "undoes": [],
         "closes": [], "saves": [], "note": "Look again." });
@@ -4051,10 +4050,15 @@ fn review_again(by_rule: bool) {
         &format!("/api/phases/{}/reopen", text(&review["id"])),
         &body,
     );
-    assert_eq!(orchard.task(&task)["pullRequest"]["holdsAccepted"], false);
-    orchard.resume(&task, "Review");
-    orchard.until_status(&task, "Review", "result");
-    orchard.accept(&task, "Review", true);
+    assert_eq!(orchard.task(task)["pullRequest"]["holdsAccepted"], false);
+    orchard.resume(task, "Review");
+    orchard.until_status(task, "Review", "result");
+    orchard.accept(task, "Review", true);
+}
+
+fn review_again(by_rule: bool) {
+    let (desk, orchard, task, sent) = opened_for_review(by_rule);
+    accept_review_again(&orchard, &task);
     assert_eq!(says(&orchard, &task), ["needs_you to_merge"]);
     let now = orchard.task(&task);
     assert_ne!(phase(&now, "Review")["result"]["id"], sent["resultId"]);
@@ -4107,4 +4111,49 @@ fn after_another_implementation_the_pull_request_still_needs_the_new_files() {
     assert_eq!(orchard.get(&pull_request(&task))["sends"]["onto"], 7);
     assert_eq!(desk.merges(), 0);
     orchard.stop();
+}
+
+#[test]
+fn home_read_during_a_second_review_does_not_ask_for_the_same_files() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "way read");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let task = orchard.add_task(&project, "Louder");
+    accept_all(&orchard, &task);
+    let path = pull_request(&task);
+    orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
+    desk.is_there_once(&orchard, &task);
+    let before = says(&orchard, &task);
+    hold.on();
+    let during = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| says(&orchard, &task));
+        hold.until_there();
+        accept_review_again(&orchard, &task);
+        hold.go_on();
+        reading.join().unwrap()
+    });
+    assert_eq!(says(&orchard, &task), before);
+    assert_eq!(during, before);
+}
+
+#[test]
+fn a_merge_of_a_replaced_head_does_not_claim_the_reviewed_work() {
+    let (desk, orchard, task, _) = opened_for_review(false);
+    accept_review_again(&orchard, &task);
+    at_github(&desk, |one| {
+        one["state"] = "closed".into();
+        one["merged_at"] = "2026-01-01T00:00:00Z".into();
+        one["merge_commit_sha"] = "2".repeat(40).into();
+        one["head"]["sha"] = "1".repeat(40).into();
+    });
+    let (status, why) = orchard.try_get(&pull_request(&task)).unwrap();
+    assert_eq!(status, 422, "{why}");
+    assert_eq!(
+        why["message"],
+        "Pull request #7 was merged after its branch changed. Check whether your work is in main."
+    );
+    assert_eq!(desk.merges(), 0);
 }

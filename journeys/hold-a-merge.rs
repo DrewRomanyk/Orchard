@@ -4171,6 +4171,29 @@ async fn the_preview_of_both_ways_to_finish_matches_the_rule_after_the_tap() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn an_older_sending_without_history_holds_only_its_own_result() -> Result<()> {
+    let change = stack().await?;
+    let (desk, task) = (&change.desk, &change.task);
+    change.sql("DELETE FROM sending_results").await?;
+    let all = desk.store.sendings_of("home", &[task]).await?;
+    let both = &all[task];
+    assert_eq!(both.len(), 2);
+    for one in both {
+        assert_eq!(one.accepted.as_ref(), Some(&one.what.result));
+    }
+    assert_eq!(both[0].what.files, both[1].what.files);
+    desk.take_back(task).await?;
+    let next = desk.accept_all(task).await?;
+    change.sql("DELETE FROM sending_results").await?;
+    let all = desk.store.sendings_of("home", &[task]).await?;
+    for one in &all[task] {
+        assert_ne!(one.what.result, next);
+        assert_eq!(one.accepted.is_some(), one.id == "s-1");
+    }
+    Ok(())
+}
+
 /// Both the look at the repository and a start waiting for this task use precisely
 /// the commits of the accepted change. None of its neighbours can borrow a squash.
 #[tokio::test]
@@ -4263,28 +4286,5 @@ async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<
         Some(&current)
     );
     commits(Some(&current), true, false).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_older_sending_without_history_holds_only_its_own_result() -> Result<()> {
-    let change = stack().await?;
-    let (desk, task) = (&change.desk, &change.task);
-    change.sql("DELETE FROM sending_results").await?;
-    let all = desk.store.sendings_of("home", &[task]).await?;
-    let both = &all[task];
-    assert_eq!(both.len(), 2);
-    for one in both {
-        assert_eq!(one.accepted.as_ref(), Some(&one.what.result));
-    }
-    assert_eq!(both[0].what.files, both[1].what.files);
-    desk.take_back(task).await?;
-    let next = desk.accept_all(task).await?;
-    change.sql("DELETE FROM sending_results").await?;
-    let all = desk.store.sendings_of("home", &[task]).await?;
-    for one in &all[task] {
-        assert_ne!(one.what.result, next);
-        assert_eq!(one.accepted.is_some(), one.id == "s-1");
-    }
     Ok(())
 }

@@ -3526,7 +3526,10 @@ export class Mock {
         this.#staged(task);
         if (task.wish?.state === "waits") task.wish.state = "asks";
         const [sent, last] = [task.pullRequest, task.phaseDetails.findLast((p) => !p.readOnly)?.result];
-        if (sent?.beforeYes && last?.commit === sent.work) Object.assign(sent, { beforeYes: false, holdsAccepted: true, resultId: this.#delivered(task) });
+        if (sent?.beforeYes) {
+          sent.beforeYes = false;
+          if (last?.commit === sent.work) Object.assign(sent, { holdsAccepted: true, resultId: this.#delivered(task) });
+        }
         if (!then) this.#later(20, () => this.merged(task.id));
       }
       this.#unblock(task);

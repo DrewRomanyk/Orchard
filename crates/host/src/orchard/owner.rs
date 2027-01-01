@@ -1072,7 +1072,7 @@ impl Orchard {
                     ..becomes
                 });
             }
-            sent.before_yes = one.of_design && one.accepted.is_none();
+            sent.before_yes = one.of_design && view.line.result.is_none();
         }
         facts.wish = self.wish_on_page(view, project).await?;
         facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;
