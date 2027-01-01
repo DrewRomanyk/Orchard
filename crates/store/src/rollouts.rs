@@ -1443,6 +1443,16 @@ impl RolloutView {
     }
 }
 
+// Reaching the last share is still an increase. Once there, the schedule cannot end
+// (and cleanup cannot begin) until the whole task runs.
+fn flag_wait(schedule: &Schedule, share: Option<f64>) -> FlagWait {
+    if share.is_some_and(|share| schedule.after(share).is_none()) {
+        FlagWait::End
+    } else {
+        FlagWait::Increase
+    }
+}
+
 /// A named schedule can narrow the list for an increase only. The same proof is checked again
 /// at launch, because a merge, an owner's word or a deployment can change while a move waits.
 async fn live_now(tx: &mut SqliteConnection, row: &SqliteRow, wait: FlagWait) -> Result<Live> {
@@ -1829,7 +1839,7 @@ pub(crate) async fn after_pause(
         logs,
         share,
         as_agreed,
-        live: &live_now(tx, &row, share.is_some_and(|s| schedule.after(s).is_none())).await?,
+        live: &live_now(tx, &row, flag_wait(&schedule, share)).await?,
         numbers: &measured_of(row.try_get("measured")?)?,
         hold: match held(tx, &row, &flag.digest).await? {
             Yes(()) => None,
@@ -2581,16 +2591,7 @@ impl Store {
             return Ok(FlagMove::Stale);
         };
         let schedule = schedule_of(row.try_get("schedule")?)?;
-        // Reaching the last share is still an increase. Once there, the schedule cannot end
-        // (and cleanup cannot begin) until the whole task runs.
-        let wait = if there
-            .share
-            .is_some_and(|share| schedule.after(share).is_none())
-        {
-            FlagWait::End
-        } else {
-            FlagWait::Increase
-        };
+        let wait = flag_wait(&schedule, there.share);
         let mut live = live_now(&mut tx, &row, wait).await?;
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
