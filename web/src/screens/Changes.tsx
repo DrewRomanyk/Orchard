@@ -14,6 +14,7 @@ import { More, Quote } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
 import { count, isRunning, list } from "../ui/words.ts";
+import { DecideTogether } from "./DecideTogether.tsx";
 import { ChangeLines } from "./ChangeLines.tsx";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
@@ -54,6 +55,7 @@ export function Changes(of: Shows) {
   return (
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={task.change ? changesMerged && mergedSay(changesMerged) : listed.length === 0 && "Nothing yet"}>
       {task.review && <Reviews of={task.review} task={task} />}
+      {task.change && <DecideTogether key={task.id} task={wholeOf(task)} />}
       {task.change ? <><ChangeLines task={task}><Work {...of} made={made} listed={listed} pulls={null} /></ChangeLines>{pulls}</> : <Work {...of} made={made} listed={listed} pulls={pulls} />}
     </Part>
   );

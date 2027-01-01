@@ -189,6 +189,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
  * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
  * GET    /api/artifacts/:id/review-merge    MergeReview   Proof and comparison of one open pull request
+ * POST   /api/tasks/:id/decide-changes DecideChanges → ChangeDecisions   Preview or accept selected changes together
  * POST   /api/artifacts/:id/confirm-merge ConfirmMerge → Artifact   Accepts this work and approves one merge
  * POST   /api/artifacts/:id/withdraw-merge WithdrawMerge → Artifact   Ends this pending confirmation
  * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap

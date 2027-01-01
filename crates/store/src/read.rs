@@ -2699,7 +2699,7 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
 }
 
 /// All tasks of a space, or one, with what a list shows of them.
-async fn summaries(
+pub(crate) async fn summaries(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,

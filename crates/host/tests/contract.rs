@@ -1002,6 +1002,20 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ),
         ("Artifact", vec![json(&artifact()), json(&bare)]),
         (
+            "ChangeDecisions",
+            vec![
+                json(&change_decisions()),
+                json(&ChangeDecisions {
+                    shown: Some(s("this")),
+                    ..change_decisions()
+                }),
+            ],
+        ),
+        (
+            "ChangeDecision",
+            change_decisions().rows.iter().map(json).collect(),
+        ),
+        (
             "MergeReview",
             vec![
                 json(&merge_review()),
@@ -1093,6 +1107,7 @@ const PARTS: &[&str] = &[
     "AskedOutside",
     "ChangeFacts",
     "ChangeOut",
+    "ChangePick",
     "ChangeThere",
     "ChangesMerged",
     "ChosenPerson",
@@ -1386,6 +1401,7 @@ fn the_host_reads_what_the_client_sends() {
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
+            "DecideChanges" => reads::<DecideChanges>(name, &body, required),
             "ConfirmMerge" => reads::<ConfirmMerge>(name, &body, required),
             "WithdrawMerge" => reads::<WithdrawMerge>(name, &body, required),
             "HoldMerge" => reads::<HoldMerge>(name, &body, required),

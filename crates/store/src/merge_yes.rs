@@ -364,30 +364,51 @@ impl Store {
         {
             return Ok(Refusal::EffectsChanged.into());
         }
+        let (number, project) =
+            match Self::accept_reviewed(&mut tx, tap.space, tap.owner, at, &now, true).await? {
+                Ok(done) => done,
+                Err(why) => return Ok(why.into()),
+            };
+        tap.record(&mut tx, &what, at.task, project.as_deref())
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(number.expect("a merge was requested")))
+    }
+
+    /// The caller compares the review and rolls back this row on refusal,
+    /// including a refusal found after recording the acceptance.
+    pub(crate) async fn accept_reviewed(
+        tx: &mut SqliteConnection,
+        space: &str,
+        owner: &str,
+        at: ReviewAt<'_>,
+        now: &MergeBasis,
+        merge: bool,
+    ) -> Result<Result<(Option<i64>, Option<String>), Refusal>> {
         let busy: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM merge_yes WHERE space=?1 AND (artifact=?2 OR sending=?3)
                 AND ended IS NULL) OR EXISTS (SELECT 1 FROM open_actions WHERE space=?1 AND artifact=?2
                 AND state IN ('running','unsure','asked'))"
         ).bind(space).bind(at.artifact).bind(at.sending).fetch_one(&mut *tx).await?;
         if busy {
-            return Ok(Refusal::StillUnsure.into());
+            return Ok(Err(Refusal::StillUnsure));
         }
-        let Some(proposal) = Proposal::read(&mut tx, space, at.result).await? else {
-            return Ok(Refusal::Outdated.into());
+        let Some(proposal) = Proposal::read(tx, space, at.result).await? else {
+            return Ok(Err(Refusal::Outdated));
         };
         if !now.accepted {
             if proposal.facts.status != Status::Result || !proposal.waits(&now.files) {
-                return Ok(Refusal::Outdated.into());
+                return Ok(Err(Refusal::Outdated));
             }
-            let setting = crate::who_accepts::in_force(&mut tx, space, &proposal.phase).await?;
+            let setting = crate::who_accepts::in_force(tx, space, &proposal.phase).await?;
             proposal
                 .decide(
-                    &mut tx,
+                    tx,
                     space,
                     at.result,
                     &Decided {
                         verdict: "accepted",
-                        by: tap.owner,
+                        by: owner,
                         note: "",
                         despite_checks: false,
                         only_accept: true,
@@ -400,20 +421,24 @@ impl Store {
                     },
                 )
                 .await?;
-            if crate::lines::of_task(&mut tx, space, at.task).await?.len() < 2 {
-                crate::draft_rights::end(&mut tx, (space, at.task), tap.owner).await?;
+            if crate::lines::of_task(tx, space, at.task).await?.len() < 2 {
+                crate::draft_rights::end(tx, (space, at.task), owner).await?;
             }
-            let current = at.read(&mut tx, space).await?;
+            let current = at.read(tx, space).await?;
             if !current.is_some_and(|next| {
                 next.accepted
                     && next.evidence == now.evidence
                     && next.terms == now.terms
                     && next.another() == now.another()
             }) {
-                return Ok(Refusal::Outdated.into());
+                return Ok(Err(Refusal::Outdated));
             }
         }
-        let when = tick(&mut tx).await?;
+        let project = proposal.facts.is_for.project().map(str::to_owned);
+        if !merge {
+            return Ok(Ok((None, project)));
+        }
+        let when = tick(tx).await?;
         let t = at.target;
         let number = sqlx::query_scalar(
             "INSERT INTO merge_yes(space,task,sending,artifact,result,design,head,base,difference,
@@ -433,14 +458,11 @@ impl Store {
         .bind(&now.terms)
         .bind(json(t))
         .bind(now.another())
-        .bind(tap.owner)
+        .bind(owner)
         .bind(when)
         .fetch_one(&mut *tx)
         .await?;
-        tap.record(&mut tx, &what, at.task, proposal.facts.is_for.project())
-            .await?;
-        tx.commit().await?;
-        Ok(Tapped::Done(number))
+        Ok(Ok((Some(number), project)))
     }
 
     pub async fn withdraw_merge(

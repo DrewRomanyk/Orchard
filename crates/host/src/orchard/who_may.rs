@@ -1445,6 +1445,43 @@ fn limits(given: &[InputLimit]) -> Reply<BTreeMap<String, Limit>> {
     Ok(all)
 }
 
+impl store::ListRules for AllKinds {
+    fn kind(&self, there: &ArtifactView) -> Option<store::OfKind> {
+        let known = self.named(&there.kind)?;
+        (known.kind.icon.as_deref() == Some("pull_request")
+            && known.may_run()
+            && there.why.is_none())
+        .then(|| known.of_kind(there))
+    }
+
+    fn says(
+        &self,
+        there: &ArtifactView,
+        one: &store::RuleHere,
+        after: Merging,
+        below: Option<&str>,
+        progress: Option<store::ActionProgress>,
+    ) -> Option<String> {
+        let known = self.named(&there.kind)?;
+        let action = known.action_at(there, "merge")?;
+        if action.rests.is_some() || action.impossible(&one.fields).is_some() {
+            return None;
+        }
+        let automatic = merge_by_rule(
+            one,
+            &known.of_kind(there),
+            &known.fields_at(there),
+            after,
+            below,
+        );
+        let merge = merge_progress(automatic, progress)?;
+        let name = there.link.as_deref().unwrap_or(&there.theirs);
+        merge
+            .on_acceptance
+            .then(|| format!("{name} — {}", merge.says))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

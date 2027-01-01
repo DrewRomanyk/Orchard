@@ -209,3 +209,61 @@ test("a task with one change looks as before", async ({ page, orchard }) => {
   await expect(lines(page)).toHaveCount(0);
   await expect(page.locator("#main")).not.toContainText("merged");
 });
+
+test("one yes keeps each commit, its choice of merge and the reason another change stayed out", async ({ page, orchard }) => {
+  const task = several(orchard.mock);
+  task.plan.words = [];
+  const [first, second, third] = task.changes!;
+  const sent = first!.pullRequest!;
+  for (const [index, line] of [first!, second!].entries()) {
+    const number = index + 7;
+    const head = String(number).repeat(40);
+    const artifactId = `pull-${number}`;
+    line.pullRequest = { ...sent, number, artifactId, title: line.title, stands: "open", commit: head, address: `https://github.com/tide/timer/pull/${number}` };
+    orchard.mock.artifacts.mergeReviews.set(artifactId, {
+      taskId: task.id, number, resultId: line.id, design: 2, summary: line.title,
+      repository: sent.repository, account: "kim", method: "squash", head, base: sent.base, tip: "2".repeat(40),
+      changes: { from: "3".repeat(40), to: head, of: head, files: [], more: [] }, evidence: [], gaps: [],
+      accepted: index === 0, withoutChecks: index === 1, acceptance: "This permits this merge.",
+      checks: index === 1 ? "There are no checks." : "The checks passed.", reviews: "The review cleared this work.",
+      conditions: "Wait for holds to end.", shown: `review-${number}`,
+    });
+  }
+  orchard.mock.changed([task.id], [task.projectId]);
+  const bodies: import("../../src/api/types.ts").DecideChanges[] = [];
+  await page.route("**/api/tasks/t-late/decide-changes", async (route) => {
+    const body = route.request().postDataJSON() as typeof bodies[number];
+    bodies.push(body);
+    const preview = body.shown === "preview";
+    const rows = body.picks.map(({ line, head }) => ({
+      line, head, effects: line === second!.id ? ["This finishes the task."] : [],
+      ...(!preview && (line === first!.id ? { refused: "The commit moved." } : { confirmation: 3 })),
+    }));
+    await route.fulfill({ json: { rows, ...(preview && { shown: "both" }) } });
+  });
+  await orchard.open("tasks/t-late");
+  await page.getByRole("button", { name: "Review changes together" }).click();
+  const list = page.getByRole("region", { name: "Review changes together" });
+  await expect(list.getByRole("region", { name: third!.title })).toContainText("Left out.");
+  const accept = list.getByRole("checkbox", { name: /Accept Refuse/ });
+  await expect(accept).toBeChecked();
+  const unchecked = list.getByRole("checkbox", { name: "Merge #8 without checks" });
+  await expect(list.getByRole("checkbox", { name: "Merge #7" })).not.toBeChecked();
+  await list.getByRole("checkbox", { name: /Merge all/ }).check();
+  await expect(unchecked).not.toBeChecked();
+  await accept.uncheck();
+  await expect(unchecked).toBeDisabled();
+  await accept.check();
+  await unchecked.check();
+  await list.getByRole("button", { name: "Review choices" }).click();
+  await expect(list).toContainText("This finishes the task.");
+  await audit(page);
+  await list.getByRole("button", { name: "Yes to all (2)" }).click();
+  await expect(list).toContainText("The commit moved.");
+  await expect(list).toContainText("Merge confirmed.");
+  expect(bodies.map(({ shown }) => shown)).toEqual(["preview", "both"]);
+  expect(bodies[1]!.picks).toEqual(bodies[0]!.picks);
+  expect(bodies[1]!.picks).toEqual([first!,second!].map(({ id, pullRequest }, i) => ({
+    line: id, artifact: pullRequest!.artifactId, review: `review-${i + 7}`, head: pullRequest!.commit, merge: true, withoutChecks: i === 1,
+  })));
+});

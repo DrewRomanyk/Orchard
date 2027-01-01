@@ -264,7 +264,7 @@ test("the owner confirms only the comparison opened on this change and can withd
     repository: "tide/timer", account: "kim", method: "squash", head, base: "main", tip: "2".repeat(40),
     changes: { from: "3".repeat(40), to: head, of: head, files: [], more: [] },
     gaps: ["Not tried offline."], evidence: [{ claim: "It keeps the receipt.", method: "Print it.", observed: "One receipt.", commit: head, current: true }],
-    acceptance: "This accepts only this work.", checks: "The project checks passed.", reviews: "The review was clear.",
+    accepted: false, withoutChecks: false, acceptance: "This accepts only this work.", checks: "The project checks passed.", reviews: "The review was clear.",
     conditions: "Your rules stay as they are.", hold: "The merge waits for the hold to end.", shown: "first comparison",
   });
   await orchard.open(PULL);
