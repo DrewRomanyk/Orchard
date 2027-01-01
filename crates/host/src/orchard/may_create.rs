@@ -459,7 +459,7 @@ impl Orchard {
         }))
     }
 
-    pub(super) async fn opening_rule(
+    async fn opening_rule(
         &self,
         project: &str,
         task: &str,
@@ -470,6 +470,30 @@ impl Orchard {
         } else {
             self.store.create_rule(SPACE, project).await?
         })
+    }
+
+    pub(super) async fn opening_on_task(
+        &self,
+        project: &ProjectView,
+        task: &str,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<()> {
+        for design in [true, false] {
+            let Some(rule) = self.opening_rule(&project.id, task, design).await? else {
+                continue;
+            };
+            if let Ok((_, Some(new))) = self.how_now(project).await
+                && let Some(creates) = opens_by(&new, &rule)
+            {
+                grants.opening(
+                    rule.right.who,
+                    design,
+                    as_draft(&rule.right, None, Some(creates)),
+                );
+                break;
+            }
+        }
+        Ok(())
     }
 
     async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
@@ -506,12 +530,9 @@ impl Orchard {
         let Some((how, Some(new))) = current else {
             return Ok(None);
         };
-        let Some(creates) = &new.creates else {
+        let Some(creates) = opens_by(new, &rule) else {
             return Ok(None);
         };
-        if new.known.kind.name != rule.kind || new.known.shown(creates) != rule.digest {
-            return Ok(None);
-        }
         let wish = self.store.wish(SPACE, &one.line).await?;
         let wish = wish
             .as_ref()
@@ -1374,6 +1395,11 @@ fn nothing_against(now: &Bound) -> Work<'_> {
         title_problem: None,
         now,
     }
+}
+
+fn opens_by<'a>(new: &'a New, rule: &CreateRule) -> Option<&'a Effective> {
+    let creates = new.creates.as_ref()?;
+    (new.known.kind.name == rule.kind && new.known.shown(creates) == rule.digest).then_some(creates)
 }
 
 fn as_draft(right: &Right, wish: Option<&WishView>, creates: Option<&Effective>) -> bool {

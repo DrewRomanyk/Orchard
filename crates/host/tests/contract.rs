@@ -219,7 +219,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "KeptForPerson",
         all(KeptAt::ALL, |level| json(&kept_for_person(level))),
     );
-    add("WouldGoOn", vec![json(&would_go_on())]);
+    let again = WouldGoOn {
+        id: "t-1".into(),
+        about: "review".into(),
+        asks_again: Some(true),
+        says: "Needs your approval again.".into(),
+        ..would_go_on()
+    };
+    add("WouldGoOn", vec![json(&would_go_on()), json(&again)]);
     let parts = all(OptionalPart::ALL, |part| {
         json(&Optional {
             review_group: (part == OptionalPart::Step).then(|| "Review".into()),

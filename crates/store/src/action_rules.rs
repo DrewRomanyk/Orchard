@@ -2914,6 +2914,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_comment_on_the_supplied_pull_request_also_counts_as_a_reply() {
+        let mut kind = OfKind::default();
+        let comment = crate::CanAct {
+            effect: Effect::Comment,
+            accepts_words: true,
+            digest: String::new(),
+            runs: "comment".into(),
+            fixed: Values::new(),
+            who: None,
+            later: None,
+            may_differ: false,
+        };
+        kind.acts.insert("comment".into(), comment);
+        for (name, other) in [
+            ("orchard/pull-request", Action::Answer),
+            ("cafe/pull", Action::Outside),
+        ] {
+            assert_eq!(
+                what_it_is((name, &kind), "comment", &Values::new()),
+                [other, Action::Comment]
+            );
+        }
+    }
+
+    #[test]
     fn a_rule_from_before_reads_and_writes_as_it_was() -> Result<()> {
         let before = r#"{"conditions":[["checks",{"is":"passed"}]],"input":{},"every_hours":null}"#;
         let old = choice("by_itself", before)?;

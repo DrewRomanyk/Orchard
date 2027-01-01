@@ -1499,7 +1499,10 @@ impl Orchard {
                     && one.needs.is_none()
                     && !matches!(
                         one.stands,
-                        Some((Next::Asks(_) | Next::Off(_) | Next::Done, _))
+                        Some((
+                            Next::Asks(_) | Next::Off(_) | Next::Done | Next::Stands(Why::Hold(_)),
+                            _
+                        ))
                     )
                 {
                     grants.schedule();

@@ -289,15 +289,17 @@ impl Orchard {
 }
 
 fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
-    let at = if effect == Action::Open {
-        rules
-            .at(step, effect)
-            .into_iter()
-            .chain(rules.at(step, Action::Push))
-            .min()
-    } else {
-        rules.at(step, effect)
+    // Sending by a rule checks both limits before either operation.
+    let effects = match effect {
+        Action::Push | Action::Open => &[Action::Push, Action::Open][..],
+        _ => std::slice::from_ref(&effect),
     };
+    let at = effects
+        .iter()
+        .filter_map(|&action| rules.at(step, action))
+        .min();
+    // The workflow editor saves exactly the checked actions, including
+    // when only one of opening and pushing was selected.
     let workflow = orchard_core::needs_person::restriction(
         effect,
         Some(step),
@@ -305,7 +307,8 @@ fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
         &[],
         false,
         None,
-    );
+    )
+    .is_some();
     let title = match effect {
         Action::Open => "Open a draft",
         Action::Answer => "Reply",
@@ -316,12 +319,7 @@ fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
         step: step.into(),
         action: effect.name().into(),
         title: title.into(),
-        workflow: if workflow.is_some() {
-            "Ask me"
-        } else {
-            "No limit"
-        }
-        .into(),
+        workflow: if workflow { "Ask me" } else { "No limit" }.into(),
         task: match (at, effect) {
             (Some(_), _) => "Ask me",
             (_, Action::Start | Action::Open | Action::Push | Action::Flag) => "If approved",
@@ -395,15 +393,15 @@ impl Grants {
         }
     }
 
-    pub(super) fn opening(&mut self, rule: &store::CreateRule, design: bool) {
+    pub(super) fn opening(&mut self, who: Who, design: bool, draft: bool) {
         let source = if design {
             "Approved design"
         } else {
             "Project rule"
         };
-        self.opens_ready = !rule.right.draft;
+        self.opens_ready = !draft;
         for action in [Action::Push, Action::Open] {
-            self.record(action, rule.right.who, source);
+            self.record(action, who, source);
         }
     }
 
@@ -498,6 +496,19 @@ fn accepted_by(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn either_limit_stops_the_send_and_the_workflow_keeps_just_the_choice() {
+        for selected in [Action::Open, Action::Push] {
+            let mut rules = store::TaskLimits::default();
+            rules.workflow.push(format!("{}:Build", selected.name()));
+            for action in [Action::Open, Action::Push] {
+                let shown = row("Build", action, &rules);
+                assert_eq!(shown.task, "Ask me");
+                assert_eq!(shown.workflow == "Ask me", action == selected);
+            }
+        }
+    }
 
     #[test]
     fn an_available_check_alone_never_accepts_a_step() {

@@ -255,8 +255,9 @@ fn the_task_names_the_rule_that_opens_and_comments_without_a_tap() {
     accept_all(&host, &task);
     desk.is_there_once(&host, &task);
     until("the comment was written", || desk.comments() == 1);
-    rows(&["push", "open", "answer", "comment"], true);
-    rows(&["change", "merge"], false);
+    // This project uses cafe/pull. Only orchard/pull-request also counts its comments as replies.
+    rows(&["push", "open", "comment"], true);
+    rows(&["answer", "change", "merge"], false);
     assert_eq!(desk.merges(), 0);
 }
 
