@@ -849,6 +849,16 @@
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
       "number": 1,
+      "reviews": {
+        "accountId": "a",
+        "answer": true,
+        "phaseId": "p1",
+        "reviewers": [
+          "github.com/102"
+        ],
+        "rounds": 1,
+        "starts": 2
+      },
       "says": "As soon as the work of this task is handed in, Orchard opens it."
     },
     "followed": [

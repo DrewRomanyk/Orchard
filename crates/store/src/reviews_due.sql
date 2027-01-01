@@ -24,7 +24,7 @@ JOIN results r ON r.space=p.space AND r.phase=p.id AND r.publication=a.publicati
     AND r.decision='accepted' AND NOT r.superseded
 JOIN task_results t ON t.space=a.space AND t.task=a.task AND t.line=p.line AND t.files=r.files AND NOT t.is_out
 JOIN sendings s ON s.space=a.space AND s.task=a.task AND s.line=t.line AND s.files=t.files
-    AND s.state='opened' AND s.stood='open' AND s.later IS NULL AND s.as_sent AND s.is_draft
+    AND s.by_design=a.draft AND s.state='opened' AND s.stood='open' AND s.later IS NULL AND s.as_sent AND s.is_draft
     AND s.commit_id<>'' AND s.verified AND s.by_us AND NOT s.let_be AND s.unsure_since IS NULL
     AND s.host=g.binds->>'host' AND s.repository=g.binds->>'repository' AND s.base=g.binds->>'base'
     AND s.public=g.binds->>'public' AND s.internal=g.binds->>'internal'
@@ -59,12 +59,13 @@ AND a.revision=(SELECT max(number) FROM revisions WHERE space=a.space AND task=a
 AND f.number=(SELECT max(number) FROM beforehand WHERE space=a.space AND task=a.task AND answers IS NULL)
 AND NOT EXISTS (SELECT 1 FROM pauses WHERE space=a.space AND project=p.project AND number>a.pause)
 AND EXISTS (SELECT 1 FROM sendings o WHERE o.space=s.space AND o.task=s.task AND o.line=s.line
-    AND o.artifact=s.artifact AND o.created AND o.onto IS NULL AND o.state='opened')
+    AND o.artifact=s.artifact AND o.by_design=a.draft AND o.created AND o.onto IS NULL AND o.state='opened')
 AND NOT EXISTS (SELECT 1 FROM artifact_links other WHERE other.space=l.space AND other.task=l.task
     AND other.artifact=l.artifact AND other.ended IS NOT NULL)
 AND NOT EXISTS (SELECT 1 FROM artifact_news later WHERE later.space=n.space AND later.artifact=n.artifact
     AND later.entry=n.entry AND later.seq>n.seq)
 AND NOT EXISTS (SELECT 1 FROM drops WHERE space=a.space AND task=a.task AND (taken_up IS NULL OR at>=a.at))
+AND NOT EXISTS (SELECT 1 FROM link_news u WHERE u.space=l.space AND u.link=l.id AND u.seq=n.seq AND u.state='dismissed')
 AND NOT EXISTS (SELECT 1 FROM held_tasks WHERE space=a.space AND task=a.task)
 AND NOT EXISTS (SELECT 1 FROM left_out WHERE space=a.space AND task=a.task AND at>=a.at)
 ORDER BY a.number,n.seq

@@ -800,6 +800,14 @@ impl Orchard {
         let mut shown = show::task(&view, &around);
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
+            reviews: one.reviews.map(|right| HandleReviews {
+                phase_id: right.builder,
+                account_id: right.account,
+                reviewers: right.reviewers,
+                starts: right.starts,
+                rounds: right.rounds,
+                answer: right.answer,
+            }),
             number: one.number,
             says: one.says,
             by: one.by,
@@ -3421,7 +3429,11 @@ impl OwnerDesk for Orchard {
     async fn end_drafts(&self, owner: &str, task: &str, end: EndDrafts) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &end.request_id);
-        did(self.store.end_drafts(tap, task, end.number).await?)?;
+        if end.reviews_only == Some(true) {
+            did(self.store.end_review_reads(tap, task, end.number).await?)?;
+        } else {
+            did(self.store.end_drafts(tap, task, end.number).await?)?;
+        }
         self.changed();
         self.full_task(task).await
     }

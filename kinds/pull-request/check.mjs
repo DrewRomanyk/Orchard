@@ -713,6 +713,10 @@ console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.
     assert(answer.refused, field);
     item[field] = was;
   }
+  for (const invalid of ["null", "", "false", "0", undefined]) {
+    const ask = { ...step.ask, settings: { ...step.ask.settings, orchardReview: invalid } };
+    assert((await play({ ask, outside: step.outside.slice(0, 2) }))[0].refused);
+  }
   const received = { ...line("590", post.body.body, root), viewerDidAuthor: true };
   nodes.push(received);
   const lost = { ask: { ...step.ask, question: "did_it" }, outside: [readThread] };

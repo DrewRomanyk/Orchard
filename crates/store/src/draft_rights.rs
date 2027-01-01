@@ -32,6 +32,7 @@ pub struct DraftRightView {
     pub says: String,
     pub by: String,
     pub at: i64,
+    pub reviews: Option<crate::ReviewPermission>,
 }
 
 /// Those that count, whatever became of them so far. One that is out of this list never comes back,
@@ -277,9 +278,37 @@ pub(crate) async fn view(
     ))
     .bind(space)
     .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((number, says, by, at)) = row else {
+        return Ok(None);
+    };
+    let current = sqlx::query(
+        "SELECT a.builder, coalesce(h.agent,b.account) AS account,
+        a.reviewers, a.starts, a.rounds, a.answer FROM review_rights a
+        JOIN beforehand b ON b.number=a.starts_with AND b.ended IS NULL
+        JOIN beforehand_phases h ON h.number=b.number AND h.phase=a.builder AND NOT h.retired
+        WHERE a.space=? AND a.task=? AND a.draft=? AND a.ended IS NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(number)
     .fetch_optional(tx)
     .await?;
-    Ok(row.map(|(number, says, by, at)| DraftRightView {
+    let reviews = current
+        .map(|row| -> Result<_> {
+            Ok(crate::ReviewPermission {
+                builder: row.try_get("builder")?,
+                account: row.try_get("account")?,
+                reviewers: from_json(row.try_get("reviewers")?)?,
+                starts: row.try_get("starts")?,
+                rounds: row.try_get("rounds")?,
+                answer: row.try_get("answer")?,
+            })
+        })
+        .transpose()?;
+    Ok(Some(DraftRightView {
+        reviews,
         number,
         says,
         by,
@@ -291,6 +320,36 @@ impl Store {
     /// The one that counts for this task now.
     pub async fn draft_right(&self, space: &str, task: &str) -> Result<Option<DraftRightView>> {
         view(&mut *self.0.begin().await?, space, task).await
+    }
+
+    /// The draft number identifies the one review choice made with that same approval.
+    pub async fn end_review_reads(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        draft: i64,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("end review reads", task, draft));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let done = sqlx::query(
+            "UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER)
+            WHERE space=? AND task=? AND draft=? AND ended IS NULL",
+        )
+        .bind(tap.space)
+        .bind(task)
+        .bind(draft)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Ok(Refusal::Outdated.into());
+        }
+        let project = project_of(&mut tx, tap.space, task).await?;
+        tap.record(&mut tx, &what, task, project.as_deref()).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
     }
 
     /// From now on nothing of this task goes to its place without the owner. What is there stays.

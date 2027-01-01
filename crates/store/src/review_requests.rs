@@ -168,7 +168,7 @@ impl Store {
 use crate::{ByItself, DraftRight, commands::Tap, pauses::For, projects::dispatch, values::json};
 use orchard_core::{Disposition, Trigger, review_requests::MOST};
 
-#[derive(serde::Serialize, Debug)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct ReviewPermission {
     pub builder: String,
     pub account: String,
@@ -384,13 +384,19 @@ async fn pending(
         };
         let seen: i64 = row.try_get("at")?;
         let read: i64 = row.try_get("read_at")?;
+        let about = About::Artifact {
+            artifact: &artifact,
+            task: &task,
+        };
+        let can_reply =
+            row.try_get("answer")? && held(tx, space, Action::Answer, about).await?.is_none();
         let next = next(Standing {
             own: true,
             current: true,
             chosen: true,
             evaluate: true,
             wait: row.try_get("working")? || now.saturating_sub(seen) < 30_000 || read < seen,
-            reply: row.try_get("answer")?,
+            reply: can_reply,
             starts_left: row.try_get("left")?,
             rounds: row.try_get("rounds")?,
             answered,
@@ -661,6 +667,7 @@ impl Store {
             Owner::Repair => "The builder recommends a repair.",
             Owner::Unsure => "The builder needs your decision.",
             Owner::Again => "The builder disagreed again.",
+            Owner::NoStart => "The builder cannot start this review.",
             Owner::NoAnswer => "An answer needs you.",
             Owner::Rounds => "The conversation reached its last round.",
             Owner::Starts => "The builder reached the review limit.",
@@ -671,6 +678,17 @@ impl Store {
         sqlx::query("INSERT INTO review_referrals(space,allowed_by,thread,seq,reason,at) VALUES(?,?,?,?,?,?)")
             .bind(space).bind(one.permission).bind(&one.thread).bind(one.seq).bind(says).bind(at)
             .execute(&mut *tx).await?;
+        // A link that only observed this event had no news for the owner. Never revive
+        // a message they already dismissed or pass an assessment to another worker.
+        sqlx::query(
+            "INSERT INTO link_news(space,link,seq,state,wakes) VALUES (?,?,?,'held',0)
+            ON CONFLICT(space,link,seq) DO UPDATE SET state='held',wakes=0 WHERE state='waiting'",
+        )
+        .bind(space)
+        .bind(&one.link)
+        .bind(one.seq)
+        .execute(&mut *tx)
+        .await?;
         tell(&mut tx, space, says, at, std::slice::from_ref(&one.task)).await?;
         tx.commit().await?;
         Ok(true)

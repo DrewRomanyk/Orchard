@@ -132,15 +132,40 @@ use super::{
 use orchard_core::{beforehand::Moment, review_requests::Next};
 use orchard_store::{MayStart, PendingReview};
 
+use std::{collections::BTreeMap, time::Duration};
+use tokio::time::Instant;
+
+// Refreshing the pull request can itself wake the scheduler. When a start is blocked or
+// the service refuses a post, wait for the ordinary retry. A new assessment need not wait.
+#[derive(Default)]
+pub(super) struct Attempts(BTreeMap<i64, (Next, Instant)>);
+
+impl Attempts {
+    fn ready(&mut self, seq: i64, next: Next, now: Instant) -> bool {
+        if self.0.get(&seq).is_some_and(|(last, _)| *last == next) {
+            return false;
+        }
+        self.0.insert(seq, (next, now));
+        true
+    }
+}
+
 impl Orchard {
-    pub(super) async fn handle_reviews(&self) -> Reply<()> {
+    pub(super) async fn handle_reviews(
+        &self,
+        attempts: &mut Attempts,
+        again: Duration,
+    ) -> Reply<()> {
+        attempts.0.retain(|_, (_, at)| at.elapsed() < again);
         let due = self.store.pending_reviews(SPACE, None, now()).await?;
         let mut seen = std::collections::BTreeSet::new();
         for review in due {
             if self.is_closing() {
                 break;
             }
-            if !seen.insert(review.artifact.clone()) {
+            if !seen.insert(review.artifact.clone())
+                || !attempts.ready(review.seq, review.next, Instant::now())
+            {
                 continue;
             }
             if let Err(why) = self.handle_review(&review).await {
@@ -165,7 +190,14 @@ impl Orchard {
             return Ok(());
         };
         match one.next {
-            Next::Evaluate => self.start_reading_reviews(one).await?,
+            Next::Evaluate => {
+                if let Err(why) = self.start_reading_reviews(one).await {
+                    if matches!(why.error, Problem::Busy | Problem::Failed) {
+                        return Err(why);
+                    }
+                    self.refer_review(one, Owner::NoStart).await?;
+                }
+            }
             Next::Ask(reason) => self.refer_review(one, reason).await?,
             Next::Reply => self.reply_to_review(one, &all, turn).await?,
             Next::Wait | Next::Quiet => {}
@@ -193,7 +225,10 @@ impl Orchard {
                 None,
             )
             .await?;
-        if resolved.wait.is_some() || !resolved.may_spend {
+        if !resolved.may_spend {
+            return self.refer_review(one, Owner::NoStart).await;
+        }
+        if resolved.wait.is_some() {
             return Ok(());
         }
         let base = self.no_files().await?;
@@ -313,6 +348,24 @@ impl Orchard {
             operation: format!("review-{}", acting::operation()),
         };
         self.carry_out(known, asked, &one.artifact, turn).await;
-        Ok(())
+        // A refusal before the program asked to write leaves no action. Refer it only
+        // if exactly that request is still waiting to be sent.
+        self.refer_review(one, Owner::NoAnswer).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_cannot_immediately_repeat_a_blocked_attempt() {
+        let mut attempts = Attempts::default();
+        let at = Instant::now();
+        assert!(attempts.ready(7, Next::Evaluate, at));
+        assert!(!attempts.ready(7, Next::Evaluate, at));
+        assert!(attempts.ready(7, Next::Reply, at));
+        assert!(!attempts.ready(7, Next::Reply, at));
+        assert!(attempts.ready(8, Next::Reply, at));
     }
 }

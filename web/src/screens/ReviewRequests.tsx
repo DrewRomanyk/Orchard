@@ -5,6 +5,7 @@ import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { same } from "../ui/shown.ts";
 import { useRead } from "../ui/use.ts";
+import { OneOf } from "./Choices.tsx";
 import type { PickedStep } from "./StepAgents.tsx";
 
 interface Selection { shown: string; reviews: HandleReviews }
@@ -31,6 +32,8 @@ export function useReviewRequests(draft: YesToDrafts | undefined, upstream: Upst
   return { reviews, people, change, name: account.name, repository: upstream.repository };
 }
 
+const counts = (length: number) => Array.from({ length }, (_, i) => ({ value: String(i + 1), name: String(i + 1) }));
+
 export function ReviewRequests({ of, busy }: { of: ReturnType<typeof useReviewRequests>; busy: boolean }) {
   if (!of) return null;
   const { reviews, people, change, name, repository } = of;
@@ -44,9 +47,9 @@ export function ReviewRequests({ of, busy }: { of: ReturnType<typeof useReviewRe
         </Tick>
       ))}
       {!!reviewers.length && <>
-        <label>Up to <select className="min-h-9 min-w-14 rounded-md border bg-background px-2 touch:min-h-touch" value={starts} onChange={(e) => change({ starts: Number(e.target.value) })}>{Array.from({ length: 10 }, (_, i) => <option key={i}>{i + 1}</option>)}</select> {starts === 1 ? "start" : "starts"} on this draft</label>
+        <div className="flex flex-wrap items-center gap-2">Up to <OneOf label="Maximum starts on this draft" value={String(starts)} options={counts(10)} onChange={(n) => change({ starts: Number(n) })} className="w-auto" /> {starts === 1 ? "start" : "starts"} on this draft</div>
         <Tick checked={answer} onTick={(answer) => change({ answer })}>Post the builder’s answers on the pull request</Tick>
-        {answer && <label>Up to <select className="min-h-9 min-w-14 rounded-md border bg-background px-2 touch:min-h-touch" value={rounds} onChange={(e) => change({ rounds: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select> {rounds === 1 ? "answer" : "answers"} per conversation</label>}
+        {answer && <div className="flex flex-wrap items-center gap-2">Up to <OneOf label="Maximum answers per conversation" value={String(rounds)} options={counts(3)} onChange={(n) => change({ rounds: Number(n) })} className="w-auto" /> {rounds === 1 ? "answer" : "answers"} per conversation</div>}
       </>}
     </fieldset>
   );

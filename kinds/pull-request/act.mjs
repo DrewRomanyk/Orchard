@@ -115,8 +115,10 @@ const actions = {
     if (!first.pull_request_url.endsWith(`/pulls/${pr.number}`)) no("This comment belongs to another pull request.");
     // GitHub takes no answer to an answer, only one to the first comment.
     const root = first.in_reply_to_id ?? first.id;
-    const proof = operation.startsWith("review-orchard-") && JSON.parse(settings.orchardReview);
-    if (proof) {
+    const automatic = operation.startsWith("review-orchard-");
+    const proof = automatic && JSON.parse(settings.orchardReview);
+    if (automatic) {
+      if (!proof?.thread || !Array.isArray(proof.comments)) no("The review is missing.");
       if (String(first.id) !== number) no("The line changed.");
       await stillWaiting(host, pr, comment, root, proof);
       await notHeld(host, pr.id, pr.headRefOid, settings);

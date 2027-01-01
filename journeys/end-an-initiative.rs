@@ -1647,6 +1647,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("start_by_itself", said == Tapped::Refused(NO)).await?;
     let said = store.ask_first(tap(), &undecided, 1).await?;
     check("ask_first", said == Tapped::Refused(NO)).await?;
+    let said = store.end_review_reads(tap(), &undecided, 1).await?;
+    check("end_review_reads", said == Tapped::Refused(NO)).await?;
     let said = store.end_drafts(tap(), &undecided, 1).await?;
     check("end_drafts", said == Tapped::Refused(NO)).await?;
     let shown = Shown {

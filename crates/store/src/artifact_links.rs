@@ -231,6 +231,11 @@ const OWNER_NEWS: &str =
     JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
     JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
     WHERE n.space=?1 AND s.action IS NULL
+    AND NOT EXISTS (SELECT 1 FROM review_questions q
+        JOIN review_batches b ON b.space=q.space AND b.id=q.batch AND b.link=n.link
+        JOIN artifact_actions x ON x.space=q.space AND x.id=q.action AND x.state='did' AND x.entry IS NOT NULL
+        WHERE q.space=n.space AND q.seq=n.seq AND NOT EXISTS (
+            SELECT 1 FROM review_referrals o WHERE o.space=q.space AND o.seq=q.seq))
     AND (p.phase IS NOT NULL AND n.state='held' OR NOT EXISTS (
         SELECT 1 FROM json_each(?4) q
         WHERE json_extract(q.value,'$[0]')=a.kind AND json_extract(q.value,'$[1]')=s.event))

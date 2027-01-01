@@ -1173,6 +1173,8 @@ sent! {
         says: String,
         by: String,
         at: String,
+        ;
+        reviews: HandleReviews,
     }
 
     /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
@@ -4049,6 +4051,7 @@ received! {
     }
 
     /// A separate permission for this builder to read reviews on the draft approved with it.
+    #[derive(Serialize)]
     struct HandleReviews {
         phase_id: Id,
         account_id: Id,
@@ -4124,6 +4127,8 @@ received! {
         request_id: RequestId,
         /// `AllowsDrafts.number` on screen.
         number: i64,
+        /// Withdraw only review starts and replies, keeping draft publication independent.
+        reviews_only: Option<bool>,
     }
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }

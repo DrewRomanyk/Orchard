@@ -2124,7 +2124,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetMayCreate",
             json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s", "shown": "mark"}),
         ),
-        ("EndDrafts", json!({"requestId": "1", "number": 1})),
+        (
+            "EndDrafts",
+            json!({"requestId": "1", "number": 1, "reviewsOnly":true}),
+        ),
         ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
         ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
         (
@@ -3144,6 +3147,14 @@ pub fn full_task() -> Task {
         names_changes: Some(named_changes()),
         rules_rest: Some(rules_rest()),
         drafts: Some(AllowsDrafts {
+            reviews: Some(HandleReviews {
+                phase_id: s("p1"),
+                account_id: s("a"),
+                reviewers: vec![s("github.com/102")],
+                starts: 2,
+                rounds: 1,
+                answer: true,
+            }),
             number: 1,
             says: s("As soon as the work of this task is handed in, Orchard opens it."),
             by: s("Drew"),

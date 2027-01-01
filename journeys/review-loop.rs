@@ -619,6 +619,20 @@ fn review_build(place: &Place) -> PathBuf {
 
 #[test]
 fn a_chosen_writer_gets_one_answer_after_the_builder_reads_the_accepted_draft() {
+    review_permissions(Some(true));
+}
+
+#[test]
+fn reading_without_a_right_to_answer_leaves_the_question_with_the_owner() {
+    review_permissions(Some(false));
+}
+
+#[test]
+fn an_approval_without_review_permissions_starts_nothing_for_a_chosen_writer() {
+    review_permissions(None);
+}
+
+fn review_permissions(answer: Option<bool>) {
     let place = Place::new();
     let service = Service::new(&place);
     let program = review_build(&place);
@@ -661,6 +675,16 @@ finish
         "/api/kinds/orchard%2Fpull-request/people",
         &json!({"person":"github.com/102","name":"Sam","choose":true}),
     );
+    for field in ["startsItself", "drafts"] {
+        let mut without = yes.clone();
+        without.as_object_mut().unwrap().remove(field);
+        orchard.refused(&approve, &without);
+    }
+    if let Some(post) = answer {
+        yes["reviews"]["answer"] = post.into();
+    } else {
+        yes.as_object_mut().unwrap().remove("reviews");
+    }
     orchard.tap(&approve, &yes);
     orchard.until_status(&task, STEP, "result");
     let first = sent(&orchard, &service, &task);
@@ -688,6 +712,27 @@ finish
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
     let orchard = start();
+    if answer.is_none() {
+        look(&orchard, &change);
+        assert!(orchard.task(&task)["drafts"].get("reviews").is_none());
+        assert_eq!(place.number("SELECT count(*) FROM review_rights"), Some(0));
+        assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
+        assert!(service.questions("act").is_empty());
+        return;
+    }
+    if answer == Some(false) {
+        until("both questions reach the owner", || {
+            place.number("SELECT count(*) FROM review_referrals") == Some(2)
+        });
+        let now = orchard.task(&task);
+        let question = &now["artifacts"][0]["conversations"][0];
+        assert!(question.get("answered").is_none());
+        assert_eq!(question["assessment"], "Alarms still ring.");
+        assert!(question["needsOwner"].is_string());
+        assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+        assert!(service.questions("act").is_empty());
+        return;
+    }
     until(
         "the builder reads both comments and answers only the question",
         || {
@@ -716,7 +761,52 @@ finish
     assert_eq!(answers.len(), 1, "{answers:#?}");
     assert_eq!(answers[0]["action"], "answer");
     assert_eq!(answers[0]["input"]["comment"], "line-0");
-    assert!(text(&answers[0]["input"]["text"]).contains("Alarms still ring."));
+    let posted = text(&answers[0]["input"]["text"]);
+    assert!(
+        posted.starts_with("From Orchard") && posted.ends_with("\n\nAlarms still ring."),
+        "{posted}"
+    );
+    let held = now["artifacts"][0]["held"].as_array().unwrap();
+    assert!(
+        held.iter().any(|one| one["entry"]["id"] == "line-1"),
+        "{held:#?}"
+    );
+    assert!(
+        !held.iter().any(|one| one["entry"]["id"] == "line-0"),
+        "{held:#?}"
+    );
+    assert_eq!(now["drafts"]["reviews"], yes["reviews"]);
+    service.change(|now| {
+        now["comments"].as_array_mut().unwrap().push(json!({
+            "id":"line-3","type":"line_comment","by":{"id":"github.com/102","name":"Sam"},
+            "text":"What about timers?","about":first["commit"],"where":"quiet.txt:1"
+        }));
+        now["conversations"].as_array_mut().unwrap().push(json!({
+            "id":"thread-3","comments":["line-3"],"resolved":false,"partial":false,"outdated":false,
+            "request":{"entry":"line-3","writer":"github.com/102","viewer":"github.com/12","updated":"2026-02-01T13:00:00Z"}
+        }));
+    });
+    look(&orchard, &change);
+    assert_eq!(
+        place.number("SELECT count(*) FROM artifact_news WHERE entry='line-3'"),
+        Some(1)
+    );
+    let end = format!("/api/tasks/{task}/end-drafts");
+    let number = &now["drafts"]["number"];
+    orchard.refused(&end, &json!({"number":0,"reviewsOnly":true}));
+    orchard.tap(&end, &json!({"number":number,"reviewsOnly":true}));
+    let after = orchard.task(&task);
+    assert_eq!(after["drafts"]["number"], *number);
+    assert!(after["drafts"].get("reviews").is_none());
+    orchard.stop();
+    place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+    let orchard = start();
+    look(&orchard, &change);
+    assert_eq!(service.questions("act").len(), 1);
+    assert_eq!(
+        place.number("SELECT count(*) FROM review_rights WHERE ended IS NULL"),
+        Some(0)
+    );
     assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
 }
 

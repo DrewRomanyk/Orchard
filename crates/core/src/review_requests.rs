@@ -16,6 +16,7 @@ pub enum Opinion {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Owner {
+    NoStart,
     NoAnswer,
     Wider,
     Unsure,

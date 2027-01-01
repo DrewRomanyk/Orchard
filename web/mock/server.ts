@@ -2003,9 +2003,12 @@ export class Mock {
     if (yes) task.drafts = { number: ++this.#draftNumber, says: yes.says, by: this.world.owner, at: iso() };
   }
 
-  #endDrafts(task: T.Task, { number }: T.EndDrafts): void {
+  #endDrafts(task: T.Task, { number, reviewsOnly }: T.EndDrafts): void {
     if (task.drafts?.number !== number) throw outdated("What you allowed has changed since.");
-    delete task.drafts;
+    if (reviewsOnly) {
+      if (!task.drafts.reviews) throw outdated("What you allowed has changed since.");
+      delete task.drafts.reviews;
+    } else delete task.drafts;
   }
 
   /** What the last phase that changes files handed in goes there, as a new draft or onto the one that is there. */
@@ -2800,6 +2803,7 @@ export class Mock {
     else this.#endStarts(task, "its brief changed");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     this.#allowDrafts(task, body.drafts);
+    if (task.drafts && body.reviews) task.drafts.reviews = body.reviews;
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {

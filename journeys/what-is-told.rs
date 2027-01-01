@@ -2045,6 +2045,10 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "named": [], "out": [], "leftOut": ["l99"] }),
             ];
         }
+        "reviews" => {
+            return vec![json!({"phaseId":"p99","accountId":STAND_IN,
+                "reviewers":["github.com/102"],"starts":1,"rounds":1,"answer":false})];
+        }
         "access" => return vec![json!([{"linkId":"k99","shown":"another","change":true}])],
         "wish" | "no" => json!("c99"),
         "uses" => json!("a99"),

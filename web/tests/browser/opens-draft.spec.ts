@@ -365,11 +365,23 @@ test("reading a chosen review and posting an answer need separate choices on tha
   await writer.check();
   await expect(post).not.toBeChecked();
   await post.check();
-  await page.getByRole("combobox", { name: /starts on this draft/ }).selectOption({ label: "2" });
-  await page.getByRole("combobox", { name: /answers per conversation/ }).selectOption({ label: "1" });
+  await page.getByRole("button", { name: /starts on this draft/ }).click();
+  await page.getByRole("menuitemradio", { name: "2", exact: true }).click();
+  await page.getByRole("button", { name: /answers per conversation/ }).click();
+  await page.getByRole("menuitemradio", { name: "1", exact: true }).click();
   await audit(page);
   await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
   await expect.poll(() => body(orchard)).toMatchObject({
     reviews: { accountId: "acc-codex", reviewers: ["github.com/102"], starts: 2, rounds: 1, answer: true },
   });
+  const panel = await about(page);
+  await panel.getByText("Opens a draft by itself").click();
+  await expect(panel).toContainText("Reviews from github.com/102");
+  await expect(panel).toContainText("Up to 2 starts");
+  await expect(panel).toContainText("Up to 1 answer per conversation");
+  await panel.getByRole("button", { name: "Stop reading reviews" }).click();
+  await expect(page.getByText("Review runs and replies stopped")).toBeVisible();
+  expect(mock.task("t-guide").drafts?.says).toContain(said);
+  expect(mock.task("t-guide").drafts?.reviews).toBeUndefined();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/end-drafts", body: { number: 1, reviewsOnly: true } });
 });

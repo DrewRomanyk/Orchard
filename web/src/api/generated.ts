@@ -487,6 +487,7 @@ export type AllowsDrafts = {
   says: string,
   by: string,
   at: string,
+  reviews?: HandleReviews,
 };
 
 /** From here on this always needs a person there, whatever a rule, a Lead or an approval says. */
@@ -2004,6 +2005,8 @@ export type EndDrafts = {
   requestId: string,
   /** `AllowsDrafts.number` on screen. */
   number: number,
+  /** Withdraw only review starts and replies, keeping draft publication independent. */
+  reviewsOnly?: boolean,
 };
 
 /** One tap for exactly this flag as it was on screen. */
@@ -7280,6 +7283,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AgentTodo: { state: "AgentStepState" },
   AllowEarlier: { links: "EarlierLink" },
   Allowing: { starts: "StartsThen", goesOn: "GoesOnThen" },
+  AllowsDrafts: { reviews: "HandleReviews" },
   AlwaysNeedsPerson: { action: "KeptAction" },
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
