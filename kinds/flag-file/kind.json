@@ -40,6 +40,7 @@
   "actions": [
     {
       "name": "switch",
+      "effect": "change",
       "title": "Switch the flag",
       "says": "When off, everyone gets the app’s own default.",
       "input": [{ "name": "state", "title": "State", "type": "choice", "values": ["on", "off"] }],
@@ -52,6 +53,7 @@
     },
     {
       "name": "set_share",
+      "effect": "change",
       "title": "Change who gets a variant",
       "says": "The other variants divide the rest in the same proportions. Some people may get a different variant.",
       "input": [
@@ -68,6 +70,7 @@
     },
     {
       "name": "advance",
+      "effect": "change",
       "title": "Reach more people in steps",
       "says": "Choose the first variant in the rule. Each step increases its share while the flag is on.",
       "input": [
@@ -85,6 +88,7 @@
     },
     {
       "name": "roll_out",
+      "effect": "change",
       "title": "Give a variant to a share of people",
       "says": "For a flag whose rule divides people. Turns the flag on and sets the share of the first variant in the rule, both in one save.",
       "input": [
@@ -102,6 +106,7 @@
     },
     {
       "name": "set_default",
+      "effect": "change",
       "title": "Set the default",
       "says": "The default applies only when the rule makes no choice.",
       "input": [{ "name": "variant", "title": "Variant", "type": "text", "startsWith": "variant" }],
@@ -114,6 +119,7 @@
     },
     {
       "name": "finish_rollout",
+      "effect": "change",
       "title": "Give everyone the same variant",
       "says": "The flag must be on with one variant at 100% in the rule.",
       "input": [{ "name": "variant", "title": "Variant at 100%", "type": "text", "startsWith": "variant" }],
