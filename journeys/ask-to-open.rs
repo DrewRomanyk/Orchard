@@ -3344,7 +3344,7 @@ fn returning_shows_a_merge_already_allowed_at_github() {
 }
 
 #[test]
-fn returning_shows_the_merge_allowed_when_the_draft_ended() {
+fn returning_does_not_reuse_a_yes_given_after_a_draft() {
     returning_request("afterDraft");
 }
 
@@ -3357,7 +3357,7 @@ fn returning_request(case: &str) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    if case != "afterDraft" {
+    if case != "rule" {
         pull_kind(&desk);
     }
     let host = Orchard::start(&desk.place);
@@ -3379,11 +3379,7 @@ fn returning_request(case: &str) {
     let sent = &host.task(&task)["changes"][0]["pullRequest"];
     let artifact = format!("/api/artifacts/{}", text(&sent["artifactId"]));
     let at = format!("{artifact}/look");
-    if case == "afterDraft" {
-        pause(&host, &project);
-        merges_by_itself(&host, &project);
-        at_github(&desk, |one| one["draft"] = false.into());
-        host.tap(&at, &json!({}));
+    let yes_after_draft = || {
         let now = host.get(&artifact);
         let names = &now["afterDraft"]["byItself"];
         assert_eq!(names[0]["action"], "merge", "{names}");
@@ -3393,6 +3389,13 @@ fn returning_request(case: &str) {
                 "version":now["version"],"again":0,"byItself":names
             }),
         );
+    };
+    if case == "afterDraft" {
+        pause(&host, &project);
+        merges_by_itself(&host, &project);
+        at_github(&desk, |one| one["draft"] = false.into());
+        host.tap(&at, &json!({}));
+        yes_after_draft();
     }
     returned::leave_out(&host, &task);
     match case {
@@ -3409,7 +3412,7 @@ fn returning_request(case: &str) {
     };
     let page = returned::back(&host, &task, &design);
     let mut yes = returned::checked(&host, &task, &page, case);
-    if matches!(case, "rule" | "afterDraft") {
+    if case == "rule" {
         let mut old = yes.clone();
         old["effects"][0]["then"] = json!([]);
         assert_eq!(host.refused(&path, &old).0, 409);
@@ -3424,10 +3427,15 @@ fn returning_request(case: &str) {
     }
     let done = host.tap(&path, &yes);
     host.tap(&at, &json!({}));
-    if matches!(case, "rule" | "afterDraft") {
+    if case == "rule" {
         until("one merge", || desk.merges() == 1);
     } else {
         assert_eq!(desk.merges(), 0);
+    }
+    if case == "afterDraft" {
+        assert_eq!(host.get(&artifact)["afterDraft"]["still"], false);
+        yes_after_draft();
+        until("one merge after a new yes", || desk.merges() == 1);
     }
     let data = done["changes"]
         .as_array()

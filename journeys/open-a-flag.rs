@@ -2346,10 +2346,10 @@ fn returning_after_a_merge_while_out_keeps_the_ending_without_starting_work() {
             &json!({"after":2,"text":design}),
         );
         let began = Instant::now();
-        let page = loop {
+        loop {
             let page = host.task(&task);
             if page["namesChanges"]["changes"][0]["merged"] == true {
-                break page;
+                break;
             }
             assert!(
                 began.elapsed() < Duration::from_secs(20),
@@ -2357,7 +2357,13 @@ fn returning_after_a_merge_while_out_keeps_the_ending_without_starting_work() {
                 page["namesChanges"]
             );
             sleep(Duration::from_millis(50));
-        };
+        }
+        if flagged {
+            for id in shop.place.rows("SELECT id FROM artifacts") {
+                host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+            }
+        }
+        let page = host.task(&task);
         let plan = host.get(&format!("/api/tasks/{task}/approval-plan"));
         assert_eq!(plan["returning"], json!([page["changes"][1]["id"]]));
         assert!(plan["copies"].as_array().unwrap().is_empty());
