@@ -236,7 +236,7 @@ impl Confirmation {
         )
     }
 
-    fn expected(&self) -> Reviewed<'_> {
+    pub(super) fn expected(&self) -> Reviewed<'_> {
         Reviewed {
             task: &self.task,
             change: &self.artifact,

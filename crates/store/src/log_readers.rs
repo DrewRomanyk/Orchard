@@ -208,6 +208,7 @@ pub(crate) struct Reader {
 pub(crate) enum Stop {
     Limit,
     Busy,
+    Owner(String),
     Blocked(String),
 }
 
@@ -327,7 +328,7 @@ impl Reader {
                 Stop::Busy => {
                     "Orchard has not confirmed yet that the agent before it ended.".into()
                 }
-                Stop::Blocked(why) => why,
+                Stop::Owner(why) | Stop::Blocked(why) => why,
             }))
     }
 
@@ -340,10 +341,10 @@ impl Reader {
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
-            return Ok(Err(Stop::Blocked(why.into())));
+            return Ok(Err(Stop::Owner(why.into())));
         }
         if let Some(notice) = self.sign_in_notice {
-            return Ok(Err(Stop::Blocked(format!(
+            return Ok(Err(Stop::Owner(format!(
                 "{notice} Check who is signed in and allow the reader again."
             ))));
         }

@@ -2408,6 +2408,43 @@ impl Menu {
 }
 
 #[tokio::test]
+async fn resume_rechecks_a_newer_turn_only_for_the_same_live_schedule() -> Result<()> {
+    use orchard_store::{PauseArtifact, PauseFlag};
+    let menu = Menu::at_ten().await?;
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    let view = menu.view().await?;
+    let preview = async |id: &str| {
+        let artifact = PauseArtifact {
+            id: id.into(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id.clone(),
+                turn: view.turn - 1,
+                digest: menu.digest.into(),
+                now: menu.now,
+                reader: None,
+            }],
+        };
+        store
+            .after_pause("home", project, 1, &[artifact], menu.now)
+            .await
+    };
+    let stale = preview(&menu.flag).await?;
+    assert!(stale.flags.is_empty());
+    assert_eq!(stale.changed_flags.len(), 1);
+    assert_eq!(stale.changed_flags[0].turn, view.turn);
+    let foreign = preview(&menu.errors).await?;
+    assert!(foreign.flags.is_empty() && foreign.changed_flags.is_empty());
+    done(menu.leaves().await?);
+    let ended = preview(&menu.flag).await?;
+    assert!(ended.flags.is_empty() && ended.changed_flags.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn resume_leaves_the_release_question_to_the_owner() -> Result<()> {
     for named in [false, true] {
         let mut menu = if named {
@@ -2552,7 +2589,10 @@ async fn resume_leaves_a_scheduled_flag_to_its_schedule() -> Result<()> {
             )
             .await
     };
-    assert!(page().await?.rules.is_empty());
+    let scheduled = page().await?;
+    assert!(scheduled.rules.is_empty());
+    assert_eq!(scheduled.unchecked.len(), 1);
+    assert_eq!(scheduled.unchecked[0].action, "turn_off");
     done(menu.leaves().await?);
     let rules = page().await?.rules;
     assert_eq!(rules.len(), 1);

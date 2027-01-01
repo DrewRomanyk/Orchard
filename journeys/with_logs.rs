@@ -772,6 +772,61 @@ async fn a_reader_on_another_model_never_releases_the_default() -> Result<()> {
 }
 
 #[tokio::test]
+async fn resume_warns_of_the_reader_even_when_it_cannot_be_checked() -> Result<()> {
+    use orchard_store::{PauseArtifact, PauseFlag};
+    let mut menu = Menu::with_logs().await?;
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    let view = menu.view().await?;
+    let before = menu.agents().await?;
+    for away in ["type", "digest", "model", "provider"] {
+        let mut policy = order().policy;
+        policy.provider_allowed = away != "provider";
+        let artifact = PauseArtifact {
+            id: menu.flag.clone(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id.clone(),
+                turn: view.turn,
+                digest: if away == "digest" {
+                    "changed"
+                } else {
+                    menu.digest
+                }
+                .into(),
+                now: menu.now,
+                reader: (away != "model").then_some(policy),
+            }],
+        };
+        let places = if away == "type" {
+            vec![]
+        } else {
+            vec![artifact]
+        };
+        let page = store
+            .after_pause("home", project, 1, &places, menu.now)
+            .await?;
+        assert_eq!(page.unchecked_flags.len(), 1, "{away}");
+        let flag = &page.unchecked_flags[0];
+        assert!(flag.reads && flag.id == view.id, "{away}");
+        assert!(page.flags.is_empty() && page.changed_flags.is_empty());
+        assert_eq!(menu.agents().await?, before);
+    }
+    done(store.go_on(tap(), project, 1, &[]).await?);
+    menu.later(DAY).await?;
+    assert!(menu.agents().await? > before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn resume_lists_only_a_reader_that_can_start() -> Result<()> {
     use orchard_store::{PauseArtifact, PauseFlag, SignIn};
     for stop in [

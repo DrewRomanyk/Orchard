@@ -1,7 +1,7 @@
 // Decides: rights, start
 //! What a later reading can let through after Resume. A forecast grants no right.
 use crate::{
-    artifact::{Drafted, Limit, No},
+    artifact::{Decision, Limit, No},
     merging::{
         Merging,
         confirmed::{Next, Step, Waiting},
@@ -17,6 +17,18 @@ pub enum Forecast {
 
 use Forecast::{NotAutomatic, Now, When};
 
+impl Forecast {
+    pub fn rule(decision: &Decision) -> Self {
+        if !decision.armed() {
+            return NotAutomatic;
+        }
+        decision
+            .reasons
+            .first()
+            .map_or(Now, |why| When(why.ends_when()))
+    }
+}
+
 /// Orchard and the source can both report a hold or an objection. Only the
 /// former needs the owner's tap here.
 #[derive(Clone, Copy, Debug, Default)]
@@ -28,44 +40,23 @@ pub struct InProject {
 impl InProject {
     fn merge(self, why: Merging) -> Forecast {
         match why {
-            Merging::Free => Now,
-            Merging::Held if self.held => NotAutomatic,
-            Merging::Held => When("the hold at the source is lifted"),
-            Merging::HoldUnknown => When("Orchard can confirm nobody holds it"),
-            Merging::OnOpen => When("the change below is merged"),
-            Merging::Out | Merging::TakenBack => NotAutomatic,
-            Merging::Opposed if self.opposed => NotAutomatic,
-            Merging::Opposed => When("the objection at the source is cleared"),
-            Merging::OnAnother | Merging::Replaced => When("the checked work is back"),
-            Merging::Unchecked => When("the checks pass"),
-            Merging::Unreviewed => When("the review in Orchard is clear"),
-            Merging::NeedsApproval => When("a reviewer approves"),
-            Merging::Unaccepted => When("the work is accepted"),
-            Merging::Sending => When("Orchard knows what reached the source"),
+            Merging::Held if !self.held => When("the hold at the source is lifted"),
+            Merging::Opposed if !self.opposed => When("the objection at the source is cleared"),
+            other => {
+                let mut decision = Decision::default();
+                decision.merge(other);
+                Forecast::rule(&decision)
+            }
         }
     }
 
     pub fn rule(self, why: &No, unplaced: bool, input: Option<&Limit>) -> Forecast {
-        match why {
-            No::NotTheirs | No::NotConfirmed | No::OnlyOwner | No::TooOften => NotAutomatic,
-            No::Draft(Drafted::Still | Drafted::Untold | Drafted::Unapproved) => NotAutomatic,
-            No::Draft(Drafted::No) => Now,
-            No::Draft(Drafted::Unknown) => When("Orchard can check the draft"),
-            No::Merging(why) => self.merge(*why),
-            No::Paused => When("the project goes on"),
-            No::Rests if !unplaced => NotAutomatic,
-            No::Rests | No::Unplaced => When("Orchard knows where it is"),
-            No::Condition(_) => When("the rule’s conditions hold"),
-            No::Input(_) => match input {
-                Some(Limit::Step { .. }) => When("Orchard can read the current value"),
-                Some(Limit::Is(_) | Limit::Within { .. } | Limit::Open) | None => NotAutomatic,
-            },
-            No::Already | No::NothingLeft => When("the version or what the rule checks changes"),
-            No::TooSoon => When("the rule’s interval has passed"),
-            No::Pause => When("its next try is due"),
-            No::NoMoreTries => When("there is a new version"),
-            No::AtWork => When("the current run ends"),
+        if let No::Merging(why) = why {
+            return self.merge(*why);
         }
+        let mut decision = Decision::default();
+        decision.record(why.clone(), unplaced, input);
+        Forecast::rule(&decision)
     }
 
     /// Once the merge itself is in flight there is no second send. Making
@@ -95,7 +86,22 @@ impl InProject {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rollout::{Crossed, Hold, WaitFor, Why};
+    use crate::artifact::Drafted;
+    use crate::rollout::{Crossed, Hold, PauseStop, WaitFor, Why};
+
+    #[test]
+    fn a_temporary_wait_does_not_hide_the_need_for_an_owner() {
+        use crate::artifact::Reason;
+        let mut decision = Decision::default();
+        decision.add(true, Reason::Unlisted);
+        decision.add(true, Reason::OtherCard);
+        assert_eq!(
+            Forecast::rule(&decision),
+            When(Reason::Unlisted.ends_when())
+        );
+        decision.add(true, Reason::Held);
+        assert_eq!(Forecast::rule(&decision), NotAutomatic);
+    }
 
     #[test]
     fn every_wait_that_can_clear_without_the_owner_has_a_row() {
@@ -191,15 +197,15 @@ mod tests {
         );
         assert_eq!(here.confirmed(Next::Reconcile(Step::Merge)), None);
         assert!(here.confirmed(Next::Reconcile(Step::MakeReady)).is_some());
-        for hold in [
-            Hold::Owner,
-            Hold::Project,
-            Hold::NewerDesign,
-            Hold::TaskIsOver,
-            Hold::KindChanged,
-            Hold::LinkEnded,
+        for (hold, stop) in [
+            (Hold::Owner, PauseStop::Owner),
+            (Hold::Project, PauseStop::Owner),
+            (Hold::NewerDesign, PauseStop::Owner),
+            (Hold::TaskIsOver, PauseStop::Ended),
+            (Hold::KindChanged, PauseStop::Unchecked),
+            (Hold::LinkEnded, PauseStop::Ended),
         ] {
-            assert_eq!(Why::Hold(hold).after_pause(), None);
+            assert_eq!(Why::Hold(hold).after_pause(), Err(stop));
         }
         for (why, wait) in [
             (Why::Hold(Hold::NeedsPerson), WaitFor::Checks),
@@ -225,7 +231,7 @@ mod tests {
             (Why::LogsAreRead, WaitFor::Logs),
             (Why::LogsUnknown(0), WaitFor::Logs),
         ] {
-            assert_eq!(why.after_pause(), Some(wait), "{why:?}");
+            assert_eq!(why.after_pause(), Ok(wait), "{why:?}");
         }
     }
 }

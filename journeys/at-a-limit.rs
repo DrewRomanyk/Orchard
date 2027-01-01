@@ -1606,6 +1606,14 @@ async fn a_paused_project_waits_and_names_what_goes_on_then() -> Result<()> {
     let refused = desk.go_on_as(&then[0], BOTH).await?;
     assert_eq!(refused, Err(Refusal::Handoff(Blocked::Paused)));
     let number = desk.sees(&task).await?.number;
+    let page = desk
+        .store
+        .after_pause("home", &desk.project, number, &[], 0)
+        .await?;
+    assert!(matches!(
+        page.starts.get(&worker.phase),
+        Some((_, orchard_store::StartAfterPause::Limit))
+    ));
     done(desk.store.go_on(tap(), &desk.project, number, &[]).await?);
     assert_eq!(desk.go_on().await?.len(), 1);
     assert_eq!(desk.phases(&task).await?[0].1, Status::Working);

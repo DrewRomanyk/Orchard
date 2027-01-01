@@ -1569,7 +1569,15 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
                 go_on(&orchard, &project);
                 hold.until_there();
                 pause(&orchard, &project);
+                let pending = orchard.get(&format!("/api/projects/{project}/pause"));
                 hold.go_on();
+                let line = &pending["actions"][0];
+                assert_eq!(line["taskId"], task, "{point}: {pending}");
+                assert!(
+                    text(&line["says"]).contains("tide/timer")
+                        && text(&line["says"]).contains("may go on"),
+                    "{point}: {pending}"
+                );
                 let half = ended(&orchard, &task, 2);
                 let why = text(&half["problem"]);
                 assert!(why.contains("This project was paused"), "{point}: {why}");

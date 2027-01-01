@@ -738,6 +738,7 @@ impl Visitor {
             let start = Start {
                 request_id: Self::tap(),
                 account_id: account.into(),
+                command_warning: None,
                 signed_in: self.orchard.tools.who(account),
                 publication: 1,
                 plan: task.plan.version,
@@ -770,6 +771,7 @@ impl Visitor {
     ) -> Reply<()> {
         let run = phase.run.as_ref();
         let resume = Continue {
+            command_warning: None,
             request_id: Self::tap(),
             account_id: account.into(),
             signed_in: self.orchard.tools.who(account),

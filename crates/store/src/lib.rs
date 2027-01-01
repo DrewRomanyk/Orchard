@@ -170,6 +170,7 @@ pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
 pub use pauses::{
     AfterPause, ENDED_BY_PAUSE, PauseArtifact, PauseShown, PauseView, Paused, Running,
+    StartAfterPause, UncheckedRule,
 };
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
@@ -192,8 +193,9 @@ pub use review_requests::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView, PauseFlag,
-    RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
+    AtPlace, ChangedFlag, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView,
+    PauseFlag, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way,
+    asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{

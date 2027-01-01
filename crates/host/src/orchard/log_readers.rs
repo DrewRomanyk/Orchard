@@ -236,7 +236,7 @@ impl Orchard {
             text: ready.text,
         };
         self.reads_logs.keep(&worker, logs);
-        self.launch_with(worker, ready.account, ready.who, Some(ready.room));
+        self.launch_with(worker, ready.account, ready.who, Some(ready.room), None);
     }
 
     pub(super) async fn brief_with_logs(&self, worker: &Holder, rollout: &str) -> Reply<Brief> {

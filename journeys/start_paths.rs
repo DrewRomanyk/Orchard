@@ -109,6 +109,7 @@ pub const WAYS: &[(&str, Way)] = &[
     ("store/leads::withdraw_refused", Helps),
     ("store/limits::goes_on_after_pause", Helps),
     ("store/needs_person::goes_on_then", Helps),
+    ("store/pauses::starts_for", Helps),
     ("store/projects::dispatch", Helps),
     ("store/projects::choose_lead", Helps),
     ("store/read::phases", Helps),

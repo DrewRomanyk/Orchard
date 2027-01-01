@@ -778,6 +778,16 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Codex was not found.".into()),
         ..account(codex, Budget::Left, Starts::Ask, false)
     });
+    accounts.push(Account {
+        id: s("claude"),
+        name: s("Claude Code"),
+        command_warning: Some(s("this version")),
+        limit: None,
+        why: Some(s(
+            "Claude Code can't run commands on this computer. Choose another tool.",
+        )),
+        ..account(AccountKind::Claude, Budget::Left, Starts::Ask, false)
+    });
     accounts[0].waiting_at_limit = Some(vec![limit_wait()]);
     add("Account", accounts.iter().map(json).collect());
     add("ToolAnswer", vec![json(&tool_answer())]);

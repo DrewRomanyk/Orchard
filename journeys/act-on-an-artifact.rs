@@ -432,6 +432,25 @@ fn bring_news(outside: &Outside, host: &Orchard, artifact: &Value) {
 }
 
 #[test]
+fn resume_names_a_wait_even_before_the_news_arrives() {
+    let (outside, host, project, task, artifact) = waiting_for_news(None);
+    let base = format!("/api/projects/{project}");
+    let pause = format!("{base}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let page = host.get(&pause);
+    let line = &page["actions"][0];
+    assert_eq!(line["taskId"], task, "{page}");
+    assert!(text(&line["says"]).contains("wait for news"), "{page}");
+    host.tap(
+        &format!("{base}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
+    bring_news(&outside, &host, &artifact);
+    host.until_status(&task, "Implement", "result");
+    host.stop();
+}
+
+#[test]
 fn news_asks_again_when_the_sign_in_changed() {
     for name in ["lee", "kim"] {
         let (outside, host, _, task, artifact) = waiting_for_news(Some("kim"));

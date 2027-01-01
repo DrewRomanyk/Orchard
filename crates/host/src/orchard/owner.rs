@@ -238,9 +238,9 @@ fn after_acceptance(
             } else {
                 vec![]
             };
-            for action in &then {
+            if !then.is_empty() {
                 says.push_str(" and ");
-                says.push_str(&action.title);
+                says.push_str(&super::who_may::following_words(&then));
             }
             says.push('.');
             let rules: Vec<_> = then
@@ -1311,14 +1311,12 @@ impl Orchard {
                 "{when}Orchard may resume sending to {} and {name}",
                 what.repository
             );
-            let mut then = vec![];
-            if kind == AcceptanceKind::Open {
-                for step in self.following_resume(task, &project, what).await? {
-                    says.push_str(" and ");
-                    says.push_str(&step.title);
-                    then.push(step.fact);
-                }
+            let steps = self.following_resume(task, &project, what).await?;
+            if !steps.is_empty() {
+                says.push_str(" and ");
+                says.push_str(&super::who_may::following_words(&steps));
             }
+            let then = steps.into_iter().map(|one| one.fact).collect();
             says.push('.');
             rows.get_mut(&one.line)
                 .unwrap_or(&mut card.other)
@@ -1359,23 +1357,8 @@ impl Orchard {
                 effect
             } else {
                 // An unavailable type can return while the right still stands.
-                let mut says =
-                    "Your rule for opening a pull request can't be checked now. It may act later."
-                        .to_owned();
-                if !opening.1.is_empty() {
-                    says.push_str(" Orchard may then ");
-                    says.push_str(
-                        &opening
-                            .1
-                            .iter()
-                            .map(|one| one.title.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" and "),
-                    );
-                    says.push('.');
-                }
                 AcceptanceEffect {
-                    says,
+                    says: super::who_may::unchecked_opening(&opening.1),
                     rules: None,
                     fact: AcceptanceFact {
                         kind: AcceptanceKind::Open,
@@ -1695,11 +1678,17 @@ impl Orchard {
 
     /// Why this account cannot start anything, before anything else is tried.
     pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
+        self.usable_for(account, None).await
+    }
+
+    pub(super) async fn usable_for(
+        &self,
+        account: &str,
+        seen: Option<&str>,
+    ) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not_start(account) {
-            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
-            None => Ok(view),
-        }
+        self.tools.can_try(account, seen)?;
+        Ok(view)
     }
 
     pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
@@ -2164,7 +2153,6 @@ impl OwnerDesk for Orchard {
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         let (mut sendings, mut actions) = (vec![], vec![]);
         if view.pause.now.is_some() {
-            (sendings, actions) = self.after_pause(&view, &tasks).await?;
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
                 let why = self.why_not_right_then(&one, &account).await?;
@@ -2210,6 +2198,12 @@ impl OwnerDesk for Orchard {
                 };
                 goes_on.push((then, true, why));
             }
+            let shown = starts
+                .iter()
+                .map(|(one, _)| one.phase.as_str())
+                .chain(goes_on.iter().map(|(one, _, _)| one.phase.as_str()))
+                .collect();
+            (sendings, actions) = self.after_pause(&view, &tasks, &shown).await?;
         }
         let mut now = show::pausing(&view.pause, running, starts, goes_on, sendings, &tasks);
         now.actions = (!actions.is_empty()).then_some(actions);
@@ -4171,7 +4165,14 @@ impl OwnerDesk for Orchard {
             let task = self.task_of(phase).await?;
             (task, self.account(&start.account_id).await?)
         } else {
-            let ready = self.ready_to_start(phase, &start.account_id, head).await?;
+            let ready = self
+                .ready_to_start(
+                    phase,
+                    &start.account_id,
+                    head,
+                    start.command_warning.as_deref(),
+                )
+                .await?;
             let project = &ready.view.summary.project;
             self.same_pause(project, start.pause).await?;
             self.same_person(&start.account_id, &start.signed_in)?;
@@ -4187,6 +4188,9 @@ impl OwnerDesk for Orchard {
         };
         let order = Order {
             pause: pause_shown(start.pause, start.pace),
+            policy: self
+                .tools
+                .policy_for(&account, start.command_warning.as_deref()),
             ..self.order(&account, start.publication, start.plan, &asks)
         };
         let waiting = messages(&start.waiting)?;
@@ -4199,7 +4203,13 @@ impl OwnerDesk for Orchard {
         };
         let done = self.store.start_first(tap, phase, first, order).await;
         if let Did::Now(handed) = did(done?)? {
-            self.launch(handed.worker, account.id, start.signed_in);
+            self.launch_with(
+                handed.worker,
+                account.id,
+                start.signed_in,
+                None,
+                start.command_warning,
+            );
         }
         self.full_task(&task).await
     }
@@ -4227,7 +4237,9 @@ impl OwnerDesk for Orchard {
             same_earlier(&view, position, &resume.earlier)?;
             let project = &view.summary.project;
             self.same_pause(project, resume.pause).await?;
-            let account = self.usable(&resume.account_id).await?;
+            let account = self
+                .usable_for(&resume.account_id, resume.command_warning.as_deref())
+                .await?;
             self.same_person(&account.id, &resume.signed_in)?;
             account
         };
@@ -4245,6 +4257,9 @@ impl OwnerDesk for Orchard {
         };
         let order = Order {
             pause: pause_shown(resume.pause, resume.pace),
+            policy: self
+                .tools
+                .policy_for(&account, resume.command_warning.as_deref()),
             ..self.order(&account, resume.publication, resume.plan, &asks)
         };
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
@@ -4252,7 +4267,13 @@ impl OwnerDesk for Orchard {
                 self.after_bringing(&handed.worker, together, &view.summary.project)
                     .await;
             }
-            self.launch(handed.worker, account.id, resume.signed_in);
+            self.launch_with(
+                handed.worker,
+                account.id,
+                resume.signed_in,
+                None,
+                resume.command_warning,
+            );
         }
         self.full_task(&view.summary.id).await
     }

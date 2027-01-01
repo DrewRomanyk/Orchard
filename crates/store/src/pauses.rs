@@ -1,14 +1,14 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
 use orchard_core::{
-    artifact::{No, Who},
+    artifact::{Decision, Who},
     merging::{
         Merging,
         confirmed::{Next, Step, Waiting},
     },
     resume::{Forecast, InProject},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{Pace, lead::Skip, needs_person::Action};
 use serde::Serialize;
@@ -29,11 +29,173 @@ use crate::{
 /// What this project's pause alone keeps from going ahead without another tap.
 #[derive(Default)]
 pub struct AfterPause {
+    pub starts: BTreeMap<String, (String, StartAfterPause)>,
     pub retries: Vec<crate::SendingView>,
+    pub checking: Vec<crate::SendingView>,
     pub flags: Vec<crate::FlagAfterPause>,
+    pub unchecked_flags: Vec<crate::ChangedFlag>,
+    pub changed_flags: Vec<crate::ChangedFlag>,
     pub openings: Vec<crate::ToCreate>,
-    pub rules: Vec<(String, crate::RuleHere, Forecast)>,
+    pub rules: Vec<(String, crate::RuleHere, Decision)>,
+    pub unchecked: Vec<UncheckedRule>,
     pub confirmed: Vec<(String, String, Step, Forecast)>,
+}
+
+#[derive(Clone, Copy)]
+pub enum StartAfterPause {
+    Approved,
+    News,
+    Limit,
+}
+
+pub struct UncheckedRule {
+    pub artifact: String,
+    pub title: String,
+    pub task: String,
+    pub action: String,
+}
+
+impl AfterPause {
+    /// The dispatch queues only contain work ready right now. An approval
+    /// can outlast a missing model, a limit, a check or a wait for news.
+    async fn starts_for(
+        &mut self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        project: &str,
+    ) -> Result<()> {
+        use orchard_core::{
+            Disposition, Trigger,
+            beforehand::{Decision, Moment},
+        };
+        let tasks: BTreeSet<String> =
+            sqlx::query_scalar("SELECT task FROM held_tasks WHERE space=? AND project=?")
+                .bind(space)
+                .bind(project)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
+        let mut grants = crate::beforehand::answered(tx, space, None).await?;
+        grants.extend(crate::beforehand::read(tx, space, None).await?);
+        for (task, grant) in grants {
+            if !tasks.contains(&task) || grant.ended.is_some() {
+                continue;
+            }
+            match grant.decision(if grant.answers {
+                Moment::Answer
+            } else {
+                Moment::Start
+            }) {
+                Decision::AskAgain => continue,
+                Decision::Start | Decision::Wait | Decision::Refuse(_) => {}
+            }
+            for (phase, _, _) in grant.upcoming() {
+                let tapped = grant.answers.then_some(grant.at);
+                if held_since(tx, space, Action::Start, About::Phase(&phase.id), tapped)
+                    .await?
+                    .is_none()
+                {
+                    self.starts
+                        .insert(phase.id.clone(), (task.clone(), StartAfterPause::Approved));
+                }
+            }
+        }
+
+        let news: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT p.task,w.phase,r.account FROM news_waits w
+             JOIN phases p ON p.space=w.space AND p.id=w.phase
+             JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+             JOIN held_tasks h ON h.space=w.space AND h.task=p.task
+             WHERE w.space=? AND h.project=? AND (w.ended IS NULL OR w.by_news=1)
+             AND NOT EXISTS (SELECT 1 FROM workers n WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)")
+             .bind(space).bind(project).fetch_all(&mut *tx).await?;
+        let limits = crate::limits::waiting_after_pause(tx, space, project).await?;
+        for (rows, trigger, cause) in [
+            (news, Trigger::Awaited, StartAfterPause::News),
+            (limits, Trigger::AfterLimit, StartAfterPause::Limit),
+        ] {
+            for (task, phase, account) in rows {
+                if held_since(tx, space, Action::Start, About::Phase(&phase), None)
+                    .await?
+                    .is_some()
+                {
+                    continue;
+                }
+                let policy = crate::projects::stored_policy(tx, space, &account).await?;
+                match policy.map(|one| one.evaluate(trigger, Pace::Runs)) {
+                    Some(Disposition::Inbox) => continue,
+                    Some(Disposition::EligibleForDispatch | Disposition::Block) | None => {
+                        self.starts.insert(phase, (task, cause));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn rules_for(
+        &mut self,
+        there: &crate::ArtifactView,
+        tasks: &BTreeSet<String>,
+        kind: Option<&crate::OfKind>,
+        rules: crate::ApprovalRules,
+        scheduled: bool,
+    ) {
+        use crate::RuleOutcome::{Impossible, OnCard, OwnerOnly};
+        let mut stored = BTreeSet::new();
+        let mut checked = BTreeSet::new();
+        let mut unchecked = BTreeSet::new();
+        for row in &rules.stored {
+            if !tasks.contains(&row.task) {
+                continue;
+            }
+            let key = (row.task.as_str(), row.action.as_str());
+            stored.insert(key);
+            match rules.resolve(row, there) {
+                OwnerOnly | Impossible => {}
+                OnCard(Some(_)) => {
+                    checked.insert(key);
+                }
+                OnCard(None) => {
+                    unchecked.insert(key);
+                }
+            }
+        }
+        for &(task, action) in &unchecked {
+            self.unchecked.push(UncheckedRule {
+                artifact: there.id.clone(),
+                title: there.title.clone(),
+                task: task.into(),
+                action: action.into(),
+            });
+        }
+        let Some(kind) = kind else { return };
+        for one in rules.effective {
+            let key = (one.task.as_str(), one.rule.action.as_str());
+            if !tasks.contains(&one.task)
+                || one.rule.choice.who != Who::ByItself
+                || (stored.contains(&key) && !checked.contains(&key))
+                || unchecked.contains(&key)
+            {
+                continue;
+            }
+            let decision = one.automatic_decision(kind);
+            if decision.armed() {
+                if scheduled {
+                    // HasSchedule blocks the rule only until the schedule ends.
+                    self.unchecked.push(UncheckedRule {
+                        artifact: there.id.clone(),
+                        title: there.title.clone(),
+                        task: one.task,
+                        action: one.rule.action,
+                    });
+                } else {
+                    self.rules.push((there.id.clone(), one, decision));
+                }
+            }
+        }
+    }
 }
 
 /// A source hold can disappear at the next reading. The owner's hold
@@ -60,36 +222,6 @@ async fn in_project(
         false
     };
     Ok(InProject { held, opposed })
-}
-
-fn rule_forecast(one: &crate::RuleHere, here: InProject) -> Forecast {
-    use crate::RuleAccess;
-    use Forecast::{NotAutomatic, Now, When};
-    if one.rule.choice.who != Who::ByItself || one.came_back.is_some() || one.needs.is_some() {
-        return NotAutomatic;
-    }
-    match one.access {
-        RuleAccess::Allowed => {}
-        RuleAccess::Owner if one.standing.unplaced => {}
-        RuleAccess::Owner
-        | RuleAccess::Needs(_)
-        | RuleAccess::ApproveFirst(_)
-        | RuleAccess::Ended(_)
-        | RuleAccess::PossibleMerge { .. }
-        | RuleAccess::EndsDraft => return NotAutomatic,
-    }
-    match &one.may {
-        Ok(_) if one.asked_owner && !one.asks_anew => When("there is a new version"),
-        Ok(_) => Now,
-        Err(why) => {
-            let input = if let No::Input(name) = why {
-                one.rule.choice.input.get(name)
-            } else {
-                None
-            };
-            here.rule(why, one.standing.unplaced, input)
-        }
-    }
 }
 
 /// Where an action can run, including the draft and ready forms of a pull request.
@@ -261,17 +393,19 @@ impl Store {
         now: i64,
     ) -> Result<AfterPause> {
         let mut tx = self.write().await?;
-        let half: Vec<(String, String, i64)> = sqlx::query_as(
+        let unfinished: Vec<(String, String, i64)> = sqlx::query_as(
             "SELECT s.task, s.id, s.tries FROM sendings s
              JOIN tasks t ON t.space=s.space AND t.id=s.task
              JOIN lines l ON l.space=s.space AND l.id=s.line
-             WHERE s.space=? AND t.project=? AND s.state='half' AND s.let_be=0
+             WHERE s.space=? AND t.project=? AND s.state IN ('half','sending') AND s.let_be=0
                AND l.out_by IS NULL ORDER BY s.rowid",
         )
         .bind(space)
         .bind(project)
         .fetch_all(&mut *tx)
         .await?;
+        let mut all = AfterPause::default();
+        all.starts_for(&mut tx, space, project).await?;
         let ended = sqlx::query(
             "UPDATE pauses SET ended_at=at, ended_by='preview'
              WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
@@ -281,43 +415,44 @@ impl Store {
         .bind(pause)
         .execute(&mut *tx)
         .await?;
-        let mut all = AfterPause::default();
-        if ended.rows_affected() == 1 {
-            for (task, id, tries) in half {
-                all.retries
-                    .extend(Self::resume_in(&mut tx, space, &task, (&id, tries)).await?);
+        if ended.rows_affected() != 1 {
+            return Ok(AfterPause::default());
+        }
+        for (task, id, tries) in unfinished {
+            use crate::sendings::Retry;
+            match Self::retry(&mut tx, space, &task, (&id, tries)).await? {
+                Retry::Ready(one) => all.retries.push(*one),
+                Retry::Checking(one) => all.checking.push(*one),
+                Retry::Ended | Retry::Owner => {}
             }
-            all.openings = crate::wishes::due(&mut tx, space, None, None).await?;
-            all.openings.retain(|one| one.project == project);
-            for artifact in artifacts {
-                let PauseArtifact {
-                    id,
-                    kind,
-                    places,
-                    flags,
-                } = artifact;
-                for flag in flags {
-                    all.flags.extend(
-                        crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
-                            .await?,
-                    );
-                }
-                // A schedule owns the flag. The rule dispatcher refuses it with HasSchedule.
-                if crate::rollouts::is_moved(&mut tx, space, id).await? {
-                    continue;
-                }
-                let here = Self::rules_here_in(&mut tx, space, id, kind, now).await?;
-                for one in here.into_iter().filter(|one| one.rule.project == project) {
-                    let facts = in_project(&mut tx, space, id, one.standing.merging).await?;
-                    let when = rule_forecast(&one, facts);
-                    if when != Forecast::NotAutomatic {
-                        all.rules.push((id.clone(), one, when));
-                    }
-                }
-                if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
-                    && yes.ended.is_none()
-                    && project_of(&mut tx, space, &yes.task).await?.as_deref() == Some(project)
-                {
+        }
+        all.openings = crate::wishes::due(&mut tx, space, None, None).await?;
+        all.openings.retain(|one| one.project == project);
+        let tasks: BTreeSet<String> =
+            sqlx::query_scalar("SELECT id FROM tasks WHERE space=? AND project=?")
+                .bind(space)
+                .bind(project)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
+        crate::rollouts::after_pause(&mut tx, space, project, artifacts, &mut all).await?;
+        for there in crate::artifacts::views(&mut tx, space, None).await? {
+            if !there.links.iter().any(|link| tasks.contains(&link.task)) {
+                continue;
+            }
+            let id = &there.id;
+            let known = artifacts.iter().find(|one| one.id == *id);
+            let scheduled = crate::rollouts::is_moved(&mut tx, space, id).await?;
+            let rules =
+                crate::ApprovalRules::read(&mut tx, space, &there, known.map(|one| &one.kind), now)
+                    .await?;
+            all.rules_for(&there, &tasks, known.map(|one| &one.kind), rules, scheduled);
+            if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
+                && yes.ended.is_none()
+                && tasks.contains(&yes.task)
+            {
+                let next = if let Some(PauseArtifact { kind, places, .. }) = known {
                     let at = crate::ReviewAt {
                         task: &yes.task,
                         artifact: id,
@@ -327,21 +462,25 @@ impl Store {
                         kind,
                         places,
                     };
-                    let next = yes.next(&mut tx, space, &at, yes.progress).await?;
-                    // Missing evidence can return. A known different head has no confirmation.
-                    if next == Next::Wait(Waiting::Evidence) && sqlx::query_scalar::<_,bool>(
-                        "SELECT version<>? AND why IS NULL AND read_at IS NOT NULL FROM artifacts WHERE space=? AND id=?"
-                    ).bind(&yes.target.head).bind(space).bind(id).fetch_one(&mut *tx).await? {
-                        continue;
-                    }
-                    let facts = if let Next::Wait(Waiting::Merge(why)) = next {
-                        in_project(&mut tx, space, id, why).await?
-                    } else {
-                        InProject::default()
-                    };
-                    if let Some((step, when)) = facts.confirmed(next) {
-                        all.confirmed.push((id.clone(), yes.task, step, when));
-                    }
+                    yes.next(&mut tx, space, &at, yes.progress).await?
+                } else {
+                    yes.expected().next(yes.progress, None)
+                };
+                // Missing evidence can return. A known different head has no confirmation.
+                if next == Next::Wait(Waiting::Evidence)
+                    && there.version != yes.target.head
+                    && there.why.is_none()
+                    && there.read_at.is_some()
+                {
+                    continue;
+                }
+                let facts = if let Next::Wait(Waiting::Merge(why)) = next {
+                    in_project(&mut tx, space, id, why).await?
+                } else {
+                    InProject::default()
+                };
+                if let Some((step, when)) = facts.confirmed(next) {
+                    all.confirmed.push((id.clone(), yes.task, step, when));
                 }
             }
         }

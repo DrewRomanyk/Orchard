@@ -72,6 +72,21 @@ fn a_log_waits_for_the_list_without_spending_a_read_or_asking_the_owner() {
     until_share(&shop, &host, &task, 10);
     readable(false);
     ask();
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let page = host.get(&pause);
+    let line = &page["actions"][0];
+    assert_eq!(line["taskId"], task, "{page}");
+    let says = text(&line["says"]);
+    assert!(
+        says.contains("can't be checked") && says.contains("may read the logs"),
+        "{page}"
+    );
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
     shop.passes(DAY, 0.01);
     let waiting = until_seen(&host, &task, |one| {
         text(&one["now"]).contains("cannot read the models of Codex")
@@ -121,13 +136,23 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     host.refused(&path, &chosen(&host, &task));
     lets_go(&host, &task, &log, true);
     host.tap(&path, &chosen(&host, &task));
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let before = host.get(&pause);
+    assert!(
+        text(&before["actions"][0]["says"]).contains("may read the logs"),
+        "{before}"
+    );
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":before["newest"],"starts":[]}),
+    );
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
 
-    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
-    let pause = format!("{project}/pause");
-    host.tap(&pause, &json!({"newest": 0}));
+    host.tap(&pause, &json!({"newest":before["newest"]}));
     let preview = host.get(&pause);
     let actions = &preview["actions"];
     assert_eq!(actions.as_array().map(Vec::len), Some(1), "{preview}");

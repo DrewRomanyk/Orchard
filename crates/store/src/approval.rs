@@ -196,7 +196,7 @@ impl Store {
 }
 
 impl ApprovalRules {
-    async fn read(
+    pub(crate) async fn read(
         tx: &mut SqliteConnection,
         space: &str,
         there: &ArtifactView,

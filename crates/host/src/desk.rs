@@ -427,6 +427,8 @@ desk! {
         /// Its agent wants to know which tools it has.
         list_tools(worker: &Worker) -> ();
         reach(worker: &Worker) -> ();
+        /// Before the first write of a result, including an answer or a proposal.
+        before_result(worker: &Worker) -> ();
         /// Runs the command of an account that is paid by use. The answer is written nowhere.
         fresh_token(worker: &Worker) -> Token;
         /// One part of what a tool answers that only reads. `text` is the whole answer, or nothing

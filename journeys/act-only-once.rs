@@ -3458,6 +3458,11 @@ async fn news_at_a_limit_is_named_for_the_setting_but_waits_on_resume() -> Resul
     assert!(shown[0].limited && shown[0].paused);
     let resume = async || store.continues_when_it_goes_on("home", &desk.project).await;
     assert_eq!(resume().await?, []);
+    let page = store.after_pause("home", &desk.project, 1, &[], 0).await?;
+    assert!(matches!(
+        page.starts.get(&rests.phase),
+        Some((_, orchard_store::StartAfterPause::News))
+    ));
     sqlx::query("UPDATE runs SET limited_until=unixepoch()-1 WHERE phase=?")
         .bind(&worker.phase)
         .execute(&desk.raw)

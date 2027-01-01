@@ -131,7 +131,7 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
                     | "store/limits::go_on_after_limit"
                     | "host/orchard/log_readers::begin_to_read"
                     | "store/log_readers::may_ever"
-                    | "store/log_readers::may_begin"
+                    | "store/log_readers::may_dispatch"
                     | "store/log_readers::begin"
                     | "host/orchard/lead::try_wake_lead"
                     | "store/leads::may_take"
@@ -457,6 +457,37 @@ pub(super) fn compare(
     if hold != Hold::Now {
         sleep(Duration::from_millis(800));
         assert_eq!(receipts(place), before, "acted before {hold:?} ended");
+    }
+    if hold == Hold::Paused && !names.is_empty() {
+        let project = host.task(task)["projectId"].clone();
+        let plan = host.get(&format!("/api/projects/{}/pause", text(&project)));
+        for name in &names {
+            let mut actions = plan["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|one| one["taskId"] == task && !text(&one["says"]).is_empty());
+            let listed = match *name {
+                "start" => plan["starts"].as_array().unwrap().iter().any(|start| {
+                    let phase = text(&start["phaseId"]);
+                    lines.iter().any(|line| {
+                        line["fact"]["kind"] == "start"
+                            && text(&line["fact"]["target"])
+                                .starts_with(&format!("{phase}@{}@", start["approval"]))
+                    })
+                }),
+                "open" => {
+                    actions.any(|one| text(&one["says"]).contains("open a pull request"))
+                        || plan["sendings"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|one| one["taskId"] == task && one["onto"].is_null())
+                }
+                action => actions.any(|one| one["about"] == action),
+            };
+            assert!(listed, "missing {name} before Resume: {plan}");
+        }
     }
     wait();
     sleep(Duration::from_millis(1200));
@@ -858,6 +889,23 @@ fn waiting(state: Hold) {
     let (path, body) = by_itself(&host, &waiting, STAND_IN, &["Implement"]);
     host.tap(&path, &body);
     state.pause(&host, &project);
+    if state == Hold::Paused {
+        let preview = host.get(&format!("/api/projects/{project}/pause"));
+        assert!(
+            preview["starts"].as_array().unwrap().is_empty(),
+            "{preview}"
+        );
+        assert!(
+            preview["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|line| {
+                    line["taskId"] == next && text(&line["says"]).contains("approved start")
+                }),
+            "{preview}"
+        );
+    }
     let only = TWO_CHANGES.split("```change\nname: page").next().unwrap();
     let page = returned::back(&host, &task, only);
     assert_eq!(phase(&host.task(&next), "Implement")["status"], "blocked");
@@ -964,6 +1012,8 @@ fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
 }
 
 fn stored_rule(case: &str) {
+    let resume = case == "resume with missing type";
+    let case = if resume { "type missing" } else { case };
     let (desk, host, project) = begun(None);
     works(&desk, "", None);
     allow(&host, &project, ("by_itself", false, false));
@@ -1056,6 +1106,9 @@ fn stored_rule(case: &str) {
             .map(|a| format!("{} {}", a["action"], a["state"]))
             .collect::<Vec<_>>()
     };
+    if resume || case == "merged" {
+        pause(&host, &project);
+    }
     let page = returned::back(&host, &task, TWO_CHANGES);
     let lines = returned::plan(&host, &task, &page);
     assert_eq!(lines.len(), 1, "{case}: {lines:?}");
@@ -1115,6 +1168,19 @@ fn stored_rule(case: &str) {
             assert_eq!(row["task"], "Can't tell", "{case}: {row}");
         }
     }
+    if case == "merged" {
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        assert!(plan["actions"].is_null(), "{plan}");
+        go_on(&host, &project);
+    }
+    if resume {
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        let line = &plan["actions"][0];
+        assert_eq!(line["taskId"], task, "{plan}");
+        assert!(text(&line["says"]).contains("merge"), "{plan}");
+        go_on(&host, &project);
+        assert_eq!(desk.merges(), 0);
+    }
     match case {
         "closed" => at_github(&desk, |one| one["state"] = "open".into()),
         "type changed" => {
@@ -1135,6 +1201,9 @@ fn stored_rule(case: &str) {
         until(action, || !acted().is_empty());
         assert_eq!(acted().len(), 1);
         assert_eq!(host.get(&path)["actions"][0]["action"], action);
+        if resume {
+            until("the existing request merged", || desk.merges() == 1);
+        }
     } else {
         assert_eq!(desk.merges(), 0);
     }
@@ -1186,6 +1255,7 @@ fn stored_rule_when_only_another_repository_allows_it() {
 enum Return {
     Restart,
     Resume,
+    ResumeBeforeRestart,
     Interrupted,
 }
 
@@ -1278,14 +1348,54 @@ fn unavailable_opening(named: bool, when: Return, following: Option<&str>) {
         assert!(text(&lines[0]["says"]).contains(action), "{lines:?}");
         assert_eq!(host.action_row(&task, action)["task"], "Can't tell");
     }
-    fs::write(&file, &was).unwrap();
-    until("the same type again", agreed);
-    let host = if paused {
+    let forecast = |missing: bool| {
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        if interrupted {
+            assert_eq!(plan["sendings"][0]["taskId"], task, "{plan}");
+        }
+        let line = &plan["actions"][0];
+        assert_eq!(line["taskId"], task, "{plan}");
+        let says = text(&line["says"]);
+        if !interrupted {
+            assert!(
+                says.contains("open") && says.contains("tide/timer"),
+                "{plan}"
+            );
+            if missing {
+                assert!(says.contains("can't be checked"), "{plan}");
+            }
+        }
+        if let Some(action) = following {
+            let title = if !missing && action == "comment" {
+                "Comment"
+            } else {
+                action
+            };
+            assert!(says.contains(title), "{plan}");
+        }
+    };
+    if paused {
+        forecast(true);
+    }
+    if when == Return::ResumeBeforeRestart {
         go_on(&host, &project);
-        host
-    } else {
+        assert!(desk.asked("create").is_empty());
+    }
+    let host = if when == Return::ResumeBeforeRestart {
         host.stop();
+        fs::write(&file, &was).unwrap();
         Orchard::start(&desk.place)
+    } else {
+        fs::write(&file, &was).unwrap();
+        until("the same type again", agreed);
+        if when == Return::Restart {
+            host.stop();
+            Orchard::start(&desk.place)
+        } else {
+            forecast(false);
+            go_on(&host, &project);
+            host
+        }
     };
     until("the opening", || !desk.asked("create").is_empty());
     if following == Some("merge") {
@@ -1328,4 +1438,255 @@ fn unavailable_opening_names_the_merge_after_an_interrupted_send() {
 #[test]
 fn unavailable_opening_names_other_automatic_actions() {
     unavailable_opening(false, Return::Resume, Some("comment"));
+}
+
+#[test]
+fn resume_previews_an_existing_request_without_its_type() {
+    stored_rule("resume with missing type");
+}
+
+#[test]
+fn resume_previews_an_opening_before_its_type_returns() {
+    unavailable_opening(true, Return::ResumeBeforeRestart, Some("merge"));
+}
+
+#[test]
+fn resume_previews_a_merge_after_opening_with_the_type_back() {
+    unavailable_opening(true, Return::Resume, Some("merge"));
+}
+
+/// A new exit needs a reason here and a case in the table. Check the
+/// reads as well as the loops that turn their answers into lines.
+fn resume_exits(source: &str, names: &[&str], questions: usize, known: &[&str]) {
+    let mut code = String::new();
+    for name in names {
+        let mut found = false;
+        for (at, _) in source.match_indices(&format!("fn {name}(")) {
+            found = true;
+            let prefix = source[..at].rsplit_once('\n').unwrap().1;
+            let indent = prefix.len() - prefix.trim_start().len();
+            let end = format!("\n{}}}", " ".repeat(indent));
+            let body = source[at..].split_once(&end).unwrap().0;
+            for line in body.lines() {
+                code.extend(line.split("//").next().unwrap().split_whitespace());
+            }
+        }
+        assert!(found, "where did {name} move?");
+    }
+    // Count ? outside strings too. In a closure it can silently discard
+    // one input, even in a function whose own errors go to the owner.
+    let count: usize = code
+        .split('"')
+        .step_by(2)
+        .map(|s| s.matches('?').count())
+        .sum();
+    assert_eq!(count, questions, "check every ? in {names:?}");
+    for exit in known {
+        assert!(code.contains(exit), "review the exit {exit} in {names:?}");
+        code = code.replacen(exit, "", 1);
+    }
+    for exit in [
+        "continue;",
+        "continue,",
+        "returnNone",
+        "Ok(None)",
+        "return}",
+        "return;",
+        ".filter",
+        ".retain(",
+        ".then_some(",
+        "=>{}",
+        "returnOk(vec![])",
+        "returnOk((by_rule,vec![]))",
+    ] {
+        assert!(!code.contains(exit), "new silent exit {exit} in {names:?}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "new silent exit")]
+fn resume_notices_an_unexplained_skip() {
+    resume_exits(
+        "\nfn forecast() {\n    if missing { continue; }\n}",
+        &["forecast"],
+        0,
+        &[],
+    );
+}
+
+#[test]
+fn resume_accounts_for_each_silent_exit() {
+    let host = include_str!("../crates/host/src/orchard/resume.rs");
+    // Unknown type evidence never drops a stored schedule. The other
+    // skips are a line already shown or an owner-only action.
+    resume_exits(
+        host,
+        &["read_for_resume", "after_pause"],
+        12,
+        &[
+            "there.title),);continue;",
+            "Forecast::NotAutomatic=>continue,",
+            "shown.contains(phase.as_str()){continue;",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/host/src/orchard/owner.rs"),
+        &["pausing"],
+        12,
+        &[
+            "(!actions.is_empty()).then_some(actions)",
+            "any(is_it).then_some(true)",
+        ],
+    );
+    let open = include_str!("../crates/host/src/orchard/may_create.rs");
+    // Withdrawn or finished change, or reserved for the owner.
+    resume_exits(
+        open,
+        &["change_to_send", "opening_after_pause"],
+        4,
+        &[
+            "view.change(Some(&one.line))else{returnOk(None)",
+            "Stage::Dropped|Stage::Done){returnOk(None)",
+            "may_go_on(&view.summary,&one.line){returnOk(None)",
+            "one.needs_owner(){returnOk(None)",
+            "change_to_send(one).await?else{returnOk(None)",
+        ],
+    );
+    // These leave the opening on the page as unchecked.
+    resume_exits(
+        open,
+        &["selected_rule", "opening_with"],
+        3,
+        &[
+            "rule.filter(",
+            "how.as_str())){returnOk(None)",
+            "selected_rule(one).await?else{returnOk(None)",
+            "Some(new)))=currentelse{returnOk(None)",
+            "opens_by(new,&rule)else{returnOk(None)",
+            ".filter(|wish|",
+        ],
+    );
+    // A draft, an update or a foreign place has no automatic follow-up.
+    resume_exits(
+        open,
+        &[
+            "openings",
+            "following_resume",
+            "following_at",
+            "after_opening",
+        ],
+        5,
+        &[
+            "project.upstream.as_ref()else{returnOk((by_rule,vec![]))",
+            "due.filter(|one|!one.needs_owner())",
+            "Some(name)=nameelse{returnOk((by_rule,vec![]))",
+            "what.draft{returnOk(vec![])",
+            "Some(name)=nameelse{returnOk(vec![])",
+            "new.filter(|new|new.known.kind.name==name)",
+            ".filter_map(|(rule,needs,access)|",
+            "RuleAccess::Allowed).then_some(rule)",
+        ],
+    );
+    let store = include_str!("../crates/store/src/pauses.rs");
+    // Foreign or ended grant, Ask me, or the owner kept starts here.
+    resume_exits(
+        store,
+        &["starts_for"],
+        8,
+        &[
+            "grant.ended.is_some(){continue;",
+            "Decision::AskAgain=>continue,",
+            "Decision::Refuse(_)=>{}",
+            "grant.answers.then_some(grant.at)",
+            "About::Phase(&phase),None).await?.is_some(){continue;",
+            "Some(Disposition::Inbox)=>continue,",
+        ],
+    );
+    // A missing type has already accounted for every stored rule.
+    resume_exits(
+        store,
+        &["rules_for", "after_pause"],
+        15,
+        &[
+            "!tasks.contains(&row.task){continue;",
+            "OwnerOnly|Impossible=>{}",
+            "Some(kind)=kindelse{return}",
+            "unchecked.contains(&key){continue;",
+            "Retry::Ended|Retry::Owner=>{}",
+            "openings.retain(|one|one.project==project)",
+            "tasks.contains(&link.task)){continue;",
+            "there.read_at.is_some(){continue;",
+        ],
+    );
+    // Wrong repository, owner-only override, or a rule already counted.
+    resume_exits(
+        include_str!("../crates/store/src/approval.rs"),
+        &["resolve", "unchecked_after_opening", "stored_rules"],
+        13,
+        &[
+            "stored.retain(|row|",
+            "name.to_lowercase()!=*here){continue;",
+            "automatic.then_some(StoredRule",
+            "owner_only:false,}),);}continue;",
+            "following.into_values().filter_map(",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/wishes.rs"),
+        &["due"],
+        17,
+        &[
+            "Some(&one.line)){continue;",
+            "one.line==line){continue;",
+            "there.filter(|one|one.state==WishState::Asks)",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/draft_rights.rs"),
+        &["due", "find"],
+        8,
+        &[],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/sendings.rs"),
+        &["retry"],
+        5,
+        &["SendingState::Half{..}=>{}"],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/limits.rs"),
+        &["waiting_after_pause", "follows", "may_go_on"],
+        6,
+        &[
+            "one.may_go_on().filter(|_|one.needs.is_some()==needs)else{continue;",
+            "self.rule.is_none()).then_some(self.at)",
+        ],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/rollouts.rs"),
+        &["after_pause", "forecast"],
+        24,
+        &["FlagForecast::Owner|FlagForecast::Ended=>{}", "Ok(())=>{}"],
+    );
+    resume_exits(
+        include_str!("../crates/store/src/log_readers.rs"),
+        &["may_dispatch"],
+        4,
+        &[],
+    );
+    resume_exits(
+        include_str!("../crates/core/src/rollout.rs"),
+        &["after_pause", "ask_after_pause"],
+        4,
+        &[],
+    );
+    resume_exits(
+        include_str!("../crates/core/src/resume.rs"),
+        &["rule", "confirmed"],
+        0,
+        &[
+            "Next::Wait(Waiting::Running(Step::Merge))=>returnNone",
+            "(when!=NotAutomatic).then_some(",
+        ],
+    );
 }

@@ -958,7 +958,7 @@ reasons! {
     Paused => Wait, "the project goes on";
     Condition => Wait, "the rule’s conditions hold";
     Time => Wait, "the rule’s interval has passed";
-    Retry => Wait, "it is time to try again";
+    Retry => Wait, "its next try is due";
     AtWork => Wait, "the current run ends";
     Checks => Wait, "the checks pass";
     Review => Wait, "a reviewer approves";
@@ -1048,6 +1048,36 @@ impl Decision {
         }
     }
 
+    pub(crate) fn record(&mut self, no: No, unplaced: bool, input: Option<&Limit>) {
+        use Reason::*;
+        let why = match no {
+            No::NotTheirs => AsksFirst,
+            No::NotConfirmed => Access,
+            No::OnlyOwner | No::Draft(Drafted::Still | Drafted::Untold | Drafted::Unapproved) => {
+                Draft
+            }
+            No::Draft(Drafted::No) => return,
+            No::Draft(Drafted::Unknown) => Unreadable,
+            No::Merging(why) => {
+                self.merge(why);
+                return;
+            }
+            No::Paused => Paused,
+            No::Rests if !unplaced => Changed,
+            No::Rests | No::Unplaced => Unplaced,
+            No::Condition(_) => Condition,
+            No::Input(_) if matches!(input, Some(Limit::Step { .. })) => Unreadable,
+            No::Input(_) => AsksFirst,
+            No::Already | No::NothingLeft => Already,
+            No::TooSoon => Time,
+            No::TooOften => TooOften,
+            No::Pause => Retry,
+            No::NoMoreTries => NoMoreTries,
+            No::AtWork => AtWork,
+        };
+        self.add(true, why);
+    }
+
     pub fn merge(&mut self, why: Merging) {
         use Reason::*;
         self.add(
@@ -1099,34 +1129,12 @@ impl Choice {
             return decision;
         };
         for no in all {
-            use Reason::*;
-            let why = match no {
-                No::NotTheirs => AsksFirst,
-                No::NotConfirmed => Access,
-                No::OnlyOwner
-                | No::Draft(Drafted::Still | Drafted::Untold | Drafted::Unapproved) => Draft,
-                No::Draft(Drafted::No) => continue,
-                No::Draft(Drafted::Unknown) => Unreadable,
-                No::Merging(why) => {
-                    decision.merge(why);
-                    continue;
-                }
-                No::Paused => Paused,
-                No::Rests if !standing.unplaced => Changed,
-                No::Rests | No::Unplaced => Unplaced,
-                No::Condition(_) => Condition,
-                No::Input(ref name) if matches!(self.input.get(name), Some(Limit::Step { .. })) => {
-                    Unreadable
-                }
-                No::Input(_) => AsksFirst,
-                No::Already | No::NothingLeft => Already,
-                No::TooSoon => Time,
-                No::TooOften => TooOften,
-                No::Pause => Retry,
-                No::NoMoreTries => NoMoreTries,
-                No::AtWork => AtWork,
+            let input = if let No::Input(name) = &no {
+                self.input.get(name)
+            } else {
+                None
             };
-            decision.add(true, why);
+            decision.record(no, standing.unplaced, input);
         }
         decision
     }

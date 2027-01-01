@@ -1168,6 +1168,21 @@ async fn read(
     Ok(all)
 }
 
+/// A temporarily unavailable phase is still waiting for its reset.
+pub(crate) async fn waiting_after_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Vec<(String, String, String)>> {
+    let mut waits = vec![];
+    for one in follows(tx, space, false).await? {
+        if one.pause_of.as_deref() == Some(project) {
+            waits.push((one.one.task, one.one.phase, one.one.account));
+        }
+    }
+    Ok(waits)
+}
+
 /// Everything that goes on by itself, now or later. With `paused` only what the pause of this project
 /// holds, else only what no pause does.
 async fn due(tx: &mut SqliteConnection, space: &str, paused: Option<&str>) -> Result<Vec<ToGoOn>> {

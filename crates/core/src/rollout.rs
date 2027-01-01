@@ -974,17 +974,21 @@ pub struct AfterPause {
     pub waits: WaitFor,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PauseStop {
+    Owner,
+    Ended,
+    Unchecked,
+}
+
 impl Why {
-    pub(crate) fn after_pause(&self) -> Option<WaitFor> {
-        Some(match self {
-            Why::Hold(
-                Hold::Owner
-                | Hold::Project
-                | Hold::NewerDesign
-                | Hold::TaskIsOver
-                | Hold::KindChanged
-                | Hold::LinkEnded,
-            ) => return None,
+    pub(crate) fn after_pause(&self) -> Result<WaitFor, PauseStop> {
+        Ok(match self {
+            Why::Hold(Hold::Owner | Hold::Project | Hold::NewerDesign) => {
+                return Err(PauseStop::Owner);
+            }
+            Why::Hold(Hold::TaskIsOver | Hold::LinkEnded) => return Err(PauseStop::Ended),
+            Why::Hold(Hold::KindChanged) => return Err(PauseStop::Unchecked),
             Why::Hold(Hold::NeedsPerson) => WaitFor::Checks,
             Why::NotMerged => WaitFor::Merge,
             Why::NotLive(_) | Why::CannotTellLive(_) => WaitFor::Release,
@@ -1004,39 +1008,61 @@ impl Why {
 
 /// A forecast only. A retry or an unread flag can mask an independent hold in
 /// `next`, so check that hold before looking past a temporary wait.
-pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
+pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Result<AfterPause, PauseStop> {
     let (at, outcome) = next(schedule, given);
+    if let Some(hold) = given.hold {
+        Why::Hold(hold).after_pause()?;
+    }
     if at.off
-        || given
-            .hold
-            .is_some_and(|hold| Why::Hold(hold).after_pause().is_none())
         || matches!(given.live, Live::OwnerSays(_))
         || (schedule.runs_in.is_none() && !matches!(given.live, Live::Yes))
     {
-        return None;
+        return Err(PauseStop::Owner);
     }
     let waits = match outcome {
-        Next::Asks(_) | Next::Done | Next::Off(_) => return None,
+        Next::Asks(why) => return Err(ask_after_pause(why)),
+        Next::Done | Next::Off(_) => return Err(PauseStop::Ended),
         Next::Up(_) | Next::Reads(_) => WaitFor::Checks,
         Next::Stands(why) => why.after_pause()?,
     };
     // Apply the same step and log permissions even if the rollout stopped
     // before it reached them. A reader already running need not start again.
-    let to = schedule.after(at.share)?.share;
+    let to = schedule.after(at.share).ok_or(PauseStop::Ended)?.share;
     let automatic = !schedule.needs_tap(at.share, given.hold == Some(Hold::NeedsPerson));
     let (moves, reads) = match after_checks(schedule, given, at).1 {
         Next::Up(_) => (true, false),
         Next::Reads(_) => (automatic, true),
         Next::Stands(Why::LogsAreRead) if automatic => (true, false),
         Next::Stands(Why::LogsUnknown(_)) if given.logs.left > 0 => (automatic, true),
-        Next::Stands(_) | Next::Asks(_) | Next::Off(_) | Next::Done => return None,
+        Next::Stands(Why::LogsAreRead | Why::LogsUnknown(_)) => return Err(PauseStop::Owner),
+        Next::Stands(why) => {
+            why.after_pause()?;
+            return Err(PauseStop::Unchecked);
+        }
+        Next::Asks(why) => return Err(ask_after_pause(why)),
+        Next::Off(_) | Next::Done => return Err(PauseStop::Ended),
     };
-    Some(AfterPause {
+    Ok(AfterPause {
         to,
         moves,
         reads,
         waits,
     })
+}
+
+fn ask_after_pause(why: Ask) -> PauseStop {
+    match why {
+        Ask::IsLive(_)
+        | Ask::NextStep(_)
+        | Ask::LogsFound(_)
+        | Ask::LogsUnknown(_)
+        | Ask::Again(_)
+        | Ask::CannotMove
+        | Ask::MayTurnOff(_)
+        | Ask::CannotTurnOff(_) => PauseStop::Owner,
+        // A subsequent observation can clear these without another tap.
+        Ask::Unsure | Ask::MovedByHand(_) | Ask::ChangedByHand => PauseStop::Unchecked,
+    }
 }
 
 fn after_checks(schedule: &Schedule, given: &Now<'_>, at: At) -> (At, Next) {
