@@ -291,6 +291,8 @@ pub enum Remains {
 pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 
 pub(super) struct Watched {
+    /// Only a tap for this generation. A later worker or a restarted Host cannot inherit it.
+    command_warning: Option<String>,
     /// The way to end it.
     tell: watch::Sender<Option<Why>>,
     /// Its agent asked which tools Orchard has.
@@ -344,8 +346,17 @@ pub fn key(worker: &Worker) -> Key {
 
 impl Live {
     pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
+        self.add_with_warning(worker, None)
+    }
+
+    fn add_with_warning(
+        &self,
+        worker: &Worker,
+        command_warning: Option<String>,
+    ) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
         let run = Watched {
+            command_warning,
             tell,
             knows_tools: false,
             called: false,
@@ -779,7 +790,7 @@ impl Orchard {
     /// Runs a worker that the store has just made. `who` was signed in to the tool when the store
     /// was asked, see [`super::accounts::Tools::who`]. Returns at once.
     pub(super) fn launch(&self, worker: Worker, account: String, who: Option<String>) {
-        self.launch_with(worker, account, who, None);
+        self.launch_with(worker, account, who, None, None);
     }
 
     /// The same for one for which somebody has looked for room already. Any other run waits for it.
@@ -789,9 +800,10 @@ impl Orchard {
         account: String,
         who: Option<String>,
         room: Option<Taken>,
+        command_warning: Option<String>,
     ) {
         fault::point("start recorded");
-        let told = self.live.add(&worker);
+        let told = self.live.add_with_warning(&worker, command_warning);
         if self.is_closing() {
             self.live.end(&worker, Why::Closing);
         }
@@ -1136,11 +1148,14 @@ impl Orchard {
             return Ok(Started::Stopped);
         }
         fault::point("process recorded");
+        let warning = lock(&self.live.0)
+            .get(&key(worker))
+            .and_then(|run| run.command_warning.clone());
         // Preparing can take minutes, and the owner may be signed in another way by now.
         tokio::select! {
             biased;
             _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
-            same = self.is_still_signed_in(account, who.cloned()) => same?,
+            same = self.is_still_signed_in(account, who.cloned(), warning.as_deref()) => same?,
         }
         match self.is_still_there(account, talk, who, adapter).await? {
             Person::Same => {}
@@ -1166,7 +1181,7 @@ impl Orchard {
                 "Orchard could not save the sign-in. Check the account and try again.",
             ));
         }
-        if let Some(why) = self.tools.why_not_start(account) {
+        if let Some(why) = self.tools.why_not_try(account, warning.as_deref()) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         if self.tools.who(account).as_ref() != who {
@@ -1293,9 +1308,14 @@ impl Orchard {
     }
 
     /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
-    async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
+    async fn is_still_signed_in(
+        &self,
+        account: &str,
+        who: Option<String>,
+        warning: Option<&str>,
+    ) -> Reply<()> {
         self.ask_right_now(account).await?;
-        self.usable(account).await?;
+        self.usable_for(account, warning).await?;
         if self.tools.who(account) == who {
             return Ok(());
         }

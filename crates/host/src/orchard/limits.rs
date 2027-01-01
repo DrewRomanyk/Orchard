@@ -490,7 +490,7 @@ impl Orchard {
             Err(why) => return Err(refused(why)),
         };
         fault::point("went on after a limit");
-        self.launch_with(handed.worker, account.id, who, Some(room));
+        self.launch_with(handed.worker, account.id, who, Some(room), None);
         Ok(())
     }
 

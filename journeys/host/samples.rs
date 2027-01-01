@@ -1679,6 +1679,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         available,
         asking: None,
         reach: s("Its worktree"),
+        command_warning: (!available && kind == AccountKind::Claude).then(|| s("this version")),
         extra_access: (kind == AccountKind::Antigravity)
             .then(|| s("Commands can use the shared temporary folder.")),
         pays: s("Your plan"),
@@ -2539,13 +2540,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("ThenShown", json!({"id": "p", "about": "yes 4"})),
         (
             "Start",
-            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
+            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "commandWarning": "this version", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
             "asks": {"model": "big", "effort": "high"}, "keep": true, "design": 3}),
         ),
         (
             "Continue",
-            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
+            json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "commandWarning": "this version", "publication": 1, "plan": 1,
             "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9", "design": 3,
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),

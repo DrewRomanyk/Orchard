@@ -22,7 +22,11 @@ use crate::{
     toolbox::tool_folders,
 };
 
+#[cfg(target_os = "linux")]
+mod commands;
 mod talk;
+
+const NO_COMMANDS: &str = "Claude Code can't run commands on this computer. Choose another tool.";
 
 /// Anthropic's Claude Code, checked against 2.1.354. Where nothing else is said, the limits below are what
 /// its documentation says. The owner's tap that every run needs is the Host's to enforce.
@@ -307,6 +311,11 @@ impl Adapter for Claude {
         Kind::Claude
     }
 
+    #[cfg(target_os = "linux")]
+    fn commands(&self) -> super::CommandCheck {
+        commands::check()
+    }
+
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
             return Availability {
@@ -585,6 +594,8 @@ struct ClaudeReader {
     shortened: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
+    commands: usize,
+    refused_commands: usize,
 }
 
 impl Reader for ClaudeReader {
@@ -689,7 +700,12 @@ impl Reader for ClaudeReader {
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
-        self.trouble.end(self.ending.take(), exit)
+        let ending = self.trouble.end(self.ending.take(), exit);
+        if ending == Ending::Finished && self.commands > 0 && self.refused_commands == self.commands
+        {
+            return Ending::failed(Failure::PermissionDenied, NO_COMMANDS);
+        }
+        ending
     }
 }
 
@@ -833,6 +849,9 @@ impl ClaudeReader {
             "text" => self.words.whole(at(block, "/text")),
             "thinking" => thought(at(block, "/thinking")),
             "tool_use" => {
+                if block["name"] == "Bash" {
+                    self.commands += 1;
+                }
                 let line = began(block, within);
                 self.at_work.insert(at(block, "/id").into(), line.clone());
                 vec![line]
@@ -852,6 +871,11 @@ impl ClaudeReader {
             return Some(LogLine::new(LineKind::Problem, got?)).filter(|_| failed);
         };
         let step = line.step.as_mut()?;
+        if failed && !id.is_empty() && step.does == Does::Command && got.as_deref().is_some_and(|text| {
+            text.trim() == "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied"
+        }) {
+            self.refused_commands += 1;
+        }
         // Everything that it was given stands in its first line.
         (step.given, step.got) = (None, got);
         if failed {

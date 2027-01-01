@@ -233,7 +233,9 @@ impl Orchard {
         if self.is_closing() {
             return Ok(());
         }
-        let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
+        let ready = self
+            .ready_to_start(&one.phase, &one.account, head, None)
+            .await?;
         // A merge can have come since it was looked at.
         self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
@@ -350,7 +352,7 @@ impl Orchard {
         if one.again {
             fault::point("tried again");
         }
-        self.launch_with(handed.worker, account, who, Some(room));
+        self.launch_with(handed.worker, account, who, Some(room), None);
         Ok(())
     }
 
@@ -405,7 +407,7 @@ impl Orchard {
             Err(why) => return Err(refused(why)),
         };
         fault::point("went on");
-        self.launch_with(handed.worker, account.id, who, Some(room));
+        self.launch_with(handed.worker, account.id, who, Some(room), None);
         Ok(())
     }
 

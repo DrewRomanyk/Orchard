@@ -58,12 +58,26 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandCheck {
+    #[default]
+    Ready,
+    /// The installed tool can differ from the program used for the test.
+    Refused,
+    Unknown,
+    Missing(&'static str),
+}
+
 /// One agent tool. It only describes how to start the tool and how to read it. It never starts
 /// or repeats a run: the Host does that, and the tool does its own retries.
 pub trait Adapter: Send + Sync {
     fn kind(&self) -> Kind;
     /// Asks the tool itself. Takes up to half a minute and makes no model call.
     fn available(&self) -> Availability;
+    /// A local test of what the command sandbox needs, without asking a model.
+    fn commands(&self) -> CommandCheck {
+        CommandCheck::Ready
+    }
     /// Asks the tool which models it offers. Takes up to some seconds and makes no model call.
     /// `None` if it does not say.
     fn models(&self) -> Option<Vec<Model>> {

@@ -2808,6 +2808,8 @@ sent! {
         ;
         /// What goes beyond the usual restrictions, to show before starting work.
         extra_access: String,
+        /// Only a tap on Start or Continue can try this account despite the command warning.
+        command_warning: String,
         why: String,
         /// True while the tool has not said anything definite yet. Until then nothing is known about it.
         asking: bool,
@@ -4331,6 +4333,8 @@ received! {
 
     struct Start {
         request_id: RequestId,
+        /// The command warning shown beside Try anyway, for this run alone.
+        command_warning: Option<String>,
         account_id: Id,
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
@@ -4359,6 +4363,8 @@ received! {
 
     struct Continue {
         request_id: RequestId,
+        /// The command warning shown beside Try anyway, for this run alone.
+        command_warning: Option<String>,
         account_id: Id,
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
