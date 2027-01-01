@@ -168,6 +168,48 @@ impl Store {
         only_paused(&mut *self.0.begin().await?, space, project).await
     }
 
+    /// Ask the same question as the retry, with just this pause lifted. Roll back the
+    /// preview, including any change notices, before showing the answer.
+    pub async fn sendings_after_pause(
+        &self,
+        space: &str,
+        project: &str,
+        pause: i64,
+    ) -> Result<Vec<crate::SendingView>> {
+        let mut tx = self.write().await?;
+        let half: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT s.task, s.id, s.tries FROM sendings s
+             JOIN tasks t ON t.space=s.space AND t.id=s.task
+             JOIN lines l ON l.space=s.space AND l.id=s.line
+             WHERE s.space=? AND t.project=? AND s.state='half' AND s.let_be=0
+               AND l.out_by IS NULL ORDER BY s.rowid",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        if half.is_empty() {
+            return Ok(vec![]);
+        }
+        let ended = sqlx::query(
+            "UPDATE pauses SET ended_at=at, ended_by='preview'
+             WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(pause)
+        .execute(&mut *tx)
+        .await?;
+        let mut all = vec![];
+        if ended.rows_affected() == 1 {
+            for (task, id, tries) in half {
+                all.extend(Self::resume_in(&mut tx, space, &task, (&id, tries)).await?);
+            }
+        }
+        tx.rollback().await?;
+        Ok(all)
+    }
+
     /// End the pause with this number. `starts` is what [`Store::starts_when_it_goes_on`] gave, each
     /// phase with its [`ToStart::approval`]. If anything else would start by now, nothing changes,
     /// and the owner looks again. This starts nothing itself. The Host starts each of these with

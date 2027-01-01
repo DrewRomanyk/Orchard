@@ -1506,6 +1506,25 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
     });
 }
 
+#[test]
+fn the_pause_lists_only_what_the_right_still_sends() {
+    let (desk, orchard, project, hold) = held_by_right("create opens");
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    accept_all(&orchard, &task);
+    hold.until_there();
+    pause(&orchard, &project);
+    hold.go_on();
+    let half = ended(&orchard, &task, 1);
+    let page = || orchard.get(&format!("/api/projects/{project}/pause"));
+    assert_eq!(page()["sendings"][0]["shown"], half["shown"]);
+    take_back(&orchard, &project);
+    assert_eq!(page()["sendings"], Value::Null);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    assert_eq!(orchard.task(&task)["pullRequest"]["shown"], half["shown"]);
+}
+
 /// A pause or a right that ended is not about the owner's own tap. That they do not want this work any
 /// more, or want it elsewhere, is, until Orchard asks for the pull request.
 #[test]

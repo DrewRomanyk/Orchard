@@ -1048,33 +1048,44 @@ impl Store {
         shown: (&str, i64),
     ) -> Result<Option<SendingView>> {
         let mut tx = self.write().await?;
+        let Some(old) = Self::resume_in(&mut tx, space, task, shown).await? else {
+            return Ok(None);
+        };
+        try_again(&mut tx, space, &old.id).await?;
+        tx.commit().await?;
+        Ok(Some(tried_again(old)))
+    }
+
+    pub(crate) async fn resume_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        shown: (&str, i64),
+    ) -> Result<Option<SendingView>> {
         let goes_on = |old: &SendingView| {
             let half = matches!(old.state, SendingState::Half { .. });
             half && (&*old.id, old.tries) == shown
                 && old.allowed.as_ref().is_some_and(|one| one.goes_on)
         };
-        let old = this_or_newer(&mut tx, space, (task, shown.0)).await?;
-        let (Some(old), Some(project)) =
-            (old.filter(goes_on), project_of(&mut tx, space, task).await?)
+        let old = this_or_newer(tx, space, (task, shown.0)).await?;
+        let (Some(old), Some(project)) = (old.filter(goes_on), project_of(tx, space, task).await?)
         else {
             return Ok(None);
         };
         let touches = Touches::Accepted(&old.what.result);
-        if touches.refused(&mut tx, space).await?.is_some()
-            || !still_so(&mut tx, space, (&project, task), (&old.what, old.of_design)).await?
+        if touches.refused(tx, space).await?.is_some()
+            || !still_so(tx, space, (&project, task), (&old.what, old.of_design)).await?
         {
             return Ok(None);
         }
         if let Some(onto) = old.what.onto {
             let place = (&*old.what.host, &*old.what.repository, onto);
             let there = (old.artifact.as_deref(), &*old.what.parent);
-            if is_ending(&mut tx, space, place, there).await? {
+            if is_ending(tx, space, place, there).await? {
                 return Ok(None);
             }
         }
-        try_again(&mut tx, space, &old.id).await?;
-        tx.commit().await?;
-        Ok(Some(tried_again(old)))
+        Ok(Some(old))
     }
 
     /// The last question before the commit leaves, after looks at the place that can have taken minutes.

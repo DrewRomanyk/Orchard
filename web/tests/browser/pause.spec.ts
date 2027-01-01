@@ -156,6 +156,25 @@ test.describe("while the page still loads after a tap of the owner", () => {
   // A request can go past `page.route` while the service worker takes the page over.
   test.use({ serviceWorkers: "block" });
 
+  test("Resume names a sending that will go on without counting it as an agent", async ({ page, orchard }) => {
+    const { mock } = orchard;
+    mock.pause("prj-orchard");
+    const one = { taskId: "t-logs", title: mock.task("t-logs").title, branch: "logs", repository: "cafe/shop", shown: { id: "s1", tries: 1 } };
+    const sendings = [one];
+    await page.route("**/api/projects/prj-orchard/pause", (route) => route.fulfill({ json: { newest: 1, running: [], starts: [], goesOn: [], sendings } }));
+    await orchard.open("projects/prj-orchard");
+    await expect(card(page)).toContainText("Orchard will try again to open a pull request for Keep long logs readable from logs in cafe/shop.");
+    await expect(card(page)).not.toContainText("Nothing starts");
+    const resume = card(page).getByRole("button", { name: "Resume", exact: true });
+    await expect(resume).toBeEnabled();
+    sendings.push({ ...one, branch: "notes", shown: { id: "s2", tries: 1 } });
+    mock.changed(["t-logs"]);
+    await expect(card(page)).toContainText("from notes in cafe/shop");
+    await expect(changed(card(page))).toContainText("what Orchard will try to send");
+    await expect(resume).toHaveAttribute("aria-disabled", "true");
+    await audit(page);
+  });
+
   for (const hold of [false, true]) {
     test(`a waiter begins on the way to ${hold ? "Hold" : "Pause"}`, async ({ page, orchard }) => {
       const { mock } = orchard;

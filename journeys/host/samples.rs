@@ -1130,6 +1130,7 @@ pub fn pausing() -> Pausing {
             start(Some("Codex has reached its limit for now.")),
         ],
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
+        sendings: None,
     }
 }
 
