@@ -336,7 +336,9 @@ const FAULTS = [
   ["why-failed.json", "checks.mjs", 'lines.findLastIndex((line) => line.startsWith("##[error]"))', "-1"],
   ["why-failed.json", "checks.mjs", "text.length > LONGEST_SAID ?", "false ?"],
   ["why-failed.json", "checks.mjs", "says !== ended && says", "says"],
-  ["why-failed.json", "checks.mjs", ".catch(() => null)", ""],
+  ["why-failed.json", "checks.mjs", "      return null;", "      throw error;"],
+  ["unknown.json", "github.mjs", "throw denied(missing ? HIDDEN", "throw new Refused(missing ? HIDDEN"],
+  ["apps-review.json", "evidence.mjs", 'type: "app"', 'type: "person"'],
   ["why-failed.json", "github.mjs", "await reach(there)", "await reach(there, { headers: { authorization: `Bearer ${token}` } })"],
   ["why-failed.json", "github.mjs", '!there?.startsWith("https://")', "!there"],
   ["whose-check.json", "checks.mjs", "checks_not_run: whole ? ", "checks_not_run: true ? "],
@@ -441,6 +443,12 @@ function reviewProof() {
 reviewProof();
 
 async function reviewComparison() {
+  for (const name of ["parts.json", "why-failed.json"]) {
+    const [, step] = read(name).steps;
+    step.outside.splice(3);
+    Object.assign(step.outside.at(-1), { status: 401, body: { message: "Expired" } });
+    assert.equal((await play(step))[0].denied, true);
+  }
   for (const hidden of [true, false]) {
     const [step] = read("test-merge.json").steps;
     const { body } = step.outside[0];
