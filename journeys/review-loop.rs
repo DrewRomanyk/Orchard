@@ -999,13 +999,13 @@ finish
             "spent",
             "The budget is spent.",
             "UPDATE accounts SET budget='spent' WHERE id='stand-in'",
-            "UPDATE accounts SET budget='left' WHERE id='stand-in'",
+            "UPDATE accounts SET budget='no_limit' WHERE id='stand-in'",
         )),
         Some("budget_not_set") => Some((
             "not_set",
             "No budget is set.",
             "UPDATE accounts SET budget='not_set' WHERE id='stand-in'",
-            "UPDATE accounts SET budget='left' WHERE id='stand-in'",
+            "UPDATE accounts SET budget='no_limit' WHERE id='stand-in'",
         )),
         _ => None,
     };
@@ -1365,6 +1365,10 @@ finish
             orchard.stop();
             place.rows("DROP TRIGGER make_repair_wait");
             place.sql(restore);
+            let due = next_reviews(&place, &task);
+            assert!(due.iter().any(|one|one.next==orchard_core::review_requests::Next::Repair),"{why}: {due:?} {:?} {:?}",
+                place.rows("SELECT thread||':'||reason FROM review_referrals"),
+                place.rows("SELECT coalesce(ended,'active')||':'||retired FROM beforehand JOIN beforehand_phases USING(number)"));
             start()
         } else {
             orchard
