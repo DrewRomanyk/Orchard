@@ -170,10 +170,21 @@ pub(crate) async fn needs_owner(
     space: &str,
     phase: &str,
 ) -> Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM phases p JOIN change_flags b ON b.space=p.space AND b.line=p.line
-        WHERE p.space=? AND p.id=? AND b.publication=(SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)
-        AND NOT EXISTS(SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.line=p.line AND f.position>p.position AND NOT f.left_out))")
-        .bind(space).bind(phase).fetch_one(tx).await
+    let steps: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT f.phase, f.accepted OR f.left_out FROM phases p
+        JOIN change_flags b ON b.space=p.space AND b.line=p.line
+        JOIN phase_facts f ON f.space=p.space AND f.line=p.line
+        WHERE p.space=? AND p.id=? AND b.publication=(
+            SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_all(tx)
+    .await?;
+    Ok(orchard_core::accept::finishes(
+        phase,
+        steps.iter().map(|(id, over)| (id.as_str(), *over)),
+    ))
 }
 
 async fn reading(
@@ -218,6 +229,20 @@ impl Store {
         row.map(|(n, b)| Ok((n, from_json(&b)?))).transpose()
     }
 
+    /// A new link must not redirect even the read before a tap.
+    pub async fn flag_to_read(&self, space: &str, line: &str) -> Result<Option<String>> {
+        sqlx::query_scalar(
+            "SELECT l.artifact FROM change_flags b JOIN artifact_links l
+                ON l.space=b.space AND l.task=b.task AND l.id=json_extract(b.binding,'$.flag.link')
+            WHERE b.space=? AND b.line=? AND l.ended IS NULL AND l.confirmed
+            AND b.publication=(SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)",
+        )
+        .bind(space)
+        .bind(line)
+        .fetch_optional(&self.0)
+        .await
+    }
+
     pub async fn exposure(
         &self,
         space: &str,
@@ -237,8 +262,12 @@ impl Store {
             && !row.try_get::<&str, _>("version")?.is_empty()
         {
             let fields = values(row.try_get("fields")?)?;
-            (reach, audience) =
-                behind::audience(&fields, kind.share.as_ref(), binding.variant.as_deref());
+            let explicit = kind
+                .fields
+                .iter()
+                .any(|field| field.name == "off_for_everyone");
+            let share = kind.share.as_ref().filter(|_| !explicit);
+            (reach, audience) = behind::audience(&fields, share, binding.variant.as_deref());
         }
         let mut live = Contains::CannotTell;
         if let Some(row) = &place
@@ -263,7 +292,11 @@ impl Store {
             commit,
             flag.as_ref().map(version),
             place.as_ref().map(version),
-            format!("{reach:?}"),
+            match reach {
+                Reach::Off => "off",
+                Reach::SomePeople => "may_reach",
+                Reach::Unknown => "unknown",
+            },
             &audience,
             live.name(),
         ));

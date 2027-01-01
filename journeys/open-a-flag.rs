@@ -1922,9 +1922,11 @@ fn a_second_change_reaches_the_open_quarter_but_acceptance_never_moves_the_flag(
         menu["state"] = "ENABLED".into();
         menu["targeting"]["fractional"] = json!([{"var":key},["new",25],["classic",75]]);
         fs::write(&file, flags.to_string()).unwrap();
-        host.tap(&look, &json!({}));
     };
+    let (path, mut off) = decide(&page(1), "Review", "accept");
+    off["despiteChecks"] = true.into();
     change("targetingKey");
+    assert_eq!(host.refused(&path, &off).0, 409);
     let now = effect();
     assert_eq!(now["fact"]["kind"], "exposure", "{now}");
     assert!(text(&now["says"]).contains("“25%”"), "{now}");
@@ -1935,9 +1937,9 @@ fn a_second_change_reaches_the_open_quarter_but_acceptance_never_moves_the_flag(
     blind["effects"] = json!([]);
     assert_eq!(host.refused(&path, &blind).0, 409);
     change("account");
+    assert_eq!(host.refused(&path, &old).0, 409);
     assert_eq!(effect()["says"], now["says"]);
     assert_ne!(effect()["fact"], now["fact"]);
-    assert_eq!(host.refused(&path, &old).0, 409);
     assert_eq!(phase(&page(1), "Review")["status"], "result");
     fs::write(&file, "not a flag file").unwrap();
     host.tap(&look, &json!({}));
@@ -1953,5 +1955,106 @@ fn a_second_change_reaches_the_open_quarter_but_acceptance_never_moves_the_flag(
     assert_eq!(fs::read_to_string(&file).unwrap(), "not a flag file");
     assert!(shop.moves().is_empty());
     assert_eq!(host.task(&task)["rollouts"], json!([]));
+    host.stop();
+}
+
+#[test]
+fn only_the_review_that_finishes_the_change_shows_the_artifact_types_own_words() {
+    const PREVIEW: &str = "cafe/preview";
+    let shop = Shop::new();
+    let folder = shop.place.data().join("kinds/preview");
+    fs::create_dir_all(&folder).unwrap();
+    let kind = json!({
+        "format":1,"name":PREVIEW,"version":"1.0.0","title":"Preview",
+        "description":"Who has the menu.","command":["node","./preview.mjs"],
+        "finds":[{"says":"Name","example":"preview/menu","starts":["preview/"]}],
+        "fields":[{"name":"audience","title":"Who","type":"text"},
+            {"name":"off_for_everyone","title":"Off for everyone","type":"yes_no"}],
+        "reaches":["Only a test."]
+    });
+    fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
+    fs::write(
+        folder.join("preview.mjs"),
+        r#"
+import {readFileSync} from "node:fs";
+const asked = JSON.parse(readFileSync(0,"utf8"));
+const say = (line) => console.log(JSON.stringify(line));
+if (asked.question === "find") say({found:{id:asked.text,title:"Preview"}});
+for (const {id} of asked.artifacts ?? []) say({id,reading:{title:"Preview",version:"v1",
+    fields:{audience:"Staff, and 5% in Europe",off_for_everyone:false},entries:[]}});
+say({done:true});
+"#,
+    )
+    .unwrap();
+    let pack = shop.place.path("packs/together");
+    let flow = pack.join("workflows/change");
+    fs::create_dir_all(&flow).unwrap();
+    fs::write(
+        pack.join("pack.json"),
+        json!({"format":1,"name":"together","version":"1.0.0",
+        "description":"Review together.","skills":[],"workflows":["change"]})
+        .to_string(),
+    )
+    .unwrap();
+    let names = ["Code", "Tests"];
+    let reviews = names.map(|name| {
+        json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.",
+        "skills":[],"readOnly":true,"review":true})
+    });
+    fs::write(flow.join("workflow.json"), json!({"version":"1.0.0","name":"Change","description":"One change.",
+        "phases":[{"name":"Build","steps":[{"name":"Implement","purpose":"Build it.","proof":"A file.","skills":[],"readOnly":false}]},
+        {"name":"Review","parallel":true,"steps":reviews}]}).to_string()).unwrap();
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    shop.place.script(
+        "implement",
+        "write bells.txt Loud\ncall finish_phase {\"summary\":\"Built\",\"gaps\":[]}\nfinish\n",
+    );
+    for name in names {
+        shop.place.script(&name.to_lowercase(), CLEAR);
+    }
+    let host = shop.host();
+    for kind in [PREVIEW, PLACE] {
+        agree(&host, kind);
+    }
+    let project = host.add_project_with(&shop.place, &json!([]));
+    let design = format!(
+        "{DESIGN}\n```behind\nflag: preview/menu\nruns in: {}\n```",
+        shop.path("shop.json").display()
+    );
+    let task = host.draft_task(&project, "Menu", "together/change", &design);
+    let flag=host.tap("/api/artifacts",&json!({"kindId":PREVIEW,"theirs":"preview/menu","taskId":task,"role":"Preview","wants":[]}));
+    shop.link(&host, PLACE, "shop.json", &task);
+    let view = host.task(&task);
+    let mut yes = approval(&view);
+    yes["optional"] = json!(names.map(|name| json!({"part":"step","name":name,"on":true})));
+    yes["behind"] = view["behind"]["shown"].clone();
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", true);
+    for name in names {
+        host.start_phase(&task, name);
+        host.until_status(&task, name, "result");
+    }
+    let (path, old) = decide(&host.task(&task), "Code", "only_accept");
+    assert_eq!(old["effects"], json!([]));
+    host.accept(&task, "Tests", true);
+    host.tap(
+        &format!("/api/artifacts/{}/look", text(&flag["id"])),
+        &json!({}),
+    );
+    assert_eq!(host.refused(&path, &old).0, 409);
+    let view = host.task(&task);
+    let effect = &view["afterAcceptance"]["onlyAccept"][0];
+    assert!(
+        text(&effect["says"]).contains("“Staff, and 5% in Europe”"),
+        "{effect}"
+    );
+    assert!(text(&effect["says"]).contains("may reach people"));
+    let (_, mut now) = decide(&view, "Code", "only_accept");
+    now["despiteChecks"] = true.into();
+    host.tap(&path, &now);
+    assert_eq!(phase(&host.task(&task), "Code")["status"], "done");
+    assert!(shop.moves().is_empty());
     host.stop();
 }

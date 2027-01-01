@@ -2403,3 +2403,20 @@ async fn only_approved_work_in_a_mixed_list_gets_the_right_to_open_a_draft() -> 
     assert_eq!(brief.summary.publication, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_list_cannot_approve_a_flag_without_showing_its_links() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let mut list = example();
+    list.tasks[0]
+        .design
+        .push_str("\n```behind\nflag: menu\nruns in: shop\n```");
+    let number = desk.sends(&lead, "flag", &list).await?;
+    assert!(matches!(
+        desk.accepts(tap(), number).await?,
+        Ok(Tapped::Refused(Refusal::Schedule(_)))
+    ));
+    assert_eq!(desk.count().await?, 0);
+    Ok(())
+}

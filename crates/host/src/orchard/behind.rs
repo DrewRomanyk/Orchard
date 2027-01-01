@@ -1,5 +1,8 @@
 //! What accepting this change means for people who already have its flag.
-use super::{Orchard, Reply, SPACE, rollouts::quoted};
+use super::{
+    Orchard, Reply, SPACE,
+    rollouts::{inside_quotes, quoted},
+};
 use crate::types::{AcceptanceEffect, AcceptanceFact, AcceptanceKind, Behind, DesignRevision};
 use orchard_core::{artifact::Contains, behind::Reach};
 use orchard_store::{Binding, OneChange, ResultView};
@@ -79,7 +82,7 @@ impl Orchard {
         let words = now
             .audience
             .as_deref()
-            .map(|text| format!(" {}.", quoted(text)))
+            .map(|text| format!(" “{}”.", inside_quotes(text)))
             .unwrap_or_default();
         effects.push(AcceptanceEffect {
             says: format!("{name} · {reach}{words} {live}"),

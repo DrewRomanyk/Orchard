@@ -992,6 +992,17 @@ impl Orchard {
             Verdict::OnlyAccept => store::Verdict::OnlyAccept { despite_checks },
             Verdict::SendBack => store::Verdict::SendBack,
         };
+        if own
+            && decision.decision != Verdict::SendBack
+            && let Some(change) = view.change_of_result(&decision.result_id)
+            && final_result(&change).is_some_and(|last| last.id == decision.result_id)
+            && let Some(flag) = self.store.flag_to_read(SPACE, &change.line.id).await?
+            && !self.store.was_made(tap).await?
+        {
+            // Outside the write transaction. A failed reading is itself an answer to show.
+            let all = self.all_kinds().await?;
+            let _ = self.look_now(&all, &flag).await;
+        }
         let mut touched = None;
         if own
             && decision.decision != Verdict::SendBack
