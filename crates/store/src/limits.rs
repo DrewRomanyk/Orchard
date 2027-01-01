@@ -1045,6 +1045,7 @@ async fn read(
         JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation
         JOIN phases p ON p.space=a.space AND p.id=a.phase
         WHERE a.space=?1 AND a.next IS NULL AND (?2 IS NULL OR p.task=?2)
+        AND NOT EXISTS (SELECT 1 FROM task_follows f WHERE f.space=p.space AND f.task=p.task AND f.ended IS NOT NULL)
         AND (?3 IS NULL OR p.id=?3) AND NOT EXISTS (SELECT 1 FROM workers n
             WHERE n.space=a.space AND n.phase=a.phase AND n.generation>a.generation)
         ORDER BY a.at"

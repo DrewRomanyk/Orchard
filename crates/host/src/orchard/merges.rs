@@ -735,6 +735,7 @@ mod tests {
             why: String::new(),
             by_owner: false,
             not_in_base: false,
+            review_end: None,
             says: None,
         }
     }

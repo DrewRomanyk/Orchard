@@ -18,8 +18,20 @@ A workflow with one phase that only reads. It starts at the commit of the pull r
 
 - **One tap starts it.** Orchard writes a short design with the link, the commit and what to look for, and quotes the author at its end as somebody else's words. The tap approves exactly that text. The page says who pays, who wrote the pull request, whether its branch is in a copy of the repository, and that the project's checks run its code.
 - **The result** is `clear` or `findings` with a list. Each finding has a place in the reviewed commit, what is wrong, evidence, and a weight: `blocks`, `matters` or `small`. `clear` can stand beside `small` ones only.
-- **Accepted is the end.** It means "I have read it", adds no branch and sends nothing. A merge of the pull request says nothing about this task.
+- **Accepted means “I have read it”.** It adds no branch and sends nothing. It ends every older review and each new review made with **Review once**.
 - **A newer commit** gets a new task that names the old one. So one task is always about one commit.
+
+## Following the pull request
+
+The owner can confirm **Follow until merged or closed** in the same tap that starts a dedicated review. The workflow suggests the endings. Project settings can change them or turn Follow off, and a choice for this workflow takes precedence. Each task keeps what the owner confirmed. A link in ordinary work gives no such permission.
+
+The approved artifact type must find the same link and read the same place and commit as Orchard. Only Orchard’s isolated fetch supplies the review. A second paste of the same commit leads back to the open follower. A new commit can have a linked one-off review.
+
+After acceptance, the task waits for the chosen ending without holding an agent or a slot. Only fresh direct readings count. A tie that disagrees, a missing opening count or uncertain access leaves the task waiting. Without a source time, two consecutive independent readings must agree on the ending, version and opening. An interruption loses that confirmation. Two readings still cannot detect a source that stays stale.
+
+The first confirmed ending, definite disappearance or **End now** ends the task and fences its workers in one transaction. Findings stay as they are, even when unfinished. A wait for completion can clear. A wait for acceptance still needs acceptance, and a wait for a merge cannot be satisfied by a review. Any later start needs its own permission under [003](003-dispatch.md).
+
+Polling stops at the end. A later paste can establish a new opening and start a linked task. An earlier ending stands for the tasks that relied on it. Reopening leaves their work alone. A pause suspends the reads, an archive freezes them, and a change to the approved source or account requires fresh permission.
 
 ## The code of somebody else
 

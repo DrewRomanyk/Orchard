@@ -554,6 +554,7 @@ pub fn wait(reads: PointRead) -> Wait {
         why: s("It uses the same clock."),
         by_owner: true,
         not_in_base: false,
+        review_end: None,
         phase: None,
         says: None,
     }
@@ -561,6 +562,11 @@ pub fn wait(reads: PointRead) -> Wait {
 
 pub fn waits() -> Vec<Wait> {
     let mut waits = all(PointRead::ALL, wait);
+    waits.push(Wait {
+        until: Point::Done,
+        review_end: Some(s("The pull request closed without merging.")),
+        ..wait(PointRead::Reached)
+    });
     waits.extend(all(Point::ALL, |until| Wait {
         until,
         ..wait(PointRead::NotYet)

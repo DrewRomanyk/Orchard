@@ -43,7 +43,7 @@ export function WaitList({ task }: { task: Task }) {
   const over = waits.filter(({ says, reads }) => says === undefined && reads !== "reached");
   const row = (wait: Wait, i: number, line: ReactNode) => (
     <li key={i}>
-      {line}{wait.why && <> <span className="text-muted-foreground">Why: <Quote text={wait.why} /></span></>}
+      {line}{wait.reviewEnd && <> <Inert text={wait.reviewEnd} /></>}{wait.why && <> <span className="text-muted-foreground">Why: <Quote text={wait.why} /></span></>}
       {wait.byOwner && <span className="text-muted-foreground"> This counts as yours, so the Lead cannot loosen it.</span>}
     </li>
   );

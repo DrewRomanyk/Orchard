@@ -93,6 +93,7 @@ pub struct WaitView {
     /// It counts as merged, and the base branch of its project does not show the accepted commit. So
     /// a worker that starts now may not get that code. Never for a review, which has none.
     pub not_in_base: bool,
+    pub review_end: Option<String>,
     /// The first step that this still holds back or will, in a sentence. `None` once the point is
     /// reached or the task is finished.
     pub says: Option<String>,
@@ -354,6 +355,7 @@ pub(crate) struct Known {
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
     pub follow_end: Option<bool>,
+    review_end: Option<String>,
     pulls: BTreeMap<String, Pull>,
     /// The changes of the design, in order.
     lines: Vec<String>,
@@ -619,9 +621,14 @@ impl Board {
                 WHERE h.space=t.space AND h.task=t.id) AS held,
             EXISTS (SELECT 1 FROM reviews v
                 WHERE v.space=t.space AND v.task=t.id) AS only_reads,
-            (SELECT ended IS NOT NULL FROM task_follows f WHERE f.space=t.space AND f.task=t.id) AS follow_end
+            CASE WHEN f.task IS NOT NULL THEN f.ended IS NOT NULL END AS follow_end,
+            CASE WHEN f.outcome='closed' AND EXISTS (SELECT 1 FROM task_follows later
+                WHERE later.space=f.space AND later.project=f.project AND later.artifact_type=f.artifact_type
+                AND later.subject=f.subject AND later.rowid>f.rowid)
+                THEN 'reopened' ELSE f.outcome END AS review_end
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
             JOIN task_paces s ON s.space=t.space AND s.task=t.id
+            LEFT JOIN task_follows f ON f.space=t.space AND f.task=t.id
             LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
             WHERE t.space=? ORDER BY t.rowid",
         )
@@ -665,6 +672,7 @@ impl Board {
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
                 follow_end: row.try_get("follow_end")?,
+                review_end: row.try_get("review_end")?,
                 pulls: BTreeMap::new(),
                 lines: Vec::new(),
                 names: Vec::new(),
@@ -1287,12 +1295,16 @@ impl<'a> Look<'a> {
                 reads,
                 why: why.clone(),
                 by_owner: listed.by_owner,
+                review_end: self
+                    .board
+                    .find(&wait.on)
+                    .and_then(|other| other.review_end.clone()),
                 not_in_base: reads == Reading::Reached
                     && wait.until >= Point::Merged
                     && self
                         .board
                         .find(&wait.on)
-                        .is_some_and(|other| !other.in_base()),
+                        .is_some_and(|other| other.follow_end.is_none() && !other.in_base()),
                 says: at.and_then(|at| self.says_of(known, at, wait, reads)),
             }
         });

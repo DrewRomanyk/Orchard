@@ -1402,6 +1402,16 @@
           "byOwner": true,
           "notInBase": false,
           "on": "t-2",
+          "reads": "reached",
+          "reviewEnd": "The pull request closed without merging.",
+          "step": "merging",
+          "until": "done",
+          "why": "It uses the same clock."
+        },
+        {
+          "byOwner": true,
+          "notInBase": false,
+          "on": "t-2",
           "reads": "not_yet",
           "step": "merging",
           "until": "design_approved",

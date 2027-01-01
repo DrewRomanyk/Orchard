@@ -78,7 +78,7 @@ impl Orchard {
         let Some(up) = project.upstream.as_ref() else {
             return Ok(None);
         };
-        let all = self.all_kinds().await?;
+        let all = self.read_kinds().await?;
         let link = reviews::link(&up.host, &up.repository, "1");
         let mut types = all
             .that_know(&link)

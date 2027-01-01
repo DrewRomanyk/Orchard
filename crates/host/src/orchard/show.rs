@@ -319,6 +319,14 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
             why: one.why.clone(),
             by_owner: one.by_owner,
             not_in_base: one.not_in_base,
+            review_end: one.review_end.as_deref().map(|end| match end {
+                "merged" => "The pull request was merged.".into(),
+                "closed" => "The pull request closed without merging.".into(),
+                "reopened" => "The pull request closed without merging and later reopened.".into(),
+                "manual" => "You ended the review.".into(),
+                "gone" => "The pull request is gone.".into(),
+                state => format!("The pull request ended as {}.", state.replace('_', " ")),
+            }),
             phase,
             says: one.says.clone(),
         }

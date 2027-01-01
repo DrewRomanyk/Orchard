@@ -6696,6 +6696,7 @@ export type Wait = {
    * that code, so say it beside Start.
    */
   notInBase: boolean,
+  reviewEnd?: string,
   /** The name of the phase, if `step` is one. */
   phase?: string,
   /** Absent once the point is reached or the task is finished. */

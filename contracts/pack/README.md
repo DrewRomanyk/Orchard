@@ -16,6 +16,8 @@ example/
 
 **[workflow.json](workflow.schema.json)** has ordered `phases`, and each has a `name` and ordered `steps`. A design is approved before the first step starts, except in a phase that designs.
 
+A workflow can suggest `"following": {"follow":"subject","endOn":["merged","closed"]}`. The subject names what to follow. Each ending must be a distinct final state declared by its artifact type. Only the dedicated pull request review uses this suggestion today. Project and workflow settings can replace it or disable it. The owner confirms a choice when starting the review.
+
 ```json
 "phases": [
   { "name": "Build", "steps": [

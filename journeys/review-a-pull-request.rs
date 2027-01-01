@@ -461,6 +461,12 @@ fn pasted_review_waits_after_acceptance_and_ends_once_without_another_run() {
     host.refused(&path, &following(&shown));
     assert!(place.rows("SELECT task FROM reviews").is_empty());
     reply(state(&commit, "open", 0, 1));
+    let original = fs::read(&gh.answer).unwrap();
+    fs::write(gh.copy.join("ring.txt"), "Next").unwrap();
+    gh.push();
+    host.refused(&path, &following(&shown));
+    fs::write(&gh.answer, original).unwrap();
+    assert!(place.rows("SELECT phase FROM workers").is_empty());
     place.script("review","call take_messages {}\ncall finish_phase {\"summary\":\"Read it\",\"gaps\":[],\"review\":\"clear\",\"handled\":\"$ids\"}\nfinish\n");
     let tap = following(&shown);
     let task = host.tap(&path, &tap);
@@ -470,7 +476,15 @@ fn pasted_review_waits_after_acceptance_and_ends_once_without_another_run() {
     assert_eq!(same["followingTask"], id);
     host.refused(&path, &starting(&same, &json!([])));
     host.until_status(id, "Review", "result");
+    let dependent = host.add_task(&project, "Read after closure");
+    let set = json!({"version":host.task(&dependent)["plan"]["version"],"waits":[
+        {"on":id,"step":"phase","phase":"Implement","until":"done"}]});
+    host.tap(&format!("/api/tasks/{dependent}/waits"), &set);
     let accepted = host.accept(id, "Review", false);
+    assert_eq!(
+        host.task(&dependent)["plan"]["waits"][0]["reads"],
+        "not_yet"
+    );
     assert_eq!(accepted["stage"], "on_its_way", "{accepted}");
     assert_eq!(accepted["review"]["follow"]["status"], "waiting");
     host.stop();
@@ -482,6 +496,12 @@ fn pasted_review_waits_after_acceptance_and_ends_once_without_another_run() {
     let ended = wait_follow(&host, id, "outcome", "merged");
     assert_eq!(ended["stage"], "done");
     assert_eq!(phase(&ended, "Review")["result"]["summary"], "Read it");
+    let after = host.task(&dependent);
+    assert_eq!(
+        after["plan"]["waits"][0]["reviewEnd"],
+        "The pull request was merged."
+    );
+    assert_eq!(after["plan"]["waits"][0]["reads"], "reached");
     host.refused(
         &format!("/api/tasks/{id}/follow/end"),
         &json!({"generation":1,"resultId":phase(&ended,"Review")["result"]["id"]}),
@@ -523,6 +543,14 @@ fn closure_fences_the_reviewer_and_an_old_opening_cannot_finish_its_successor() 
     let task = start();
     let id = text(&task["id"]);
     host.until_status(id, "Review", "working");
+    let dependents = ["done", "accepted", "merged"].map(|until| {
+        let other = host.add_task(&project, &format!("Wait for {until}"));
+        let version = host.task(&other)["plan"]["version"].clone();
+        host.tap(&format!("/api/tasks/{other}/waits"), &json!({
+            "version":version,"waits":[{"on":id,"step":"phase","phase":"Implement","until":until}]
+        }));
+        other
+    });
     reply("closed", 0, 2);
     let ended = wait_follow(&host, id, "outcome", "closed");
     assert_eq!(ended["stage"], "done");
@@ -537,6 +565,26 @@ fn closure_fences_the_reviewer_and_an_old_opening_cannot_finish_its_successor() 
             .rows("SELECT id FROM results WHERE decision='accepted'")
             .is_empty()
     );
+    for (other, until) in dependents.iter().zip(["done", "accepted", "merged"]) {
+        let task = host.task(other);
+        let wait = &task["plan"]["waits"][0];
+        assert_eq!(wait["until"], until);
+        assert_eq!(
+            wait["reviewEnd"],
+            "The pull request closed without merging."
+        );
+        assert_eq!(wait["notInBase"], false);
+        if until == "done" {
+            assert_eq!(wait["reads"], "reached");
+        } else {
+            assert_eq!(wait["reads"], "not_yet");
+            assert!(text(&wait["says"]).contains("Ending a review"), "{wait}");
+        }
+    }
+    assert_eq!(place.rows("SELECT phase FROM workers").len(), 1);
+    place.script("implement", "hang\n");
+    host.start_phase(&dependents[0], "Implement");
+    host.until_status(&dependents[0], "Implement", "working");
     reply("open", 0, 1);
     host.refused(
         &format!("/api/projects/{project}/reviews"),
@@ -546,6 +594,12 @@ fn closure_fences_the_reviewer_and_an_old_opening_cannot_finish_its_successor() 
     let next = start();
     let next_id = text(&next["id"]);
     assert_eq!(next["review"]["follows"], id);
+    let still = host.task(&dependents[0]);
+    assert_eq!(phase(&still, "Implement")["status"], "working");
+    assert_eq!(
+        still["plan"]["waits"][0]["reviewEnd"],
+        "The pull request closed without merging and later reopened."
+    );
     reply("closed", 0, 4);
     wait_follow(&host, next_id, "status", "unknown");
     let path = format!("/api/tasks/{next_id}/follow/end");
