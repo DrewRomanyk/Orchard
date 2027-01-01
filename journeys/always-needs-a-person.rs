@@ -1225,7 +1225,7 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
                 .chars()
                 .take_while(|c| c.is_whitespace())
                 .count();
-            let end = format!("\n{spaces}}\n", spaces = " ".repeat(indent));
+            let end = format!("\n{spaces}}}\n", spaces = " ".repeat(indent));
             let body = after.split_once(&end).unwrap().0;
             assert!(body.contains(asks), "{file}::{name} must ask {asks}");
         }

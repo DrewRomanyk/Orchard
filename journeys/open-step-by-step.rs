@@ -5198,3 +5198,20 @@ async fn resume_names_a_refused_move_that_can_be_observed_later() -> Result<()> 
     unchecked_schedule(&page, &menu.task, false);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_reserved_step_waits_for_the_place_before_writing() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.now += DAY;
+    let FlagMove::Now { id, .. } = menu.begins().await? else {
+        unreachable!()
+    };
+    let store = &menu.desk.store;
+    assert!(store.may_still_move("home", &id, menu.now).await?);
+    sqlx::query("UPDATE artifacts SET place_before='previous' WHERE id=?")
+        .bind(&menu.flag)
+        .execute(&menu.desk.raw)
+        .await?;
+    assert!(!store.may_still_move("home", &id, menu.now).await?);
+    Ok(())
+}

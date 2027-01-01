@@ -2071,6 +2071,22 @@ const COLUMNS: &str = concat!(
     JOIN artifacts a ON a.space=r.space AND a.id=r.artifact"
 );
 
+async fn wait_for_place(
+    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
+    space: &str,
+    id: &str,
+    now: i64,
+) -> Result<FlagMove> {
+    sqlx::query("UPDATE rollouts SET asked_at=?,turn=turn+1 WHERE space=? AND id=?")
+        .bind(now)
+        .bind(space)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(FlagMove::Stands)
+}
+
 async fn row(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<Option<SqliteRow>> {
     let sql = format!("{COLUMNS} WHERE r.space=? AND r.id=?");
     let found = sqlx::query(&sql).bind(space).bind(id);
@@ -2654,18 +2670,14 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
-        if crate::artifacts::place_rest_in(&mut tx, space, flag)
-            .await?
-            .is_some()
+        let off_by_owner =
+            row.try_get::<bool, _>("is_off")? && row.try_get::<bool, _>("off_by_owner")?;
+        if !off_by_owner
+            && crate::artifacts::place_rest_in(&mut tx, space, flag)
+                .await?
+                .is_some()
         {
-            sqlx::query("UPDATE rollouts SET asked_at=?,turn=turn+1 WHERE space=? AND id=?")
-                .bind(now)
-                .bind(space)
-                .bind(looked.rollout)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(FlagMove::Stands);
+            return wait_for_place(tx, space, looked.rollout, now).await;
         }
         // Nothing is done to a draft by itself. No kind has both, but its files can change.
         let is_draft = drafted(&mut tx, space, flag, looked.kind).await? != Drafted::No;
@@ -2735,6 +2747,14 @@ impl Store {
                     .await?;
             }
             said = Next::Asks(Ask::LogsUnknown(*to));
+        }
+        if matches!(said, Next::Reads(_))
+            && let Some(log) = row.try_get::<Option<&str>, _>("log")?
+            && crate::artifacts::place_rest_in(&mut tx, space, log)
+                .await?
+                .is_some()
+        {
+            return wait_for_place(tx, space, looked.rollout, now).await;
         }
         if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
             said = Next::Stands(Why::LogsAreFetched);
@@ -2922,9 +2942,6 @@ impl Store {
             let Some(row) = found else {
                 return Ok(false);
             };
-            if crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
-                return Ok(false);
-            }
             let (to, number): (f64, i64) = sqlx::query_as(
                 "SELECT becomes, number FROM rollout_moves WHERE space=? AND action=? AND rollout=?",
             )
@@ -2934,6 +2951,10 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
             let digest: String = row.try_get("digest")?;
+            let off_by_owner = to <= 0.0 && row.try_get::<bool, _>("off_by_owner")?;
+            if !off_by_owner && crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?.is_some() {
+                return Ok(false);
+            }
             // A step of the right before is none of this one.
             let goes = to <= 0.0
                 || number > 0

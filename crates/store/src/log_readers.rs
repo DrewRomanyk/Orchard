@@ -354,7 +354,7 @@ impl Reader {
         policy: RoutePolicy,
     ) -> Result<std::result::Result<(), Stop>> {
         if let Some(why) = crate::artifacts::place_rest_in(tx, &self.space, &self.artifact).await? {
-            return Ok(Err(Stop::Blocked(why.into())));
+            return Ok(Err(Stop::Owner(why.into())));
         }
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {

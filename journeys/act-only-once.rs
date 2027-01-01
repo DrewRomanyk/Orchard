@@ -4426,3 +4426,48 @@ async fn a_limit_alone_keeps_an_otherwise_allowed_merge_for_the_owner() -> Resul
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn both_agents_wait_for_the_place_even_with_the_same_permission() -> Result<()> {
+    for who in [Who::Lead, Who::Worker] {
+        let post = Post::open().await?;
+        let at = |place| Letter {
+            place: Some(place),
+            ..signed(1)
+        };
+        post.see(&at("shop/letters")).await?;
+
+        let (worker, asker) = if who == Who::Lead {
+            (post.lead().await?, Asker::Lead)
+        } else {
+            (
+                done(post.desk.start(&post.task, 0).await?).worker,
+                Asker::Worker,
+            )
+        };
+        post.let_act(who).await?;
+        post.see(&at("shop/mail")).await?;
+        let id = post.wants(&worker).await?;
+        let draft = Some(Draft {
+            id: &id,
+            asker,
+            worker: &worker,
+        });
+        assert_eq!(
+            post.by_rule(draft, 2).await?,
+            Allowed::No(NotNow::Rule(No::Unplaced))
+        );
+        let store = &post.desk.store;
+        let here = store
+            .rules_here("home", &post.ids.artifact, &post.kind, 2)
+            .await?;
+        assert!(here[0].actions_without_owner(&post.kind).is_empty());
+        done(
+            store
+                .confirm_place(tap(), &post.ids.artifact, "shop/mail")
+                .await?,
+        );
+        began(post.by_rule(draft, 3).await?);
+    }
+    Ok(())
+}

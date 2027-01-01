@@ -857,7 +857,7 @@ impl Orchard {
                 conditions: conditions.collect(),
                 waits_for,
                 rests: match access {
-                    _ if wait.is_some() => wait.map(str::to_owned),
+                    _ if let Some(why) = wait => Some(why.into()),
                     store::RuleAccess::EndsDraft => Some(ONLY_YOU.to_owned()),
                     store::RuleAccess::PossibleMerge {
                         before_approval: false,
@@ -1096,14 +1096,12 @@ impl Orchard {
             };
             later(yes.task, "confirmed_merge", title, yes.number.to_string());
         }
-        for rollout in self
-            .store
-            .rollouts(SPACE)
-            .await?
-            .into_iter()
-            .filter(|r| r.flag == there.id)
-        {
-            let title = if rollout.logs.is_some() {
+        for rollout in self.store.rollouts(SPACE).await?.into_iter().filter(|r| {
+            r.flag == there.id || r.logs.as_ref().is_some_and(|l| l.artifact == there.id)
+        }) {
+            let title = if rollout.flag != there.id {
+                "Read these logs before a flag step"
+            } else if rollout.logs.is_some() {
                 "Read logs and follow the flag schedule"
             } else {
                 "Follow the flag schedule"
@@ -2074,6 +2072,7 @@ mod tests {
 
     fn merge_rule() -> store::RuleHere {
         store::RuleHere {
+            moved: false,
             source: None,
             unreadable: false,
             draft: Default::default(),
@@ -2231,6 +2230,10 @@ mod tests {
                         c.rule.came_back = None;
                         c.rule.rests_until_change = false;
                     })
+                }
+                Moved => {
+                    r.moved = true;
+                    Tap(|c| c.rule.moved = false)
                 }
                 Unplaced => {
                     at.unplaced = true;

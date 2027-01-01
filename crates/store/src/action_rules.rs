@@ -107,6 +107,7 @@ impl RuleView {
 /// A rule, and how things stand for it at one artifact that is linked to one task.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleHere {
+    pub moved: bool,
     pub source: Option<(InOrchard, String)>,
     pub unreadable: bool,
     pub draft: DraftKept,
@@ -158,6 +159,7 @@ impl RuleHere {
                 Reason::AsksFirst
             },
         );
+        decision.add(self.moved, Reason::Moved);
         decision.add(self.needs.is_some(), Reason::ProjectLimit);
         decision.add(self.asked_owner && !self.asks_anew, Reason::Question);
         if self.standing.unplaced && self.access == RuleAccess::Owner {
@@ -1038,6 +1040,7 @@ impl Store {
                     None
                 };
                 all.push(RuleHere {
+                    moved: there.moved,
                     source,
                     unreadable: !there.readable,
                     draft: there.draft,
