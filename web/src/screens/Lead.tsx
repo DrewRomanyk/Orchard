@@ -55,8 +55,9 @@ export function LeadArea({ project }: { project: Project }) {
         <>{account ? <Shown account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
           : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : editing && account?.starts === "ask" && account.byUse === undefined ? null : "Starts only when you tap"}</>
       )}
-      end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
+      end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead?.signInNotice ? "Allow automatic starts again" : lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
       <Place id="lead" />
+      {lead?.signInNotice && <p className="note">{lead.signInNotice} Check who is signed in before you let questions start the Lead again.</p>}
       {editing && accounts && <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />}
       {lead && <Current project={project} lead={lead} accepts={accepts} may={may} />}
     </Setting>

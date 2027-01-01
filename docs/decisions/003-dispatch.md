@@ -41,6 +41,10 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 **Why a Claude subscription always asks.** This is Orchard's choice, and Anthropic's terms do not state this exact rule. They bar automated access except with an API key or where Anthropic permits it. It permits this in its own tools, and we found nothing that extends it to another one. OpenAI and Google document a local tool that runs their agent on the owner's plan, and API terms are built for automation. Everybody needs chosen people, because a comment is untrusted text that can steer an agent, whoever pays.
 
+### When work waits
+
+Permission to continue belongs to the confirmed sign-in. Orchard checks it when handing over work and again before the agent starts. Some tools give a name only when asked separately. Two different names require another tap. A matching name can confirm a return. Without both names, the number of confirmed sign-outs must still be the same. A temporary failure to answer does not count as a sign-out. Earlier work without enough information asks once.
+
 ### A Lead may start workers
 
 **Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, but none on a Claude subscription. A project or an initiative limits how many tasks run at once.

@@ -101,8 +101,8 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{
-    ByItself, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown, StartsView, StepAgent,
-    ToStart,
+    ByItself, CheckSignIn, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown,
+    StartsView, StepAgent, ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -267,7 +267,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 107; // confirm one reviewed merge
+pub const VERSION: i64 = 112; // the sign-in for automatic starts
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -584,7 +584,21 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     let mut older_waits = false;
+    let mut earlier_sign_ins = false;
     let additions = [
+        ("accounts", "checked_name", "TEXT"),
+        ("projects", "lead_known_as", "TEXT"),
+        ("log_readers", "known_as", "TEXT"),
+        ("projects", "lead_person", "TEXT"),
+        ("projects", "lead_sign_outs", "INTEGER"),
+        ("log_readers", "person", "TEXT"),
+        ("log_readers", "sign_outs", "INTEGER"),
+        ("accounts", "sign_outs", "INTEGER NOT NULL DEFAULT 0"),
+        ("accounts", "signed_out", "INTEGER CHECK (signed_out IN (0, 1))"),
+        ("accounts", "observed_person", "TEXT"),
+        ("runs", "sign_outs", "INTEGER"),
+        ("runs", "allowed_as", "TEXT"),
+        ("limit_choices", "sign_in_end", "TEXT"),
         (
             "workers",
             "paused_since_start",
@@ -1007,6 +1021,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 own_words::given_before(&mut tx, table).await?;
             }
             older_waits |= column == "paused_since_start";
+            earlier_sign_ins |= (table, column) == ("runs", "sign_outs");
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             never_said_what_was_found |= (table, column) == ("artifacts", "newest_sent");
             if (table, column) == ("sendings", "merge") {
@@ -1237,6 +1252,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "UPDATE plans SET done=done WHERE (space,task) IN (
                 SELECT l.space,l.task FROM artifact_links l JOIN link_access a
                 ON a.space=l.space AND a.link=l.id WHERE a.active)",
+        )
+        .await?;
+    }
+    if earlier_sign_ins {
+        // No earlier record proves continuity for a tool that did not name the person.
+        tx.execute(
+            "UPDATE beforehand_phases AS s SET unidentified=1 FROM beforehand b
+            WHERE b.number=s.number AND b.ended IS NULL AND s.retired=0
+            AND iif(s.agent IS NULL,b.signed_in,s.person) IS NULL",
+        )
+        .await?;
+        tx.execute(
+            "UPDATE limit_choices SET ended='person',sign_in_end='earlier' WHERE ended IS NULL
+            AND (person IS NULL AND known_as IS NULL OR onto_person IS NULL AND onto_known_as IS NULL)",
         )
         .await?;
     }

@@ -1222,6 +1222,7 @@ async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
         let before = was.borrow().clone();
         fn setting<'a>(of: &'a (&'a str, Asks)) -> orchard_store::LeadSetting<'a> {
             orchard_store::LeadSetting {
+                known_as: None,
                 account: of.0,
                 starts_itself: false,
                 asks: &of.1,

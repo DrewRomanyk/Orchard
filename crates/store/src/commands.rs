@@ -11,6 +11,44 @@ pub struct Tap<'a> {
     pub owner: &'a str,
     /// Made by the client for this tap, and sent again if the tap is repeated.
     pub request: &'a str,
+    pub sign_ins: &'a [(String, Option<i64>)],
+}
+
+impl crate::Store {
+    /// Read before asking any tool or waiting for another tap. A tool can be ready again
+    /// after a sign-out without giving a name on either side of it.
+    pub async fn sign_ins(
+        &self,
+        space: &str,
+        accounts: &[&str],
+    ) -> Result<Vec<(String, Option<i64>)>> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as(
+            "SELECT DISTINCT wanted.value, a.sign_outs FROM json_each(?) wanted
+            LEFT JOIN accounts a ON a.space=? AND a.id=wanted.value",
+        )
+        .bind(crate::values::json(accounts))
+        .bind(space)
+        .fetch_all(&self.0)
+        .await
+    }
+}
+
+impl<'a> Tap<'a> {
+    pub fn new(space: &'a str, owner: &'a str, request: &'a str) -> Self {
+        Self {
+            space,
+            owner,
+            request,
+            sign_ins: &[],
+        }
+    }
+
+    pub fn checking(self, sign_ins: &'a [(String, Option<i64>)]) -> Self {
+        Self { sign_ins, ..self }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +75,7 @@ pub enum Refusal {
     AtLimit,
     /// Or somebody else is signed in there than when it started, or nobody knows who.
     SomebodyElse,
+    SignedOut,
     /// Or it has nothing yet that it could go on with, see [`orchard_core::same_agent`].
     NothingToGoOn,
     /// A thread is never empty.
@@ -279,7 +318,24 @@ impl Tap<'_> {
         Ok(match found {
             Some((true, about)) => Some(Earlier::Same(about)),
             Some((false, _)) => Some(Earlier::Other),
-            None => (touches.refused(tx, self.space).await?).map(Earlier::Refused),
+            None => {
+                for (account, count) in self.sign_ins {
+                    let now: Option<(i64, bool)> = sqlx::query_as(
+                        "SELECT sign_outs, signed_out IS 1 FROM accounts WHERE space=? AND id=?",
+                    )
+                    .bind(self.space)
+                    .bind(account)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    let (Some(count), Some((now, out))) = (count, now) else {
+                        return Ok(Some(Earlier::Refused(Refusal::Missing)));
+                    };
+                    if out || now != *count {
+                        return Ok(Some(Earlier::Refused(Refusal::SignedOut)));
+                    }
+                }
+                touches.refused(tx, self.space).await?.map(Earlier::Refused)
+            }
         })
     }
 

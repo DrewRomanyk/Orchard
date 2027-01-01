@@ -3112,6 +3112,8 @@ export type Lead = {
   had: number,
   /** Questions it has not settled yet. Its next run gets them. */
   waiting: Array<Message>,
+  /** Check the sign-in before allowing questions to start it again. */
+  signInNotice?: string,
   /** What its next run asks its tool for. Absent if the owner chose nothing. */
   asks?: Asks,
   run?: Run,
@@ -3967,8 +3969,9 @@ export type OneFolder = {
  * - `no_budget`: the owner set none for the account.
  * - `account_asks`: work on the account never starts by itself, as the owner chose.
  * - `lead_asks`: this Lead never starts by itself, as the owner chose.
+ * - `check_sign_in`: check the sign-in in the Lead setting.
  */
-export type OnlyByTap = "plan" | "spent" | "no_budget" | "account_asks" | "lead_asks";
+export type OnlyByTap = "plan" | "spent" | "no_budget" | "account_asks" | "lead_asks" | "check_sign_in";
 
 export type OpenInitiative = {
   requestId: string,
@@ -5179,6 +5182,7 @@ export type RolloutLogs = {
   getsThem: boolean,
   /** The newest one first. */
   readings: Array<LogReading>,
+  signInNotice?: string,
   asks?: Asks,
 };
 
@@ -7550,7 +7554,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   NotPassed: { state: "CheckState" },
   NumberIs: ["good", "between", "crossed", "unknown"],
   OlderChecks: { checks: "CheckCommand" },
-  OnlyByTap: ["plan", "spent", "no_budget", "account_asks", "lead_asks"],
+  OnlyByTap: ["plan", "spent", "no_budget", "account_asks", "lead_asks", "check_sign_in"],
   Optional: { part: "OptionalPart", advice: "OptionalAdvice" },
   OptionalPart: ["phase", "step"],
   Original: { options: "HelpOption" },

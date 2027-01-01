@@ -154,6 +154,7 @@ struct Planned {
 }
 
 pub(super) struct Ready {
+    known_as: Option<String>,
     flag: String,
     name: String,
     place: Option<String>,
@@ -283,6 +284,7 @@ fn plan(
         .find(|one| one.unwatched && of_flag.is_some_and(|flag| flag.id == one.flag));
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
+            known_as: None,
             flag: flag.id.clone(),
             name: name_of(&flag.title),
             place: place.flatten().map(|there| there.id.clone()),
@@ -977,6 +979,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
             most: one.schedule.logs.as_ref().map_or(0, |logs| logs.most),
             // Whoever shows it says so.
             gets_them: false,
+            sign_in_notice: logs.sign_in_notice.map(str::to_owned),
             readings: logs.readings.iter().map(reading).collect(),
             asks: asks::shown(&logs.agent.asks),
         }),
@@ -1531,13 +1534,28 @@ impl Orchard {
         let mut all = Vec::new();
         let mut readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
         for one in self.planned(task, schedules, &given).await? {
-            let ready = one.ready.ok_or_else(|| {
+            let mut ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
             })?;
             let reader = readers.next().flatten();
             match (&reader, &ready.logs) {
                 (Some(agent), Some(_)) => {
+                    if let Some(why) = one
+                        .shown
+                        .logs
+                        .as_ref()
+                        .and_then(|logs| {
+                            logs.agents
+                                .iter()
+                                .find(|one| one.account_id == agent.account)
+                        })
+                        .and_then(|one| one.why_not.as_ref())
+                    {
+                        let why = format!("This agent may not read the logs. {why}");
+                        return Err(Refusal::new(Problem::Blocked, why));
+                    }
+                    ready.known_as = self.confirm_sign_in(tap, &agent.account).await?;
                     self.can_ask_later(tap, &agent.account, &agent.asks).await?;
                 }
                 (None, None) => {}
@@ -1565,7 +1583,9 @@ impl Orchard {
         task: &str,
         new: LetMove,
     ) -> Reply<Task> {
-        let tap = tap(owner, &new.request_id);
+        let accounts = super::owner::readers(&new.rollouts).collect::<Vec<_>>();
+        let sign_ins = self.store.sign_ins(SPACE, &accounts).await?;
+        let tap = tap(owner, &new.request_id).checking(&sign_ins);
         if new.rollouts.is_empty() {
             return Err(Refusal::new(
                 Problem::Invalid,
@@ -1637,6 +1657,7 @@ fn read_before<'a>((read, reader): (&'a ReadPlan, &'a Option<store::Agent>)) -> 
         place: None,
         numbers: &[],
         logs: reader.as_ref().map(|agent| LogReader {
+            known_as: None,
             artifact: "",
             agent,
         }),
@@ -1662,8 +1683,11 @@ impl Rights<'_> {
             name: Some(&ready.name),
             place: ready.place.as_deref(),
             numbers: &ready.numbers,
-            logs: (ready.logs.as_deref().zip(reader.as_ref()))
-                .map(|(artifact, agent)| LogReader { artifact, agent }),
+            logs: (ready.logs.as_deref().zip(reader.as_ref())).map(|(artifact, agent)| LogReader {
+                artifact,
+                agent,
+                known_as: ready.known_as.as_deref(),
+            }),
             says,
             digest: &ready.digest,
             share: ready.share,

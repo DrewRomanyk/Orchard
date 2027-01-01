@@ -406,7 +406,7 @@ impl Store {
             return Ok(None);
         };
         let policy = stored_policy(&mut tx, space, &lead.account).await?;
-        Ok(policy.and_then(|policy| only_by_tap(lead.allowed, policy)))
+        Ok(policy.and_then(|policy| lead.only_by_tap(policy)))
     }
 
     /// The phases of this task whose results the Lead may accept, as the owner set it and as the Lead
@@ -433,7 +433,7 @@ impl Store {
             return Ok(all);
         };
         let policy = stored_policy(&mut tx, space, &lead.account).await?;
-        if policy.is_none_or(|policy| only_by_tap(lead.allowed, policy).is_some()) {
+        if policy.is_none_or(|policy| lead.only_by_tap(policy).is_some()) {
             return Ok(all);
         }
         for (phase, _) in phases {
@@ -700,6 +700,7 @@ pub(crate) struct Lead {
     pub phase: String,
     pub account: String,
     pub allowed: bool,
+    pub sign_in_notice: Option<&'static str>,
     pub asks: Asks,
     pub questions: i64,
     pub worker: Option<Worker>,
@@ -713,30 +714,53 @@ pub(crate) struct Lead {
 }
 
 impl Lead {
+    fn only_by_tap(&self, policy: RoutePolicy) -> Option<OnlyByTap> {
+        let check = self.sign_in_notice.is_some();
+        only_by_tap(self.allowed || check, check, policy)
+    }
+
     pub async fn read(
         tx: &mut SqliteConnection,
         space: &str,
         project: &str,
     ) -> Result<Option<Self>> {
-        type Setting = (String, String, bool, i64, Option<String>, Option<String>);
-        let setting: Option<Setting> = sqlx::query_as(
+        type Setting = (
+            String,
+            String,
+            bool,
+            i64,
+            Option<String>,
+            Option<String>,
+            bool,
+            bool,
+        );
+        let setting: Option<Setting> = sqlx::query_as(concat!(
             "SELECT p.id, j.lead_account, j.lead_starts_itself, j.lead_questions,
-            j.lead_model, j.lead_effort
-            FROM projects j JOIN phases p ON p.space=j.space AND p.project=j.id
-            WHERE j.space=? AND j.id=? AND p.task IS NULL AND j.lead_account IS NOT NULL",
-        )
+            j.lead_model, j.lead_effort, j.lead_sign_outs IS NULL, ",
+            crate::beforehand::confirmed_sign_in!(
+                "a",
+                "j.lead_person",
+                "j.lead_sign_outs",
+                "j.lead_known_as"
+            ),
+            " FROM projects j JOIN phases p ON p.space=j.space AND p.project=j.id
+            JOIN accounts a ON a.space=j.space AND a.id=j.lead_account
+            WHERE j.space=? AND j.id=? AND p.task IS NULL"
+        ))
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((phase, account, allowed, questions, model, effort)) = setting else {
+        let Some((phase, account, allowed, questions, model, effort, earlier, same)) = setting
+        else {
             return Ok(None);
         };
         let newest = Newest::read(tx, space, &phase, &account).await?;
         Ok(Some(Self {
             space: space.into(),
             account,
-            allowed,
+            allowed: allowed && same,
+            sign_in_notice: crate::beforehand::sign_in_notice(allowed && !same, earlier),
             asks: Asks { model, effort },
             questions,
             worker: newest.worker,

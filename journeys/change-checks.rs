@@ -29,11 +29,7 @@ static TAPS: AtomicU64 = AtomicU64::new(0);
 
 fn tap() -> Tap<'static> {
     let request = format!("tap-{}", TAPS.fetch_add(1, Ordering::Relaxed));
-    Tap {
-        space: "home",
-        owner: "Drew",
-        request: request.leak(),
-    }
+    Tap::new("home", "Drew", request.leak())
 }
 
 fn done<T: std::fmt::Debug>(tapped: Tapped<T>) -> T {
