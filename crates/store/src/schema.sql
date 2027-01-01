@@ -341,6 +341,19 @@ CREATE TABLE IF NOT EXISTS publications (
     FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number)
 ) STRICT;
 
+-- Only a new approval can put a change behind a flag. The original links survive unlinking
+-- as evidence, so a new link never silently takes their place.
+CREATE TABLE IF NOT EXISTS change_flags (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    line TEXT NOT NULL,
+    binding TEXT NOT NULL CHECK (json_valid(binding)),
+    PRIMARY KEY (space, line, publication),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
+    FOREIGN KEY (space, line) REFERENCES lines (space, id)
+) STRICT;
+
 -- Which revisions are designs, in a task whose workflow has an agent that designs. Any other revision
 -- there is a brief. `phase` and `generation` are the worker that wrote it, or empty if the owner did.
 -- `accepted` is the newest yes to a brief then, or 0, because a later one can be for an older revision.

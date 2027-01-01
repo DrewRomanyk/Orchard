@@ -158,7 +158,7 @@ export type AcceptanceFact = {
   then: Array<AcceptanceAction>,
 };
 
-export type AcceptanceKind = "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
+export type AcceptanceKind = "exposure" | "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
 
 export type AccessResult = {
   skipped: Array<string>,
@@ -587,6 +587,7 @@ export type Approval = {
    * several changes.
    */
   changes?: ReadChanges,
+  behind?: string,
 };
 
 export type ArchiveBlocked = {
@@ -1102,6 +1103,11 @@ export type Begun = {
   projectId: string,
   /** The initiative that it made with the message. */
   initiativeId?: string,
+};
+
+export type Behind = {
+  says: Array<string>,
+  shown?: string,
 };
 
 /**
@@ -6294,6 +6300,7 @@ export type Task = {
    * already. Absent if that names none.
    */
   namesChanges?: NamedChanges,
+  behind?: Behind,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
   /** The thread that the owner made it of. */
@@ -7198,7 +7205,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptanceAction: { conditions: "Condition" },
   AcceptanceEffect: { fact: "AcceptanceFact" },
   AcceptanceFact: { kind: "AcceptanceKind", then: "AcceptanceAction" },
-  AcceptanceKind: ["open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
+  AcceptanceKind: ["exposure", "open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", waitingAtLimit: "LimitWait", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
@@ -7506,7 +7513,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess" },
   TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },

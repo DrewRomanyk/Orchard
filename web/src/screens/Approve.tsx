@@ -127,6 +127,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const name = nameOf(task, revision);
   const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
   const optional = chosenFor();
+  const behind = isNewest ? task.behind : undefined;
   const names = isNewest ? task.namesChanges : undefined;
   // Nobody works any more on what this design takes out.
   const named = new Set(names?.changes.flatMap(({ id, merged }) => (id === undefined || merged ? [] : [id])));
@@ -172,7 +173,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
     // Freeze the possible endings. Which ones the owner switches to here is their choice, not news.
-    effects: lines.flatMap(({ afterEnding }) => afterEnding ? [{ result: afterEnding.endsWith, facts: endingFacts(afterEnding) }] : []), leftOut: leftOut(task), names,
+    effects: lines.flatMap(({ afterEnding }) => afterEnding ? [{ result: afterEnding.endsWith, facts: endingFacts(afterEnding) }] : []), leftOut: leftOut(task), names, behind,
     skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision), unread: designing?.needsReview,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
@@ -192,7 +193,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, accepted: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(publication && { checkCommands: () => undefined }), ...(!begins && { agent: () => undefined, takes: () => undefined }),
-    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
+    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", behind: "the flag for this change", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
     ...links.names,
     effects: "what approving does", drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
@@ -211,10 +212,11 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
   const missing = missingReviewer(task.optional, optional);
-  const notYet = missing || (closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : names?.wrong !== undefined ? "Off until the list of its changes can be read." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.");
+  const notYet = missing || (behind && !behind.shown ? "Check the flag and where it runs." : closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : names?.wrong !== undefined ? "Off until the list of its changes can be read." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.");
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
+      ...(was.behind?.shown && { behind: was.behind.shown }),
       ...(was.access.length && { access: was.access }),
       ...(endings.length > 0 && { effects: was.effects.flatMap(({ result, facts }) => endings.some(({ after }) => after.endsWith === result) ? facts : []) }),
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
@@ -263,6 +265,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       {links.lines}
       {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : `the ${word} before this one`}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
+      {behind?.says.map((text, i) => <p className="note wrap-anywhere" key={i}>{behind.shown && "Behind "} <Inert text={text} /></p>)}
       {names?.wrong !== undefined && <p className="note"><b>Orchard cannot read the changes that this {word} names:</b> <Inert text={names.wrong} /></p>}
       {names && names.wrong === undefined && !again && <NamedInDesign of={names} word={word} starts={begins} />}
       <Plan task={task} />

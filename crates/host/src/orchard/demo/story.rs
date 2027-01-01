@@ -695,6 +695,7 @@ impl Visitor {
             checks_shown: None,
         };
         let approval = Approval {
+            behind: None,
             access: None,
             effects: None,
             request_id: Self::tap(),

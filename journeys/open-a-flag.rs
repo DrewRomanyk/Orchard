@@ -1856,3 +1856,102 @@ fn a_retry_date_in_the_past_never_calls_a_source_back_at_once() {
     }
     host.stop();
 }
+
+#[test]
+fn a_second_change_reaches_the_open_quarter_but_acceptance_never_moves_the_flag() {
+    let shop = Shop::new();
+    shop.place.script("implement", "call get_brief {}\ncall take_messages {}\nappend notes.md More.\ncall finish_phase {\"summary\":\"Done\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    shop.place.script("verify","call take_messages {}\ncall finish_phase {\"summary\":\"Read\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    shop.place.script("review", CLEAR);
+    let host = shop.host();
+    for kind in [FLAG, PLACE] {
+        agree(&host, kind);
+    }
+    let project = host.add_project_with(&shop.place, &json!([]));
+    let file = shop.path("flags.json");
+    let design = format!(
+        "{TWO_CHANGES}\n```behind\nchange: page\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
+        file.display(),
+        shop.path("shop.json").display()
+    );
+    let task = host.draft_task(&project, "Menu", SMALL_CHANGE, &design);
+    let approve = format!("/api/tasks/{task}/approve");
+    assert!(host.task(&task)["behind"]["shown"].is_null());
+    let flag = shop.link(&host, FLAG, "flags.json#menu", &task);
+    shop.link(&host, PLACE, "shop.json", &task);
+    let view = host.task(&task);
+    let mut seen = approval(&view);
+    seen["changes"] = read_changes(&view);
+    assert_eq!(host.refused(&approve, &seen).0, 409);
+    seen["behind"] = view["behind"]["shown"].clone();
+    assert!(seen["behind"].is_string(), "{}", view["behind"]);
+    host.tap(&approve, &seen);
+    let page = |change| of(&host.task(&task), change);
+    for change in 0..2 {
+        for name in ["Implement", "Verify", "Review"] {
+            let (path, body) = start(&page(change), name);
+            host.tap(&path, &body);
+            let began = Instant::now();
+            while phase(&page(change), name)["status"] != "result" {
+                assert!(
+                    began.elapsed() < Duration::from_secs(30),
+                    "{}",
+                    phase(&page(change), name)
+                );
+                sleep(Duration::from_millis(50));
+            }
+            if change == 1 && name == "Review" {
+                break;
+            }
+            let (path, mut body) = decide(&page(change), name, "accept");
+            assert_eq!(body["effects"], json!([]));
+            body["despiteChecks"] = true.into();
+            host.tap(&path, &body);
+        }
+    }
+    let effect = || page(1)["afterAcceptance"]["accept"][0].clone();
+    assert!(
+        text(&effect()["says"]).contains("Off for everyone."),
+        "{}",
+        effect()
+    );
+    let look = format!("/api/artifacts/{flag}/look");
+    let mut flags: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let mut change = |key: &str| {
+        let menu = &mut flags["flags"]["menu"];
+        menu["state"] = "ENABLED".into();
+        menu["targeting"]["fractional"] = json!([{"var":key},["new",25],["classic",75]]);
+        fs::write(&file, flags.to_string()).unwrap();
+        host.tap(&look, &json!({}));
+    };
+    change("targetingKey");
+    let now = effect();
+    assert_eq!(now["fact"]["kind"], "exposure", "{now}");
+    assert!(text(&now["says"]).contains("“25%”"), "{now}");
+    assert!(text(&now["says"]).contains("Deployment unknown."));
+    let (path, mut old) = decide(&page(1), "Review", "accept");
+    old["despiteChecks"] = true.into();
+    let mut blind = old.clone();
+    blind["effects"] = json!([]);
+    assert_eq!(host.refused(&path, &blind).0, 409);
+    change("account");
+    assert_eq!(effect()["says"], now["says"]);
+    assert_ne!(effect()["fact"], now["fact"]);
+    assert_eq!(host.refused(&path, &old).0, 409);
+    assert_eq!(phase(&page(1), "Review")["status"], "result");
+    fs::write(&file, "not a flag file").unwrap();
+    host.tap(&look, &json!({}));
+    assert!(
+        text(&effect()["says"]).contains("Cannot tell who"),
+        "{}",
+        effect()
+    );
+    let (_, mut yes) = decide(&page(1), "Review", "accept");
+    yes["despiteChecks"] = true.into();
+    host.tap(&path, &yes);
+    assert_eq!(phase(&page(1), "Review")["status"], "done");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "not a flag file");
+    assert!(shop.moves().is_empty());
+    assert_eq!(host.task(&task)["rollouts"], json!([]));
+    host.stop();
+}

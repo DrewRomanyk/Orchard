@@ -1181,3 +1181,45 @@ test("a stale acceptance shows the new list and keeps the result for another loo
   expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
   expect(last.result!.decision).toBeUndefined();
 });
+
+for (const pick of ["Wait", "Propose a separate flag", "Accept"]) {
+  test(`a change behind a flag offers ${pick} beside the audience`, async ({ page, orchard }) => {
+    const task = accepted(orchard);
+    delete orchard.mock.project(task.projectId).upstream;
+    task.stage = "open";
+    const last = task.phaseDetails.at(-1)!;
+    last.status = "result";
+    delete last.result!.decision;
+    delete last.result!.offer;
+    last.result!.gaps = [];
+    const says = "“Menu” · “Production” · “Preview” · This change may reach people as soon as it goes live. “Staff, and 5% in Europe”. Deployment unknown.";
+    const reading = (target: string) => [{ fact: { kind: "exposure" as const, target, later: false, then: [] }, says }];
+    const seen = reading("first");
+    task.afterAcceptance = { accept: seen, onlyAccept: seen, send: seen, sendDraft: seen, hasWork: false, nothing: "Accepting sends nothing." };
+    await orchard.open("tasks/t-index");
+    const part = dock(page);
+    await expect(part.getByText(says, { exact: true })).toBeInViewport();
+    await expect(part).not.toContainText("Happens anyway");
+    if (pick === "Wait") {
+      await part.getByRole("link", { name: pick }).click();
+      await expect(page).toHaveURL(/#\/$/);
+    } else if (pick === "Propose a separate flag") {
+      await part.getByRole("button", { name: pick }).click();
+      await expect(page.locator("textarea").first()).toBeVisible();
+    } else {
+      const accept = part.getByRole("button", { name: pick, exact: true });
+      await expect(accept).toBeEnabled();
+      const next = reading("different rules");
+      task.afterAcceptance.accept = task.afterAcceptance.onlyAccept = next;
+      orchard.mock.changed([task.id]);
+      await expect(accept).toBeDisabled();
+      await expect(part).toContainText("who gets the change");
+      await part.getByRole("button", { name: "I read what changed" }).click();
+      await accept.click();
+      await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ decision: "accept", effects: [next[0]!.fact] });
+      return;
+    }
+    expect(last.result!.decision).toBeUndefined();
+    expect(orchard.sent()).toEqual([]);
+  });
+}

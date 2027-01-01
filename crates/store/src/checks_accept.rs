@@ -345,6 +345,9 @@ async fn why_owner(
     yes: i64,
     touched: Option<&Touched>,
 ) -> Result<Option<String>> {
+    if crate::behind::needs_owner(tx, space, &found.phase).await? {
+        return Ok(Some("Check who gets this change when it goes live.".into()));
+    }
     // Whatever the yes allows and however good it is.
     if let Some(held) = held(tx, space, Action::Accept, About::Phase(&found.phase)).await? {
         return Ok(Some(held.says()));

@@ -160,6 +160,14 @@ impl Orchard {
         let Some(design) = design else {
             return Ok(task);
         };
+        if task
+            .design
+            .publication
+            .as_ref()
+            .is_none_or(|p| p.revision != design.number)
+        {
+            task.behind = self.behind(&view.summary.id, design).await?;
+        }
         let named = self
             .store
             .changes_named(SPACE, &view.summary.id, design.number);

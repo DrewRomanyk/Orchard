@@ -7,6 +7,8 @@ mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod begin;
+mod behind;
+pub use behind::{Binding, Exposure};
 mod board;
 mod briefs;
 mod came_back;
@@ -259,7 +261,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 105; // reviews of one commit together
+pub const VERSION: i64 = 108; // a change behind an existing flag
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;

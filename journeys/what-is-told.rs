@@ -2017,6 +2017,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .is_some();
     let one = match field {
         "acceptUnder" => json!(99),
+        "behind" => json!("another flag"),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
         "checks" | "checksShown" | "was" if commands => {
             json!({ "name": "Another", "command": ["true"] })

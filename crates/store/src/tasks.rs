@@ -514,6 +514,19 @@ impl Store {
             }
             return Ok(Refusal::Outdated.into());
         };
+        let bindings = if is_another {
+            match crate::behind::bindings(&mut tx, space, task, shown.revision, &links.kinds)
+                .await?
+            {
+                Ok(list) => list,
+                Err(why) => return Ok(Refusal::Changes(why).into()),
+            }
+        } else {
+            vec![]
+        };
+        if links.behind != (!bindings.is_empty()).then(|| json(&bindings)) {
+            return Ok(Refusal::Outdated.into());
+        }
         let number = shown.publication + 1;
         // The first reason sticks. Going on without a step came before this approval.
         for line in skipped {
@@ -538,6 +551,13 @@ impl Store {
         }
         optional::came_in(&mut tx, space, task, &was_off).await?;
         let added = lines::approve(&mut tx, space, (task, number), changes).await?;
+        if is_another {
+            crate::behind::approve(&mut tx, space, task, number, &bindings).await?;
+        } else {
+            sqlx::query("INSERT INTO change_flags(space,task,publication,line,binding)
+                SELECT space,task,?,line,binding FROM change_flags WHERE space=? AND task=? AND publication=?")
+                .bind(number).bind(space).bind(task).bind(shown.publication).execute(&mut *tx).await?;
+        }
         let approved = (number, shown.revision);
         let flags = match is_another {
             true => begin(&mut tx, tap, task, approved, shown.rollouts).await?,

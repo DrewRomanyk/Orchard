@@ -771,6 +771,7 @@ impl Orchard {
             })
             .collect();
         Ok(store::ApprovalLinks {
+            behind: None,
             choices,
             kinds: self.linked().await?.for_access(),
         })
@@ -841,7 +842,7 @@ impl Orchard {
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, project, due.as_ref()).await?;
-            let merges = self.linked_merges(view, &result.id).await?;
+            let merges = self.consequences(view, result).await?;
             let mut after = after_acceptance(view, result, project, openings, merges);
             after.ends_with = Some(result.id.clone());
             facts.after_ending = Some(Box::new(after));
@@ -858,7 +859,7 @@ impl Orchard {
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
-            let merges = self.linked_merges(view, &result.id).await?;
+            let merges = self.consequences(view, result).await?;
             facts.after_acceptance = Some(Box::new(after_acceptance(
                 view, result, project, openings, merges,
             )));
@@ -958,7 +959,7 @@ impl Orchard {
         };
         let project = self.project_view(&view.summary.project).await?;
         let openings = self.openings(task, &project, due.as_ref()).await?;
-        let merges = self.linked_merges(&view, id).await?;
+        let merges = self.consequences(&view, result).await?;
         Ok(after_acceptance(&view, result, &project, openings, merges).facts(choice))
     }
 
@@ -3299,7 +3300,8 @@ impl OwnerDesk for Orchard {
             rollouts: &rights.given(),
             changes: changes.shown(),
         };
-        let links = self.approval_links(approval.access).await?;
+        let mut links = self.approval_links(approval.access).await?;
+        links.behind = approval.behind;
         let seen = approval.effects.unwrap_or_default();
         let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
         let done = did(self

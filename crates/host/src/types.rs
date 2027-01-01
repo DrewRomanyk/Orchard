@@ -325,7 +325,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceKind { Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
+    enum AcceptanceKind { Exposure, Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -1014,6 +1014,12 @@ sent! {
         ends_with: Id,
     }
 
+    struct Behind {
+        says: Vec<String>,
+        ;
+        shown: String,
+    }
+
     struct Task {
         #[serde(flatten)]
         summary: TaskSummary,
@@ -1059,6 +1065,7 @@ sent! {
         /// What approving the newest version of the design makes of its changes, also if it is approved
         /// already. Absent if that names none.
         names_changes: NamedChanges,
+        behind: Behind,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
         /// The thread that the owner made it of.
@@ -4068,6 +4075,7 @@ received! {
         /// `Task.namesChanges` as it was on screen, or what the owner went on without in a task that has
         /// several changes.
         changes: Option<ReadChanges>,
+        behind: Option<String>,
     }
 
     struct ReadChanges {

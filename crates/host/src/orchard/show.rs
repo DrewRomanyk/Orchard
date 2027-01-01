@@ -634,6 +634,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         changes,
         // Only who asks the store what the newest design names can tell.
         names_changes: None,
+        behind: None,
         checks_choice: view.checks_choice,
         checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
         lead_by_hand: view.lead_by_hand(),
