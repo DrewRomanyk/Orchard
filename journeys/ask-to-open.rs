@@ -3469,6 +3469,12 @@ fn request_under(case: &str, state: approval_table::Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
+    if state == approval_table::Hold::Failed {
+        let path = desk.place.data().join("kinds/pull/kind.json");
+        let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kind["fields"].as_array_mut().unwrap().push(json!({"name":"checks","title":"Checks","type":"choice","values":["waiting","failed","passed"],"perVersion":true}));
+        fs::write(path, kind.to_string()).unwrap();
+    }
     if case != "rule" {
         pull_kind(&desk);
     }
@@ -3520,7 +3526,7 @@ fn request_under(case: &str, state: approval_table::Hold) {
             );
         }
     }
-    host.tap(&at, &json!({}));
+    state.before_pull(&host, &desk, &at);
     state.pause(&host, &project);
     let design = if case == "lower" {
         TWO_CHANGES.replace("```change\nname: data", "```change\nname: first\ntitle: A new base\nstands on: nothing\n```\n\n```change\nname: data")

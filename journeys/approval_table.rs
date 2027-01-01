@@ -26,6 +26,10 @@ pub(super) enum Hold {
     Now,
     Paused,
     Condition,
+    Unreadable,
+    Failed,
+    Possible,
+    Already,
 }
 
 impl Hold {
@@ -62,9 +66,35 @@ impl Hold {
         }
     }
 
+    pub(super) fn before_pull(self, host: &Orchard, desk: &Desk, look: &str) {
+        host.tap(look, &json!({}));
+        if self == Self::Unreadable {
+            fs::rename(desk.github.join("all"), desk.github.join("all.away")).unwrap();
+            let _ = host.try_tap(look, &json!({}));
+        }
+        if self == Self::Failed {
+            fs::write(
+                desk.github.join("kind-checks"),
+                json!([{"checked":false,"checks":"failed"}]).to_string(),
+            )
+            .unwrap();
+            host.tap(look, &json!({}));
+        }
+    }
+
     pub(super) fn release_pull(self, host: &Orchard, project: &str, desk: &Desk, look: &str) {
         if self == Self::Condition {
             at_github(desk, |one| one["extra"]["approvals"] = 2.into());
+        }
+        if self == Self::Unreadable {
+            fs::rename(desk.github.join("all.away"), desk.github.join("all")).unwrap();
+        }
+        if self == Self::Failed {
+            fs::write(
+                desk.github.join("kind-checks"),
+                json!([{"checked":true,"checks":"passed"}]).to_string(),
+            )
+            .unwrap();
         }
         self.release(host, project);
         host.tap(look, &json!({}));
@@ -430,7 +460,7 @@ fn comments(state: Hold) {
     host.tap(&format!("/api/projects/{project}/rules"), &rule);
     state.pause(&host, &project);
     let path = format!("/api/artifacts/{artifact}");
-    host.tap(&format!("{path}/look"), &json!({}));
+    state.before_pull(&host, &desk, &format!("{path}/look"));
     let page = returned::back(&host, &task, TWO_CHANGES);
     assert_eq!(host.get(&path)["actions"], json!([]));
     assert_eq!(
@@ -464,6 +494,27 @@ fn a_flag_linked_only_to_the_step_can_wait_for_a_condition() {
 #[test]
 fn a_resting_rule_can_move_the_same_flag_the_design_names() {
     linked_flag(true, Hold::Now);
+}
+
+#[test]
+fn a_rule_waits_for_the_source_to_be_readable() {
+    comments(Hold::Unreadable);
+    request_under("rule", Hold::Unreadable);
+}
+
+#[test]
+fn a_rule_waits_for_failed_checks_to_pass() {
+    request_under("rule", Hold::Failed);
+}
+
+#[test]
+fn a_rule_waits_for_its_kind_to_allow_the_action() {
+    linked_flag(true, Hold::Possible);
+}
+
+#[test]
+fn an_action_already_taken_stays_at_rest() {
+    linked_flag(true, Hold::Already);
 }
 
 fn linked_flag(bound: bool, state: Hold) {
@@ -502,7 +553,6 @@ fn linked_flag(bound: bool, state: Hold) {
     if link["access"]["change"] != true {
         host.tap(&format!("/api/links/{}/access", text(&link["id"])), &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
     }
-    returned::leave_out(&host, &task);
     let kinds = host.get("/api/kinds");
     let kind = kinds["attached"]
         .as_array()
@@ -510,22 +560,46 @@ fn linked_flag(bound: bool, state: Hold) {
         .iter()
         .find(|k| k["id"] == FLAG)
         .unwrap();
+    let name = if state == Hold::Possible {
+        "advance"
+    } else {
+        "switch"
+    };
     let action = kind["actions"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|a| a["name"] == "switch")
+        .find(|a| a["name"] == name)
         .unwrap();
     let mut rule = json!({"kindId":FLAG,"artifactId":flag,"action":"switch","who":"by_itself","input":[{"name":"state","is":"on"}],"conditions":[{"field":"state","is":"off"}],"shown":action["shown"],"number":0});
+    if state == Hold::Possible {
+        rule["action"] = name.into();
+        rule["input"] = json!([{"name":"variant","is":"new"},{"name":"percent","is":50}]);
+        rule["conditions"] = json!([{"field":"percent","atMost":10}]);
+    }
     if state == Hold::Condition {
         rule["conditions"]
             .as_array_mut()
             .unwrap()
             .push(json!({"field":"percent","atLeast":5}));
     }
-    host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let add = || host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let look = || host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+    if state == Hold::Already {
+        let was = fs::read(shop.path("flags.json")).unwrap();
+        add();
+        look();
+        until("the first switch", || shop.flag().0);
+        fs::write(shop.path("flags.json"), was).unwrap();
+        look();
+        sleep(Duration::from_secs(2));
+    }
+    returned::leave_out(&host, &task);
+    if state != Hold::Already {
+        add();
+    }
     state.pause(&host, &project);
-    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+    look();
     let design = if bound {
         format!(
             "{TWO_CHANGES}\n```behind\nchange: data\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
@@ -536,7 +610,7 @@ fn linked_flag(bound: bool, state: Hold) {
         TWO_CHANGES.into()
     };
     let page = returned::back(&host, &task, &design);
-    if bound {
+    if bound && state != Hold::Already {
         let lines = returned::plan(&host, &task, &page);
         let exposure = lines
             .iter()
@@ -549,22 +623,38 @@ fn linked_flag(bound: bool, state: Hold) {
         assert!(!text(&exposure["says"]).contains("Off for everyone"));
     }
     assert!(!shop.flag().0);
-    assert_eq!(
-        page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
-        "switch"
-    );
-    compare(&shop.place, &host, &task, &page, &["switch"], state, || {
-        if state == Hold::Condition {
+    let expected: &[&str] = if state == Hold::Already {
+        &[]
+    } else {
+        assert_eq!(
+            page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
+            name
+        );
+        &[name]
+    };
+    compare(&shop.place, &host, &task, &page, expected, state, || {
+        if matches!(state, Hold::Condition | Hold::Already | Hold::Possible) {
             let path = shop.path("flags.json");
             let mut all: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            all["flags"]["menu"]["targeting"]["fractional"] =
-                json!([{"var":"targetingKey"},["new",5],["classic",95]]);
+            if state == Hold::Possible {
+                all["flags"]["menu"]["state"] = "ENABLED".into();
+            } else {
+                all["flags"]["menu"]["targeting"]["fractional"] =
+                    json!([{"var":"targetingKey"},["new",5],["classic",95]]);
+            }
             fs::write(path, all.to_string()).unwrap();
         }
         state.release(&host, &project);
-        host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-        until("switched", || shop.flag().0)
+        look();
+        if state == Hold::Possible {
+            until("advanced", || shop.flag().1 == 50);
+        } else if state != Hold::Already {
+            until("switched", || shop.flag().0);
+        }
     });
+    if state == Hold::Already {
+        assert!(!shop.flag().0);
+    }
     host.stop();
 }
 
