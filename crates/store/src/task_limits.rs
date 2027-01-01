@@ -252,6 +252,85 @@ mod tests {
     use crate::needs_person::{About, held};
     use sqlx::{Connection, Executor, sqlite::SqliteConnectOptions};
 
+    #[tokio::test]
+    async fn every_row_agrees_with_the_dispatch_guard_at_every_level() -> Result<()> {
+        let mut db =
+            SqliteConnection::connect_with(&SqliteConnectOptions::new().foreign_keys(false))
+                .await?;
+        db.execute(sqlx::raw_sql(include_str!("schema.sql")))
+            .await?;
+        db.execute(sqlx::raw_sql(r#"
+INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot) VALUES ('s','t','p','Task','','w','{}');
+INSERT INTO members(space,task,project,initiative) VALUES ('s','t','p','i');
+INSERT INTO lines(space,id,task,number) VALUES ('s','l','t',1);
+INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,line)
+VALUES ('s','b','p','t',1,'Build','','',0,'[]','l');
+INSERT INTO task_limits(space,task,workflow,asks) VALUES ('s','t','[]','[]');
+"#)).await?;
+        for action in Action::TASK {
+            let mut cases = vec![
+                None,
+                Some(Level::Workflow),
+                Some(Level::Task),
+                Some(Level::Changed),
+            ];
+            if Action::ALL.contains(&action) {
+                cases.extend([
+                    Some(Level::Space),
+                    Some(Level::Project),
+                    Some(Level::Initiative),
+                ]);
+            }
+            for level in cases {
+                db.execute("SAVEPOINT one_case").await?;
+                match level {
+                    None => {}
+                    Some(Level::Changed) => {
+                        db.execute("UPDATE task_limits SET changed='A limit changed.'")
+                            .await?;
+                    }
+                    Some(Level::Task | Level::Workflow) => {
+                        let column = if level == Some(Level::Task) {
+                            "asks"
+                        } else {
+                            "workflow"
+                        };
+                        sqlx::query(&format!("UPDATE task_limits SET {column}=json_array(?)"))
+                            .bind(format!("{}:Build", action.name()))
+                            .execute(&mut db)
+                            .await?;
+                    }
+                    Some(at) => {
+                        sqlx::query("INSERT INTO needs_person(space,project,initiative,action,at,by) VALUES('s',?,?,?,1,'owner')")
+                            .bind((at != Level::Space).then_some("p"))
+                            .bind((at == Level::Initiative).then_some("i"))
+                            .bind(action.name()).execute(&mut db).await?;
+                    }
+                }
+                let row = read(&mut db, "s", "t").await?.at("Build", action);
+                let about = match action {
+                    Action::Start | Action::Accept => About::Phase("b"),
+                    _ => About::Task("t"),
+                };
+                let guard = held(&mut db, "s", action, about)
+                    .await?
+                    .map(|one| one.level);
+                assert_eq!(row, guard, "{action:?} {level:?}");
+                assert_eq!(
+                    row,
+                    if action == Action::Ready {
+                        Some(Level::Workflow)
+                    } else {
+                        level
+                    }
+                );
+                db.execute("ROLLBACK TO one_case").await?;
+                db.execute("RELEASE one_case").await?;
+            }
+        }
+        Ok(())
+    }
+
     // Guards rights, data: the same answer at display and dispatch, through a restart and a restore.
     #[tokio::test]
     async fn task_limits_stay_with_one_line() -> Result<()> {

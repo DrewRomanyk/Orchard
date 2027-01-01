@@ -1233,11 +1233,7 @@ impl Orchard {
             {
                 wanted.push(of);
             }
-            if one.came_back.is_some()
-                || one.needs.is_some()
-                || has_answer
-                || one.access != store::RuleAccess::Allowed
-            {
+            if !one.without_owner() {
                 // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
                 let waits = Unmet::Passes;
                 if one.next_try.is_some()

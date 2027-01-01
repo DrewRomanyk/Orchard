@@ -107,6 +107,11 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     let yes = yes(&orchard, &task);
     let now = orchard.tap(&approve(&task), &yes);
     assert_eq!(now["drafts"]["says"], says);
+    for action in ["push", "open"] {
+        let row = orchard.action_row(&task, action);
+        assert_eq!(row["task"], "By itself", "{row}");
+        assert_eq!(row["source"], "Approved design");
+    }
     // The same tap again, after an answer that got lost.
     orchard.tap(&approve(&task), &yes);
     assert_eq!(

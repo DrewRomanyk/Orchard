@@ -999,9 +999,17 @@ fn every_way_by_itself_is_known() {
     let all: BTreeSet<_> = all.map(|(name, _)| name).collect();
     assert_eq!(known, all);
     assert_eq!(
-        Vec::from_iter(asked),
+        Vec::from_iter(asked.iter().copied()),
         Action::ALL,
         "each one stops something"
+    );
+    // The two choices at a link split Outside. Only the owner can end a draft.
+    assert!(asked.remove(&Action::Outside));
+    asked.extend([Action::Comment, Action::Change, Action::Ready]);
+    assert_eq!(
+        asked,
+        BTreeSet::from(Action::TASK),
+        "each write needs a task row"
     );
 }
 

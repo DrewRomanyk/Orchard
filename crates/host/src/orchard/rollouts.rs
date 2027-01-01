@@ -1456,7 +1456,11 @@ impl Orchard {
     }
 
     /// The part of a task about its flags.
-    pub(super) async fn with_rollouts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_rollouts(
+        &self,
+        mut task: Task,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<Task> {
         let id = task.summary.id.clone();
         let all = self.store.rollouts_of(SPACE, &id).await?;
         // A brief that an agent designs from opens no flag, whatever it says.
@@ -1489,6 +1493,17 @@ impl Orchard {
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
             for one in &all {
+                if !one.unwatched
+                    && !one.paused
+                    && one.ended.is_none()
+                    && one.needs.is_none()
+                    && !matches!(
+                        one.stands,
+                        Some((Next::Asks(_) | Next::Off(_) | Next::Done, _))
+                    )
+                {
+                    grants.schedule();
+                }
                 let mut shown = shown(one, &titles);
                 if one.ended.is_none()
                     && let Some(why) = lock(&self.log_model_waits).get(&one.id)

@@ -1333,7 +1333,11 @@ impl Orchard {
     }
 
     /// What is linked to a task, and what its phases wait for.
-    pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_artifacts(
+        &self,
+        mut task: Task,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<Task> {
         let changes = task.changes.iter_mut().flatten().map(|one| &mut one.facts);
         for facts in changes.chain([&mut task.change]) {
             if let Some(sent) = &mut facts.pull_request
@@ -1369,8 +1373,20 @@ impl Orchard {
                 all.map(|one| news(known, artifact, one)).collect()
             };
             let proposal = if let Some(known) = known.filter(|known| known.may_run()) {
+                let kind = known.of_kind(artifact);
+                if one.link.confirmed && task.design.publication.is_some() {
+                    for rule in self
+                        .store
+                        .rules_here(SPACE, &artifact.id, &kind, now())
+                        .await?
+                    {
+                        if rule.task == *id {
+                            grants.artifact(&rule, rule.actions_without_owner(&kind));
+                        }
+                    }
+                }
                 self.store
-                    .proposed_access(SPACE, &artifact.id, id, &known.of_kind(artifact))
+                    .proposed_access(SPACE, &artifact.id, id, &kind)
                     .await?
                     .map(|one| TaskAccess {
                         shown: one.shown,

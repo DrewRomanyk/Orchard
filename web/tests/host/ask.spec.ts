@@ -95,10 +95,10 @@ test("one yes starts the Lead’s short plan even if its answer is lost", async 
   const task = page.getByRole("region", { name: "Quiet hours" });
   await expect(task).toContainText("Small change: Build (Implement, Verify, Review)");
   const comparison = page.getByRole("region", { name: "Actions for this task" });
-  await expect(comparison.getByText("Reply · By itself", { exact: true }).first()).toBeVisible();
+  await expect(comparison.getByText("Reply · No limit", { exact: true }).first()).toBeVisible();
   await expect(comparison.getByText("Reply · Ask me · This task", { exact: true }).first()).toBeVisible();
   await comparison.getByText("All steps and actions").click();
-  await expect(comparison.getByText("Merge · By itself", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Merge · No limit", { exact: true })).toBeVisible();
   for (const line of QUIET_PLAN.split("\n").filter((line) => line && !line.startsWith("#"))) {
     await expect(task.getByText(line.replace(/^- /, ""), { exact: true }).first()).toBeVisible();
   }

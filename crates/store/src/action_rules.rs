@@ -126,6 +126,55 @@ pub enum MergeWhen {
 }
 
 impl RuleHere {
+    pub fn without_owner(&self) -> bool {
+        self.came_back.is_none()
+            && self.needs.is_none()
+            && (!self.asked_owner || self.asks_anew)
+            && self.access == RuleAccess::Allowed
+    }
+
+    /// What can act without another yes. A rule still applies after it has
+    /// acted on this version or while it waits for its conditions.
+    pub fn actions_without_owner(&self, kind: &OfKind) -> Vec<Action> {
+        if !self.without_owner() {
+            return vec![];
+        }
+        let choice = &self.rule.choice;
+        let says = choice.says_already();
+        let may = match choice.who {
+            Who::Owner => return vec![],
+            Who::ByItself => self.may.as_ref().map(|_| ()).map_err(Clone::clone),
+            who => choice
+                .allows(
+                    if who == Who::Lead {
+                        Asker::Lead
+                    } else {
+                        Asker::Worker
+                    },
+                    &says,
+                    &self.fields,
+                    self.standing,
+                    None,
+                )
+                .map(|_| ()),
+        };
+        match may {
+            Ok(())
+            | Err(
+                No::Already
+                | No::AtWork
+                | No::Condition(_)
+                | No::TooSoon
+                | No::Pause
+                | No::Input(_),
+            ) => {}
+            Err(No::Merging(_)) if matches!(self.merge_when(kind), Some(when) if when != MergeWhen::Owner) =>
+                {}
+            Err(_) => return vec![],
+        }
+        what_it_is((&self.rule.kind, kind), &self.rule.action, &says)
+    }
+
     pub fn owner_next(
         rules: &[Self],
         kind: &OfKind,
@@ -177,11 +226,8 @@ impl RuleHere {
 
     /// A preview does not change the standing that permits the act.
     pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
-        if self.access != RuleAccess::Allowed
+        if !self.without_owner()
             || self.rule.action != "merge"
-            || self.needs.is_some()
-            || self.came_back.is_some()
-            || self.asked_owner && !self.asks_anew
             || after == self.standing.merging && after != Merging::Free && !self.merges_by_itself
         {
             return None;

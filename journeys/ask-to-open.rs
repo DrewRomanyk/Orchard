@@ -225,6 +225,41 @@ fn a_right_does_not_come_before_the_owner_who_accepts_and_sends_with_one_tap() {
     assert_eq!(sent["allowedBy"], Value::Null);
 }
 
+#[test]
+fn the_task_names_the_rule_that_opens_and_comments_without_a_tap() {
+    let (desk, host, project) = begun(None);
+    let mut comment = rule_by_itself(&host, "comment");
+    comment["input"] = json!([{"name":"text","is":"Checked"}]);
+    host.tap(&format!("/api/projects/{project}/rules"), &comment);
+    let task = host.add_task(&project, "Alarms");
+    let rows = |actions: &[&str], by_rule| {
+        for action in actions {
+            let row = host.action_row(&task, action);
+            assert_eq!(row["workflow"], "No limit", "{row}");
+            assert_eq!(
+                row["task"],
+                if by_rule { "By itself" } else { "Ask me" },
+                "{row}"
+            );
+            if by_rule {
+                assert_eq!(row["source"], "Project rule", "{row}");
+            }
+        }
+    };
+    rows(
+        &["push", "open", "answer", "comment", "merge", "change"],
+        false,
+    );
+    allow(&host, &project, ("by_itself", false, false));
+    rows(&["push", "open"], true);
+    accept_all(&host, &task);
+    desk.is_there_once(&host, &task);
+    until("the comment was written", || desk.comments() == 1);
+    rows(&["push", "open", "answer", "comment"], true);
+    rows(&["change", "merge"], false);
+    assert_eq!(desk.merges(), 0);
+}
+
 /// The words of an agent get into the pull request only if the owner said yes to that, and never into
 /// the commit, whose words count.
 #[test]
@@ -247,6 +282,7 @@ fn with_the_right_it_opens_once_and_the_commit_has_no_word_of_an_agent() {
         accept_all(&orchard, &task);
         let sent = desk.is_there_once(&orchard, &task);
         assert_eq!(sent["allowedBy"], says);
+        assert_eq!(orchard.action_row(&task, "open")["source"], "Worker");
         assert_eq!(sent["draft"], false, "the owner said that");
         let asked = desk.asked("create");
         assert_eq!(asked.len(), 1);

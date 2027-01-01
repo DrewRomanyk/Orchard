@@ -109,11 +109,11 @@ test("a replacement provider or stale pack read cannot lend its name to a copy",
 });
 
 test("asking for a reply changes just that choice and leaves the source alone", () => {
-  const actions = ["Reply", "Merge"].map((title) => ({ action: title === "Reply" ? "answer" : "merge", step: "Implement", title, workflow: "By itself", task: "If allowed" }));
+  const actions = ["Reply", "Merge"].map((title) => ({ action: title === "Reply" ? "answer" : "merge", step: "Implement", title, workflow: "No limit", task: "If allowed" }));
   const draft = copyOf({ ...flow, phases: flow.phases.map((one) => one.name === "Implement" ? { ...one, actions } : one) });
   const { key } = draft.lanes[1]!.steps[0]!;
   const next = edit(draft, { key, action: "answer", ask: true });
-  assert.deepEqual(changesIn(next), [{ name: "Implement · Reply", was: "By itself", now: "Ask me" }]);
+  assert.deepEqual(changesIn(next), [{ name: "Implement · Reply", was: "No limit", now: "Ask me" }]);
   assert.deepEqual(changesIn(draft), []);
   assert.deepEqual(comparedWith(next, { ...flow, phases: flow.phases.map((one) => one.name === "Implement" ? { ...one, actions } : one) }), next);
   assert.deepEqual(edit(next, { key, action: "answer", ask: false }), draft);

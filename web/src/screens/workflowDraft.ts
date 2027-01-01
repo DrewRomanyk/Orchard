@@ -61,7 +61,7 @@ export function edit(draft: Draft, action: Edit, removable: string[] = []): Draf
       const one = steps[at];
       if (!one) return lane;
       if ("action" in action) {
-        const actions = one.step.actions?.map((row) => row.action === action.action ? { ...row, workflow: action.ask ? "Ask me" : "By itself" } : row);
+        const actions = one.step.actions?.map((row) => row.action === action.action ? { ...row, workflow: action.ask ? "Ask me" : "No limit" } : row);
         if (actions) steps[at] = { ...one, step: { ...one.step, actions } };
       } else if ("field" in action) {
         steps[at] = { ...one, step: { ...one.step, [action.field]: action.text } };

@@ -2692,7 +2692,7 @@ pub fn action_comparison() -> ActionComparison {
             step: s("Build"),
             action: s("answer"),
             title: s("Reply"),
-            workflow: s("By itself"),
+            workflow: s("No limit"),
             task: s("Ask me"),
             source: Some(s("This task")),
         }],

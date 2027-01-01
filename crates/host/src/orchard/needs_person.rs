@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     Budget as Spending, RunFor,
+    artifact::Who,
     limit::counts_the_rest,
     needs_person::{Action, Level},
     rollout::percent,
@@ -110,7 +111,7 @@ impl Orchard {
         let mut one = |task: &str, says: String| {
             let (id, about) = shown.next().unwrap_or_default();
             WouldGoOn {
-                asks_again: then.asks_again.contains(task).then_some(true),
+                asks_again: (about == "review").then_some(true),
                 id,
                 about,
                 title: title_of(&tasks, task),
@@ -317,10 +318,8 @@ fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
         title: title.into(),
         workflow: if workflow.is_some() {
             "Ask me"
-        } else if effect == Action::Accept {
-            "By rule"
         } else {
-            "By itself"
+            "No limit"
         }
         .into(),
         task: match (at, effect) {
@@ -376,80 +375,124 @@ pub(super) fn comparison<'a>(
     }
 }
 
-/// Keep only grants already in force on the task. The link card names the
-/// individual actions and checks their conditions against the current artifact.
+#[derive(Default)]
+pub(super) struct Grants {
+    sources: BTreeMap<Action, Vec<&'static str>>,
+    opens_ready: bool,
+}
+
+impl Grants {
+    fn record(&mut self, action: Action, who: Who, source: &'static str) {
+        let name = match who {
+            Who::Owner => return,
+            Who::ByItself => source,
+            Who::Lead => "Lead",
+            Who::Worker => "Worker",
+        };
+        let names = self.sources.entry(action).or_default();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+
+    pub(super) fn opening(&mut self, rule: &store::CreateRule, design: bool) {
+        let source = if design {
+            "Approved design"
+        } else {
+            "Project rule"
+        };
+        self.opens_ready = !rule.right.draft;
+        for action in [Action::Push, Action::Open] {
+            self.record(action, rule.right.who, source);
+        }
+    }
+
+    pub(super) fn artifact(&mut self, rule: &store::RuleHere, actions: Vec<Action>) {
+        let source = if rule.rule.number == 0 {
+            "Artifact type"
+        } else if rule.rule.artifact.is_some() {
+            "Artifact rule"
+        } else if rule.rule.task.is_some() {
+            "Task rule"
+        } else {
+            "Project rule"
+        };
+        for action in actions {
+            self.record(action, rule.rule.choice.who, source);
+        }
+    }
+
+    pub(super) fn schedule(&mut self) {
+        self.record(Action::Flag, Who::ByItself, "Flag schedule");
+    }
+}
+
 pub(super) fn on_task(
     rules: &store::TaskLimits,
     flow: &orchard_packs::Workflow,
     task: &Task,
+    grants: Grants,
 ) -> ActionComparison {
     let mut limits = comparison(rules, flow.steps.iter().map(|s| s.name.as_str()));
     if task.design.publication.is_none() {
         return limits;
     }
-    let links = || {
-        task.artifacts
-            .iter()
-            .flat_map(|a| a.artifact.links.iter().filter(|l| l.id == a.link_id))
-    };
     for row in &mut limits.rows {
         if row.source.is_some() {
             continue;
         }
         let phases = || task.phase_details.iter().filter(|p| p.name == row.step);
-        let may = match Action::TASK.into_iter().find(|a| a.name() == row.action) {
+        let source = match Action::TASK.into_iter().find(|a| a.name() == row.action) {
             Some(Action::Start) => task
                 .starts_itself
                 .as_ref()
-                .is_some_and(|s| s.holds && phases().any(|p| s.phase_ids.contains(&p.id))),
-            Some(Action::Accept) => phases().any(|p| {
+                .filter(|s| s.holds && phases().any(|p| s.phase_ids.contains(&p.id)))
+                .map(|_| "Approval".into()),
+            Some(Action::Accept) => phases().find_map(|p| {
                 let key = if task.changes.is_some() {
                     &p.id
                 } else {
                     &p.name
                 };
-                may_accept(
+                accepted_by(
                     key,
                     task.lead_by_hand.as_deref(),
                     task.checks_choice,
                     task.checks_under.as_deref(),
                 )
+                .map(String::from)
             }),
-            Some(Action::Open | Action::Push) => task.drafts.is_some(),
-            Some(Action::Flag) => task
-                .rollouts
-                .iter()
-                .any(|r| r.next_at.is_some() && !r.paused && r.kept.is_none()),
-            Some(Action::Comment | Action::Change) => {
-                let allowed = links().any(|l| {
-                    l.access.as_ref().is_some_and(|a| {
-                        if row.action == "comment" {
-                            a.comment == Some(true)
-                        } else {
-                            a.change == Some(true)
-                        }
-                    })
-                });
-                if allowed {
-                    continue;
+            Some(action) => {
+                if action == Action::Open && grants.opens_ready {
+                    row.title = action.title().into();
                 }
-                false
+                grants.sources.get(&action).map(|names| names.join(", "))
             }
-            _ => continue,
+            None => None,
         };
-        row.task = if may { "By itself" } else { "Ask me" }.into();
+        row.task = if source.is_some() {
+            "By itself"
+        } else {
+            "Ask me"
+        }
+        .into();
+        row.source = source;
     }
     limits
 }
 
-fn may_accept(
+fn accepted_by(
     key: &str,
     lead: Option<&[String]>,
     checked: Option<bool>,
     checks: Option<&[String]>,
-) -> bool {
+) -> Option<&'static str> {
     let names = |steps: &[String]| steps.iter().any(|name| name == key);
-    lead.is_some_and(names) || checked == Some(true) && checks.is_some_and(names)
+    if lead.is_some_and(names) {
+        Some("Lead")
+    } else {
+        (checked == Some(true) && checks.is_some_and(names)).then_some("Checks")
+    }
 }
 
 #[cfg(test)]
@@ -461,11 +504,14 @@ mod tests {
         let steps = ["Build".to_owned()];
         for checked in [None, Some(false), Some(true)] {
             assert_eq!(
-                may_accept(&steps[0], None, checked, Some(&steps)),
-                checked == Some(true)
+                accepted_by(&steps[0], None, checked, Some(&steps)),
+                (checked == Some(true)).then_some("Checks")
             );
-            assert!(!may_accept("Review", None, checked, Some(&steps)));
+            assert_eq!(accepted_by("Review", None, checked, Some(&steps)), None);
         }
-        assert!(may_accept(&steps[0], Some(&steps), None, None));
+        assert_eq!(
+            accepted_by(&steps[0], Some(&steps), None, None),
+            Some("Lead")
+        );
     }
 }

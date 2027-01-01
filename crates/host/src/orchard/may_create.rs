@@ -459,12 +459,23 @@ impl Orchard {
         }))
     }
 
-    async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
-        let rule = if one.rule.is_design() {
-            self.store.draft_rule(SPACE, &one.task).await?
+    pub(super) async fn opening_rule(
+        &self,
+        project: &str,
+        task: &str,
+        design: bool,
+    ) -> Reply<Option<CreateRule>> {
+        Ok(if design {
+            self.store.draft_rule(SPACE, task).await?
         } else {
-            self.store.create_rule(SPACE, &one.project).await?
-        };
+            self.store.create_rule(SPACE, project).await?
+        })
+    }
+
+    async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
+        let rule = self
+            .opening_rule(&one.project, &one.task, one.rule.is_design())
+            .await?;
         Ok(rule.filter(|rule| rule.number == one.rule.number()))
     }
 
@@ -1324,10 +1335,7 @@ impl Orchard {
     ) -> Reply<tokio::sync::OwnedMutexGuard<()>> {
         let project = self.project_view(project).await?;
         let task = &*one.task;
-        let rule = match one.of_design {
-            true => self.store.draft_rule(SPACE, task).await?,
-            false => self.store.create_rule(SPACE, &project.id).await?,
-        };
+        let rule = self.opening_rule(&project.id, task, one.of_design).await?;
         let Some(rule) = rule else {
             return Err(blocked("You took back the right that sent it."));
         };

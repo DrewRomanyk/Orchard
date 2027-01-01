@@ -26,7 +26,7 @@ function Pair({ rows, choices }: { rows: ActionRow[]; choices: ChosenOptional[] 
 
 export function TaskActions({ limits, choices = [] }: { limits: ActionComparison | undefined; choices?: ChosenOptional[] | undefined }) {
   if (!limits) return null;
-  const different = limits.rows.filter((row) => row.source && row.source !== "Workflow");
+  const different = limits.rows.filter((row) => row.task === "Ask me" && row.source && row.source !== "Workflow");
   const added = choices.filter(({ on }) => on);
   return (
     <section className="grid gap-2" aria-label="Actions for this task">

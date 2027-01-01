@@ -41,6 +41,9 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
+    let flag = host.action_row(&task, "flag");
+    assert_eq!(flag["task"], "By itself", "{flag}");
+    assert_eq!(flag["source"], "Flag schedule");
     shop.passes(DAY, 0.01);
     until_share(&shop, &host, &task, 100);
     assert_eq!(waits_for_owner(&host), [""; 0]);
@@ -48,6 +51,7 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     shop.passes(HOUR, 0.4);
     let asks = until_state(&host, &task, "asks");
     assert!(!shop.flag().0, "it is off");
+    assert_eq!(host.action_row(&task, "flag")["task"], "Ask me");
     let now = text(&asks["now"]);
     assert!(now.contains("was 0.4"), "{asks}");
     assert_eq!(waits_for_owner(&host).len(), 1);

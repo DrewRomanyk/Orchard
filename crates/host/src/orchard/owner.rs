@@ -821,14 +821,24 @@ impl Orchard {
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
         let mut shown = self.with_named_changes(shown, &view).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
-        let shown = self.with_rollouts(shown).await?;
-        let mut shown = self.with_artifacts(shown).await?;
+        let mut grants = super::needs_person::Grants::default();
+        let shown = self.with_rollouts(shown, &mut grants).await?;
+        let mut shown = self.with_artifacts(shown, &mut grants).await?;
         if let Ok(snapshot) = brief::snapshot(&view) {
             let rules = self.store.task_limits(SPACE, task).await?;
+            if shown.design.publication.is_some() {
+                for design in [true, false] {
+                    if let Some(rule) = self.opening_rule(&project.id, task, design).await? {
+                        grants.opening(&rule, design);
+                        break;
+                    }
+                }
+            }
             shown.limits = Some(super::needs_person::on_task(
                 &rules,
                 &snapshot.workflow,
                 &shown,
+                grants,
             ));
         }
         let mut facts: Vec<_> = match &mut shown.changes {
