@@ -1395,7 +1395,7 @@ async fn read_links(
     of: Option<&str>,
 ) -> Result<Vec<(LinkView, i64)>> {
     let sql = format!(
-        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words
+        "SELECT l.*, x.artifact AS from_artifact, iif(f.access_denied, 'Access denied', f.title) AS from_title, x.words AS from_words
         FROM artifact_links l
         LEFT JOIN artifact_actions x ON x.space=l.space AND x.id=l.who AND x.made=l.artifact
         LEFT JOIN artifacts f ON f.space=x.space AND f.id=x.artifact

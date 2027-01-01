@@ -138,7 +138,7 @@ function Diff({ artifact, link, retry }: { artifact: Artifact; link: string; ret
     {added !== undefined && removed !== undefined && <>
       <span className="text-done">+{added}</span><span className="text-destructive">−{removed}</span>
     </>}
-    {part?.status === "partial" && (git || added !== undefined) && <span>shown</span>
+    {part?.status === "partial" && (git || added !== undefined) && <span>shown</span>}
   </span>;
   return <Block title="Diff" count={counts}>
     {part?.status === "partial" && git

@@ -357,10 +357,14 @@ export class Host {
     const withheld: Artifact = { ...summary, entries: [], more: false, news: [], can: [], actions: [],
       rules: [], kindFields: [], contains: [], data: "{}", rulesRest: [], kept: [] };
     const replace = (one: ArtifactSummary) => one.id === id ? summary : one;
+    const related = new Set<string>([read.artifact(id), read.artifacts, ...links.map(({ taskId }) => read.task(taskId))]);
     for (const [path, entry] of this.#entries) {
-      if (!path.startsWith(`${read.artifact(id)}/diff?`)) continue;
-      entry.round++;
-      entry.loaded = NOTHING;
+      // An older request still in flight must not put the contents back.
+      if (related.has(path)) entry.round++;
+      if (path.startsWith(`${read.artifact(id)}/diff?`)) {
+        entry.round++;
+        entry.loaded = NOTHING;
+      }
     }
     this.renew(read.artifact(id), () => withheld);
     this.renew(read.artifacts, (all) => all.map(replace));

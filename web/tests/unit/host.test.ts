@@ -3514,7 +3514,11 @@ test("review access loss hides the previous reading, task, list and patch togeth
     await settle();
     assert.match(JSON.stringify(host.peek(path as Read<unknown>)), /Private/);
   }
+  const slow = host.again(item);
+  await settle();
   host.withholdReview(host.peek(item).value!);
+  wire.calls.filter((call) => call.path === item).at(-1)!.answer(200, artifact);
+  await slow;
   for (const path of [item, task, diff, read.artifacts]) {
     assert.doesNotMatch(JSON.stringify(host.peek(path as Read<unknown>)), /Private/);
   }
