@@ -367,6 +367,7 @@ impl Store {
     /// from the one that runs.
     pub async fn forget_reads(&self) -> Result<()> {
         let mut tx = self.write().await?;
+        rollouts::spend_seen_off(&mut tx, None).await?;
         sqlx::query("UPDATE words SET fresh=0 WHERE fresh=1 AND source<>'owner'")
             .execute(&mut *tx)
             .await?;

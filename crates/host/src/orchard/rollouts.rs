@@ -985,6 +985,8 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         artifact_id: one.flag.clone(),
         flag: one.flag_title.clone(),
         state,
+        flag_place: one.flag_at.place.clone(),
+        flag_place_before: one.flag_at.before.clone(),
         share: one.seen.map(percent),
         was: was.map(|last| percent(last.was)),
         steps,
@@ -1763,10 +1765,25 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         };
-        let did = did(self
+        let answer = self
             .store
             .tap_rollout(tap, rollout, wants, self.clock())
-            .await?)?;
+            .await?;
+        if matches!(wants, RolloutTap::Leave(_))
+            && matches!(answer, store::Tapped::Refused(store::Refusal::Outdated))
+            && let Some(current) = self.store.rollout(SPACE, rollout).await?
+        {
+            let place = current.flag_at.place.as_deref().map_or_else(
+                || "The place is unknown.".into(),
+                |place| format!("The flag is at {}.", quoted(place)),
+            );
+            let share = current.seen.map_or_else(
+                || "It is not known who has it.".into(),
+                |share| format!("{} have it.", percent(share)),
+            );
+            return Err(outdated(&format!("The flag changed. {place} {share}")));
+        }
+        let did = did(answer)?;
         if matches!(did, Did::Now(())) {
             self.changed();
             fault::point("a flag was tapped");
@@ -1859,6 +1876,7 @@ mod tests {
     fn at(share: f64, said: Next) -> RolloutView {
         RolloutView {
             place_rest: None,
+            flag_at: Default::default(),
             id: "o1".into(),
             task: "t1".into(),
             project: "p1".into(),

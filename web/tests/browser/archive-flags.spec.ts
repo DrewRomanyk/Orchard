@@ -12,8 +12,8 @@ const leave = "Move it myself";
 test("archive names similar flags, a failed action changes nothing, and each resolution is a separate tap", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-council");
-  const one = mock.rolls(task, { flag: "review", share: "20%" });
-  const { share: _, ...unknown } = one;
+  const one = mock.rolls(task, { flag: "review", share: "20%", flagPlace: "Market", flagPlaceBefore: "Kitchen" });
+  const { share: _, flagPlace: _place, ...unknown } = one;
   task.rollouts.push({ ...unknown, id: "o-second", flag: "review-v2", artifactId: "art-second", shown: "m4", can: ["leave"] });
   await orchard.open(pack);
   await pick(page, "Archive");
@@ -22,6 +22,8 @@ test("archive names similar flags, a failed action changes nothing, and each res
   const second = card.getByRole("group", { name: /^review-v2 ·/ });
   await expect(card.getByRole("heading")).toBeFocused();
   await expect(first).toContainText("20% have it.");
+  await expect(first).toContainText("Now at Market. Previously at Kitchen.");
+  await expect(second).toContainText("Place unknown. Previously at Kitchen.");
   await expect(first.getByRole("link", { name: task.title })).toHaveAttribute("href", "#/tasks/t-council");
   await expect(first.getByRole("link", { name: "review" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-t-council");
   await expect(second.getByRole("link", { name: "review-v2" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-second");

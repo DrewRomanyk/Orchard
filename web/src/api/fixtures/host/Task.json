@@ -1871,6 +1871,8 @@
           "wrong": false
         },
         "flag": "menu",
+        "flagPlace": "shop.json",
+        "flagPlaceBefore": "old.json",
         "id": "o-1",
         "kept": {
           "action": "merge",

@@ -876,6 +876,7 @@ mod tests {
             clean up: 14 days after everyone has it";
         RolloutView {
             place_rest: None,
+            flag_at: Default::default(),
             id: "o1".into(),
             task: "t1".into(),
             project: "p1".into(),

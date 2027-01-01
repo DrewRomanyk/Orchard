@@ -5226,7 +5226,7 @@ export type Rollout = {
   at: string,
   paused: boolean,
   /**
-   * Stands for this pause, the newest step, who has the flag and whether it has to be off.
+   * Stands for this pause, the newest step, where the flag is, who has it and whether it has to be off.
    * `MoveRollout.shown` sends it back.
    */
   shown: string,
@@ -5234,6 +5234,10 @@ export type Rollout = {
   can: Array<RolloutDoes>,
   /** Who gets it by the last look, such as "10%". Without it nobody can say that now. */
   share?: string,
+  /** The flag's own place, independent of the deployment it waits for. */
+  flagPlace?: string,
+  /** Present until the owner confirms a move or the flag returns. */
+  flagPlaceBefore?: string,
   /** Who had it before it was turned off, as long as it is off since. */
   was?: string,
   /** Since when `now` is so. */
@@ -7100,6 +7104,10 @@ export type WatchedFlag = {
   shown: string,
   /** Who had it at the last look. Missing when that is unknown. */
   share?: string,
+  /** The flag's own place, independent of the deployment it waits for. */
+  flagPlace?: string,
+  /** Present until the owner confirms a move or the flag returns. */
+  flagPlaceBefore?: string,
 };
 
 /**

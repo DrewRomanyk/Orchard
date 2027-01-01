@@ -2891,3 +2891,47 @@ fn a_reopened_flag_shows_its_share_and_off_while_away() {
         assert_eq!(shop.moves(), ["10.0 did", "0.0 did", "0.0 did"]);
     }
 }
+
+#[test]
+fn taking_over_from_archive_needs_the_share_and_place_shown() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    let opened = until_share(&shop, &host, &task, 10);
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    let flag = text(&opened["artifactId"]);
+    let archive = || host.get(&format!("/api/projects/{project}/archive"))["flags"][0].clone();
+    let first = archive();
+    assert_eq!(first["share"], "10%");
+    shop.place.sql(&format!(
+        "UPDATE artifacts SET place_before='old.json' WHERE id='{flag}'"
+    ));
+    let moved = archive();
+    assert_eq!(moved["share"], "10%");
+    assert_eq!(moved["flagPlaceBefore"], "old.json");
+    let place = text(&moved["flagPlace"]);
+    let refused = |stale: &Value, share: &str| {
+        let (status, why) = host.refused(&flag_path(stale), &tap_on(stale, "leave"));
+        assert_eq!(status, 409);
+        assert!(why.contains(place) && why.contains(share), "{why}");
+        assert_ne!(rollout(&host, &task)["state"], "left");
+    };
+    refused(&first, "10%");
+    opens_by_hand(&shop);
+    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+    refused(&moved, "20%");
+    let fresh = archive();
+    let on_task = rollout(&host, &task);
+    for field in ["shown", "share", "flagPlace", "flagPlaceBefore"] {
+        assert_eq!(fresh[field], on_task[field], "{field}");
+    }
+    assert_eq!(fresh["share"], "20%");
+    let left = taps(&host, &fresh, "leave");
+    assert_eq!(left["rollouts"][0]["state"], "left");
+    assert_eq!(shop.moves(), ["10.0 did"]);
+    host.stop();
+}
