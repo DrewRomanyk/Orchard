@@ -7,6 +7,7 @@
 mod logs_are_read;
 mod places;
 mod program;
+mod returned;
 mod shop;
 
 use std::{
@@ -2214,5 +2215,97 @@ fn a_missing_variant_never_takes_the_first_percentage() {
         "{words}"
     );
     assert!(!words.contains("0%"));
+    host.stop();
+}
+
+fn default_menu(shop: &Shop) {
+    let file = shop.path("flags.json");
+    let mut flags: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let menu = &mut flags["flags"]["menu"];
+    menu["state"] = "ENABLED".into();
+    menu["defaultVariant"] = "new".into();
+    menu["targeting"]["fractional"] = json!([{"var":"email"},["new",0],["classic",100]]);
+    fs::write(file, flags.to_string()).unwrap();
+}
+
+#[test]
+fn the_default_can_reach_people_even_at_zero() {
+    let (shop, host, task) = before_last_step(true, Some("variant: new\n"));
+    default_menu(&shop);
+    let id = shop
+        .place
+        .rows("SELECT id FROM artifacts WHERE kind='orchard/flag-file'")
+        .remove(0);
+    host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let page = host.task(&task);
+    let words = text(&page["afterEnding"]["accept"][0]["says"]);
+    assert!(
+        words.contains("may reach people") && !words.contains("0%"),
+        "{words}"
+    );
+    host.stop();
+}
+
+#[test]
+fn the_default_at_zero_still_needs_somebody_to_watch_the_rollout() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    default_menu(&shop);
+    let (status, why) = host
+        .try_tap(
+            &format!("/api/tasks/{task}/drop"),
+            &dropping(&host.task(&task)),
+        )
+        .unwrap();
+    assert_eq!(status, 422, "{why}");
+    assert!(rollout(&host, &task).get("share").is_none());
+    assert!(shop.moves().is_empty());
+    host.stop();
+}
+
+#[test]
+fn bringing_back_a_finished_change_shows_who_gets_it_now() {
+    let shop = Shop::new();
+    shop.place.script(
+        "implement",
+        "write bells.txt Loud\ncall finish_phase {\"summary\":\"Built\",\"gaps\":[]}\nfinish\n",
+    );
+    shop.place.script("verify","call take_messages {}\ncall finish_phase {\"summary\":\"Read\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    shop.place.script("review", CLEAR);
+    let host = shop.host();
+    for kind in [FLAG, PLACE] {
+        agree(&host, kind);
+    }
+    let project = host.add_project_with(&shop.place, &json!([]));
+    let design = format!(
+        "{TWO_CHANGES}\n```behind\nchange: data\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
+        shop.path("flags.json").display(),
+        shop.path("shop.json").display()
+    );
+    let task = host.draft_task(&project, "Menu", SMALL_CHANGE, &design);
+    shop.link(&host, FLAG, "flags.json#menu", &task);
+    shop.link(&host, PLACE, "shop.json", &task);
+    returned::leave_data_out(&host, &task, || {});
+    open_menu(&shop, "flags.json");
+    let page = returned::back(&host, &task, &design);
+    let path = format!("/api/tasks/{task}/approve");
+    let mut yes = returned::yes(&page);
+    assert_eq!(host.refused(&path, &yes).0, 409);
+    let old = &page["changes"][1]["afterApproval"]["accept"][0];
+    assert!(text(&old["says"]).contains("Off for everyone"), "{old}");
+    yes["effects"] = json!([old["fact"]]);
+    assert_eq!(host.refused(&path, &yes).0, 409);
+    let now = host.task(&task);
+    let fresh = &now["changes"][1]["afterApproval"]["accept"][0];
+    assert!(text(&fresh["says"]).contains("“100%”"), "{fresh}");
+    let mut yes = returned::yes(&now);
+    yes["effects"] = json!([fresh["fact"]]);
+    let done = host.tap(&path, &yes);
+    assert_ne!(done["changes"][0]["out"], true);
+    assert!(shop.moves().is_empty());
     host.stop();
 }

@@ -56,6 +56,24 @@ pub(super) enum Acceptance {
 }
 
 impl AfterAcceptance {
+    /// A leave-out tap already names its result in Rest. An approval can finish
+    /// several changes, including one with no flag or action to identify it.
+    fn for_approval(mut self, result: &store::FinishedStep) -> Self {
+        if self.accept.is_empty() {
+            self.accept.push(AcceptanceEffect {
+                says: "Finishes this change.".into(),
+                rules: None,
+                fact: AcceptanceFact {
+                    kind: AcceptanceKind::Finish,
+                    target: result.id.clone(),
+                    later: false,
+                    then: vec![],
+                },
+            });
+        }
+        self
+    }
+
     pub(super) fn facts(&self, choice: Acceptance) -> Vec<AcceptanceFact> {
         let list = match choice {
             Acceptance::Plain | Acceptance::Ending | Acceptance::Approving(_) => &self.accept,
@@ -67,23 +85,18 @@ impl AfterAcceptance {
     }
 }
 
-fn earlier_result(view: &store::OneChange) -> Option<&store::ResultView> {
+fn earlier_result(view: &store::OneChange) -> Option<store::FinishedStep> {
     if view.summary.line().only_reads {
         return None;
     }
-    let id = view
-        .line
+    view.line
         .ending
         .as_ref()
-        .filter(|id| Some(*id) != view.line.result.as_ref())?;
-    view.summary
-        .phases
-        .iter()
-        .filter_map(|p| p.result.as_ref())
-        .find(|r| r.id == *id)
+        .filter(|step| Some(&step.id) != view.line.result.as_ref())
+        .cloned()
 }
 
-fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {
+fn final_result(view: &store::OneChange) -> Option<store::FinishedStep> {
     use orchard_core::phase::Status;
     if view.summary.line().only_reads {
         return None;
@@ -100,9 +113,13 @@ fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {
         }),
     )
     .then_some(waiting.result.as_ref()?)
+    .map(|r| store::FinishedStep {
+        id: r.id.clone(),
+        commit: r.commit.clone(),
+    })
 }
 
-fn effect_prefix(view: &store::OneChange, result: &store::ResultView) -> String {
+fn effect_prefix(view: &store::OneChange, result: &store::FinishedStep) -> String {
     match &view.line.name {
         Some(_) => format!("{}@{}:", view.line.id, result.id),
         None => String::new(),
@@ -110,7 +127,7 @@ fn effect_prefix(view: &store::OneChange, result: &store::ResultView) -> String 
 }
 
 impl Acceptance {
-    fn result(self, view: &store::OneChange) -> Option<&store::ResultView> {
+    fn result(self, view: &store::OneChange) -> Option<store::FinishedStep> {
         match self {
             Self::Ending | Self::Approving(_) => earlier_result(view),
             _ => final_result(view),
@@ -127,7 +144,7 @@ impl Acceptance {
 
 fn after_acceptance(
     view: &store::OneChange,
-    result: &store::ResultView,
+    result: &store::FinishedStep,
     project: &ProjectView,
     (opening, then): (Option<AcceptanceKind>, Vec<super::who_may::Following>),
     mut merges: Vec<AcceptanceEffect>,
@@ -865,7 +882,7 @@ impl Orchard {
         facts.wish = self.wish_on_page(view, project).await?;
         facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;
         let task = &view.summary.id;
-        if (view.line.rest.is_some() || !view.optional.is_empty())
+        if (view.line.is_out || view.line.rest.is_some() || !view.optional.is_empty())
             && let Some(result) = earlier_result(view)
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
@@ -884,18 +901,23 @@ impl Orchard {
                     .as_ref()
                     .is_some_and(|p| p.revision != revision)
             {
-                let taking = self.consequences(view, result, Some(revision)).await?;
-                facts.after_approval = Some(Box::new(after_acceptance(
-                    view,
-                    result,
-                    project,
-                    openings.clone(),
-                    taking,
-                )));
+                let taking = self.consequences(view, &result, Some(revision)).await?;
+                facts.after_approval = Some(Box::new(
+                    after_acceptance(view, &result, project, openings.clone(), taking)
+                        .for_approval(&result),
+                ));
             }
-            let merges = self.consequences(view, result, None).await?;
-            let after = after_acceptance(view, result, project, openings, merges);
-            facts.after_ending = Some(Box::new(after));
+            if !view.line.is_out {
+                let merges = self.consequences(view, &result, None).await?;
+                let after = after_acceptance(view, &result, project, openings, merges);
+                if facts.after_approval.is_none()
+                    && !view.optional.is_empty()
+                    && after.accept.is_empty()
+                {
+                    facts.after_approval = Some(Box::new(after.clone().for_approval(&result)));
+                }
+                facts.after_ending = Some(Box::new(after));
+            }
         }
         if let Some(result) = final_result(view) {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
@@ -909,9 +931,9 @@ impl Orchard {
                     .is_some_and(|one| one.wish.as_ref() == Some(&wish.id))
                     .then_some(true);
             }
-            let merges = self.consequences(view, result, None).await?;
+            let merges = self.consequences(view, &result, None).await?;
             facts.after_acceptance = Some(Box::new(after_acceptance(
-                view, result, project, openings, merges,
+                view, &result, project, openings, merges,
             )));
         }
         Ok(())
@@ -996,7 +1018,7 @@ impl Orchard {
             let Some(result) = choice.result(&one) else {
                 continue;
             };
-            let prefix = format!("{}{}@", effect_prefix(&one, result), result.id);
+            let prefix = format!("{}{}@", effect_prefix(&one, &result), result.id);
             let Some(at) = pending
                 .iter()
                 .position(|fact| fact.target.starts_with(&prefix))
@@ -1034,7 +1056,7 @@ impl Orchard {
     ) -> bool {
         let mut all = vec![];
         for (id, due) in endings {
-            let Ok((_, list)) = self.effects_now(task, &id, due, choice).await else {
+            let Ok((true, list)) = self.effects_now(task, &id, due, choice).await else {
                 return false;
             };
             all.extend(list);
@@ -1050,7 +1072,14 @@ impl Orchard {
         choice: Acceptance,
     ) -> Reply<(bool, Vec<AcceptanceFact>)> {
         let view = self.task_view(task).await?;
-        let Some(view) = view.change_of_result(id) else {
+        let Some(view) = view.change_of_result(id).or_else(|| {
+            choice.revision()?;
+            let line = view
+                .lines
+                .iter()
+                .find(|line| line.is_out && line.ending.as_ref().is_some_and(|end| end.id == id))?;
+            view.change(Some(&line.id))
+        }) else {
             return Ok((false, vec![]));
         };
         let candidate = choice.result(&view);
@@ -1059,11 +1088,13 @@ impl Orchard {
         };
         let project = self.project_view(&view.summary.project).await?;
         let openings = self.openings(task, &project, due.as_ref()).await?;
-        let merges = self.consequences(&view, result, choice.revision()).await?;
-        Ok((
-            true,
-            after_acceptance(&view, result, &project, openings, merges).facts(choice),
-        ))
+        let merges = self.consequences(&view, &result, choice.revision()).await?;
+        let after = after_acceptance(&view, &result, &project, openings, merges);
+        let after = match choice {
+            Acceptance::Approving(_) => after.for_approval(&result),
+            _ => after,
+        };
+        Ok((true, after.facts(choice)))
     }
 
     pub(super) async fn decide(

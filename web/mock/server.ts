@@ -1203,16 +1203,20 @@ export class Mock {
     const workflow = new Map<string, typeof steps[number]>();
     for (const s of steps) if (!workflow.has(s.name) || available.includes(s)) workflow.set(s.name, s);
     const groups = [...Map.groupBy(open, (s) => task.changes?.find((one) => one.phaseIds.includes(s.id) || ("after" in s && s.changeId === one.id))?.id).values()];
-    const copies = (names?.changes ?? []).filter((c) => c.anew).flatMap(({ title, acceptedSteps }) => {
+    const returning: string[] = [];
+    const copies = (names?.changes ?? []).filter((c) => c.anew).flatMap(({ title, id, acceptedSteps }) => {
       const candidates = [...workflow.values()].filter((s) => !acceptedSteps?.includes(s.name));
       for (const s of candidates) if (!available.includes(s)) available.push(s);
       const copy = candidates.filter((s) => !off.has(s.id));
-      if (!copy.length) return [];
+      if (!copy.length) {
+        if (id) returning.push(id);
+        return [];
+      }
       groups.push(copy);
       return [{ title, steps: copy.map((s) => s.id) }];
     });
     const counts = [0, 1, 2, 3].map((tries) => groups.map((g) => reviewRuns(task.optional, g.map((s) => s.name), tries)));
-    return { available: available.map((s) => s.id), open: open.map((s) => s.id), copies, changes: groups.length,
+    return { available: available.map((s) => s.id), open: open.map((s) => s.id), copies, returning, changes: groups.length,
       reviewers: counts[0]!.reduce((sum, one) => sum + one.reviewers, 0),
       runs: counts.map((all) => all.reduce((sum, one) => sum + one.total, 0)),
       reviewRuns: counts.map((all) => all.reduce((sum, one) => sum + one.runs, 0)) };
@@ -2787,13 +2791,17 @@ export class Mock {
     const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: [] };
     if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
-    if (body.effects) {
-      const endings = (task.changes?.filter((one) => !body.changes?.out.some(({ id }) => id === one.id)).map((one) => ofChange(task, one.id)) ?? [task]).flatMap((one) => {
+    if (body.effects || names?.changes.some((one) => one.anew && one.id)) {
+      const off = everyStep(task).filter((s) => !isOn(body.optional ?? [], s)).map((s) => s.id);
+      const plan = this.#approvalPlan(task, new URLSearchParams({ off: off.join(",") }));
+      const ids = task.changes && names ? names.changes.flatMap((c) => c.id && !c.merged ? [c.id] : []) : task.changes?.map((c) => c.id) ?? [undefined];
+      const endings = ids.map((id) => ofChange(task, id)).flatMap((one) => {
         const last = everyStep(one).findLast((step) => isOn(body.optional ?? [], step));
         const after = one.afterApproval ?? one.afterEnding;
+        if (one.change && plan.returning?.includes(one.change.id)) return after?.accept.map(({ fact }) => fact) ?? [];
         return last && "result" in last && last.result?.id === after?.endsWith ? after?.accept.map(({ fact }) => fact) ?? [] : [];
       });
-      if (JSON.stringify(body.effects) !== JSON.stringify(endings)) throw outdated("This changed. Look again.");
+      if (JSON.stringify(body.effects ?? []) !== JSON.stringify(endings)) throw outdated("This changed. Look again.");
     }
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);

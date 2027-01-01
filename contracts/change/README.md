@@ -44,7 +44,7 @@ Use each artifact’s external ID or address. Omit `change` for a single change 
 
 The artifact type can report a sentence in the text field `audience` and whether the flag is off for everyone in the yes-or-no field `off_for_everyone`. For example, “Staff, and 5% in Europe”. For a named variant, report its name in `variant`. The artifact’s version must change whenever the targeting rules change. A type with only `share` still reports a percentage. Schedules keep their own steps.
 
-When a share belongs to one variant, the artifact type may supply the complete list in the text field `variant_shares`. Its JSON object maps each variant other than plain off to a percentage or `null` if unknown. For example, `{"classic":0,"new":100}`. Orchard uses the named variant. Without a name it can use the only variant, or say why it cannot tell. A single labelled share by itself does not prove that there is only one variant.
+When a share belongs to one variant, the artifact type may supply the complete list in the text field `variant_shares`. Its JSON object maps each variant other than plain off to a percentage or `null` if unknown. For example, `{"classic":0,"new":100}`. Orchard uses the named variant. Without a name it can use the only variant, or say why it cannot tell. A single labelled share by itself does not prove that there is only one variant. If a rule can fall back to the variant in `default_variant`, zero weight in the rule still leaves the share unknown. Report `null` for that share, including in the field used by the schedule.
 
 Going on without the last steps uses the approved design. If approving another design finishes the change, the approval shows the proposed flag and its audience. Both taps read the flag again before finishing.
 

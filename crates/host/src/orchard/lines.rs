@@ -252,6 +252,7 @@ pub(super) fn approval_plan(
             }
         }
     }
+    let mut returning = Vec::new();
     let mut copies = Vec::new();
     let mut all: Vec<_> = groups.into_values().collect();
     if let Some(named) = named {
@@ -280,6 +281,8 @@ pub(super) fn approval_plan(
                     steps,
                 });
                 all.push(names);
+            } else if let Some(id) = line {
+                returning.push(id.clone());
             }
         }
     }
@@ -309,6 +312,7 @@ pub(super) fn approval_plan(
         available,
         open,
         copies,
+        returning: (!returning.is_empty()).then_some(returning),
         runs,
         reviewers,
         review_runs,

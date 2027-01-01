@@ -332,3 +332,35 @@ test("approval leaves a merged change alone even when the design names no change
   await expect.poll(() => orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).toBeDefined();
   expect(orchard.sent().find((one) => one.path.endsWith("/approve"))?.body).not.toHaveProperty("startsItself");
 });
+
+test("bringing back a finished change shows its audience and what will open without a step on the page", async ({ page, orchard }) => {
+  const task = takesOut(orchard);
+  const names = task.namesChanges!;
+  const change = task.changes![1]!;
+  const watch = task.changes![2]!;
+  for (const line of [change, watch]) {
+    task.phaseDetails = task.phaseDetails.filter((s) => !line.phaseIds.includes(s.id));
+    task.phases = task.phases.filter((s) => !line.phaseIds.includes(s.id));
+    line.phaseIds = [];
+    line.out = true;
+    line.state = "out";
+  }
+  const accept = [
+    { fact: { kind: "exposure" as const, target: "audience", later: false, then: [] }, says: "People in Europe." },
+    { fact: { kind: "open" as const, target: "request", later: false, then: [] }, says: "Can open a pull request for the page." },
+  ];
+  change.afterApproval = { endsWith: "returned", accept, onlyAccept: [], send: [], sendDraft: [], hasWork: false, nothing: "" };
+  const finish = { fact: { kind: "finish" as const, target: "watch", later: false, then: [] }, says: "Finishes this change." };
+  watch.afterApproval = { ...change.afterApproval, endsWith: "watch", accept: [finish] };
+  const back = { says: "Comes back", anew: true, acceptedSteps: task.phaseDetails.map((s) => s.name) };
+  names.changes[1] = { name: "watch", title: watch.title, id: watch.id, ...back };
+  names.changes[2] = { name: "page", title: change.title, id: change.id, ...back };
+  names.out = [];
+  await orchard.open("tasks/t-late?show=design");
+  await expect(dock(page)).toContainText("People in Europe.");
+  await expect(dock(page)).toContainText("Can open a pull request for the page.");
+  await expect(dock(page)).toContainText("Finishes this change.");
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [finish.fact, ...accept.map(({ fact }) => fact)] });
+});

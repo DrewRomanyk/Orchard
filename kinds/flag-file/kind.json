@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/flag-file",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "title": "Local flagd flag",
   "icon": "flag",
   "description": "Read and edit one feature flag in a flagd file on this computer.",
@@ -24,7 +24,7 @@
     { "name": "switched", "says": "The flag was switched on or off", "when": { "field": "state", "changes": true }, "suggests": "wake" },
     { "name": "default_changed", "says": "The default variant changed", "when": { "field": "default_variant", "changes": true }, "suggests": "batch" },
     { "name": "split_changed", "says": "The share for the first variant changed", "when": { "field": "percent", "changes": true }, "suggests": "observe" },
-    { "name": "full", "says": "The rule now gives everyone the first variant when the flag is on", "when": { "field": "percent", "risesTo": 100 }, "suggests": "wake" },
+    { "name": "full", "says": "The first variant now has 100% in the rule", "when": { "field": "percent", "risesTo": 100 }, "suggests": "wake" },
     { "name": "complex", "says": "A simple percentage can no longer describe who gets what", "when": { "field": "targeting", "becomes": "more_complex" }, "suggests": "wake" }
   ],
   "share": {
@@ -35,7 +35,7 @@
   "steps": [
     { "title": "On", "shows": "state", "reached": [[{ "field": "state", "is": "on" }]] },
     { "title": "By share", "shows": "percent", "reached": [[{ "field": "state", "is": "on" }, { "field": "percent", "atLeast": 1 }]] },
-    { "title": "Same for everyone", "reached": [[{ "field": "state", "is": "on" }, { "field": "percent", "atLeast": 100 }], [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "static" }]] }
+    { "title": "One variant at 100%", "reached": [[{ "field": "state", "is": "on" }, { "field": "percent", "atLeast": 100 }], [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "static" }]] }
   ],
   "actions": [
     {
@@ -115,8 +115,8 @@
     {
       "name": "finish_rollout",
       "title": "Give everyone the same variant",
-      "says": "The flag must be on and the rule must already give one variant to everyone.",
-      "input": [{ "name": "variant", "title": "Variant everyone gets", "type": "text", "startsWith": "variant" }],
+      "says": "The flag must be on with one variant at 100% in the rule.",
+      "input": [{ "name": "variant", "title": "Variant at 100%", "type": "text", "startsWith": "variant" }],
       "changes": "Orchard removes the rule and gives everyone {variant} by default.",
       "protects": "Orchard checks that nobody changed this flag, or a shared rule that it uses, since you looked.",
       "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",

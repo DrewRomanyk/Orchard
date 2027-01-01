@@ -2181,3 +2181,13 @@ test("a new choice can only be saved with its own rule preview", async ({ page, 
   await expect(save).toBeEnabled();
   expect(orchard.sent().filter(({ path }) => path.endsWith("/rules"))).toHaveLength(0);
 });
+
+test("the flag panel distinguishes the rule from its default", async ({ page, orchard }) => {
+  const flag = orchard.mock.artifacts.get("art-flag");
+  flag.fields.find((field) => field.name === "percent")!.value = 100;
+  flag.data = JSON.stringify({ variants: { new: true, classic: false }, shares: [["new", 100], ["classic", 0]], targeting: { fractional: [{ var: "email" }, ["new", 100], ["classic", 0]] } });
+  await orchard.open(FLAG);
+  const panel = panelOf(page, "orchard/flag-file").locator("body");
+  await expect(panel).toContainText("If the rule gives no answer, people get “classic”.");
+  await expect(panel).not.toContainText("Everybody gets");
+});

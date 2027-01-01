@@ -6,7 +6,7 @@ use super::{
 };
 use crate::types::{AcceptanceEffect, AcceptanceFact, AcceptanceKind, Behind, DesignRevision};
 use orchard_core::{artifact::Contains, behind::Reach};
-use orchard_store::{Binding, OneChange, ResultView};
+use orchard_store::{Binding, FinishedStep, OneChange};
 
 fn named(one: &Binding, change: Option<&str>) -> String {
     let mut parts = vec![];
@@ -80,7 +80,7 @@ impl Orchard {
     pub(super) async fn consequences(
         &self,
         view: &OneChange,
-        result: &ResultView,
+        result: &FinishedStep,
         revision: Option<i64>,
     ) -> Reply<Vec<AcceptanceEffect>> {
         let mut effects = self.linked_merges(view, &result.id).await?;

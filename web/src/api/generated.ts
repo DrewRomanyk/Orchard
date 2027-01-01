@@ -158,7 +158,7 @@ export type AcceptanceFact = {
   then: Array<AcceptanceAction>,
 };
 
-export type AcceptanceKind = "exposure" | "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
+export type AcceptanceKind = "finish" | "exposure" | "open" | "draft" | "add" | "merge" | "queued" | "auto_merge" | "uncertain" | "merged" | "send" | "send_draft";
 
 export type AccessResult = {
   skipped: Array<string>,
@@ -607,6 +607,8 @@ export type ApprovalPlan = {
   reviewers: number,
   reviewRuns: Array<number>,
   changes: number,
+  /** Removed changes that this approval brings back with no more steps. */
+  returning?: Array<string>,
 };
 
 export type ArchiveBlocked = {
@@ -7238,7 +7240,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptanceAction: { conditions: "Condition" },
   AcceptanceEffect: { fact: "AcceptanceFact" },
   AcceptanceFact: { kind: "AcceptanceKind", then: "AcceptanceAction" },
-  AcceptanceKind: ["exposure", "open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
+  AcceptanceKind: ["finish", "exposure", "open", "draft", "add", "merge", "queued", "auto_merge", "uncertain", "merged", "send", "send_draft"],
   Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", waitingAtLimit: "LimitWait", atLimit: "LimitChoice", keeps: "KeepsRest", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },

@@ -1725,6 +1725,7 @@ pub fn approval_plan() -> ApprovalPlan {
     ApprovalPlan {
         available: vec!["p".into()],
         open: vec!["p".into()],
+        returning: None,
         copies: vec![ApprovalCopy {
             title: "Page".into(),
             steps: vec!["p".into()],

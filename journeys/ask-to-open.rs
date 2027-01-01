@@ -8,6 +8,7 @@
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
 mod program;
+mod returned;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
 
@@ -3274,4 +3275,60 @@ finish
         body["resultId"]
     );
     orchard.stop();
+}
+
+#[test]
+fn bringing_back_a_finished_change_shows_the_pull_request_it_opens() {
+    restored_change(true);
+}
+
+#[test]
+fn bringing_back_a_finished_change_without_a_rule_still_names_the_result() {
+    restored_change(false);
+}
+
+fn restored_change(opens: bool) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    if opens {
+        allow(&host, &project, ("by_itself", false, false));
+    }
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    let pause = format!("/api/projects/{project}/pause");
+    returned::leave_data_out(&host, &task, || {
+        host.tap(&pause, &json!({"newest":host.get(&pause)["newest"]}));
+    });
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let path = format!("/api/tasks/{task}/approve");
+    let mut yes = returned::yes(&page);
+    assert_eq!(host.refused(&path, &yes).0, 409);
+    let after = &page["changes"][1]["afterApproval"];
+    let effect = &after["accept"][0];
+    if opens {
+        assert_eq!(effect["fact"]["kind"], "open", "{effect}");
+        assert_eq!(effect["fact"]["later"], true);
+    } else {
+        assert_eq!(effect["fact"]["kind"], "finish", "{effect}");
+        assert_eq!(effect["fact"]["target"], after["endsWith"]);
+    }
+    yes["effects"] = json!([effect["fact"]]);
+    yes["effects"][0]["target"] = "another".into();
+    assert_eq!(host.refused(&path, &yes).0, 409);
+    yes["effects"] = json!([effect["fact"]]);
+    host.tap(&path, &yes);
+    assert!(desk.asked("create").is_empty());
+    host.tap(
+        &format!("/api/projects/{project}/go-on"),
+        &json!({"pause":host.get(&pause)["newest"],"starts":[]}),
+    );
+    if opens {
+        until("the one pull request", || desk.asked("create").len() == 1);
+    } else {
+        assert!(desk.asked("create").is_empty());
+    }
+    host.stop();
 }

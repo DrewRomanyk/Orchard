@@ -23,7 +23,7 @@
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",100],[\"b\",0]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "events": ["edited", "split_changed", "full"],
       "ask": {"question": "look", "artifacts": [{"id": "{folder}/flags.json#menu"}]},
-      "answers": [{"id": "{folder}/flags.json#menu", "reading": {"place": "{folder}/flags.json", "title": "menu", "version": "ddddb1e46ca9ca8df2e69aa5d9b8c49c8b8cc26fabc2322dd9a3875fc5c0c183", "fields": {"state": "on", "default_variant": "b", "variant_shares": "{\"a\":100.0,\"b\":0.0}", "targeting": "fractional", "variant": "a", "percent": 100, "variants": "a: true, b: false"}, "entries": [], "data": {"variants": {"a": true, "b": false}, "shares": [["a", 100], ["b", 0]], "targeting": {"fractional": [["a", 100], ["b", 0]]}}}}]
+      "answers": [{"id": "{folder}/flags.json#menu", "reading": {"place": "{folder}/flags.json", "title": "menu", "version": "ddddb1e46ca9ca8df2e69aa5d9b8c49c8b8cc26fabc2322dd9a3875fc5c0c183", "fields": {"state": "on", "default_variant": "b", "variant_shares": "{\"a\":100.0,\"b\":null}", "targeting": "fractional", "variant": "a", "percent": 100, "variants": "a: true, b: false"}, "entries": [], "data": {"variants": {"a": true, "b": false}, "shares": [["a", 100], ["b", 0]], "targeting": {"fractional": [["a", 100], ["b", 0]]}}}}]
     },
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"DISABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},

@@ -105,14 +105,23 @@ pub fn audience(
     let off = share.and_then(|by| by.is_off(fields));
     let labelled = |name: &str| matches!(fields.get("variant"), Some(Value::Text(v)) if v==name);
     let portion = match variants {
-        Variants::Shares(all) => match variant {
-            Some(name) => match all.get(name) {
-                Some(share) => *share,
-                None => return (Reach::Unknown, None),
-            },
-            None if all.len() == 1 => all.values().next().copied().flatten(),
-            None => return (Reach::UnnamedVariant, None),
-        },
+        Variants::Shares(all) => {
+            let entry = match variant {
+                Some(name) => all.get_key_value(name),
+                None if all.len() == 1 => all.first_key_value(),
+                None => return (Reach::UnnamedVariant, None),
+            };
+            let Some((name, portion)) = entry else {
+                return (Reach::Unknown, None);
+            };
+            if off == Some(false)
+                && portion.is_none()
+                && matches!(fields.get("default_variant"), Some(Value::Text(default)) if default == name)
+            {
+                return (Reach::SomePeople, words);
+            }
+            *portion
+        }
         Variants::Whole | Variants::Labelled => {
             if variant.is_none() && matches!(variants, Variants::Labelled) {
                 return (Reach::UnnamedVariant, None);
