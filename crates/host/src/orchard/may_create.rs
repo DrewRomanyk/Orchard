@@ -2,7 +2,7 @@
 //! the owner can give for it. Everything goes the way of the owner's own tap in [`super::sending`], which
 //! says what would be sent. See decision 014.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use orchard_core::{
     artifact::{Value, Values, Who, shown as in_words},
@@ -27,9 +27,9 @@ use super::{
     runner,
     runs::now,
     sending::{
-        LONGEST_TEXT, LONGEST_TITLE, New, Of, Ready, address, author_of, becomes, begins, blocked,
-        named, new_sending, one_line, place_of_kinds, signed, title_problem, waits_for_below,
-        went_to,
+        Accepting, LONGEST_TEXT, LONGEST_TITLE, New, Of, Ready, address, author_of, becomes,
+        begins, blocked, named, new_sending, one_line, place_of_kinds, signed, title_problem,
+        waits_for_below, went_to,
     },
     show,
     who_may::{of_core, who},
@@ -1591,7 +1591,7 @@ impl Orchard {
     }
 }
 
-fn owner_sends(accepting: &HashSet<String>, one: &ToCreate) -> bool {
+fn owner_sends(accepting: &Accepting, one: &ToCreate) -> bool {
     accepting.contains(&one.line)
 }
 
@@ -1700,7 +1700,8 @@ mod tests {
 
     #[test]
     fn the_owner_sends_only_the_change_being_accepted() {
-        let accepting = HashSet::from(["first".to_owned()]);
+        let mut accepting = Accepting::default();
+        accepting.begin("first");
         let mut due = ToCreate {
             kind: "pull".into(),
             project: "project".into(),
@@ -1715,7 +1716,13 @@ mod tests {
             needs: None,
         };
         assert!(owner_sends(&accepting, &due));
+        accepting.begin("first");
+        accepting.end("first");
+        assert!(owner_sends(&accepting, &due));
         due.line = "second".into();
+        assert!(!owner_sends(&accepting, &due));
+        accepting.end("first");
+        due.line = "first".into();
         assert!(!owner_sends(&accepting, &due));
     }
 

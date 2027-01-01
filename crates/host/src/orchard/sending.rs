@@ -2,7 +2,7 @@
 //! two taps that send it. The runner does the sending. See decision 014.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env,
     fmt::Write as _,
     path::PathBuf,
@@ -55,6 +55,28 @@ use crate::types::{
     ResultDecision, SendPullRequest, SendingShown, Sends, SendsThen, StaysThere, Verdict,
     WishToSend,
 };
+
+/// Two windows can send the same change. A refusal or replay ends only its own attempt.
+#[derive(Clone, Default)]
+pub(super) struct Accepting(HashMap<String, usize>);
+
+impl Accepting {
+    pub(super) fn begin(&mut self, change: &str) {
+        *self.0.entry(change.to_owned()).or_default() += 1;
+    }
+
+    pub(super) fn end(&mut self, change: &str) {
+        let count = self.0.get_mut(change).expect("the attempt began");
+        *count -= 1;
+        if *count == 0 {
+            self.0.remove(change);
+        }
+    }
+
+    pub(super) fn contains(&self, change: &str) -> bool {
+        self.0.contains_key(change)
+    }
+}
 
 /// What Orchard writes below the words of somebody else, too.
 pub(super) fn signed(credit: &str) -> String {
@@ -1497,7 +1519,7 @@ impl Orchard {
         let (owner, task, phase) = (owner.to_owned(), task.to_owned(), phase.to_owned());
         self.to_the_end(|orchard| async move {
             // A right to open must not send it first, without the words that the owner saw.
-            Arc::make_mut(&mut lock(&orchard.accepting)).insert(change.clone());
+            Arc::make_mut(&mut lock(&orchard.accepting)).begin(&change);
             let done = async {
                 let how = super::owner::Acceptance::Send {
                     draft: send.draft.unwrap_or_default(),
@@ -1509,7 +1531,7 @@ impl Orchard {
                 sent.map_err(accepted)
             };
             let done = done.await;
-            Arc::make_mut(&mut lock(&orchard.accepting)).remove(&change);
+            Arc::make_mut(&mut lock(&orchard.accepting)).end(&change);
             done
         })
         .await

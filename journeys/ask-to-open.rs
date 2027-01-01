@@ -3191,6 +3191,92 @@ fn home_does_not_ask_for_an_update_that_was_sent_while_it_loaded() {
     home_before_the_update(true);
 }
 
+fn another_tap_during_an_update(replay: bool) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let points = if replay {
+        "accept recorded"
+    } else {
+        "send ready|accept recorded"
+    };
+    let (orchard, hold) = reviewed::reviewing_held_at(&desk, points);
+    let project = project(&orchard, &desk, PASSES);
+    let (task, first_path, first) = last_of(&orchard, &project);
+    orchard.tap(&first_path, &first);
+    let before = desk.is_there_once(&orchard, &task);
+    let (path, body) = accept_and_add(&orchard, &task);
+    let held = desk.place.path("hold.here");
+    let there = || fs::read_dir(&held).map_or(vec![], |all| all.flatten().collect::<Vec<_>>());
+    hold.on();
+    let (other, during) = std::thread::scope(|scope| {
+        let second_window = (!replay).then(|| {
+            let tap = scope.spawn(|| orchard.try_tap(&path, &with_id(&body)));
+            hold.until_there();
+            let ready = there()[0].path();
+            hold.on();
+            (tap, ready)
+        });
+        let sending = scope.spawn(|| orchard.tap(&path, &body));
+        let other = if let Some((tap, ready)) = second_window {
+            until("both windows are ready", || there().len() == 2);
+            let update = there().into_iter().find(|one| one.path() != ready).unwrap();
+            hold.on();
+            fs::remove_file(update.path()).unwrap();
+            until("the update is accepted", || there().len() == 2);
+            fs::remove_file(ready).unwrap();
+            tap.join().unwrap()
+        } else {
+            hold.until_there();
+            orchard.try_tap(&first_path, &first)
+        };
+        let during = [says(&orchard, &task), says(&orchard, &task)];
+        hold.go_on();
+        sending.join().unwrap();
+        (other.unwrap(), during)
+    });
+    assert_eq!(other.0, if replay { 200 } else { 409 }, "{other:?}");
+    if !replay {
+        assert_eq!(
+            other.1["message"],
+            "This has changed since the page showed it. Look at it again."
+        );
+    }
+    until("the update is on the request", || {
+        let now = &orchard.task(&task)["pullRequest"];
+        now["state"] == "opened" && now["commit"] != before["commit"]
+    });
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["number"], 7);
+    assert_eq!(sent["resultId"], body["resultId"]);
+    assert_eq!(sent["holdsAccepted"], true);
+    let parent = git(
+        &desk.there,
+        &["log", "-1", "--format=%P", text(&sent["commit"])],
+    );
+    assert_eq!(parent.trim(), before["commit"]);
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(desk.merges(), 0);
+    assert_eq!(during, [Vec::<String>::new(), vec![]]);
+    orchard.tap(
+        &format!("/api/artifacts/{}/look", text(&sent["artifactId"])),
+        &json!({}),
+    );
+    let after = says(&orchard, &task);
+    assert!(after.contains(&"needs_you to_merge".into()), "{after:?}");
+    assert!(!after.contains(&"needs_you to_open".into()), "{after:?}");
+}
+
+#[test]
+fn a_refused_tap_does_not_end_the_owners_update() {
+    another_tap_during_an_update(false);
+}
+
+#[test]
+fn a_replayed_tap_does_not_end_the_owners_update() {
+    another_tap_during_an_update(true);
+}
+
 #[test]
 fn leaving_out_a_review_checks_the_effects_of_the_earlier_result() {
     let (desk, orchard, project) = begun(None);

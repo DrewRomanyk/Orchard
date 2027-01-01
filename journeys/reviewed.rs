@@ -94,6 +94,10 @@ pub fn reviewed_with(check: &[&str]) -> (Desk, Orchard, String, String, Hold) {
 }
 
 pub fn reviewing(desk: &Desk) -> (Orchard, Hold) {
+    reviewing_held_at(desk, "a merge asks to send")
+}
+
+pub fn reviewing_held_at(desk: &Desk, points: &str) -> (Orchard, Hold) {
     let folder = desk.place.data().join("kinds/pull");
     let name = "orchard/pull-request";
     let manifest = folder.join("kind.json");
@@ -196,7 +200,7 @@ pub fn reviewing(desk: &Desk) -> (Orchard, Hold) {
                 .success()
         );
     }
-    let (at, stop) = Hold::at(&desk.place, "a merge asks to send");
+    let (at, stop) = Hold::at(&desk.place, points);
     let host = Orchard::start_with(&program, &desk.place, &[("ORCHARD_HOLD_AT", &at)]);
     agree_to(&host, name);
     (host, stop)
