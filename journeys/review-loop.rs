@@ -311,7 +311,7 @@ fn review_loop(lost_receipt: bool) {
             "text": "Even at night?", "about": first["commit"], "where": "quiet.txt:1"
         }));
         now["conversations"] = json!([{
-            "id": "thread-1", "comments": ["line-1"], "partial": false,
+            "id": "thread-1", "file": "quiet.txt", "line": 1, "comments": ["line-1"], "partial": false,
             "resolved": false, "outdated": false
         }]);
     });
@@ -343,6 +343,10 @@ fn review_loop(lost_receipt: bool) {
     assert_eq!(question["place"], "quiet.txt:1");
     assert_eq!(question["text"], "Even at night?");
     assert_eq!(question["ours"], false);
+    assert_eq!(now["artifacts"][0]["conversationCount"], 1);
+    if !lost_receipt {
+        incomplete_reviews(&place, &orchard, &service, task, &project, change, &first);
+    }
     service.change(|now| {
         now["comments"][1]["text"] = "Even at midnight?".into();
         now["comments"].as_array_mut().unwrap().push(json!({
@@ -410,6 +414,8 @@ fn review_loop(lost_receipt: bool) {
         assert_eq!(place.rows(passed), [""; 0]);
         let still = orchard.task(task);
         assert!(still["artifacts"][0].get("conversations").is_none());
+        assert_eq!(still["artifacts"][0]["conversationsUnread"], true);
+        assert_eq!(still["artifacts"][0]["conversationCount"], 1);
         assert_eq!(phase(&still, STEP)["status"], "waits");
         assert_eq!(&phase(&still, STEP)["waitsFor"], waits);
         assert_eq!(agents(), Some(0));
@@ -580,4 +586,94 @@ fn review_loop(lost_receipt: bool) {
     assert_eq!(service.acts(), all, "nothing else, and nothing is deployed");
     assert_eq!(service.questions("create").len(), 1, "and no second change");
     assert!(orchard.stop().success());
+}
+
+fn incomplete_reviews(
+    place: &Place,
+    orchard: &Orchard,
+    service: &Service,
+    task: &str,
+    project: &str,
+    change: &str,
+    sent: &Value,
+) {
+    let link = || orchard.task(task)["artifacts"][0].clone();
+    let original = link();
+    let read_at = original["artifact"]["readAt"].clone();
+    assert!(read_at.is_string());
+
+    service.change(|now| now["unavailable"] = true.into());
+    assert!(look(orchard, change)["why"].is_string());
+    let missing = link();
+    assert_eq!(missing["conversationsUnread"], true);
+    assert_eq!(missing["conversationCount"], 1);
+    assert_eq!(missing["artifact"]["readAt"], read_at);
+    assert!(missing.get("conversations").is_none());
+    service.change(|now| now["unavailable"] = false.into());
+    look(orchard, change);
+    let back = link();
+    assert!(back.get("conversationsUnread").is_none());
+    assert_eq!(back["conversations"], original["conversations"]);
+
+    // The reader omitted a hidden comment. Its older text may still be in the store.
+    service.change(|now| {
+        now["conversations"][0]["comments"] = json!([]);
+        now["conversations"][0]["partial"] = true.into();
+        now["cut"] = json!(["conversations"]);
+        now["sums"] = json!({"conversations":{"open":2,"resolved":1}});
+    });
+    look(orchard, change);
+    let short = link();
+    assert_eq!(short["conversationCount"], 3);
+    assert_eq!(short["conversations"].as_array().unwrap().len(), 1);
+    let first = &short["conversations"][0];
+    assert_eq!(first["resolved"], false);
+    assert_eq!(first["partial"], true);
+    assert_eq!(first["comments"], json!([]));
+    assert_eq!(first["place"], "quiet.txt:1");
+    service.change(|now| {
+        now["conversations"][0]["comments"] = json!(["line-1"]);
+        now["conversations"][0]["partial"] = false.into();
+        now["cut"] = json!([]);
+        now["sums"] = Value::Null;
+    });
+    look(orchard, change);
+    assert_eq!(link()["conversations"], original["conversations"]);
+
+    let no_reviews = |link: &Value| {
+        assert!(link["linkId"].is_string(), "{link}");
+        for name in ["conversations", "conversationCount", "conversationsUnread"] {
+            assert!(link.get(name).is_none(), "{link}");
+        }
+    };
+    place.sql("UPDATE artifact_links SET confirmed=0 WHERE ended IS NULL");
+    no_reviews(&link());
+    place.sql("UPDATE artifact_links SET confirmed=1 WHERE ended IS NULL");
+    assert_eq!(link()["conversations"], original["conversations"]);
+
+    let other = orchard.draft_task(project, "Another task", "loop/build", DESIGN);
+    let theirs = text(&original["artifact"]["theirs"]);
+    let would = orchard.get(&format!(
+        "/api/artifacts/would?task={other}&kind=cafe%2Freview&theirs={theirs}"
+    ));
+    let both = orchard.tap(
+        "/api/artifacts",
+        &json!({"kindId":KIND, "theirs":theirs, "taskId":other, "role":"Related work", "wants":[],
+          "byItself":would["byItself"], "lead":would["lead"], "worker":would["worker"], "endsYes":would["endsYes"]}),
+    );
+    let linked = orchard.task(&other);
+    assert_eq!(linked["artifacts"][0]["artifact"]["id"], sent["artifactId"]);
+    no_reviews(&linked["artifacts"][0]);
+    let added = both["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["taskId"] == other)
+        .unwrap();
+    orchard.tap(
+        &format!("/api/links/{}/unlink", text(&added["id"])),
+        &json!({
+            "number":added["number"], "endsYes":added["unlinkEndsYes"],
+        }),
+    );
 }

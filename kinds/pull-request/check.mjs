@@ -603,4 +603,37 @@ await longLists();
 names();
 await strangers();
 merges();
+{
+  // The first page no longer includes a single line comment. The conversations still exist.
+  const [step] = read("conversations.json").steps;
+  const pr = step.outside[0].body.data.node;
+  const [comment] = pr.comments.nodes;
+  pr.comments.pageInfo.hasPreviousPage = true;
+  pr.comments.nodes = Array.from({ length: 100 }, (_, i) => ({
+    ...comment, fullDatabaseId: String(1000 + i), body: "Later", createdAt: "2027-01-01T00:00:00Z",
+  }));
+  const [{ reading }] = await play(step);
+  assert.equal(reading.fields.open_conversations, 2);
+  assert.deepEqual(reading.data.sums.conversations, { open: 2, resolved: 1 });
+  assert.equal(reading.data.conversations.length, 3);
+  assert(reading.data.conversations.every((one) => one.partial && !one.comments.length));
+}
+{
+  const [step] = read("conversations.json").steps;
+  const response = step.outside[0].body;
+  response.data.node.threads = null;
+  response.errors = [{ type: "FORBIDDEN", path: ["node", "threads"], message: "Resource not accessible" }];
+  const [{ reading }] = await play(step);
+  assert.equal(reading.fields.open_conversations, null);
+}
+{
+  const [step] = read("conversations.json").steps;
+  const threads = step.outside[0].body.data.node.threads;
+  const [first] = threads.nodes;
+  threads.nodes = Array.from({ length: 2400 }, (_, i) => ({ ...first, id: "thread-" + i, isResolved: false }));
+  const [{ reading }] = await play(step);
+  assert(reading.data.cut.includes("conversations"));
+  assert(reading.data.conversations.length < 2400);
+  assert.deepEqual(reading.data.sums.conversations, { open: 2400, resolved: 0 });
+}
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

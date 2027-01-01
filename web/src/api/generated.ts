@@ -4963,6 +4963,8 @@ export type ReviewConversation = {
   outdated: boolean,
   partial: boolean,
   comments: Array<ArtifactEntry>,
+  /** The file and line may still be known when all comments are missing. */
+  place?: string,
 };
 
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
@@ -6411,6 +6413,10 @@ export type TaskArtifact = {
   /** Offered again only beside the tap that approves work. */
   proposal?: TaskAccess,
   conversations?: Array<ReviewConversation>,
+  /** The total before the reader shortened its list. During an outage this is the last known count. */
+  conversationCount?: number,
+  /** No current reading of the conversations. Never infer zero from an absent list. */
+  conversationsUnread?: boolean,
 };
 
 export type TaskAtOnce = {

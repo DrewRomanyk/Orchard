@@ -278,6 +278,13 @@ fn is_for(command: &[String], host: &str) -> bool {
     is_of_gh(command) && named.unwrap_or("github.com") == host
 }
 
+#[derive(Default)]
+struct ReviewThreads {
+    threads: Option<Vec<ReviewConversation>>,
+    count: Option<usize>,
+    unread: Option<bool>,
+}
+
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
     /// the same, because the kind knows best what works without it, such as another server. Nothing of
@@ -1218,10 +1225,22 @@ impl Orchard {
         &self,
         artifact: &ArtifactView,
         known: Option<&Arc<Known>>,
-    ) -> Reply<Option<Vec<ReviewConversation>>> {
+    ) -> Reply<ReviewThreads> {
         #[derive(serde::Deserialize)]
         struct Panel {
             conversations: Vec<Thread>,
+            #[serde(default)]
+            cut: Vec<String>,
+            sums: Option<Sums>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Sums {
+            conversations: Counts,
+        }
+        #[derive(serde::Deserialize)]
+        struct Counts {
+            open: u32,
+            resolved: u32,
         }
         #[derive(serde::Deserialize)]
         struct Thread {
@@ -1230,24 +1249,45 @@ impl Orchard {
             outdated: bool,
             partial: bool,
             comments: Vec<String>,
+            file: Option<String>,
+            line: Option<u32>,
         }
 
-        // Earlier readings have no thread IDs. Never guess from a file and a line that can move.
-        let Ok(panel) = serde_json::from_str::<Panel>(&artifact.data) else {
-            return Ok(None);
+        // Entries left in the store can include hidden comments. Only IDs in this reading count.
+        let mut shown = ReviewThreads {
+            unread: Some(true),
+            ..Default::default()
         };
-        if artifact.gone || artifact.why.is_some() || panel.conversations.is_empty() {
-            return Ok(None);
+        let Ok(panel) = serde_json::from_str::<Panel>(&artifact.data) else {
+            return Ok(shown);
+        };
+        let cut = panel.cut.iter().any(|part| part == "conversations");
+        let length = panel.conversations.len();
+        let total = panel.sums.and_then(|sums| {
+            let counts = sums.conversations;
+            counts.open.checked_add(counts.resolved).map(|n| n as usize)
+        });
+        // GitHub can hide the entire field. Its reader's empty list then proves nothing.
+        let hidden = artifact.kind == "orchard/pull-request"
+            && !artifact.fields.contains_key("open_conversations");
+        if !hidden {
+            shown.count = total
+                .filter(|n| *n >= length && (!cut || *n > length))
+                .or_else(|| (!cut && total.is_none()).then_some(length));
+        }
+        if artifact.gone || artifact.why.is_some() {
+            return Ok(shown);
         }
         let Some(whole) = self.store.artifact(SPACE, &artifact.id).await? else {
-            return Ok(None);
+            return Ok(shown);
         };
         if whole.artifact.reading != artifact.reading
             || whole.artifact.why.is_some()
             || whole.artifact.gone
         {
-            return Ok(None);
+            return Ok(shown);
         }
+        shown.unread = shown.count.is_none().then_some(true);
         let mut entries: HashMap<_, _> = whole
             .entries
             .iter()
@@ -1266,17 +1306,23 @@ impl Orchard {
                 .filter_map(|id| entries.remove(&**id))
                 .map(|one| entry(known, &artifact.version, one))
                 .collect();
-            if !comments.is_empty() {
-                conversations.push(ReviewConversation {
-                    id: thread.id,
-                    resolved: thread.resolved,
-                    outdated: thread.outdated,
-                    partial: thread.partial || comments.len() != thread.comments.len(),
-                    comments,
-                });
-            }
+            let place = thread.file.map(|file| match thread.line {
+                Some(line) => format!("{file}:{line}"),
+                None => file,
+            });
+            conversations.push(ReviewConversation {
+                place,
+                id: thread.id,
+                resolved: thread.resolved,
+                outdated: thread.outdated,
+                partial: thread.partial
+                    || comments.is_empty()
+                    || comments.len() != thread.comments.len(),
+                comments,
+            });
         }
-        Ok((!conversations.is_empty()).then_some(conversations))
+        shown.threads = (!conversations.is_empty()).then_some(conversations);
+        Ok(shown)
     }
 
     /// What is linked to a task, and what its phases wait for.
@@ -1357,13 +1403,15 @@ impl Orchard {
                 .chain([&task.change])
                 .filter_map(|facts| facts.pull_request.as_ref())
                 .any(|sent| sent.artifact_id.as_ref() == Some(&artifact.id));
-            let conversations = if sent && one.link.confirmed {
+            let reviews = if sent && one.link.confirmed {
                 self.review_conversations(artifact, known).await?
             } else {
-                None
+                ReviewThreads::default()
             };
             task.artifacts.push(TaskArtifact {
-                conversations,
+                conversations: reviews.threads,
+                conversation_count: reviews.count,
+                conversations_unread: reviews.unread,
                 proposal,
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),
