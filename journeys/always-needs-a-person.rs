@@ -957,6 +957,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "end_old_drafts",
             "know_account",
             "observed_person",
+            "observed_name",
             "save_account",
             "name_conversation",
             "conversation_asks_for",
@@ -1205,5 +1206,28 @@ async fn allowing_an_account_names_nothing_that_a_person_starts() -> Result<()> 
     assert_eq!(shown.len(), 1);
     desk.ends(desk.here(), number, &shown).await?;
     assert_eq!(desk.free().await?, [task]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_lead_asks_again_when_the_sign_in_changed() -> Result<()> {
+    use orchard_store::SignIn;
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let allow = |was| store.set_lead(tap(), &desk.project, Some("codex"), true, was, None);
+    done(allow(None).await?);
+    let start = || {
+        let Order { policy, reach, .. } = order();
+        store.start_lead("home", &desk.project, "base", policy, reach)
+    };
+    desk.ask(&desk.ready("First").await?).await?;
+    for sign_in in [SignIn::Out, SignIn::In(None)] {
+        store.observed_person("home", "codex", sign_in).await?;
+    }
+    assert!(matches!(start().await?, LeadStarted::Skipped(_)));
+    done(allow(Some(("codex", false))).await?);
+    desk.ask(&desk.ready("Next").await?).await?;
+    assert!(matches!(start().await?, LeadStarted::New(_)));
     Ok(())
 }

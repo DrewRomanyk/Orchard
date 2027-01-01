@@ -92,3 +92,19 @@ test("an open flag shows what the logs said, and the log can be taken back and g
   await flag(page).getByRole("button", { name: "Let Codex have this log" }).click();
   await expect(flag(page)).not.toContainText("may not have this log");
 });
+
+for (const [when, signInNotice] of [
+  ["when the sign-in changed", "The sign-in changed."],
+  ["after an upgrade", "Orchard doesn't know who was signed in when you allowed this."],
+] as const) {
+  test(`the flag asks again ${when}`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    mock.rolls(mock.task("t-index"), { logs: { ...LOGS, signInNotice } });
+    await orchard.open("tasks/t-index");
+    await expect(flag(page)).toContainText(`${signInNotice} Check who is signed in before you allow the reader again.`);
+    await flag(page).getByRole("button", { name: "Let Codex have this log" }).click();
+    await expect.poll(() => orchard.sent().at(-1)).toMatchObject({
+      path: "/api/tasks/t-index/log-readers", body: { artifactId: "art-log", accountId: "acc-codex", yes: true },
+    });
+  });
+}

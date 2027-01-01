@@ -156,6 +156,7 @@ sent! {
         /// The newest one first.
         readings: Vec<LogReading>,
         ;
+        sign_in_notice: String,
         asks: Asks,
     }
 

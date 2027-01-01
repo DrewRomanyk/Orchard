@@ -1493,15 +1493,21 @@ fn shown_wait(
             false => format!("What it waited for has happened: {}.", came.join(", ")),
         })
     });
-    let needs_tap = ended
+    let needs_tap = wait
+        .check_account
         .as_ref()
-        .and_then(|_| match (wait.why.is_some(), starts) {
-            (false, true) => stuck,
-            (false, false) => Some(LOOK_AND_CONTINUE.into()),
-            (true, _) if came.is_empty() => {
-                Some("Continue the phase if it should go on without that.".into())
-            }
-            (true, _) => Some(LOOK_AND_CONTINUE.into()),
+        .map(super::check_sign_in)
+        .or_else(|| {
+            ended
+                .as_ref()
+                .and_then(|_| match (wait.why.is_some(), starts) {
+                    (false, true) => stuck,
+                    (false, false) => Some(LOOK_AND_CONTINUE.into()),
+                    (true, _) if came.is_empty() => {
+                        Some("Continue the phase if it should go on without that.".into())
+                    }
+                    (true, _) => Some(LOOK_AND_CONTINUE.into()),
+                })
         });
     PhaseWait {
         on: on.collect(),
@@ -1791,6 +1797,29 @@ fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_task_names_the_account_to_check() {
+        for name in ["Codex", "Antigravity", "Second"] {
+            let wait = NewsWaitView {
+                phase: "p".into(),
+                on: vec![],
+                since: 1,
+                until: 20,
+                ends_at: None,
+                ended: Some(10),
+                why: None,
+                check_account: Some(orchard_store::CheckSignIn::SignedOut(name.into())),
+            };
+            let shown = shown_wait(&wait, str::to_owned, vec!["A reply".into()], false, None);
+            assert_eq!(
+                shown.needs_tap,
+                Some(format!(
+                    "{name} signed out. Check who is signed in and tap Continue."
+                ))
+            );
+        }
+    }
 
     fn look(version: &str, at: i64) -> Seen {
         Seen::Reading(Box::new(artifact::Look {

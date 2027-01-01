@@ -65,11 +65,7 @@ impl Host {
         let number = TAPS.fetch_add(1, Ordering::Relaxed);
         let request = |step| format!("ready {} {number} {step}", std::process::id());
         let requests: Vec<_> = (0..5).map(request).collect();
-        let tap = |step: usize| Tap {
-            space,
-            owner: "drew",
-            request: &requests[step],
-        };
+        let tap = |step: usize| Tap::new(space, "drew", &requests[step]);
         let codex = AccountKind::Codex;
         self.save_account(space, "any", "Any", codex).await?;
         let accounts = self.accounts(space).await?;
@@ -144,11 +140,8 @@ impl Host {
     pub async fn start(&self, space: &str, phase: &str, reach: Reach) -> Result<Option<Worker>> {
         self.ready(space, phase).await?;
         let number = TAPS.fetch_add(1, Ordering::Relaxed);
-        let tap = Tap {
-            space,
-            owner: "drew",
-            request: &format!("start {} {number}", std::process::id()),
-        };
+        let request = format!("start {} {number}", std::process::id());
+        let tap = Tap::new(space, "drew", &request);
         let policy = RoutePolicy {
             route: AccountKind::Codex.route(),
             source_allowed: true,

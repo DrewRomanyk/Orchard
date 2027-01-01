@@ -4208,3 +4208,64 @@ fn many_tasks_read_a_slow_repository_only_a_few_times() {
     println!("{reads} reads in {:?}", began.elapsed());
     assert!(reads < 2 * tasks.len(), "{reads} reads");
 }
+
+#[test]
+fn a_waiting_start_asks_again_when_the_sign_in_changed() {
+    let place = Place::lasting();
+    scripts(&place);
+    let says = made_up_codex(&place);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again");
+    let project = orchard.add_project_with(&place, &json!([]));
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let ask = || orchard.tap("/api/accounts/codex/ask", &json!({}))["account"]["available"].clone();
+    assert_eq!(ask(), true);
+    let task = orchard.add_task(&project, "Alarms");
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "codex", &["Implement"]);
+    hold.on();
+    orchard.tap(&path, &body);
+    hold.until_there();
+    says("echo Not logged in; exit 1");
+    assert_eq!(ask(), false);
+    let ran = place.path("ran");
+    says(&format!(
+        "if [ \"$1\" = exec ]; then touch '{}'; fi\necho Logged in using ChatGPT",
+        ran.display()
+    ));
+    assert_eq!(ask(), true);
+    hold.go_on();
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
+    let run = &phase(&shown, "Implement")["run"];
+    assert!(
+        text(&run["detail"]).contains("Codex signed out. Check who is signed in and tap Continue."),
+        "{run}"
+    );
+    assert!(!ran.exists());
+}
+
+#[test]
+fn an_earlier_start_says_what_to_check() {
+    let place = Place::new();
+    scripts(&place);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again");
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    orchard.start_phase(&task, "Implement");
+    hold.until_there();
+    place.sql("UPDATE runs SET sign_outs=NULL,signed_in=NULL");
+    hold.go_on();
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
+    let run = &phase(&shown, "Implement")["run"];
+    assert!(
+        text(&run["detail"]).contains(
+            "Orchard doesn't know who was signed in when you allowed this. Check and tap Continue."
+        ),
+        "{run}"
+    );
+    orchard.stop();
+}
