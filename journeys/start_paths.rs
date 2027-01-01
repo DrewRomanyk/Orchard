@@ -19,6 +19,7 @@ pub enum Way {
 use Way::*;
 
 const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
+const REVIEWS: Way = ByItself("a_yes_to_build_does_not_let_a_review_start_a_claude_plan");
 const LOGS: Way = ByItself("allowing_a_provider_to_read_logs_does_not_start_a_claude_plan");
 const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
 const LEAD: Way = ByItself("a_question_starts_no_lead");
@@ -46,6 +47,17 @@ pub const WAYS: &[(&str, Way)] = &[
     ("host/orchard/threads::interrupt_there", Tap),
     ("host/orchard/beforehand::hand_to", Before),
     ("host/orchard/beforehand::continue_one", NEWS),
+    (
+        "host/orchard/review_requests::start_reading_reviews",
+        REVIEWS,
+    ),
+    ("host/orchard/review_requests::repair_review", REVIEWS),
+    ("store/review_repairs::begin_review_repair", REVIEWS),
+    ("store/review_repairs::leave_repair", Helps),
+    ("store/review_repairs::authorized", REVIEWS),
+    ("store/review_requests::approve", REVIEWS),
+    ("store/review_requests::may_start", REVIEWS),
+    ("store/review_requests::begin_review", REVIEWS),
     ("host/orchard/limits::go_on_one", LIMIT),
     ("host/orchard/log_readers::begin_to_read", LOGS),
     ("host/orchard/lead::try_wake_lead", LEAD),

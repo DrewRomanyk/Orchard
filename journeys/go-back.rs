@@ -1104,7 +1104,10 @@ fn before_log_readers(place: &Place) {
             ))
             .remove(0)
     };
-    let facts = view("phase_facts").replace("p.rollout, ", "");
+    // Before lines, the view already lacks review_task.
+    let facts = view("phase_facts")
+        .replace("p.rollout, ", "")
+        .replace("p.review_task, ", "");
     place.rows(&format!("DROP VIEW phase_facts; {facts}"));
     place.rows(
         "DROP VIEW phase_owners;
@@ -1119,6 +1122,7 @@ fn before_log_readers(place: &Place) {
         "DROP TABLE log_readings",
         "DROP TABLE log_readers",
         "DROP TABLE logs_go_to",
+        "ALTER TABLE phases DROP COLUMN review_task",
         "ALTER TABLE phases DROP COLUMN rollout",
         "ALTER TABLE rollouts DROP COLUMN found",
     ] {
@@ -1149,9 +1153,12 @@ fn going_back_before_log_readers_restores_the_previous_views_and_data() {
     let now = schema();
     assert_eq!(now.len(), 7);
     for view in ["phase_owners", "phase_facts"] {
-        assert!(now.iter().any(
-            |sql| sql.starts_with(&format!("CREATE VIEW {view} ")) && sql.contains("p.rollout")
-        ));
+        assert!(
+            now.iter()
+                .any(|sql| sql.starts_with(&format!("CREATE VIEW {view} "))
+                    && sql.contains("p.rollout")
+                    && sql.contains("p.review_task"))
+        );
     }
     assert!(place.rows("SELECT provider FROM logs_go_to").is_empty());
     assert_eq!(orchard.task(&task)["id"], task);
@@ -2390,4 +2397,76 @@ fn going_back_before_flag_ends_restores_the_rollout_schema() {
     let orchard = start_older(&place);
     assert_eq!(orchard.task(&task)["id"], task);
     orchard.stop();
+}
+
+#[test]
+fn upgrading_each_step_from_task_limits_to_review_repairs_keeps_a_rollback_copy() {
+    for previous in 113..=116 {
+        let place = Place::new();
+        let host = Orchard::start(&place);
+        let project = host.add_project_with(&place, &json!([]));
+        let task = host.add_task(&project, "Quiet hours");
+        let current = number(&place);
+        host.stop();
+        place.rows(
+            "DROP TABLE repair_rechecks; DROP TABLE review_repairs; DROP TABLE repair_rights",
+        );
+        place.rows("ALTER TABLE review_referrals DROP COLUMN waiting");
+        if previous < 116 {
+            place.rows(
+                "DROP TRIGGER end_reviews_after_removing_a_writer;
+                DROP TRIGGER reviews_of_another_version; DROP TRIGGER reviews_without_a_draft;
+                DROP TRIGGER reviews_without_a_start; DROP TABLE review_referrals;
+                DROP TABLE review_questions; DROP TABLE review_batches; DROP TABLE review_rights",
+            );
+            for view in ["phase_facts", "phase_owners"] {
+                let old = place.rows(&format!(
+                    "SELECT sql FROM sqlite_schema WHERE name='{view}'"
+                ))[0]
+                    .replace(", p.review_task", "");
+                place.rows(&format!("DROP VIEW {view}; {old}"));
+            }
+            place.rows("ALTER TABLE phases DROP COLUMN review_task");
+        }
+        if previous < 115 {
+            place.rows("DROP TABLE change_flags");
+        }
+        if previous < 114 {
+            place.rows(
+                "DROP TRIGGER limits_workflow; DROP TRIGGER limits_person;
+                DROP TRIGGER limits_person_removed; DROP TRIGGER limits_sign_in;
+                DROP TRIGGER limits_account; DROP TABLE task_limits",
+            );
+        }
+        place.rows(&format!("PRAGMA user_version = {previous}"));
+        let schema =
+            || place.rows("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name");
+        let before = schema();
+        let host = Orchard::start(&place);
+        assert_eq!(number(&place), current);
+        assert_eq!(copies(&place), [format!("data-{previous}")].into());
+        assert_eq!(host.task(&task)["id"], task);
+        assert_eq!(
+            place.number(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN
+            ('task_limits','change_flags','review_rights','review_batches','review_questions',
+             'review_referrals','review_repairs','repair_rights','repair_rechecks')"
+            ),
+            Some(9)
+        );
+        assert_eq!(
+            place.number(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN ('phase_facts','phase_owners')
+              AND sql LIKE '%p.review_task%'"
+            ),
+            Some(2)
+        );
+        assert!(place.rows("PRAGMA foreign_key_check").is_empty());
+        host.stop();
+        let saved = went_back(&place, &[], &format!("{previous}\n"));
+        assert!(saved.join("private/orchard.db").is_file());
+        assert_eq!(number(&place), previous);
+        assert_eq!(schema(), before);
+        assert_eq!(place.rows("SELECT id FROM tasks"), [task]);
+    }
 }

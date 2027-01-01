@@ -510,6 +510,7 @@ pub struct PhaseLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSummary {
     pub id: String,
+    pub missed_replies: BTreeMap<i64, String>,
     /// See [`TaskLine::short_name`].
     pub short_name: String,
     pub project: String,
@@ -591,6 +592,7 @@ pub struct PhaseSummary {
     pub confirming_request_checks: bool,
     /// What follows after its newest run, if that ended at a limit for which the owner chose something.
     pub after_limit: Option<AfterLimitView>,
+    pub repair_stop: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1772,12 +1774,13 @@ impl Store {
 
     /// Where a phase belongs.
     pub async fn place(&self, space: &str, phase: &str) -> Result<Option<RunFor>> {
-        let found =
-            sqlx::query_as("SELECT project,task,rollout FROM phases WHERE space=? AND id=?")
-                .bind(space)
-                .bind(phase)
-                .fetch_optional(&self.0)
-                .await?;
+        let found = sqlx::query_as(
+            "SELECT project,task,rollout,review_task FROM phases WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(&self.0)
+        .await?;
         Ok(found.map(is_for))
     }
 
@@ -2781,6 +2784,7 @@ pub(crate) async fn summaries(
     let mut members = members(tx, space).await?;
     let priorities = Priorities::read(tx, space).await?;
     let mut phases = phase_summaries(tx, space, task, &look).await?;
+    let mut missed = crate::review_requests::missed_replies(tx, space, task).await?;
     let mut off = optional::off(tx, space, task).await?;
     let mut designing = briefs::read(tx, space, task).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
@@ -2801,6 +2805,7 @@ pub(crate) async fn summaries(
         let initiative = members.remove(&id);
         let project: String = row.try_get("project")?;
         Ok(TaskSummary {
+            missed_replies: missed.remove(&id).unwrap_or_default(),
             ranked: priorities.of_task(&id, initiative.as_deref(), &project),
             project,
             short_name: row.try_get("short_name")?,
@@ -2918,7 +2923,30 @@ async fn phase_summaries(
             Some(yes) => Some(request_checks::of_step(&mut *tx, space, yes, &id).await?),
             None => None,
         };
+        let after_limit = view(status, after.remove(&id));
+        let repair_stop = if let Some(limit) = &after_limit {
+            match limit.next {
+                crate::NextAfterLimit::Asks(crate::WhyAsks::Review(why)) => Some(why),
+                _ => None,
+            }
+        } else if matches!(
+            status,
+            Status::Stopped | Status::Continue | Status::Waits | Status::Asks
+        ) {
+            Box::pin(crate::review_requests::repair_stop(
+                tx,
+                space,
+                row.try_get("task")?,
+                &id,
+                row.try_get("generation")?,
+                None,
+            ))
+            .await?
+        } else {
+            None
+        };
         let phase = PhaseSummary {
+            repair_stop,
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             checks_first: looks_first(&mut *tx, space, yes, &id, status).await?,
             confirming_request_checks: request.as_ref().is_some_and(|one| one.confirming),
@@ -2931,7 +2959,7 @@ async fn phase_summaries(
             told_at: row.try_get("told_at")?,
             told_last: row.try_get("told_last")?,
             run: runs.remove(&id),
-            after_limit: view(status, after.remove(&id)),
+            after_limit,
             result: results.remove(&id),
             id,
         };

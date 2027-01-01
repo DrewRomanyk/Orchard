@@ -1230,6 +1230,9 @@ impl Orchard {
 
     async fn review_conversations(
         &self,
+        task: &str,
+        open: bool,
+        held: &[ArtifactNewsView],
         artifact: &ArtifactView,
         known: Option<&Arc<Known>>,
     ) -> Reply<ReviewThreads> {
@@ -1302,6 +1305,7 @@ impl Orchard {
             .map(|one| (&*one.id, one))
             .collect();
         let mut seen = BTreeSet::new();
+        let notes = self.store.review_notes(SPACE, task, &artifact.id).await?;
         let mut conversations = vec![];
         for thread in panel.conversations {
             if thread.id.is_empty() || !seen.insert(thread.id.clone()) {
@@ -1313,12 +1317,24 @@ impl Orchard {
                 .filter_map(|id| entries.remove(&**id))
                 .map(|one| entry(known, &artifact.version, one))
                 .collect();
+            let note = notes.iter().find(|one| one.thread == thread.id);
+            let needs = open && !thread.resolved;
+            // The receipt answers one comment. Another question on the same line can still be open.
+            let last = thread.comments.last();
+            let current = note.filter(|one| {
+                last.is_some_and(|id| id == &one.entry || Some(id) == one.answer.as_ref())
+            });
             let place = thread.file.map(|file| match thread.line {
                 Some(line) => format!("{file}:{line}"),
                 None => file,
             });
             conversations.push(ReviewConversation {
                 place,
+                assessment: current.and_then(|one| one.words.clone()),
+                needs_owner: note
+                    .filter(|one| needs && held.iter().any(|item| item.id == one.seq))
+                    .and_then(|one| one.reason.clone()),
+                answered: current.filter(|one| one.answer.is_some()).map(|_| true),
                 id: thread.id,
                 resolved: thread.resolved,
                 outdated: thread.outdated,
@@ -1425,7 +1441,16 @@ impl Orchard {
                 .filter_map(|facts| facts.pull_request.as_ref())
                 .any(|sent| sent.artifact_id.as_ref() == Some(&artifact.id));
             let reviews = if sent && one.link.confirmed {
-                self.review_conversations(artifact, known).await?
+                self.review_conversations(
+                    id,
+                    !over
+                        && artifact.fields.get("state")
+                            == Some(&orchard_core::artifact::Value::Text("open".into())),
+                    &one.held,
+                    artifact,
+                    known,
+                )
+                .await?
             } else {
                 ReviewThreads::default()
             };

@@ -304,6 +304,7 @@ desk! {
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
         /// Nothing more goes to its place without a tap. What is there stays.
         end_drafts(owner: &str, task: &str, end: EndDrafts) -> Task;
+        leave_repair(owner: &str, task: &str, leave: LeaveRepair) -> Task;
         /// What the owner chose for the limit of an account does not count for this run.
         ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
@@ -400,6 +401,8 @@ pub enum Role {
     Thread,
     /// Reads the logs of a flag before its next step.
     Logs,
+    /// Reads the current review on an accepted draft.
+    ReviewRequest,
 }
 
 desk! {
@@ -467,6 +470,8 @@ desk! {
         create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
+        /// Saves opinions and ends the read-only run. Never posts or changes code.
+        assess_review(worker: &Worker, assessment: AssessReview) -> ReviewAssessed;
         /// The one answer of an agent that read logs, which ends its run in the same step.
         answer_logs(worker: &Worker, answer: AnswerLogs) -> LogsAnswered;
     }
@@ -623,6 +628,12 @@ told! {
         /// Only for an agent that reads logs.
         #[serde(skip_serializing_if = "Option::is_none")]
         logs: Option<LogsToRead>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        review_requests: Vec<ReviewToRead>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        accepted_summary: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        accepted_change: Option<Changes>,
     }
 
     /// What a log has of the time since a flag is where it is. Programs and strangers wrote `text`.
@@ -637,6 +648,16 @@ told! {
     }
 
     struct LogsAnswered { says: LogsSay, }
+
+    struct ReviewToRead {
+        number: i64,
+        place: String,
+        comments: Vec<ReviewComment>,
+    }
+
+    struct ReviewComment { author: String, text: String, }
+
+    struct ReviewAssessed { count: i64, }
 
     struct ToldBefore { phase: String, said: Message, }
 
@@ -1617,6 +1638,9 @@ taken! {
 
     struct AnswerLogs { says: LogsSay, words: String, }
 
+    struct AssessReview { assessments: Vec<Assessment>, }
+    struct Assessment { number: i64, opinion: ReviewOpinion, words: String, }
+
     struct AnswerResult {
         result_id: Id,
         answer: LeadWord,
@@ -1722,6 +1746,16 @@ pub enum LogsSay {
     Clear,
     Found,
     CannotTell,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOpinion {
+    Question,
+    Disagree,
+    Inside,
+    Outside,
+    Unsure,
 }
 
 /// What a Lead can say about a result. There is no word for accepting despite a check.

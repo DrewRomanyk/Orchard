@@ -857,6 +857,7 @@ impl Orchard {
             .collect();
         let linked = self.linked().await?;
         Ok(store::ApprovalLinks {
+            reviews: None,
             now: now(),
             places: linked.for_confirmations(),
             behind: None,
@@ -891,8 +892,80 @@ impl Orchard {
                 .get_or_insert_with(|| "Supplied version".into())
                 .push_str(" (newer copy saved)");
         }
+        let repairs = self.store.repair_history(SPACE, &view.summary.id).await?;
+        let mut grants = super::needs_person::Grants::default();
+        for repair in &repairs {
+            grants.repair(&repair.phase, repair.generation);
+        }
+        shown.review_repairs = (!repairs.is_empty()).then(|| {
+            repairs
+                .into_iter()
+                .map(|one| {
+                    let step = view.summary.phases.iter().find(|p| {
+                        p.id == one.phase
+                            && p.run
+                                .as_ref()
+                                .is_some_and(|r| r.generation == one.generation)
+                    });
+                    let waiting = step
+                        .and_then(|p| p.after_limit.as_ref())
+                        .is_some_and(|limit| {
+                            matches!(limit.next, store::NextAfterLimit::GoesOn(_))
+                        });
+                    let earlier = step
+                        .filter(|p| {
+                            !one.taken_over
+                                && matches!(
+                                    p.status,
+                                    orchard_core::phase::Status::Stopped
+                                        | orchard_core::phase::Status::Continue
+                                )
+                        })
+                        .and_then(|_| {
+                            view.phases
+                                .iter()
+                                .find(|p| p.id == one.phase && p.blocked.is_none())
+                        })
+                        .map(|p| EarlierRepairResult {
+                            result_id: one.previous,
+                            generation: one.generation,
+                            save: p.save.as_ref().map_or(0, |s| s.number),
+                        });
+                    ReviewRepair {
+                        why: view
+                            .summary
+                            .missed_replies
+                            .get(&one.seq)
+                            .cloned()
+                            .or_else(|| step.and_then(|p| p.repair_stop).map(str::to_owned)),
+                        earlier,
+                        accepted_at: one.accepted_at,
+                        owner: one.owner,
+                        head: one.head,
+                        attempt: one.attempt,
+                        writer: one.writer,
+                        request: one.request,
+                        state: if waiting && one.state == "Repair stopped" {
+                            "Waiting for the limit to reset".into()
+                        } else {
+                            one.state
+                        },
+                        draft: one.draft,
+                    }
+                })
+                .collect()
+        });
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
+            reviews: one.reviews.map(|right| HandleReviews {
+                phase_id: right.builder,
+                account_id: right.account,
+                reviewers: right.reviewers,
+                starts: right.starts,
+                rounds: right.rounds,
+                repair: right.repair,
+                answer: right.answer,
+            }),
             number: one.number,
             says: one.says,
             by: one.by,
@@ -902,7 +975,6 @@ impl Orchard {
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
         let mut shown = self.with_named_changes(shown, &view).await?;
         shown.rules_rest = self.rules_rest(RestsAt::Task(task)).await?.pop();
-        let mut grants = super::needs_person::Grants::default();
         let shown = self.with_rollouts(shown, &mut grants).await?;
         let mut shown = self.with_artifacts(shown, &mut grants).await?;
         if let Ok(snapshot) = brief::snapshot(&view) {
@@ -1077,9 +1149,13 @@ impl Orchard {
         let place = self.store.place(SPACE, phase).await?;
         match place {
             Some(RunFor::Task { task, .. }) => Ok(task),
-            Some(RunFor::Lead { .. } | RunFor::Thread | RunFor::Logs { .. }) | None => {
-                Err(nothing_here("phase"))
-            }
+            Some(
+                RunFor::Lead { .. }
+                | RunFor::Thread
+                | RunFor::Logs { .. }
+                | RunFor::ReviewRequest { .. },
+            )
+            | None => Err(nothing_here("phase")),
         }
     }
 
@@ -2075,7 +2151,7 @@ impl OwnerDesk for Orchard {
         let running = self.store.running_in(SPACE, project).await?;
         let (mut starts, mut goes_on) = (vec![], vec![]);
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        let (mut sendings, mut actions) = (vec![], vec![]);
+        let (mut sendings, mut actions, mut stopped) = (vec![], vec![], vec![]);
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
@@ -2127,10 +2203,11 @@ impl OwnerDesk for Orchard {
                 .map(|(one, _)| one.phase.as_str())
                 .chain(goes_on.iter().map(|(one, _, _)| one.phase.as_str()))
                 .collect();
-            (sendings, actions) = self.after_pause(&view, &tasks, &shown).await?;
+            (sendings, actions, stopped) = self.after_pause(&view, &tasks, &shown).await?;
         }
         let mut now = show::pausing(&view.pause, running, starts, goes_on, sendings, &tasks);
         now.actions = (!actions.is_empty()).then_some(actions);
+        now.stopped_repairs = (!stopped.is_empty()).then_some(stopped);
         let waits = self.live.did_not_begin();
         for one in &mut now.running {
             let is_it = |(phase, generation): &(String, i64)| {
@@ -3916,6 +3993,20 @@ impl OwnerDesk for Orchard {
             changes: changes.shown(),
         };
         let mut links = self.approval_links(approval.access).await?;
+        let known_as = match &approval.reviews {
+            Some(choice) if !made => self.confirm_sign_in(tap, &choice.account_id).await?,
+            _ => None,
+        };
+        links.reviews = approval.reviews.map(|choice| store::ReviewPermission {
+            builder: choice.phase_id,
+            account: choice.account_id,
+            known_as,
+            reviewers: choice.reviewers,
+            starts: choice.starts,
+            rounds: choice.rounds,
+            repair: choice.repair,
+            answer: choice.answer,
+        });
         links.behind = approval.behind;
         links.limits = approval.limits;
         let seen = approval.effects.unwrap_or_default();
@@ -4015,10 +4106,25 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn leave_repair(&self, owner: &str, task: &str, leave: LeaveRepair) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &leave.request_id);
+        did(self
+            .store
+            .leave_repair(tap, task, &leave.result_id, leave.generation, leave.save)
+            .await?)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
     async fn end_drafts(&self, owner: &str, task: &str, end: EndDrafts) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &end.request_id);
-        did(self.store.end_drafts(tap, task, end.number).await?)?;
+        if end.reviews_only == Some(true) {
+            did(self.store.end_review_reads(tap, task, end.number).await?)?;
+        } else {
+            did(self.store.end_drafts(tap, task, end.number).await?)?;
+        }
         self.changed();
         self.full_task(task).await
     }

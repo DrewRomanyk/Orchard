@@ -847,6 +847,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         names_changes: None,
         behind: None,
         merge_history: None,
+        review_repairs: None,
         rules_rest: None,
         drafts: None,
         drafted_by: None,
@@ -1135,6 +1136,11 @@ pub fn pausing() -> Pausing {
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
         sendings: None,
         actions: None,
+        stopped_repairs: Some(vec![StoppedRepair {
+            task_id: s("t-1"),
+            title: s("Quiet hours"),
+            why: s("Pausing the project ended the repair permission."),
+        }]),
     }
 }
 
@@ -2160,8 +2166,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetMayCreate",
             json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s", "shown": "mark"}),
         ),
-        ("EndDrafts", json!({"requestId": "1", "number": 1})),
+        (
+            "EndDrafts",
+            json!({"requestId": "1", "number": 1, "reviewsOnly":true}),
+        ),
         ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
+        (
+            "LeaveRepair",
+            json!({"requestId":"1", "resultId":"r1","generation":2,"save":1}),
+        ),
         ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
         (
             "LetRuleCount",
@@ -2340,6 +2353,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
             "drafts": {"says": "s", "shown": "mark"},
+            "reviews": {"phaseId":"p","accountId":"a","reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
@@ -2373,6 +2387,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "does": "keep", "shown": "keep-4", "why": "Support needs it"}),
         ),
         ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
+        (
+            "HandleReviews",
+            json!({"phaseId":"p1","accountId":"codex","repair":true,"reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false}),
+        ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -3247,7 +3265,32 @@ pub fn full_task() -> Task {
         changes: Some(vec![task_change(ChangeState::Yours)]),
         names_changes: Some(named_changes()),
         rules_rest: Some(rules_rest()),
+        review_repairs: Some(vec![ReviewRepair {
+            why: Some(s("The conversation was resolved.")),
+            earlier: Some(EarlierRepairResult {
+                result_id: s("r1"),
+                generation: 2,
+                save: 1,
+            }),
+            accepted_at: s(AT),
+            owner: true,
+            head: s("71cc3117"),
+            attempt: 1,
+            writer: s("Aster"),
+            request: s("Keep the alarm on."),
+            state: s("Repair stopped"),
+            draft: Some(s("71cc3117")),
+        }]),
         drafts: Some(AllowsDrafts {
+            reviews: Some(HandleReviews {
+                phase_id: s("p1"),
+                account_id: s("a"),
+                reviewers: vec![s("github.com/102")],
+                starts: 2,
+                rounds: 1,
+                repair: Some(true),
+                answer: true,
+            }),
             number: 1,
             says: s("As soon as the work of this task is handed in, Orchard opens it."),
             by: s("Drew"),
@@ -4070,6 +4113,9 @@ pub fn rules() -> Rules {
 
 pub fn review_conversation() -> ReviewConversation {
     ReviewConversation {
+        assessment: Some(s("This needs a larger change.")),
+        needs_owner: Some(s("This change goes beyond the design.")),
+        answered: Some(false),
         place: Some(s("clock.js:3")),
         id: s("thread-1"),
         resolved: false,

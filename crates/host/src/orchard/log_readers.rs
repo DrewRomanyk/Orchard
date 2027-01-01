@@ -193,7 +193,11 @@ impl Orchard {
         policy
     }
 
-    async fn reader_can_begin(&self, account: &AccountView, asks: &store::Asks) -> Reply<LookedAt> {
+    pub(super) async fn reader_can_begin(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+    ) -> Reply<LookedAt> {
         self.is_known_to_have(account, asks).await?;
         self.is_not_known_to_be_kept(account).await?;
         self.ask_before_start(&account.id).await?;
@@ -272,6 +276,9 @@ impl Orchard {
             artifacts: vec![],
             skills: vec![],
             logs: Some(logs),
+            review_requests: vec![],
+            accepted_summary: None,
+            accepted_change: None,
         })
     }
 

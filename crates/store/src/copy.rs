@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 26] = [
+const ALLOWED: [Allowed; 27] = [
     Allowed {
         table: "task_limits",
         columns: &["changed", "revision"],
@@ -198,6 +198,11 @@ const ALLOWED: [Allowed; 26] = [
         table: "limit_choices",
         columns: &["ended"],
         ends: "UPDATE limit_choices SET ended='taken_back' WHERE ended IS NULL",
+    },
+    Allowed {
+        table: "review_rights",
+        columns: &["ended"],
+        ends: "UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
     },
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
@@ -542,7 +547,12 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 25] = [
+    const COUNTS: [(&str, &str); 26] = [
+        (
+            "INSERT INTO review_rights(space,task,publication,builder,revision,pause,starts_with,draft,kind_yes,reviewers,since,starts,rounds,answer,owner,at)
+            VALUES ('s','t',1,'p',1,0,1,1,1,'[\"writer\"]',0,1,1,0,'owner',1)",
+            "SELECT count(*) FROM review_rights WHERE ended IS NULL",
+        ),
         (
             "INSERT INTO task_limits(space,task,workflow) VALUES ('s','t','[]')",
             "SELECT count(*) FROM task_limits WHERE changed IS NULL",

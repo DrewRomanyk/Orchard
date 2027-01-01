@@ -1305,6 +1305,28 @@ test("a peer accepted while the owner reads the other review requires another lo
   await expect(dock(page)).toContainText("what accepting does");
 });
 
+test("a review can need the owner, or have an answer and still be open", async ({ page, orchard }) => {
+  const id = mergeable(orchard);
+  const { artifacts } = orchard.mock;
+  const of = artifacts.of.bind(artifacts);
+  const comment = { id: "line-1", sort: "Comment on a line", by: "Sam", place: "clock.js:3", text: "What about weekends?", edited: false, ours: false };
+  const talk = {
+    id: "thread", comments: [comment], resolved: false, outdated: false, partial: false,
+    needsOwner: "This change goes beyond the design.", assessment: "<button>Change weekends</button>",
+  };
+  artifacts.of = (task) => of(task).map((link) => link.artifact.id === id ? { ...link, conversations: [talk] } : link);
+  await orchard.open("tasks/t-index");
+  const pr = page.getByRole("region", { name: /One index #7/ });
+  await pr.getByText("1 review conversation · Needs you").click();
+  await expect(pr).toContainText(talk.needsOwner);
+  await expect(pr).toContainText(talk.assessment);
+  await expect(pr.getByRole("button", { name: "Change weekends" })).toHaveCount(0);
+  Object.assign(talk, { needsOwner: undefined, answered: true });
+  orchard.mock.changed(["t-index"], ["prj-orchard"]);
+  await expect(pr.getByRole("heading", { name: "Open · Answered", exact: true })).toBeVisible();
+  await expect(pr).not.toContainText("Needs you");
+});
+
 test("the task distinguishes missing comments, a shortened review list and a failed reading from none", async ({ page, orchard }) => {
   const id = mergeable(orchard);
   const { artifacts } = orchard.mock;

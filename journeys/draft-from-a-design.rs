@@ -3530,3 +3530,35 @@ fn confirming_a_merge_reads_the_flag_again_even_at_the_same_share() {
     until("one merge", || desk.merges() == 1);
     host.stop();
 }
+
+/// The owner confirmed the merge during a pause. The head moves and comes back.
+#[test]
+fn resume_leaves_out_a_confirmation_ended_by_another_head() {
+    let (desk, host, task, at, _) = reviewed_change();
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    pause(&host, &project);
+    let shown = host.get(&format!("{at}/review-merge"));
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    let actions = || host.get(&format!("/api/projects/{project}/pause"))["actions"].clone();
+    let page = actions();
+    assert_eq!(page[0]["taskId"], task);
+    assert!(text(&page[0]["says"]).contains("mark ready and then merge"));
+    let mut was = Value::Null;
+    at_github(&desk, |one| {
+        was = one["head"]["sha"].clone();
+        one["head"]["sha"] = "1".repeat(40).into();
+    });
+    host.tap(&format!("{at}/look"), &json!({}));
+    assert_eq!(desk.place.rows("SELECT ended FROM merge_yes"), ["head"]);
+    assert!(actions().is_null());
+    go_on(&host, &project);
+    at_github(&desk, |one| one["head"]["sha"] = was.clone());
+    host.tap(&format!("{at}/look"), &json!({}));
+    host.stop();
+    assert_eq!(desk.place.rows("SELECT ended FROM merge_yes"), ["head"]);
+    assert!(desk.read("make_readys").is_empty());
+    assert_eq!(desk.merges(), 0);
+}

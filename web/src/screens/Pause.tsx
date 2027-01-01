@@ -183,17 +183,28 @@ function Starts({ list }: { list: Then[] }) {
 }
 
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
-function Ends({ project, paused, starts, goesOn, sendings = [], actions = [] }: { project: Project; paused: Paused } & Pausing) {
+function Ends({ project, paused, starts, goesOn, sendings = [], actions = [], stoppedRepairs = [] }: { project: Project; paused: Paused } & Pausing) {
   const change = useChange(PLACE);
   // The lists name the accounts, so no tap before those are here.
   const accounts = useAccounts().value;
-  const shown = useShown(accounts && { pause: paused.number, starts, goesOn, sendings, actions }, {
+  const shown = useShown(accounts && { pause: paused.number, starts, goesOn, sendings, actions, stoppedRepairs }, {
     pause: "the pause", ...newStarts, sendings: "what Orchard will try to send", actions: "what can go ahead without you",
+    stoppedRepairs: "which repairs need you",
   });
   const agents = atOnce({ starts, goesOn });
   const any = starts.length + goesOn.length + sendings.length + actions.length > 0;
   return (
     <>
+      {stoppedRepairs.length > 0 && <>
+        <h3 className="font-semibold">Needs you</h3>
+        <ul className="pl-4.5">
+          {stoppedRepairs.map(({ taskId, title, why }) => (
+            <li key={JSON.stringify([taskId, why])}>
+              <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>{" — "}<Inert text={why} />
+            </li>
+          ))}
+        </ul>
+      </>}
       {any && <h3 className="font-semibold">May go on after Resume</h3>}
       <ThatStarts starts={starts} goesOn={goesOn} />
       {sendings.length > 0 && <ul className="pl-4.5">

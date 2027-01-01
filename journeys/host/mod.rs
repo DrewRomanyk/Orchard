@@ -442,6 +442,7 @@ impl OwnerDesk for Desk {
         tap start_by_itself(StartByItself) -> Task = samples::full_task();
         tap ask_first(AskFirst) -> Task = samples::full_task();
         tap end_drafts(EndDrafts) -> Task = samples::full_task();
+        tap leave_repair(LeaveRepair) -> Task = samples::full_task();
         tap ask_at_limit(AskAtLimit) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
@@ -708,6 +709,9 @@ impl WorkerDesk for Desk {
             skills: vec![],
             artifacts: vec![],
             logs: None,
+            accepted_change: None,
+            accepted_summary: None,
+            review_requests: vec![],
         })
     }
 
@@ -956,6 +960,12 @@ impl WorkerDesk for Desk {
             Ok(Waits { commit, left_out })
         };
         self.change(by, call, Tool::WaitFor, work).await
+    }
+
+    async fn assess_review(&self, _: &Worker, answer: AssessReview) -> Reply<ReviewAssessed> {
+        let count = answer.assessments.len() as i64;
+        self.note(format!("assess_review {count}"));
+        Ok(ReviewAssessed { count })
     }
 
     async fn answer_logs(&self, _: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {

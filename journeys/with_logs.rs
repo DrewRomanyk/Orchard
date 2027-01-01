@@ -879,6 +879,10 @@ async fn resume_lists_only_a_reader_that_can_start() -> Result<()> {
             .after_pause("home", project, 1, &[artifact], menu.now)
             .await?;
         let listed = page.flags.iter().any(|one| one.reads);
+        if stop == "signed out" {
+            // Neither a person nor a name was recorded, so no return can be proved.
+            assert!(page.unchecked_flags.is_empty() && page.changed_flags.is_empty());
+        }
         assert_eq!(menu.agents().await?, before);
         done(store.go_on(tap(), project, 1, &[]).await?);
         menu.later(DAY).await?;
@@ -1381,5 +1385,194 @@ async fn automatic_starts_remember_the_last_confirmed_name() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// The owner is asked because nobody could read the logs. Then a number is not good for a moment.
+#[tokio::test]
+async fn resume_names_an_unread_log_that_can_be_checked_again() -> Result<()> {
+    for ticks in [false, true] {
+        let mut menu = Menu::reads().await?;
+        assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+        menu.logs.as_mut().unwrap().why_not = Some("A part of the log is missing.");
+        let asks = menu.later(2 * HOUR).await?;
+        done(
+            menu.desk
+                .store
+                .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+                .await?,
+        );
+        assert_eq!(asks, Next::Asks(Ask::LogsUnknown(50.0)));
+        if ticks {
+            assert_eq!(menu.tick().await?, Next::Stands(Why::Hold(Hold::Project)));
+        }
+        let page = menu.paused_flag(1).await?;
+        done(
+            menu.desk
+                .store
+                .go_on(tap(), &menu.desk.project, 1, &[])
+                .await?,
+        );
+        let resumed = menu.tick().await?;
+        menu.worst = 0.15;
+        let bad = menu.later(60_000).await?;
+        menu.worst = 0.05;
+        menu.logs.as_mut().unwrap().why_not = None;
+        menu.later(60_000).await?;
+        let before = menu.agents().await?;
+        let day = menu.later(DAY).await?;
+        assert_eq!(day, Next::Stands(Why::LogsAreRead));
+        assert_eq!(menu.agents().await?, before + 1);
+        assert!(matches!(bad, Next::Stands(Why::NotGood(_))));
+        assert!(menu.answers(Says::Clear, "Nothing.").await?);
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0, 50.0]);
+        if ticks {
+            assert_eq!(page.flags.len(), 1);
+            assert!(page.flags[0].reads);
+        } else {
+            assert_eq!(resumed, Next::Asks(Ask::LogsUnknown(50.0)));
+            unchecked_schedule(&page, &menu.task, true);
+        }
+    }
+    Ok(())
+}
+
+/// The owner took back that the logs go to the provider, and lets them go again after Resume.
+#[tokio::test]
+async fn resume_names_a_reader_that_can_regain_permission() -> Result<()> {
+    let mut menu = Menu::with_logs().await?;
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    menu.tick().await?;
+    done(menu.lets_go("codex", false).await?);
+    done(
+        menu.desk
+            .store
+            .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+    menu.tick().await?;
+    let page = menu.paused_flag(1).await?;
+    let before = menu.agents().await?;
+    done(
+        menu.desk
+            .store
+            .go_on(tap(), &menu.desk.project, 1, &[])
+            .await?,
+    );
+    menu.tick().await?;
+    assert_eq!(menu.agents().await?, before);
+    done(menu.lets_go("codex", true).await?);
+    menu.tick().await?;
+    assert_eq!(menu.later(DAY).await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, before + 1);
+    assert!(menu.answers(Says::Clear, "Nothing.").await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    unchecked_schedule(&page, &menu.task, true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_names_the_reader_when_its_sign_in_can_return() -> Result<()> {
+    use orchard_store::SignIn;
+    let who = |name: &str| SignIn::In(Some(name.into()));
+    for (changed, back) in [
+        (SignIn::Out, "one"),
+        (who("two"), "one"),
+        (SignIn::Out, "two"),
+    ] {
+        let mut menu = Menu::with_logs().await?;
+        menu.desk
+            .store
+            .observed_person("home", "codex", who("one"))
+            .await?;
+        returning_reader(&mut menu, changed, false, back).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_names_a_reader_known_only_by_its_checked_name() -> Result<()> {
+    use orchard_store::SignIn;
+    let mut menu = Menu::with_logs().await?;
+    menu.logs.as_mut().unwrap().known_as = Some("one");
+    menu.desk
+        .store
+        .observed_person("home", "codex", SignIn::In(None))
+        .await?;
+    menu.desk
+        .store
+        .observed_name("home", "codex", Some("one"))
+        .await?;
+    returning_reader(&mut menu, SignIn::Out, true, "one").await
+}
+
+async fn returning_reader(
+    menu: &mut Menu,
+    changed: orchard_store::SignIn,
+    by_name: bool,
+    back: &str,
+) -> Result<()> {
+    use orchard_store::SignIn;
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    menu.tick().await?;
+    done(
+        menu.desk
+            .store
+            .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+    menu.desk
+        .store
+        .observed_person("home", "codex", changed)
+        .await?;
+    menu.tick().await?;
+    let page = menu.paused_flag(1).await?;
+    let before = menu.agents().await?;
+    done(
+        menu.desk
+            .store
+            .go_on(tap(), &menu.desk.project, 1, &[])
+            .await?,
+    );
+    menu.tick().await?;
+    assert_eq!(menu.agents().await?, before);
+    if by_name {
+        menu.desk
+            .store
+            .observed_person("home", "codex", SignIn::In(None))
+            .await?;
+        menu.desk
+            .store
+            .observed_name("home", "codex", Some(back))
+            .await?;
+    } else {
+        menu.desk
+            .store
+            .observed_person("home", "codex", SignIn::In(Some(back.into())))
+            .await?;
+    }
+    menu.tick().await?;
+    let day = menu.later(DAY).await?;
+    if back == "one" {
+        assert_eq!(day, Next::Stands(Why::LogsAreRead));
+        assert_eq!(menu.agents().await?, before + 1);
+        assert!(menu.answers(Says::Clear, "Nothing.").await?);
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0, 50.0]);
+    } else {
+        assert_eq!(menu.agents().await?, before);
+        assert_eq!(menu.wrote, [10.0]);
+    }
+    unchecked_schedule(&page, &menu.task, true);
     Ok(())
 }

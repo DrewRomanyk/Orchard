@@ -58,6 +58,13 @@
         "taskId": "t-1",
         "title": "Quiet hours"
       }
+    ],
+    "stoppedRepairs": [
+      {
+        "taskId": "t-1",
+        "title": "Quiet hours",
+        "why": "Pausing the project ended the repair permission."
+      }
     ]
   },
   {

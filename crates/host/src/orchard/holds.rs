@@ -49,6 +49,11 @@ fn stops(
     known: &Known,
     view: &store::MergeView,
 ) -> Option<String> {
+    if view.repair {
+        return Some(
+            "Orchard reopened this work for a review. Accept the result before merging.".into(),
+        );
+    }
     if let Some(own) = own {
         let at = moment(own.at);
         return Some(match &own.on {
@@ -173,10 +178,17 @@ impl Orchard {
                 }
             }
         }
-        let taken_back = view.taken_back.map(|why| match why {
+        let taken_back = if view.repair {
+            Some(
+                "Orchard reopened this work for a review. Accept the result before merging."
+                    .to_owned(),
+            )
+        } else {
+            view.taken_back.map(|why| match why {
             store::TakenBack::Commit => "You took this work back. Orchard will not start a merge by itself.".to_owned(),
             store::TakenBack::OlderDraft => "You took back these files. Orchard cannot tell which commit it was. Accept this result yourself before it can merge by itself.".to_owned(),
-        });
+        })
+        };
         let below = match view.place {
             Place::Free => String::new(),
             Place::OnOpen => format!("“{}” is merged and ", view.below),

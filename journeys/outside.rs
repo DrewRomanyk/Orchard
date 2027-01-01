@@ -338,6 +338,7 @@ pub async fn grant_at_the_end(
         .unwrap();
     assert_eq!(access.change, Some(false));
     let links = orchard_store::ApprovalLinks {
+        reviews: None,
         now: 0,
         places: Default::default(),
         behind: None,

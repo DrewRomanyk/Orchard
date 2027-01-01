@@ -295,6 +295,7 @@ impl Orchard {
         match standing.is_for {
             RunFor::Lead { project } => self.wake_lead(&project).await,
             RunFor::Logs { rollout } => self.move_and_say(&rollout).await,
+            RunFor::ReviewRequest { .. } => self.changed(),
             RunFor::Task { .. } | RunFor::Thread => {}
         }
     }
