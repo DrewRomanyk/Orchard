@@ -447,7 +447,7 @@ impl Store {
             let rules =
                 crate::ApprovalRules::read(&mut tx, space, &there, known.map(|one| &one.kind), now)
                     .await?;
-            all.rules_for(&there, &tasks, known.map(|one| &one.kind), rules);
+            all.rules_for(&there, &tasks, known.map(|one| &one.kind), rules, scheduled);
             if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
                 && yes.ended.is_none()
                 && tasks.contains(&yes.task)
