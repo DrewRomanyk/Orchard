@@ -3523,7 +3523,8 @@ CREATE TABLE IF NOT EXISTS repair_rechecks (
     FOREIGN KEY (space,phase,follows) REFERENCES workers(space,phase,generation)
 ) STRICT;
 
--- A conversation passed to the owner can no longer cause a start under this approval.
+-- Only a wait for tries or budget can go on under the same approval.
+-- A permanent referral or a dismissal ends the conversation for this approval.
 -- The allowance can run out before there is a batch.
 CREATE TABLE IF NOT EXISTS review_referrals (
     space TEXT NOT NULL,
@@ -3532,6 +3533,7 @@ CREATE TABLE IF NOT EXISTS review_referrals (
     seq INTEGER NOT NULL,
     reason TEXT NOT NULL,
     at INTEGER NOT NULL,
+    waiting TEXT CHECK (waiting IN ('tries','spent','not_set')),
     PRIMARY KEY (space, allowed_by, thread),
     FOREIGN KEY (space, allowed_by) REFERENCES review_rights(space,number),
     FOREIGN KEY (space, seq) REFERENCES artifact_news(space,seq)

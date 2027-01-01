@@ -2411,6 +2411,7 @@ fn upgrading_each_step_from_task_limits_to_review_repairs_keeps_a_rollback_copy(
         place.rows(
             "DROP TABLE repair_rechecks; DROP TABLE review_repairs; DROP TABLE repair_rights",
         );
+        place.rows("ALTER TABLE review_referrals DROP COLUMN waiting");
         if previous < 116 {
             place.rows(
                 "DROP TRIGGER end_reviews_after_removing_a_writer;

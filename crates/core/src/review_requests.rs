@@ -27,6 +27,9 @@ pub enum Owner {
     Interrupted,
     UncertainSend,
     Tries,
+    BudgetSpent,
+    BudgetMissing,
+    AnotherRepair,
     CheckRepair,
 }
 
@@ -71,6 +74,7 @@ pub struct Standing {
     pub reply: bool,
     pub repair: bool,
     pub tries_left: i64,
+    pub budget: crate::Budget,
     /// Reservation of a merge wins until its outcome is known.
     pub merging: bool,
     /// The approval bounds all starts across threads, even if an evaluation never answers.
@@ -79,6 +83,17 @@ pub struct Standing {
     pub answered: i64,
     pub disagreed: bool,
     pub progress: Progress,
+}
+
+impl Owner {
+    pub fn waiting(self) -> Option<&'static str> {
+        match self {
+            Self::Tries => Some("tries"),
+            Self::BudgetSpent => Some("spent"),
+            Self::BudgetMissing => Some("not_set"),
+            _ => None,
+        }
+    }
 }
 
 pub fn next(now: Standing) -> Next {
@@ -107,6 +122,8 @@ pub fn next(now: Standing) -> Next {
         Read(Opinion::Unsure) => Ask(Owner::Unsure),
         Read(Opinion::Inside) if !now.repair => Ask(Owner::Repair),
         Read(Opinion::Inside) if now.merging => Wait,
+        Read(Opinion::Inside) if now.budget == crate::Budget::Spent => Ask(Owner::BudgetSpent),
+        Read(Opinion::Inside) if now.budget == crate::Budget::NotSet => Ask(Owner::BudgetMissing),
         Read(Opinion::Inside) if now.tries_left <= 0 => Ask(Owner::Tries),
         Read(Opinion::Inside) => Repair,
         Repaired | UnconfirmedRepair if !now.repair => Quiet,
@@ -137,6 +154,7 @@ mod tests {
         reply: true,
         repair: false,
         tries_left: 1,
+        budget: crate::Budget::Left,
         merging: false,
         starts_left: 1,
         rounds: MOST,

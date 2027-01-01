@@ -208,11 +208,75 @@ pub struct RepairHistory {
     pub draft: Option<String>,
 }
 
+// The reservation follows a continuation, never an independent start after
+// acceptance or a new publication. The last check before launch also reads the source.
+pub(crate) async fn carry_repair(
+    tx: &mut SqliteConnection,
+    old: &Worker,
+    order: &Order<'_>,
+) -> Result<Option<bool>> {
+    let seq: Option<i64> = sqlx::query_scalar(
+        "SELECT f.seq FROM review_repairs f JOIN runs r USING(space,phase,generation)
+         WHERE f.space=? AND f.phase=? AND f.generation=? AND r.publication=?
+         AND NOT EXISTS(SELECT 1 FROM results x WHERE x.space=f.space AND x.phase=f.phase
+            AND x.generation=f.generation AND x.decision='accepted')",
+    )
+    .bind(&old.space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .bind(order.publication)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(seq) = seq else { return Ok(None) };
+    Ok(Some(
+        authorized(tx, old, seq, order.policy, Some(order.account)).await?,
+    ))
+}
+
+async fn authorized(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    seq: i64,
+    policy: orchard_core::RoutePolicy,
+    next: Option<&str>,
+) -> Result<bool> {
+    let task: String = sqlx::query_scalar("SELECT task FROM phases WHERE space=? AND id=?")
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+    let Some(one) = current(tx, &worker.space, Some(&task), 0, Some(seq))
+        .await?
+        .pop()
+    else {
+        return Ok(false);
+    };
+    let matches:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+        WHERE r.space=? AND r.phase=? AND r.generation=? AND r.account=? AND r.publication=(SELECT publication FROM review_rights WHERE number=?)
+        AND a.budget NOT IN ('spent','not_set'))")
+        .bind(&worker.space).bind(&worker.phase).bind(worker.generation).bind(&one.account).bind(one.permission)
+        .fetch_one(&mut *tx).await?;
+    Ok(matches
+        && next.is_none_or(|id| id == one.account)
+        && !merging(tx, &worker.space, &one.artifact).await?
+        && may_start(tx, &worker.space, &one, policy).await?)
+}
+
 impl Store {
     pub async fn repair_history(&self, space: &str, task: &str) -> Result<Vec<RepairHistory>> {
         let rows=sqlx::query("SELECT f.phase,f.generation,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
           coalesce(n.by_name,n.by_id) AS writer, n.text, a.version AS draft,
           CASE WHEN w.state='active' THEN 'Changing the work'
+               WHEN made.id IS NULL AND EXISTS (
+                    SELECT 1 FROM after_limits l JOIN limit_choices y ON y.number=l.choice
+                    JOIN artifacts live ON live.space=l.space AND live.id=s.artifact AND NOT live.gone
+                        AND live.fields->>'state'='open' AND live.fields->>'draft'=1
+                    JOIN review_rights a ON a.number=b.allowed_by AND a.ended IS NULL
+                    WHERE l.space=f.space AND l.phase=f.phase AND l.generation=f.generation
+                    AND l.next IS NULL AND l.asked_by IS NULL AND l.asks IS NULL AND y.ended IS NULL
+                    AND a.builder=f.phase AND a.space=f.space AND a.task=s.task AND a.draft=s.by_design
+                    AND q.ended IS NULL AND b.head=live.version)
+                    THEN 'Waiting for the limit to reset'
                WHEN made.id IS NULL THEN 'Repair stopped'
                WHEN made.files=old.files THEN 'No change'
                WHEN made.superseded OR made.decision='sent_back' THEN 'Set aside'
@@ -256,12 +320,11 @@ impl Store {
     ) -> Result<Option<Worker>> {
         let mut tx = self.write().await?;
         let phase = &one.builder;
+        let due = pending(&mut tx, space, Some(&one.task), now).await?;
         if one.next != Next::Repair
             || one.account != order.account
             || &one.asks != order.asks
-            || !pending(&mut tx, space, Some(&one.task), now)
-                .await?
-                .contains(one)
+            || !due.contains(one)
             || !may_start(&mut tx, space, one, order.policy).await?
             || !initiatives::open_for(&mut tx, space, &one.task, None).await?
             || !left_out::back_to_earlier(&mut tx, space, &one.task, &one.result, None).await?
@@ -276,8 +339,7 @@ impl Store {
         let Some(result) = Proposal::read(&mut tx, space, &one.result).await? else {
             return Ok(None);
         };
-        if left <= 0
-            || !result.is_accepted
+        if !result.is_accepted
             || result.phase != *phase
             || result.generation != result.facts.generation
             || Some(&result.files) != result.facts.files.as_ref()
@@ -308,6 +370,21 @@ impl Store {
                 return Ok(None);
             }
         }
+        // Reopening retires this version for every conversation. Never let
+        // one repair appear to cover a second request that was not in its brief.
+        for other in due.iter().filter(|other| {
+            other.permission == one.permission && other.seq != one.seq && other.next == Next::Repair
+        }) {
+            super::refer(
+                &mut tx,
+                space,
+                other,
+                orchard_core::review_requests::Owner::AnotherRepair,
+            )
+            .await?;
+        }
+        sqlx::query("DELETE FROM review_referrals WHERE space=? AND allowed_by=? AND seq=? AND waiting IS NOT NULL")
+            .bind(space).bind(one.permission).bind(one.seq).execute(&mut *tx).await?;
         result.withdraw(&mut tx, space, &later).await?;
         let Ok(facts) = workers::startable(&mut tx, space, phase, &order).await? else {
             return Ok(None);
@@ -329,17 +406,23 @@ impl Store {
         sqlx::query("UPDATE runs SET approved_by=?, allowed_as=(SELECT known_as FROM review_rights WHERE number=?)
             WHERE space=? AND phase=? AND generation=?")
             .bind(yes.number).bind(one.permission).bind(space).bind(phase).bind(worker.generation).execute(&mut *tx).await?;
-        sqlx::query(
-            "UPDATE beforehand_phases SET review_rounds=review_rounds+1,
-            keep_model=CASE WHEN keep_model IS NOT NULL THEN ? END WHERE number=? AND phase=?",
-        )
-        .bind(worker.generation)
-        .bind(yes.number)
-        .bind(phase)
-        .execute(&mut *tx)
-        .await?;
+        if !spend(&mut tx, &worker, yes.number, left).await? {
+            return Ok(None);
+        }
         sqlx::query("INSERT INTO review_repairs(space,seq,phase,generation,attempt,at) VALUES (?,?,?,?,?,?)")
             .bind(space).bind(one.seq).bind(phase).bind(worker.generation).bind(yes.tries-left+1).bind(now).execute(&mut *tx).await?;
+        let complete:bool=sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM review_questions q
+                JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+                LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
+                LEFT JOIN review_referrals o ON o.space=q.space AND o.allowed_by=b.allowed_by AND o.seq=q.seq
+                WHERE q.space=?1 AND q.batch=(SELECT batch FROM review_questions WHERE space=?1 AND seq=?2)
+                AND q.ended IS NULL AND NOT EXISTS (SELECT 1 FROM link_news n WHERE n.space=q.space AND n.link=b.link AND n.seq=q.seq AND n.state='dismissed')
+                AND (f.seq IS NOT NULL)+(o.seq IS NOT NULL)+(q.action IS NOT NULL AND o.seq IS NULL)<>1)"
+        ).bind(space).bind(one.seq).fetch_one(&mut *tx).await?;
+        if !complete {
+            return Ok(None);
+        }
         for (id, ..) in &later {
             sqlx::query(
                 "INSERT INTO repair_rechecks(space,seq,phase,follows)
@@ -389,9 +472,16 @@ impl Store {
         policy: orchard_core::RoutePolicy,
     ) -> Result<bool> {
         let mut tx = self.0.begin().await?;
-        let found:Option<(i64,String)>=sqlx::query_as("SELECT f.seq,p.task FROM review_repairs f JOIN phases p ON p.space=f.space AND p.id=f.phase
-            WHERE f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&mut *tx).await?;
-        let Some((seq, task)) = found else {
+        let found: Option<i64> = sqlx::query_scalar(
+            "SELECT f.seq FROM review_repairs f
+            WHERE f.space=? AND f.phase=? AND f.generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(seq) = found else {
             let number:i64=sqlx::query_scalar("SELECT coalesce(approved_by,0) FROM runs WHERE space=? AND phase=? AND generation=?")
                 .bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_one(&mut *tx).await?;
             let Some((artifact, true)) = recheck(
@@ -411,13 +501,76 @@ impl Store {
                     orchard_core::Pace::Runs,
                 ) == orchard_core::Disposition::EligibleForDispatch);
         };
-        let Some(one) = current(&mut tx, &worker.space, Some(&task), 0, Some(seq))
-            .await?
-            .pop()
-        else {
-            return Ok(false);
+        authorized(&mut tx, worker, seq, policy, None).await
+    }
+}
+
+async fn spend(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    approval: i64,
+    left: i64,
+) -> Result<bool> {
+    if left <= 0 {
+        return Ok(false);
+    }
+    let saved=sqlx::query("UPDATE beforehand_phases SET review_rounds=review_rounds+1,
+        keep_model=CASE WHEN keep_model IS NOT NULL THEN ? END WHERE number=? AND space=? AND phase=?
+        AND retired=0 AND request_stop IS NULL AND unidentified=0")
+        .bind(worker.generation).bind(approval).bind(&worker.space).bind(&worker.phase).execute(tx).await?;
+    Ok(saved.rows_affected() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Connection, Executor, sqlite::SqliteConnectOptions};
+    async fn database() -> Result<SqliteConnection> {
+        let mut db =
+            SqliteConnection::connect_with(&SqliteConnectOptions::new().foreign_keys(false))
+                .await?;
+        db.execute(sqlx::raw_sql(include_str!("schema.sql")))
+            .await?;
+        Ok(db)
+    }
+
+    #[tokio::test]
+    async fn the_current_repair_generation_always_needs_the_owner() -> Result<()> {
+        let mut db = database().await?;
+        db.execute("INSERT INTO review_repairs(space,seq,phase,generation,attempt,at) VALUES('s',1,'build',3,1,1)").await?;
+        assert!(needs_acceptance(&mut db, "s", "build", 3).await?);
+        assert!(!needs_acceptance(&mut db, "s", "build", 2).await?);
+        assert!(!needs_acceptance(&mut db, "s", "review", 3).await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_merge_already_sent_wins_over_a_repair() -> Result<()> {
+        let mut db = database().await?;
+        db.execute("INSERT INTO artifacts(space,id,kind,theirs,title,version,changed_at) VALUES('s','a','orchard/pull-request','1','Change','v',1)").await?;
+        assert!(!merging(&mut db, "s", "a").await?);
+        db.execute(r#"INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,at,operation,decided_by,does,merge_send)
+            VALUES ('s','x','a','merge','{}','v','d','{}','running','owner',1,'merge','owner','["merge"]','sent')"#).await?;
+        assert!(merging(&mut db, "s", "a").await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_reservation_refuses_to_spend_an_exhausted_try() -> Result<()> {
+        let mut db = database().await?;
+        let worker = Worker {
+            space: "s".into(),
+            phase: "build".into(),
+            generation: 2,
         };
-        Ok(!merging(&mut tx, &worker.space, &one.artifact).await?
-            && may_start(&mut tx, &worker.space, &one, policy).await?)
+        db.execute("INSERT INTO beforehand_phases(space,number,phase) VALUES('s',1,'build')")
+            .await?;
+        assert!(!spend(&mut db, &worker, 1, 0).await?);
+        assert!(spend(&mut db, &worker, 1, 1).await?);
+        let spent: i64 = sqlx::query_scalar("SELECT review_rounds FROM beforehand_phases")
+            .fetch_one(&mut db)
+            .await?;
+        assert_eq!(spent, 1);
+        Ok(())
     }
 }

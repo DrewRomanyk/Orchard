@@ -1008,7 +1008,15 @@ pub(crate) async fn hand_over(
         return Ok(Next::Refused(Refusal::Outdated));
     }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
+    let repair = crate::review_requests::carry_repair(tx, old, order).await?;
+    if repair == Some(false) {
+        return Ok(Next::Refused(Refusal::Outdated));
+    }
     let handed = follow(tx, old, facts, order, automatic).await?;
+    if repair == Some(true) {
+        sqlx::query("UPDATE review_repairs SET generation=generation+1 WHERE space=? AND phase=? AND generation=?")
+            .bind(&old.space).bind(&old.phase).bind(old.generation).execute(&mut *tx).await?;
+    }
     // These continue the same work. An approval can start new work even with news ready.
     if matches!(asker, Asker::Answer | Asker::Interrupt | Asker::News) {
         crate::limits::continued(tx, old).await?;

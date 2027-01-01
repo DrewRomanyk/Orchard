@@ -1,6 +1,7 @@
 -- Repeated before reserving a run, handing it the brief, and sending an answer.
 -- A read-only step may have accepted the same files after the builder.
-SELECT a.number AS permission, a.starts_with, h.keep_model IS NOT NULL AS same_model, fix.number IS NOT NULL AS repair,
+SELECT payer.budget, (SELECT waiting FROM review_referrals o WHERE o.space=a.space
+    AND o.allowed_by=a.number AND o.seq=n.seq) AS waiting, a.number AS permission, a.starts_with, h.keep_model IS NOT NULL AS same_model, fix.number IS NOT NULL AS repair,
     repaired.seq IS NOT NULL AS repaired, a.task, a.builder, a.publication, a.rounds, a.answer, a.owner,
     a.starts-(SELECT count(*) FROM review_batches b WHERE b.allowed_by=a.number) AS left,
     coalesce(h.agent,f.account) AS account, iif(h.agent IS NULL,f.signed_in,h.person) AS person,
@@ -66,7 +67,7 @@ AND (
             AND s.branch=(SELECT branch FROM sendings WHERE space=b.space AND id=b.sending))
     ))
 )
-AND NOT EXISTS (SELECT 1 FROM review_referrals o WHERE o.space=a.space AND o.allowed_by=a.number AND o.thread=c.value->>'id')
+AND NOT EXISTS (SELECT 1 FROM review_referrals o WHERE o.space=a.space AND o.allowed_by=a.number AND o.thread=c.value->>'id' AND (o.waiting IS NULL OR o.seq<>n.seq))
 AND EXISTS (SELECT 1 FROM json_each(a.reviewers) WHERE value=n.by_id)
 AND a.overrides=(SELECT coalesce(max(number),0) FROM kind_overrides WHERE space=g.space AND kind=g.kind)
 AND NOT EXISTS (SELECT 1 FROM kind_overrides WHERE space=g.space AND kind=g.kind AND number=a.overrides AND ended_at>=a.at)

@@ -5,7 +5,9 @@
 mod repair;
 use orchard_core::review_requests::Opinion;
 pub use repair::RepairHistory;
-pub(crate) use repair::{changing, changing_after, merging, needs_acceptance, recheck};
+pub(crate) use repair::{
+    carry_repair, changing, changing_after, merging, needs_acceptance, recheck,
+};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
@@ -473,6 +475,12 @@ async fn current(
             reply: can_reply,
             repair,
             tries_left,
+            budget: match row.try_get::<&str, _>("budget")? {
+                "spent" => orchard_core::Budget::Spent,
+                "left" => orchard_core::Budget::Left,
+                "no_limit" => orchard_core::Budget::NoLimit,
+                _ => orchard_core::Budget::NotSet,
+            },
             merging,
             starts_left: row.try_get("left")?,
             rounds: row.try_get("rounds")?,
@@ -480,6 +488,12 @@ async fn current(
             disagreed,
             progress,
         });
+        if let Some(waiting) = row.try_get::<Option<&str>, _>("waiting")?
+            && let Next::Ask(owner) = next
+            && owner.waiting() == Some(waiting)
+        {
+            continue;
+        }
         found.push(PendingReview {
             task,
             artifact,
@@ -763,36 +777,7 @@ impl Store {
         {
             return Ok(false);
         }
-        let says = match reason {
-            Owner::CheckRepair => "Check the repair before answering.",
-            Owner::Wider => "This change goes beyond the design.",
-            Owner::Tries => "No tries remain for this repair.",
-            Owner::Repair => "The builder recommends a repair.",
-            Owner::Unsure => "The builder needs your decision.",
-            Owner::Again => "The builder disagreed again.",
-            Owner::NoStart => "The builder cannot start this review.",
-            Owner::NoAnswer => "An answer needs you.",
-            Owner::Rounds => "The conversation reached its last round.",
-            Owner::Starts => "The builder reached the review limit.",
-            Owner::Interrupted => "The review stopped before the builder answered.",
-            Owner::UncertainSend => "Check whether the answer reached the pull request.",
-        };
-        let at = tick(&mut tx).await?;
-        sqlx::query("INSERT INTO review_referrals(space,allowed_by,thread,seq,reason,at) VALUES(?,?,?,?,?,?)")
-            .bind(space).bind(one.permission).bind(&one.thread).bind(one.seq).bind(says).bind(at)
-            .execute(&mut *tx).await?;
-        // A link that only observed this event had no news for the owner. Never revive
-        // a message they already dismissed or pass an assessment to another worker.
-        sqlx::query(
-            "INSERT INTO link_news(space,link,seq,state,wakes) VALUES (?,?,?,'held',0)
-            ON CONFLICT(space,link,seq) DO UPDATE SET state='held',wakes=0 WHERE state='waiting'",
-        )
-        .bind(space)
-        .bind(&one.link)
-        .bind(one.seq)
-        .execute(&mut *tx)
-        .await?;
-        tell(&mut tx, space, says, at, std::slice::from_ref(&one.task)).await?;
+        refer(&mut tx, space, one, reason).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -828,4 +813,50 @@ impl Store {
             })
             .collect()
     }
+}
+
+async fn refer(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &PendingReview,
+    reason: Owner,
+) -> Result<()> {
+    let says = match reason {
+        Owner::BudgetSpent => "The budget is spent.",
+        Owner::BudgetMissing => "No budget is set.",
+        Owner::AnotherRepair => {
+            "Another request reopened this draft. Check this one against the new work."
+        }
+        Owner::CheckRepair => "Check the repair before answering.",
+        Owner::Wider => "This change goes beyond the design.",
+        Owner::Tries => "No tries remain for this repair.",
+        Owner::Repair => "The builder recommends a repair.",
+        Owner::Unsure => "The builder needs your decision.",
+        Owner::Again => "The builder disagreed again.",
+        Owner::NoStart => "The builder cannot start this review.",
+        Owner::NoAnswer => "An answer needs you.",
+        Owner::Rounds => "The conversation reached its last round.",
+        Owner::Starts => "The builder reached the review limit.",
+        Owner::Interrupted => "The review stopped before the builder answered.",
+        Owner::UncertainSend => "Check whether the answer reached the pull request.",
+    };
+    let at = tick(tx).await?;
+    sqlx::query("INSERT INTO review_referrals(space,allowed_by,thread,seq,reason,at,waiting) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(space,allowed_by,thread) DO UPDATE SET reason=excluded.reason,at=excluded.at,waiting=excluded.waiting
+            WHERE review_referrals.waiting IS NOT NULL AND review_referrals.seq=excluded.seq")
+            .bind(space).bind(one.permission).bind(&one.thread).bind(one.seq).bind(says).bind(at).bind(reason.waiting())
+            .execute(&mut *tx).await?;
+    // A link that only observed this event had no news for the owner. Never revive
+    // a message they already dismissed or pass an assessment to another worker.
+    sqlx::query(
+        "INSERT INTO link_news(space,link,seq,state,wakes) VALUES (?,?,?,'held',0)
+            ON CONFLICT(space,link,seq) DO UPDATE SET state='held',wakes=0 WHERE state='waiting'",
+    )
+    .bind(space)
+    .bind(&one.link)
+    .bind(one.seq)
+    .execute(&mut *tx)
+    .await?;
+    tell(tx, space, says, at, std::slice::from_ref(&one.task)).await?;
+    Ok(())
 }

@@ -942,6 +942,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("create_wishes", "line", "TEXT"),
         // A task from before has one line, which no design named.
         ("phases", "place", "INTEGER CHECK (place > 0)"),
+        ("review_referrals", "waiting", "TEXT CHECK (waiting IN ('tries','spent','not_set'))"),
         ("phases", "review_task", "TEXT CHECK (review_task IS NULL OR (project IS NULL AND task IS NULL AND rollout IS NULL AND read_only=1))"),
         ("lines", "name", "TEXT"),
         ("lines", "title", "TEXT"),

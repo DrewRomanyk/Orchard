@@ -917,6 +917,33 @@ fn review_rows(page: &Value, expected: &[&str]) {
     assert_eq!(enabled, expected, "{all:?}");
 }
 
+#[test]
+fn a_repair_waits_for_a_limit_and_keeps_its_request_through_the_reset() {
+    review_permissions(Some(true), Some("reset"));
+}
+
+#[test]
+fn a_reset_cannot_continue_a_repair_after_permission_ends() {
+    review_permissions(Some(true), Some("reset_end"));
+}
+
+#[test]
+fn a_reset_cannot_continue_a_repair_on_a_closed_draft() {
+    review_permissions(Some(true), Some("reset_close"));
+}
+
+#[test]
+fn two_small_requests_both_have_an_outcome_after_the_draft_moves() {
+    review_permissions(Some(true), Some("two"));
+}
+
+#[test]
+fn a_repair_waits_for_money_without_spending_a_try_or_losing_the_request() {
+    for budget in ["spent", "not_set"] {
+        review_permissions(Some(true), Some(&format!("budget_{budget}")));
+    }
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
@@ -946,7 +973,12 @@ finish
     place.script("implement", WORKER);
     let preparing = matches!(stop, Some("revoked" | "closed" | "merged"));
     let interrupt_repair = stop.and_then(|mode| mode.strip_prefix("repair_"));
-    let repair = repeat
+    let reset = stop.is_some_and(|s| s.starts_with("reset"));
+    let budget = stop.and_then(|s| s.strip_prefix("budget_"));
+    let repair = reset
+        || budget.is_some()
+        || stop == Some("two")
+        || repeat
         || interrupt_repair.is_some()
         || stop == Some("spent")
         || preparing
@@ -968,7 +1000,14 @@ finish
                         _ => "append quiet.txt An alarm still does.",
                     },
                 )
-                .replace("== run 2", "== run 2\ncall get_brief {}")
+                .replace(
+                    "== run 2",
+                    if reset {
+                        "== run 2\ncall get_brief {}\nlimit 3600\n== run 3\ncall get_brief {}"
+                    } else {
+                        "== run 2\ncall get_brief {}"
+                    },
+                )
                 .replace("\"$ids\"", r#"["m1","m2","m3"]"#),
         );
         place.script("review-request",r#"
@@ -980,6 +1019,13 @@ finish
         place.script("review-request",r#"
 call get_brief {}
 call assess_review {"assessments":[{"number":1,"opinion":"question","words":"Alarms still ring."},{"number":2,"opinion":"outside","words":"Adding another clock needs a new design."}]}
+finish
+"#);
+    }
+    if stop == Some("two") {
+        place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"inside","words":"Keep alarms on at night."},{"number":2,"opinion":"inside","words":"Say that in the text."}]}
 finish
 "#);
     }
@@ -1001,6 +1047,27 @@ finish
         &json!({"shown":reader["shown"]}),
     );
     orchard.allow_spending();
+    if reset {
+        let now = orchard
+            .get("/api/accounts")
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["id"] == STAND_IN)
+            .unwrap()["atLimit"]
+            .clone();
+        let mut then = json!({"step":"reset","accountId":STAND_IN});
+        let who = orchard.signed_in(STAND_IN);
+        if !who.is_null() {
+            then["signedIn"] = who.clone();
+            then["theirs"] = who;
+        }
+        let shown = orchard.tap(
+            "/api/accounts/stand-in/at-limit",
+            &json!({"requestId":new_id(),"number":now["number"],"holds":now["holds"],"then":then}),
+        );
+        assert_eq!(shown["atLimit"]["holds"], true, "{shown}");
+    }
     let checks = match stop {
         Some("failed") => json!([{"name":"Quiet","command":["sh","-c","! grep alarm quiet.txt"]}]),
         Some("repair") => json!([{"name":"Night","command":["grep","night","quiet.txt"]}]),
@@ -1159,6 +1226,9 @@ finish
         );
         place.sql("UPDATE artifact_actions SET state='unsure',merge_send='sent' WHERE operation='merge-this'");
     }
+    if let Some(budget) = budget {
+        place.sql(&format!("CREATE TRIGGER budget_used AFTER UPDATE OF opinion ON review_questions WHEN new.opinion='inside' BEGIN UPDATE accounts SET budget='{budget}' WHERE id='stand-in'; END"));
+    }
     let (at, hold) = Hold::at(&place, "repair prepared");
     let orchard = if preparing {
         hold.on();
@@ -1225,6 +1295,39 @@ finish
             assert!(service.questions("act").is_empty());
             return;
         }
+        let orchard = if let Some(budget) = budget {
+            until("the owner can see why the repair waits", || {
+                place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-0'")
+                    == Some(1)
+            });
+            let message = if budget == "spent" {
+                "The budget is spent."
+            } else {
+                "No budget is set."
+            };
+            let page = orchard.task(&task);
+            assert!(
+                page["artifacts"][0]["conversations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["needsOwner"] == message),
+                "{}",
+                page["artifacts"]
+            );
+            assert_eq!(place.number("SELECT count(*) FROM review_repairs"), Some(0));
+            assert_eq!(
+                place.rows("SELECT waiting FROM review_referrals WHERE thread='thread-0'"),
+                [budget]
+            );
+            orchard.stop();
+            place.sql(
+                "DROP TRIGGER budget_used; UPDATE accounts SET budget='left' WHERE id='stand-in'",
+            );
+            start()
+        } else {
+            orchard
+        };
         until("a repair or a referral", || {
             *generation(&orchard.task(&task)) == 2
                 || place.number("SELECT count(*) FROM review_referrals") == Some(2)
@@ -1250,6 +1353,59 @@ finish
             place.rows("SELECT thread FROM review_questions ORDER BY position"),
             ["thread-0", "thread-1"]
         );
+        let orchard = if reset {
+            orchard.until(&task, STEP, |p| {
+                p["run"]["generation"] == 2
+                    && p["status"] == "stopped"
+                    && p.get("handoffBlocked").is_none()
+            });
+            assert_eq!(
+                orchard.task(&task)["reviewRepairs"][0]["state"],
+                "Waiting for the limit to reset"
+            );
+            if stop == Some("reset_end") {
+                orchard.tap(
+                    &format!("/api/tasks/{task}/end-drafts"),
+                    &json!({"number":now["drafts"]["number"],"reviewsOnly":true}),
+                );
+            } else if stop == Some("reset_close") {
+                let all = service.folder.join("all");
+                let mut changes: Value = serde_json::from_slice(&fs::read(&all).unwrap()).unwrap();
+                changes[0]["state"] = "closed".into();
+                fs::write(all, changes.to_string()).unwrap();
+                look(&orchard, &change);
+            }
+            orchard.stop();
+            place.sql("UPDATE runs SET limited_until=iif(limited_until>0,limited_until-7200,limited_until),
+                ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE limited_until IS NOT NULL");
+            let restarted = start();
+            if stop != Some("reset") {
+                until("the permission or the draft ended", || {
+                    restarted.task(&task)["reviewRepairs"][0]["state"] == "Repair stopped"
+                });
+                assert_eq!(
+                    place.number("SELECT count(*) FROM runs WHERE generation>2"),
+                    Some(0)
+                );
+                assert_eq!(service.head(&first["branch"]), first["commit"]);
+                assert!(service.questions("act").is_empty());
+                return;
+            }
+            let page = restarted.until_status(&task, STEP, "result");
+            assert_eq!(*generation(&page), 3);
+            assert!(
+                restarted
+                    .log_text(phase(&page, STEP))
+                    .contains("Orchard reopened this work")
+            );
+            assert_eq!(
+                place.number("SELECT sum(review_rounds) FROM beforehand_phases"),
+                Some(1)
+            );
+            restarted
+        } else {
+            orchard
+        };
         if let Some(action) = interrupt_repair {
             let builder = text(&phase(&now, STEP)["id"]);
             stop_review_run(&place, &orchard, &project, &task, action, builder, 2);
@@ -1421,6 +1577,16 @@ finish
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0]["input"]["comment"], "line-0");
         assert!(text(&answers[0]["input"]["text"]).contains(text(&second["commit"])));
+        if stop == Some("two") {
+            let page = orchard.task(&task);
+            assert!(
+                page.to_string()
+                    .contains("Another request reopened this draft."),
+                "{}",
+                page["artifacts"]
+            );
+            assert_eq!(place.number("SELECT count(*) FROM review_questions q WHERE (EXISTS(SELECT 1 FROM review_repairs f WHERE f.seq=q.seq))+(EXISTS(SELECT 1 FROM review_referrals o WHERE o.seq=q.seq))=1"), Some(2));
+        }
         if stop == Some("spent") {
             place.script("review-request",r#"
 call get_brief {}

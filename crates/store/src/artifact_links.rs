@@ -228,14 +228,17 @@ pub struct ToContinue {
 // A wake, a failed request or a rollback still matters. Unanswered and exhausted
 // requests already have their own decision.
 const OWNER_NEWS: &str =
-    "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) AS after_task
+    "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) OR EXISTS (SELECT 1 FROM review_referrals o
+        JOIN review_rights y ON y.space=o.space AND y.number=o.allowed_by
+        WHERE o.space=n.space AND o.seq=n.seq AND y.task=p.task) AS after_task
     FROM link_news n JOIN link_phases p USING(space,link)
     JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
     JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
     WHERE n.space=?1 AND s.action IS NULL
     AND NOT EXISTS (SELECT 1 FROM review_questions q
         JOIN review_batches b ON b.space=q.space AND b.id=q.batch AND b.link=n.link
-        JOIN artifact_actions x ON x.space=q.space AND x.id=q.action AND x.state='did' AND x.entry IS NOT NULL
+        LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
+        JOIN artifact_actions x ON x.space=q.space AND x.id=coalesce(q.action,f.action) AND x.state='did' AND x.entry IS NOT NULL
         WHERE q.space=n.space AND q.seq=n.seq AND NOT EXISTS (
             SELECT 1 FROM review_referrals o WHERE o.space=q.space AND o.seq=q.seq))
     AND (p.phase IS NOT NULL AND n.state='held' OR NOT EXISTS (
