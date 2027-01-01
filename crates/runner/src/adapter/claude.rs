@@ -594,11 +594,26 @@ struct ClaudeReader {
     shortened: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
-    commands: usize,
-    refused_commands: usize,
+    ran_command: bool,
+    refused_command: bool,
 }
 
 impl Reader for ClaudeReader {
+    fn command_state(&self) -> crate::CommandState {
+        use crate::CommandState::*;
+        if self.ran_command {
+            Clear
+        } else if self.at_work.iter().any(|(id, line)| {
+            !id.is_empty() && line.step.as_ref().is_some_and(|s| s.does == Does::Command)
+        }) {
+            Pending
+        } else if self.refused_command {
+            AllRefused(NO_COMMANDS)
+        } else {
+            Clear
+        }
+    }
+
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
@@ -701,9 +716,10 @@ impl Reader for ClaudeReader {
 
     fn end(&mut self, exit: Exit) -> Ending {
         let ending = self.trouble.end(self.ending.take(), exit);
-        if ending == Ending::Finished && self.commands > 0 && self.refused_commands == self.commands
+        if ending == Ending::Finished
+            && let crate::CommandState::AllRefused(why) = self.command_state()
         {
-            return Ending::failed(Failure::PermissionDenied, NO_COMMANDS);
+            return Ending::failed(Failure::PermissionDenied, why);
         }
         ending
     }
@@ -849,9 +865,6 @@ impl ClaudeReader {
             "text" => self.words.whole(at(block, "/text")),
             "thinking" => thought(at(block, "/thinking")),
             "tool_use" => {
-                if block["name"] == "Bash" {
-                    self.commands += 1;
-                }
                 let line = began(block, within);
                 self.at_work.insert(at(block, "/id").into(), line.clone());
                 vec![line]
@@ -871,10 +884,12 @@ impl ClaudeReader {
             return Some(LogLine::new(LineKind::Problem, got?)).filter(|_| failed);
         };
         let step = line.step.as_mut()?;
-        if failed && !id.is_empty() && step.does == Does::Command && got.as_deref().is_some_and(|text| {
-            text.trim() == "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied"
-        }) {
-            self.refused_commands += 1;
+        if !id.is_empty() && step.does == Does::Command {
+            let refused = failed && got.as_deref().is_some_and(|text| {
+                text.trim() == "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied"
+            });
+            self.refused_command |= refused;
+            self.ran_command |= !refused;
         }
         // Everything that it was given stands in its first line.
         (step.given, step.got) = (None, got);

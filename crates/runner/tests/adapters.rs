@@ -2635,23 +2635,37 @@ fn a_tool_says_whether_its_answer_is_definite() {
 
 #[test]
 fn claude_cannot_finish_when_its_command_sandbox_never_started() {
+    use orchard_runner::CommandState;
     let error = "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied";
-    for (other, blocked) in [
-        (None, true),
-        (Some(error), true),
-        (Some("Exit code 1\nmissing"), false),
-        (Some("ok"), false),
+    let refusal = (error, true);
+    for (results, blocked) in [
+        (vec![], false),
+        (vec![refusal], true),
+        (vec![refusal, refusal], true),
+        (vec![refusal, ("Exit code 1\nmissing", true)], false),
+        (vec![refusal, ("ok", false)], false),
+        (vec![(error, false), refusal], false),
     ] {
         let mut reader = claude().reader();
-        for (id, result) in [Some(error), other].into_iter().flatten().enumerate() {
+        assert_eq!(reader.command_state(), CommandState::Clear);
+        for (id, (result, failed)) in results.into_iter().enumerate() {
             let id = id.to_string();
-            for event in [
-                serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"Bash","input":{"command":"echo made"}}]}}),
-                serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":result!="ok","content":result}]}}),
-            ] {
-                reader.line(Stream::Out, event.to_string().as_bytes());
+            let began = json!({"type":"assistant","message":{"content":[{
+                "type":"tool_use","id":id,"name":"Bash","input":{"command":"echo made"}
+            }]}});
+            reader.line(Stream::Out, began.to_string().as_bytes());
+            if id == "0" {
+                assert_eq!(reader.command_state(), CommandState::Pending);
             }
+            let ended = json!({"type":"user","message":{"content":[{
+                "type":"tool_result","tool_use_id":id,"is_error":failed,"content":result
+            }]}});
+            reader.line(Stream::Out, ended.to_string().as_bytes());
         }
+        assert_eq!(
+            matches!(reader.command_state(), CommandState::AllRefused(_)),
+            blocked
+        );
         reader.line(
             Stream::Out,
             br#"{"type":"result","subtype":"success","is_error":false,"result":"Done"}"#,

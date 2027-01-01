@@ -19,10 +19,10 @@ use orchard_core::{
     same_agent::{Agent, Why as NotSame},
 };
 use orchard_runner::{
-    Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
-    Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks, TokenCommand, Traces, Waiting,
-    park, stop_guarded, stop_hidden,
+    Adapter, Answered, Assignment, CommandReports, CommandState, Commit, Ended, Ending as Exit,
+    Event, Failure, GuardCommand, Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway,
+    Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks,
+    TokenCommand, Traces, Waiting, park, stop_guarded, stop_hidden,
 };
 use orchard_store::{
     AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
@@ -242,6 +242,7 @@ pub enum Why {
     LogsOver,
     /// It began to work without Orchard's tools, and will not find them later.
     NoTools,
+    CommandsRefused(&'static str),
     Closing,
 }
 
@@ -271,6 +272,7 @@ impl Why {
             Self::NoTools => {
                 "Antigravity started without Orchard's tools. Nothing was changed. Try again."
             }
+            Self::CommandsRefused(why) => why,
             Self::Closing => "Stopped because Orchard was closed.",
         }
     }
@@ -290,7 +292,15 @@ pub enum Remains {
 #[derive(Default)]
 pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 
+enum Reports {
+    // A Host cleaning up an earlier generation has no reader and cannot take a result.
+    NoReader,
+    NotNeeded,
+    Listening(CommandReports),
+}
+
 pub(super) struct Watched {
+    reports: Reports,
     /// Only a tap for this generation. A later worker or a restarted Host cannot inherit it.
     command_warning: Option<String>,
     /// The way to end it.
@@ -356,6 +366,7 @@ impl Live {
     ) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
         let run = Watched {
+            reports: Reports::NoReader,
             command_warning,
             tell,
             knows_tools: false,
@@ -442,9 +453,12 @@ impl Live {
 
     /// From here on it cannot go back to wait for room: something of it may run, or it is decided whether
     /// the same agent goes on, which happens once.
-    pub fn begins(&self, worker: &Worker) {
+    pub fn begins(&self, worker: &Worker, kind: Kind) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.began = true;
+            if kind != Kind::Claude {
+                one.reports = Reports::NotNeeded;
+            }
         }
     }
 
@@ -780,6 +794,7 @@ impl End {
     pub fn told(why: Why) -> Self {
         let end = Self::new(Ending::Stopped, why.words());
         match why {
+            Why::CommandsRefused(reason) => Self::new(Ending::Failed, reason),
             Why::Closing => end.because(Because::Closed),
             _ => end,
         }
@@ -973,7 +988,7 @@ impl Orchard {
             )
             .await?;
         }
-        self.live.begins(worker);
+        self.live.begins(worker, adapter.kind());
         let talk = self.who_goes_on(worker, account, who.as_ref(), &adapter, told);
         let Some(mut talk) = talk.await? else {
             return Ok(None);
@@ -1190,6 +1205,11 @@ impl Orchard {
                 Problem::Blocked,
                 super::check_sign_in(&change),
             ));
+        }
+        if kind == Kind::Claude
+            && let Some(run) = lock(&self.live.0).get_mut(&key(worker))
+        {
+            run.reports = Reports::Listening(waiting.command_reports());
         }
         self.live.can_hear_soon(worker);
         let last = told.clone();
@@ -1427,6 +1447,29 @@ impl Orchard {
             })
         })
         .await
+    }
+
+    pub(super) async fn check_commands(&self, worker: &Worker) -> Reply<()> {
+        let reports = {
+            let live = lock(&self.live.0);
+            let run = live.get(&key(worker)).ok_or_else(super::worker::over)?;
+            match &run.reports {
+                Reports::NoReader => return Err(super::worker::over()),
+                Reports::NotNeeded => return Ok(()),
+                Reports::Listening(reports) => reports.clone(),
+            }
+        };
+        match blocking(move || reports.check(Duration::from_secs(10))).await? {
+            CommandState::Clear => Ok(()),
+            CommandState::Pending => Err(Refusal::new(
+                Problem::Busy,
+                "Still waiting for the tool to report what happened to its commands. Try again.",
+            )),
+            CommandState::AllRefused(reason) => {
+                self.live.end(worker, Why::CommandsRefused(reason));
+                Err(Refusal::new(Problem::Blocked, reason))
+            }
+        }
     }
 
     /// Writes down what the agent says until it ended, and ends it when told to.
@@ -2576,6 +2619,24 @@ async fn an_orchard_that_closes_ends_a_command_for_a_token_at_once() {
     let answer = tokio::time::timeout(Duration::from_secs(20), asked).await;
     let why = answer.expect("it goes on").unwrap().unwrap_err();
     assert_eq!(why, "The command for the token was ended.");
+}
+
+#[tokio::test]
+async fn a_run_under_repair_cannot_hand_in_with_its_command_history_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
+    let worker = run_of("build");
+    // settle_loose registers the generation while its old process is being stopped.
+    let _told = host.live.add(&worker);
+    assert_eq!(
+        host.check_commands(&worker).await.unwrap_err().error,
+        Problem::SignedOut
+    );
+    host.live.remove(&worker);
+    assert_eq!(
+        host.check_commands(&worker).await.unwrap_err().error,
+        Problem::SignedOut
+    );
 }
 
 #[tokio::test]

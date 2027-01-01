@@ -469,8 +469,22 @@ pub enum Became {
     Refused(String),
 }
 
+/// What the tool has reported about running commands in this run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandState {
+    /// No commands, or at least one got past the sandbox.
+    #[default]
+    Clear,
+    Pending,
+    AllRefused(&'static str),
+}
+
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
+    fn command_state(&self) -> CommandState {
+        CommandState::Clear
+    }
+
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;
     /// The model that the last line named, if that is news. Only what the tool itself says counts.
     fn answered(&mut self) -> Option<Answered> {

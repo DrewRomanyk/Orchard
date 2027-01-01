@@ -81,6 +81,9 @@ async fn call<D: WorkerDesk>(
             .await
             .map(Json);
     }
+    if hands_in(tool) {
+        desk.before_result(&worker).await?;
+    }
     let told = perform(desk, &worker, call.as_str(), tool, arguments).await?;
     Ok(Json(said(told, tool, worker.role)))
 }
@@ -159,6 +162,33 @@ pub(crate) fn again(path: &str, receipt: &Receipt) -> Option<Json<Said>> {
     let told = tell(Ok(&receipt.answer)).ok()?;
     let same = path == format!("/worker/tools/{}", tool.name());
     same.then(|| Json(said(told, tool, receipt.role)))
+}
+
+fn hands_in(tool: Tool) -> bool {
+    match tool {
+        Tool::RequestHelp
+        | Tool::ProposeTasks
+        | Tool::AnswerQuestion
+        | Tool::PassUp
+        | Tool::AnswerResult
+        | Tool::ReplyToOwner
+        | Tool::FinishPhase
+        | Tool::WaitFor
+        | Tool::ProposeAction
+        | Tool::CreateArtifact
+        | Tool::WriteDesign
+        | Tool::Finish
+        | Tool::AnswerLogs => true,
+        Tool::GetBrief
+        | Tool::TakeMessages
+        | Tool::ReadPlan
+        | Tool::ReadResult
+        | Tool::ReadArtifact
+        | Tool::LinkArtifact
+        | Tool::SaveProgress
+        | Tool::AttachEvidence
+        | Tool::SubmitFeedback => false,
+    }
 }
 
 async fn perform<D: WorkerDesk>(
@@ -319,6 +349,27 @@ pub(crate) async fn refused_call(desk: crate::orchard::Orchard, worker: Worker) 
 mod tests {
     use super::*;
     use crate::desk::*;
+
+    #[test]
+    fn every_ending_and_every_answer_or_proposal_checks_the_commands() {
+        let others = [
+            "propose_tasks",
+            "answer_question",
+            "pass_up",
+            "answer_result",
+            "reply_to_owner",
+            "propose_action",
+            "create_artifact",
+            "write_design",
+        ];
+        for tool in Tool::ALL {
+            assert_eq!(
+                hands_in(tool),
+                tool.ends_the_run() || others.contains(&tool.name()),
+                "{tool:?}"
+            );
+        }
+    }
 
     fn example(path: &str) -> Value {
         let path = format!("{}/../../contracts/{path}", env!("CARGO_MANIFEST_DIR"));

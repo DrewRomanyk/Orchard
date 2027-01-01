@@ -520,6 +520,30 @@ mod tests {
     }
 
     #[test]
+    fn an_old_approval_hits_the_command_warning_before_a_missing_model() {
+        let (mut account, list) = claude();
+        account.available = false;
+        account.command_warning = Some("this version".into());
+        account.why = Some("Choose another tool.".into());
+        let agent = Agent {
+            account_id: account.id.clone(),
+            asks: None,
+        };
+        let step = Step {
+            name: "Build",
+            own: Some(&agent),
+            payer: Some(Some("first")),
+            same: true,
+            conversation: Some(None),
+            ..Step::default()
+        };
+        let wait =
+            resolve_start(step, When::Legacy(Moment::Start), &[(account, list)]).unwrap_err();
+        assert_eq!(wait.why, "Build. Choose another tool.");
+        assert_eq!(wait.model, None);
+    }
+
+    #[test]
     fn the_host_names_the_same_wait_as_the_page() {
         let original = claude();
         for moment in [
