@@ -2350,6 +2350,33 @@ fn a_rule_after_acceptance_offers_only_the_one_action_that_is_possible() {
     desk.host.stop();
 }
 
+fn approve_with_actions(host: &Orchard, task: &str, mut yes: Value, expected: &[(&Value, &str)]) {
+    let path = format!("/api/tasks/{task}/approve");
+    let plan = approval_preview(host, task, &yes);
+    let rows = plan["effects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{plan}"));
+    assert_eq!(rows.len(), expected.len(), "{plan}");
+    for (ticket, action) in expected {
+        let prefix = format!("{}@", text(&ticket["id"]));
+        assert!(
+            rows.iter().any(|row| {
+                let fact = &row["fact"];
+                fact["kind"] == "action"
+                    && text(&fact["target"]).starts_with(&prefix)
+                    && fact["then"][0]["action"] == *action
+                    && !text(&row["says"]).is_empty()
+            }),
+            "{prefix}{action}: {plan}"
+        );
+    }
+    if !rows.is_empty() {
+        assert_eq!(host.refused(&path, &yes).0, 409);
+        yes["effects"] = rows.iter().map(|row| row["fact"].clone()).collect();
+    }
+    host.tap(&path, &yes);
+}
+
 #[test]
 fn the_rule_before_linking_names_the_first_approval() {
     first_approval_with_merge_proof(false);
@@ -2392,7 +2419,7 @@ fn first_approval_with_merge_proof(proven: bool) {
     assert_eq!(shown["rules"][0]["decision"], before);
     assert_eq!(desk.says("second")["column"], "Open");
     let yes = approval(&desk.host.task(&task));
-    desk.host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    approve_with_actions(&desk.host, &task, yes, &[(&second, "finish")]);
     if proven {
         until("the approved rule acted", || {
             (desk.says("second")["column"] == "Done").then_some(())
@@ -2690,7 +2717,17 @@ fn what_the_rule_says_before_approval_matches_what_it_does_after() {
                 choice["comment"] = comment.into();
             }
         }
-        host.tap(&path, &yes);
+        let expected = [(&ticket, action)];
+        approve_with_actions(
+            host,
+            &task,
+            yes,
+            if matches!(outcome, Acts) {
+                &expected
+            } else {
+                &[]
+            },
+        );
         let now = desk.waits(&ticket);
         let after = &now["rules"][0];
         assert!(
@@ -2803,7 +2840,16 @@ fn the_two_choices_at_first_approval_match_the_rules_that_act() {
         choice["comment"] = json!(comment);
         choice["change"] = json!(change);
     }
-    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    let mut expected = Vec::new();
+    for (_, comment, change, ticket) in &tickets {
+        if *comment {
+            expected.push((ticket, "comment"));
+        }
+        if *change {
+            expected.push((ticket, "finish"));
+        }
+    }
+    approve_with_actions(host, &task, yes, &expected);
     until("each approved rule ran", || {
         tickets
             .iter()

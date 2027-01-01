@@ -84,28 +84,11 @@ pub fn plan(host: &Orchard, task: &str, page: &Value) -> Vec<Value> {
 }
 
 pub fn plan_for(host: &Orchard, task: &str, body: &Value) -> Vec<Value> {
-    let plan = preview(host, task, body);
+    let plan = approval_preview(host, task, body);
     plan["effects"]
         .as_array()
         .unwrap_or_else(|| panic!("{plan}"))
         .clone()
-}
-
-pub fn preview(host: &Orchard, task: &str, body: &Value) -> Value {
-    let rollouts: Vec<_> = body["rollouts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|one| &one["reader"])
-        .collect();
-    let choices = json!({"revision":body["revision"], "access":body.get("access").cloned().unwrap_or(json!([])),
-        "optional":body.get("optional").cloned().unwrap_or(json!([])), "rollouts":rollouts});
-    let query: String = choices
-        .to_string()
-        .bytes()
-        .map(|b| format!("%{b:02x}"))
-        .collect();
-    host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"))
 }
 
 /// The browser plays the same rows. Each one must reach the Host intact.

@@ -503,14 +503,13 @@ impl Orchard {
         view: &TaskView,
         grants: &mut super::needs_person::Grants,
     ) -> Reply<()> {
-        let Ok((_, Some(new))) = self.how_now(project).await else {
-            return Ok(());
-        };
+        let current = self.how_now(project).await.ok().and_then(|(_, new)| new);
         let task = &view.summary.id;
         for design in [true, false] {
-            if let Some(rule) = self.opening_rule(&project.id, task, design).await?
-                && let Some(creates) = opens_by(&new, &rule)
-            {
+            let Some(rule) = self.opening_rule(&project.id, task, design).await? else {
+                continue;
+            };
+            if let Some(creates) = current.as_ref().and_then(|new| opens_by(new, &rule)) {
                 grants.opening(
                     rule.right.who,
                     design,
@@ -518,7 +517,11 @@ impl Orchard {
                 );
                 break;
             }
+            if view.lines.iter().any(can_still_open) {
+                grants.unchecked_opening();
+            }
         }
+        let Some(new) = current else { return Ok(()) };
         // The same rules apply to every new request at this destination. A link
         // made by hand says nothing about which changes can still open their own.
         if view.review.is_none()
@@ -586,10 +589,7 @@ impl Orchard {
         one: &ToCreate,
         current: Option<&(String, Option<New>)>,
     ) -> Reply<Option<AcceptanceKind>> {
-        if one.needs.is_some()
-            || one.came_back.is_some()
-            || !one.opens_with(current.map(|(how, _)| how.as_str()))
-        {
+        if one.needs_owner() || !one.opens_with(current.map(|(how, _)| how.as_str())) {
             return Ok(None);
         }
         let Some(rule) = self.selected_rule(one).await? else {

@@ -401,6 +401,15 @@ impl Grants {
         }
     }
 
+    pub(super) fn unchecked_opening(&mut self) {
+        for action in [Action::Open, Action::Push] {
+            self.unchecked
+                .entry(action)
+                .or_default()
+                .insert("a new pull request".into());
+        }
+    }
+
     pub(super) fn opening(&mut self, who: Who, design: bool, draft: bool) {
         let source = if design {
             "Approved design"

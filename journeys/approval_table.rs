@@ -34,6 +34,7 @@ pub(super) enum Hold {
     Possible,
     Already,
     OtherPlace,
+    UnknownPlace,
 }
 
 impl Hold {
@@ -621,6 +622,11 @@ fn a_rule_can_switch_the_flag_again_only_after_its_condition_changes() {
 
 #[test]
 fn unchecked_rules_share_a_line_and_leave_the_flag_audience_unknown() {
+    linked_flag(true, Hold::UnknownPlace);
+}
+
+#[test]
+fn rules_at_another_file_leave_the_known_flag_off() {
     linked_flag(true, Hold::OtherPlace);
 }
 
@@ -645,11 +651,16 @@ fn linked_flag(bound: bool, state: Hold) {
     shop.link(&host, PLACE, "shop.json", &task);
     returned::finish_data(&host, &task, || {});
     let step = phase(&of(&host.task(&task), 0), "Review")["id"].clone();
-    let name = shop
-        .path("flags.json#menu")
-        .display()
-        .to_string()
-        .replace('#', "%23");
+    let mut file = shop.path("flags.json");
+    if state == Hold::UnknownPlace {
+        // The flag reader omits the place for paths longer than 300 characters.
+        let folder = shop.path(&"a".repeat(150)).join("b".repeat(150));
+        fs::create_dir_all(&folder).unwrap();
+        let long = folder.join("flags.json");
+        fs::rename(&file, &long).unwrap();
+        file = long;
+    }
+    let name = format!("{}%23menu", file.display());
     let found = host.get(&format!("/api/artifacts/find?text={name}"));
     host.tap("/api/artifacts", &json!({"kindId":FLAG,"theirs":found["found"][0]["theirs"],"taskId":task,"phaseId":step,"role":"Its flag","wants":[]}));
     let flag = shop
@@ -660,7 +671,7 @@ fn linked_flag(bound: bool, state: Hold) {
     if link["access"]["change"] != true {
         host.tap(&format!("/api/links/{}/access", text(&link["id"])), &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
     }
-    if state == Hold::OtherPlace {
+    if matches!(state, Hold::OtherPlace | Hold::UnknownPlace) {
         let place = shop.path("other.json");
         let switch = json!({"title":"Enable","says":"Switches the flag on.","does":"switch","with":{"state":"on"},
             "who":{"may":"by_itself","conditions":[{"field":"state","is":"off"}]}});
@@ -716,7 +727,7 @@ fn linked_flag(bound: bool, state: Hold) {
         sleep(Duration::from_secs(2));
     }
     returned::leave_out(&host, &task);
-    if !matches!(state, Hold::Already | Hold::OtherPlace) {
+    if !matches!(state, Hold::Already | Hold::OtherPlace | Hold::UnknownPlace) {
         add();
     }
     state.pause(&host, &project);
@@ -724,7 +735,7 @@ fn linked_flag(bound: bool, state: Hold) {
     let design = if bound {
         format!(
             "{TWO_CHANGES}\n```behind\nchange: data\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
-            shop.path("flags.json").display(),
+            file.display(),
             shop.path("shop.json").display()
         )
     } else {
@@ -737,14 +748,27 @@ fn linked_flag(bound: bool, state: Hold) {
             .iter()
             .find(|line| line["fact"]["kind"] == "exposure")
             .unwrap();
+        if state == Hold::OtherPlace {
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(
+                text(&exposure["says"]).contains("Off for everyone"),
+                "{exposure}"
+            );
+            let mut yes = returned::yes(&page);
+            yes["effects"] = json!([exposure["fact"]]);
+            host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+            assert_eq!(host.action_row(&task, "flag")["task"], "Ask me");
+            assert!(!shop.flag().0);
+            host.stop();
+            return;
+        }
         assert!(
             text(&exposure["says"]).contains("may change who gets it"),
             "{exposure}"
         );
         assert!(!text(&exposure["says"]).contains("Off for everyone"));
     }
-    assert!(!shop.flag().0);
-    if state == Hold::OtherPlace {
+    if state == Hold::UnknownPlace {
         let lines = returned::plan(&host, &task, &page);
         assert_eq!(lines.len(), 2, "{lines:?}");
         let rule = lines
@@ -768,10 +792,13 @@ fn linked_flag(bound: bool, state: Hold) {
             .collect::<Vec<_>>()
             .into();
         host.tap(&approve, &yes);
-        assert!(!shop.flag().0);
+        assert_eq!(host.action_row(&task, "flag")["task"], "Can't tell");
+        let stored: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(stored["flags"]["menu"]["state"], "DISABLED");
         host.stop();
         return;
     }
+    assert!(!shop.flag().0);
     assert_eq!(
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
         name
@@ -954,6 +981,20 @@ fn stored_rule(case: &str) {
     returned::leave_out(&host, &task);
     let who = json!({"may":"by_itself","conditions":[{"field":"state","is":"open"}]});
     match case {
+        "elsewhere" | "ask here" => {
+            let by = json!({"merge":{"who":who}});
+            let owner = json!({"merge":{"who":{"may":"owner"}}});
+            if case == "elsewhere" {
+                differs(
+                    &host,
+                    json!({}),
+                    json!({"github.com/tide/clock":{"actions":by}}),
+                );
+            } else {
+                differs(&host, by, json!({at:{"actions":owner}}));
+            }
+            agree(&host);
+        }
         "place who" | "place moves" => {
             differs(
                 &host,
@@ -1024,6 +1065,20 @@ fn stored_rule(case: &str) {
     } else {
         "merge"
     };
+    if matches!(case, "elsewhere" | "ask here") {
+        assert_eq!(lines[0]["fact"]["kind"], "finish", "{lines:?}");
+        let mut yes = returned::yes(&page);
+        yes["effects"] = json!([lines[0]["fact"]]);
+        host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+        assert_eq!(host.action_row(&task, "merge")["task"], "Ask me");
+        desk.set("kind-moves", true);
+        look();
+        look();
+        assert!(acted().is_empty());
+        assert_eq!(desk.merges(), 0);
+        host.stop();
+        return;
+    }
     if case == "merged" {
         assert!(
             !says.contains("Orchard may merge") && !says.contains("will merge"),
@@ -1119,4 +1174,92 @@ fn stored_rule_when_closed_request_reopens() {
 #[test]
 fn stored_rule_when_request_has_merged() {
     stored_rule("merged");
+}
+
+#[test]
+fn stored_rule_when_only_another_repository_allows_it() {
+    stored_rule("elsewhere");
+    stored_rule("ask here");
+}
+
+fn unavailable_opening(named: bool, paused: bool) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    if named {
+        let was = json!({"host":"github.com","repository":"tide/timer","branch":"main"});
+        opens(&host, &project, &was, KIND);
+    }
+    allow(&host, &project, ("by_itself", false, false));
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::leave_data_out(&host, &task, || pause(&host, &project));
+    if !paused {
+        go_on(&host, &project);
+    }
+    let file = desk.place.data().join("kinds/pull/main.mjs");
+    let was = fs::read(&file).unwrap();
+    let first = kind(&host, KIND);
+    let agreed = || {
+        let now = kind(&host, KIND);
+        now["shown"] == first["shown"] && now["agreed"] == first["agreed"]
+    };
+    let mut new = was.clone();
+    new.extend(b"\n// Another line.\n");
+    fs::write(&file, new).unwrap();
+    until("another type", || !agreed());
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let lines = returned::plan(&host, &task, &page);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let fact = &lines[0]["fact"];
+    assert_eq!(fact["kind"], "open", "{lines:?}");
+    assert!(
+        text(&lines[0]["says"]).contains("opening a pull request can't be checked now"),
+        "{lines:?}"
+    );
+    assert_eq!(
+        &page["changes"][1]["afterApproval"]["accept"][0]["fact"],
+        fact
+    );
+    let path = format!("/api/tasks/{task}/approve");
+    let mut yes = returned::yes(&page);
+    assert_eq!(host.refused(&path, &yes).0, 409);
+    yes["effects"] = json!([{"kind":"finish","target":page["changes"][1]["afterApproval"]["endsWith"],"later":false,"then":[]}]);
+    assert_eq!(host.refused(&path, &yes).0, 409);
+    yes["effects"] = json!([fact]);
+    host.tap(&path, &yes);
+    assert!(desk.asked("create").is_empty());
+    for action in ["open", "push"] {
+        assert_eq!(host.action_row(&task, action)["task"], "Can't tell");
+    }
+    fs::write(&file, &was).unwrap();
+    until("the same type again", agreed);
+    let host = if paused {
+        go_on(&host, &project);
+        host
+    } else {
+        host.stop();
+        Orchard::start(&desk.place)
+    };
+    until("the opening", || !desk.asked("create").is_empty());
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(host.action_row(&task, "open")["task"], "By itself");
+    host.stop();
+}
+
+#[test]
+fn unavailable_opening_when_the_project_resumes() {
+    unavailable_opening(false, true);
+}
+
+#[test]
+fn unavailable_opening_when_the_host_restarts() {
+    unavailable_opening(true, false);
+}
+
+#[test]
+fn unavailable_opening_when_the_named_type_returns_before_resume() {
+    unavailable_opening(true, true);
 }

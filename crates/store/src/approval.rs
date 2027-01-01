@@ -245,6 +245,26 @@ impl ApprovalRules {
         if row.action == "merge" && self.merged {
             return Impossible;
         }
+        // After the first known place only the owner can confirm a move.
+        // Until then only the last confirmed place can regain its rights.
+        if there.place.counted().is_some() {
+            let here = |name: &String| there.place.is_known_at(name);
+            if row.place.as_ref().is_some_and(|name| !here(name)) {
+                return OwnerOnly;
+            }
+            // A choice for this place also overrides the default.
+            if row.number == 0
+                && row.place.is_none()
+                && self.stored.iter().any(|other| {
+                    other.task == row.task
+                        && other.number == 0
+                        && other.action == row.action
+                        && other.place.as_ref().is_some_and(here)
+                })
+            {
+                return OwnerOnly;
+            }
+        }
         let Some(one) = self
             .effective
             .iter()
@@ -256,31 +276,19 @@ impl ApprovalRules {
         if one.rule.number != row.number {
             return OwnerOnly;
         }
-        let at_place = |place: &String| {
-            matches!(there.place.counts(),
-            orchard_core::effective::Place::At(at) if at.to_lowercase() == place.to_lowercase())
-        };
-        // A place can change outside Orchard. Its choice can take over from the
-        // default and give way to it again. Both share override number zero.
-        let shadowed = row.number == 0
-            && row.place.is_none()
-            && self.stored.iter().any(|other| {
-                other.task == row.task
-                    && other.number == 0
-                    && other.action == row.action
-                    && other.place.as_ref().is_some_and(at_place)
-            });
-        if shadowed
-            || row.place.as_ref().is_some_and(|p| !at_place(p))
-            || one.standing.unplaced
-            || one.standing.rests
-        {
+        if one.standing.unplaced || one.standing.rests {
             return OnCard(None);
         }
         OnCard(Some(one))
     }
 
     pub fn account<T>(&self, rows: impl IntoIterator<Item = RuleOutcome<T>>) -> Option<Vec<T>> {
+        RuleOutcome::account(self.stored.len() + self.reviews.len(), rows)
+    }
+}
+
+impl<T> RuleOutcome<T> {
+    pub fn account(expected: usize, rows: impl IntoIterator<Item = Self>) -> Option<Vec<T>> {
         let mut card = Vec::new();
         let (mut owner, mut impossible) = (0, 0);
         for row in rows {
@@ -290,7 +298,7 @@ impl ApprovalRules {
                 RuleOutcome::Impossible => impossible += 1,
             }
         }
-        (card.len() + owner + impossible == self.stored.len() + self.reviews.len()).then_some(card)
+        (card.len() + owner + impossible == expected).then_some(card)
     }
 }
 
@@ -376,7 +384,7 @@ pub(crate) struct ApprovalState {
 }
 
 pub struct ApprovalEffects {
-    pub endings: Vec<(String, Option<ToCreate>)>,
+    pub endings: Vec<String>,
     pub openings: Vec<ToCreate>,
     pub resumes: Vec<SendingView>,
     pub starts: Vec<(ToStart, String, String)>,
@@ -500,13 +508,16 @@ impl ApprovalState {
         let after = Self::read(tx, space, task, links).await?;
         // The ordinary selection skips paused projects. For an ending, include what
         // the same right can send when the owner lets the project go on.
-        let endings = wishes::endings(tx, space, task, self.whole).await?;
+        let (endings, due): (Vec<_>, Vec<_>) = wishes::endings(tx, space, task, self.whole)
+            .await?
+            .into_iter()
+            .unzip();
         let openings = after
             .openings
             .into_iter()
-            .filter(|one| {
-                !self.openings.contains(one) && !endings.iter().any(|(id, _)| *id == one.result)
-            })
+            .filter(|one| !self.openings.contains(one) && !endings.contains(&one.result))
+            // A right is counted once, whether or not its change also finishes.
+            .chain(due.into_iter().flatten())
             .collect();
         let resumes = after
             .resumes
