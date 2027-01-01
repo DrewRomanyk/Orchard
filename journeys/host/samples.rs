@@ -844,6 +844,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         changes: None,
         names_changes: None,
         merge_history: None,
+        review_repairs: None,
         rules_rest: None,
         drafts: None,
         drafted_by: None,
@@ -3228,6 +3229,16 @@ pub fn full_task() -> Task {
         changes: Some(vec![task_change(ChangeState::Yours)]),
         names_changes: Some(named_changes()),
         rules_rest: Some(rules_rest()),
+        review_repairs: Some(vec![ReviewRepair {
+            accepted_at: s(AT),
+            owner: true,
+            head: s("71cc3117"),
+            attempt: 1,
+            writer: s("Aster"),
+            request: s("Keep the alarm on."),
+            state: s("Changing the work"),
+            draft: Some(s("71cc3117")),
+        }]),
         drafts: Some(AllowsDrafts {
             reviews: Some(HandleReviews {
                 phase_id: s("p1"),

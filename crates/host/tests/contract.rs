@@ -1244,6 +1244,7 @@ const PARTS: &[&str] = &[
     "KindSetting",
     "KindUse",
     "AllowsDrafts",
+    "ReviewRepair",
     "MayCreateNow",
     "MergeHold",
     "MergeOffer",

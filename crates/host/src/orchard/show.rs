@@ -766,6 +766,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         merge_history: None,
         rules_rest: None,
         drafts: None,
+        review_repairs: None,
         review: view.review.as_ref().map(super::reviews::shown),
         designing: design.designing.as_ref().map(|now| {
             let template = snapshot.as_ref().ok();

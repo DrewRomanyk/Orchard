@@ -644,17 +644,124 @@ fn an_unidentified_return_cannot_start_a_review_after_acceptance() {
     review_permissions(Some(true), Some("sign_out"));
 }
 
+#[test]
+fn an_inside_request_spends_one_try_and_needs_a_new_acceptance_before_replying() {
+    review_permissions(Some(true), Some("repair"));
+}
+
+#[test]
+fn even_with_a_reply_allowed_a_read_cannot_reopen_the_work() {
+    review_permissions(Some(true), Some("read_only"));
+}
+
+#[test]
+fn a_merge_with_no_known_outcome_prevents_a_repair() {
+    review_permissions(Some(true), Some("merge"));
+}
+
+#[test]
+fn a_repair_with_no_change_waits_for_the_owner_without_an_answer() {
+    review_permissions(Some(true), Some("unchanged"));
+}
+
+#[test]
+fn a_stopped_repair_loses_the_old_acceptance_and_cannot_be_merged() {
+    review_permissions(Some(true), Some("stopped"));
+}
+
+fn merge_tap(place: &Place, artifact: &str, version: &str, allowed: bool) {
+    use orchard_store::{ActionWords, NewAction, OfKind, Refusal, Store, Tap, Tapped};
+    let database = place.data().join("private/orchard.db");
+    let reading = place
+        .number("SELECT reading FROM artifacts WHERE kind='orchard/pull-request'")
+        .unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let store = Store::open(&database).await.unwrap();
+        let tap = Tap {
+            space: "home",
+            owner: "owner",
+            request: "merge-now",
+            sign_ins: &[],
+        };
+        let words = ActionWords {
+            title: "Merge".into(),
+            changes: "Merge".into(),
+            protects: "This commit".into(),
+            risk: None,
+            acts_as: None,
+            seen_by_others: true,
+            can_be_undone: false,
+        };
+        let action = NewAction {
+            artifact,
+            action: "merge",
+            runs: "merge",
+            given: &Default::default(),
+            input: &Default::default(),
+            version,
+            reading,
+            shown: "merge",
+            kind: &OfKind::default(),
+            words: &words,
+            operation: "merge-this",
+            proposal: None,
+            again_of: None,
+            names: &[],
+            places: &[],
+            tasks: &[],
+            retry_of: None,
+        };
+        let result = store.begin_action(tap, action, 1).await.unwrap();
+        if allowed {
+            assert!(matches!(result, Tapped::Done(_)), "{result:?}");
+        } else {
+            assert!(
+                matches!(result, Tapped::Refused(Refusal::Outdated)),
+                "{result:?}"
+            );
+        }
+        store.close().await;
+    });
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
     let program = review_build(&place);
     let workflow = one_step(&place);
     place.script("implement", WORKER);
-    place.script("review-request",r#"
+    let repair = matches!(
+        stop,
+        Some("repair" | "read_only" | "merge" | "unchanged" | "stopped")
+    );
+    if repair {
+        // $ids would also pick up the external comment IDs within the two messages.
+        place.script(
+            "implement",
+            &WORKER
+                .replace(
+                    "append quiet.txt An alarm still does.",
+                    match stop {
+                        Some("unchanged") => "",
+                        Some("stopped") => "finish",
+                        _ => "append quiet.txt An alarm still does.",
+                    },
+                )
+                .replace("== run 2", "== run 2\ncall get_brief {}")
+                .replace("\"$ids\"", r#"["m1","m2"]"#),
+        );
+        place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"inside","words":"Keep alarms on at night."},{"number":2,"opinion":"outside","words":"Adding a clock needs a new design."}]}
+finish
+"#);
+    } else {
+        place.script("review-request",r#"
 call get_brief {}
 call assess_review {"assessments":[{"number":1,"opinion":"question","words":"Alarms still ring."},{"number":2,"opinion":"outside","words":"Adding another clock needs a new design."}]}
 finish
 "#);
+    }
     let start = || Orchard::start_build(&program, &place, None);
     let orchard = start();
     let kinds = orchard.get("/api/kinds");
@@ -696,6 +803,12 @@ finish
         yes["reviews"]["answer"] = post.into();
     } else {
         yes.as_object_mut().unwrap().remove("reviews");
+    }
+    if repair && stop != Some("read_only") {
+        yes["reviews"]["repair"] = true.into();
+        yes["startsItself"]["tries"] = 0.into();
+        orchard.refused(&approve, &yes);
+        yes["startsItself"]["tries"] = 1.into();
     }
     orchard.tap(&approve, &yes);
     orchard.until_status(&task, STEP, "result");
@@ -747,7 +860,7 @@ finish
         });
         return;
     }
-    if let Some(action) = stop {
+    if let Some(action @ ("answer" | "start")) = stop {
         let path = format!("/api/projects/{project}/needs-person");
         let held = orchard.tap(&path, &json!({"action":action}));
         let choice = held
@@ -770,6 +883,15 @@ finish
     }
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+    if stop == Some("merge") {
+        merge_tap(
+            &place,
+            text(&first["artifactId"]),
+            text(&first["commit"]),
+            true,
+        );
+        place.sql("UPDATE artifact_actions SET state='unsure',merge_send='sent' WHERE operation='merge-this'");
+    }
     let orchard = start();
     if answer.is_none() || stop == Some("start") {
         look(&orchard, &change);
@@ -780,6 +902,100 @@ finish
         );
         assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
         assert!(service.questions("act").is_empty());
+        return;
+    }
+    if repair {
+        if matches!(stop, Some("merge" | "read_only")) {
+            until("the assessment reaches the owner", || {
+                place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-1'")
+                    == Some(1)
+            });
+            orchard.stop();
+            let database = place.data().join("private/orchard.db");
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let store = orchard_store::Store::open(&database).await.unwrap();
+                let pending = store
+                    .pending_reviews("home", Some(&task), i64::MAX)
+                    .await
+                    .unwrap();
+                assert!(pending.is_empty(), "{pending:?}");
+                store.close().await;
+            });
+            assert_eq!(place.number("SELECT count(*) FROM review_repairs"), Some(0));
+            assert_eq!(
+                place.number(
+                    "SELECT count(*) FROM results WHERE decision='accepted' AND NOT superseded"
+                ),
+                Some(1)
+            );
+            assert!(service.questions("act").is_empty());
+            return;
+        }
+        until("a repair or a referral", || {
+            *generation(&orchard.task(&task)) == 2
+                || place.number("SELECT count(*) FROM review_referrals") == Some(2)
+        });
+        let now = orchard.task(&task);
+        assert_eq!(*generation(&now), 2);
+        let past = &now["reviewRepairs"][0];
+        assert_eq!(past["head"], first["commit"]);
+        assert_eq!(past["attempt"], 1);
+        assert_eq!(past["owner"], true);
+        assert_eq!(past["writer"], "Sam");
+        assert_eq!(past["request"], "Do alarms still ring?");
+        assert!(past["acceptedAt"].is_string());
+        assert_eq!(
+            place.number("SELECT sum(review_rounds) FROM beforehand_phases"),
+            Some(1)
+        );
+        if stop == Some("stopped") {
+            until("it stopped", || {
+                orchard.task(&task)["reviewRepairs"][0]["state"] == "Repair stopped"
+            });
+            orchard.stop();
+            assert_eq!(
+                place.number(
+                    "SELECT count(*) FROM results WHERE decision='accepted' AND NOT superseded"
+                ),
+                Some(0)
+            );
+            merge_tap(
+                &place,
+                text(&first["artifactId"]),
+                text(&first["commit"]),
+                false,
+            );
+            assert!(service.questions("act").is_empty());
+            return;
+        }
+        orchard.until_status(&task, STEP, "result");
+        assert_eq!(
+            place.number(
+                "SELECT count(*) FROM results WHERE decision='accepted' AND NOT superseded"
+            ),
+            Some(0)
+        );
+        if stop == Some("unchanged") {
+            let state = orchard.task(&task);
+            assert_eq!(state["reviewRepairs"][0]["state"], "No change");
+            assert_eq!(state["reviewRepairs"][0]["draft"], first["commit"]);
+            assert!(service.questions("act").is_empty());
+            return;
+        }
+        let second = sent(&orchard, &service, &task);
+        assert_ne!(second["commit"], first["commit"]);
+        assert_eq!(second["artifactId"], first["artifactId"]);
+        look(&orchard, &change);
+        assert!(service.questions("act").is_empty());
+        orchard.accept(&task, STEP, true);
+        look(&orchard, &change);
+        until("an answer about the new work", || {
+            !service.questions("act").is_empty()
+        });
+        let answers = service.questions("act");
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["input"]["comment"], "line-0");
+        assert!(text(&answers[0]["input"]["text"]).contains(text(&second["commit"])));
         return;
     }
     if answer == Some(false) || stop == Some("answer") {

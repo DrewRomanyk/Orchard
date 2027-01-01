@@ -1087,6 +1087,20 @@ sent! {
         change_reviews: Vec<ChangeReview>,
         /// The owner allowed it with the design, and it counts now.
         drafts: AllowsDrafts,
+        /// Accepted work taken up again for a review. Newest first.
+        review_repairs: Vec<ReviewRepair>,
+    }
+
+    struct ReviewRepair {
+        accepted_at: String,
+        owner: bool,
+        head: String,
+        attempt: i64,
+        writer: String,
+        request: String,
+        state: String,
+        ;
+        draft: String,
     }
 
     /// What was sent of one change of a task, and what the owner said about its end.

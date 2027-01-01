@@ -345,6 +345,9 @@ async fn why_owner(
     yes: i64,
     touched: Option<&Touched>,
 ) -> Result<Option<String>> {
+    if crate::review_requests::needs_acceptance(tx, space, &found.phase, found.generation).await? {
+        return Ok(Some("Review the work changed for the pull request.".into()));
+    }
     // Whatever the yes allows and however good it is.
     if let Some(held) = held(tx, space, Action::Accept, About::Phase(&found.phase)).await? {
         return Ok(Some(held.says()));

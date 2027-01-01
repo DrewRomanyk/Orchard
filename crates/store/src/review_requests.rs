@@ -1,7 +1,10 @@
 //! The read-only part of a return to an accepted draft. A worker can name only the numbers
 //! in its own brief. Its assessment has no destination, no authority and no operation ID.
 
+mod repair;
 use orchard_core::review_requests::Opinion;
+pub use repair::RepairHistory;
+pub(crate) use repair::{changing, needs_acceptance};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
@@ -295,6 +298,8 @@ pub struct PendingReview {
     pub person: Option<String>,
     pub asks: Asks,
     pub permission: i64,
+    starts_with: i64,
+    pub same_model: bool,
     pub link: String,
     pub head: String,
     pub result: String,
@@ -313,6 +318,7 @@ pub struct PendingReview {
     pub comments: Vec<(String, String)>,
     pub words: Option<String>,
     pub next: Next,
+    repaired: bool,
     reader: Option<String>,
     action: Option<String>,
     reading: i64,
@@ -334,6 +340,16 @@ async fn pending(
     task: Option<&str>,
     now: i64,
 ) -> Result<Vec<PendingReview>> {
+    current(tx, space, task, now, None).await
+}
+
+async fn current(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    now: i64,
+    launching: Option<i64>,
+) -> Result<Vec<PendingReview>> {
     let mut found = vec![];
     let rows = sqlx::query(concat!(
         include_str!("reviews_due.sql"),
@@ -348,6 +364,7 @@ async fn pending(
     ))
     .bind(space)
     .bind(task)
+    .bind(launching)
     .fetch_all(&mut *tx)
     .await?;
     for row in rows {
@@ -374,22 +391,25 @@ async fn pending(
         let thread: String = row.try_get("thread")?;
         let permission: i64 = row.try_get("permission")?;
         let (answered, disagreed):(i64,bool)=sqlx::query_as(
-            "SELECT count(*) FILTER(WHERE x.state='did'),coalesce(max(x.state='did' AND q.opinion='disagree'),0) FROM review_questions q
+            "SELECT count(*) FILTER(WHERE (x.state='did' OR f.seq IS NOT NULL) AND q.seq<>?4),coalesce(max(x.state='did' AND q.opinion='disagree'),0) FROM review_questions q
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch
             LEFT JOIN artifact_actions x ON x.space=q.space AND x.id=q.action
+            LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
             WHERE q.space=? AND b.allowed_by=? AND q.thread=?")
-            .bind(space).bind(permission).bind(&thread).fetch_one(&mut *tx).await?;
+            .bind(space).bind(permission).bind(&thread).bind(row.try_get::<i64,_>("seq")?).fetch_one(&mut *tx).await?;
         let link: String = row.try_get("link")?;
         let result: String = row.try_get("result")?;
         let sending: String = row.try_get("sending")?;
         let head: String = row.try_get("commit_id")?;
         let updated: String = row.try_get("updated")?;
         let reader: Option<String> = row.try_get("reader")?;
+        let repaired: bool = row.try_get("repaired")?;
         if reader.is_some()
-            && (row.try_get::<&str, _>("read_head")? != head
+            && ((!repaired
+                && (row.try_get::<&str, _>("read_head")? != head
+                    || row.try_get::<&str, _>("read_result")? != result
+                    || row.try_get::<&str, _>("read_sending")? != sending))
                 || row.try_get::<&str, _>("read_link")? != link
-                || row.try_get::<&str, _>("read_result")? != result
-                || row.try_get::<&str, _>("read_sending")? != sending
                 || row.try_get::<&str, _>("was")? != updated
                 || row.try_get::<&str, _>("conversation")? != json(&comments))
         {
@@ -401,6 +421,8 @@ async fn pending(
                 "did" => Progress::Answered,
                 _ => Progress::Unknown,
             }
+        } else if repaired {
+            Progress::Repaired
         } else if let Some(said) = row.try_get::<Option<&str>, _>("opinion")? {
             Progress::Read(opinion(said))
         } else if reader.is_none() {
@@ -418,6 +440,21 @@ async fn pending(
         };
         let can_reply =
             row.try_get("answer")? && held(tx, space, Action::Answer, about).await?.is_none();
+        let repair: bool = row.try_get("repair")?;
+        let mut tries_left = 0;
+        let mut merging = false;
+        if repair && progress == Progress::Read(Opinion::Inside) {
+            tries_left = repair::allowance(
+                tx,
+                space,
+                &task,
+                row.try_get("builder")?,
+                row.try_get("starts_with")?,
+            )
+            .await?
+            .map_or(0, |(_, remaining)| remaining);
+            merging = repair::merging(tx, space, &artifact).await?;
+        }
         let next = next(Standing {
             own: true,
             current: true,
@@ -425,9 +462,9 @@ async fn pending(
             evaluate: true,
             wait: row.try_get("working")? || now.saturating_sub(seen) < 30_000 || read < seen,
             reply: can_reply,
-            repair: false,
-            tries_left: 0,
-            merging: false,
+            repair,
+            tries_left,
+            merging,
             starts_left: row.try_get("left")?,
             rounds: row.try_get("rounds")?,
             answered,
@@ -438,9 +475,11 @@ async fn pending(
             task,
             artifact,
             permission,
+            starts_with: row.try_get("starts_with")?,
+            same_model: row.try_get("same_model")?,
             link,
             result,
-            head,
+            head: head.clone(),
             sending,
             thread,
             updated,
@@ -463,7 +502,12 @@ async fn pending(
             seq: row.try_get("seq")?,
             entry: row.try_get("entry")?,
             writer: row.try_get("by_id")?,
-            words: row.try_get("words")?,
+            repaired,
+            words: if repaired {
+                Some(format!("Updated in {head}."))
+            } else {
+                row.try_get("words")?
+            },
             action: row.try_get("action")?,
             reading: row.try_get("reading")?,
         });
@@ -676,9 +720,11 @@ impl Store {
             .bind(space).bind(&id).bind(&one.artifact).bind(values_json(answer.input))
             .bind(&one.head).bind(&one.digest).bind(json(answer.words)).bind(answer.operation)
             .bind(&one.task).bind(now).bind(one.reading).bind(values_json(answer.settings)).execute(&mut *tx).await?;
-        let saved = sqlx::query(
-            "UPDATE review_questions SET action=? WHERE space=? AND seq=? AND action IS NULL",
-        )
+        let saved = sqlx::query(if one.repaired {
+            "UPDATE review_repairs SET action=? WHERE space=? AND seq=? AND action IS NULL"
+        } else {
+            "UPDATE review_questions SET action=? WHERE space=? AND seq=? AND action IS NULL"
+        })
         .bind(&id)
         .bind(space)
         .bind(one.seq)
@@ -745,8 +791,9 @@ impl Store {
         artifact: &str,
     ) -> Result<Vec<ReviewNote>> {
         let rows=sqlx::query("WITH notes AS (
-            SELECT b.allowed_by,q.thread,q.seq,q.words,q.action FROM review_batches b
-                JOIN review_questions q ON q.space=b.space AND q.batch=b.id WHERE b.space=?1
+            SELECT b.allowed_by,q.thread,q.seq,q.words,coalesce(q.action,f.action) AS action FROM review_batches b
+                JOIN review_questions q ON q.space=b.space AND q.batch=b.id
+                LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq WHERE b.space=?1
             UNION ALL SELECT allowed_by,thread,seq,NULL,NULL FROM review_referrals WHERE space=?1)
             SELECT n.thread,o.reason,n.words,n.seq,e.entry,CASE WHEN x.state='did' THEN x.entry END AS answer
             FROM notes n JOIN review_rights a ON a.number=n.allowed_by AND a.space=?1 AND a.task=?2

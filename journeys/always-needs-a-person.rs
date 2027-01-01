@@ -794,6 +794,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "start_is_kept",
             "start_approved",
             "begin_review",
+            "begin_review_repair",
             "may_read_reviews",
             "continue_awaited",
             "go_on_after_limit",

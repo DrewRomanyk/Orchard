@@ -1036,6 +1036,10 @@ const STILL: &[(&str, &str)] = &[
         "may_read_reviews",
         "a dropped task loses the approval to start",
     ),
+    (
+        "begin_review_repair",
+        "requires live approval and accepted work on an open draft",
+    ),
     ("reviews_to_read", "no brief after the drop"),
     ("assess_reviews", "no assessment after the drop"),
     (

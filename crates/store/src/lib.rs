@@ -176,7 +176,8 @@ pub use results::{
     NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
 pub use review_requests::{
-    PendingReview, ReviewAnswer, ReviewNote, ReviewPermission, ReviewReading, ReviewToAssess,
+    PendingReview, RepairHistory, ReviewAnswer, ReviewNote, ReviewPermission, ReviewReading,
+    ReviewToAssess,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{

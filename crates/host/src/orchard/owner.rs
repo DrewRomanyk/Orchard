@@ -827,6 +827,22 @@ impl Orchard {
                 .get_or_insert_with(|| "Supplied version".into())
                 .push_str(" (newer copy saved)");
         }
+        let repairs = self.store.repair_history(SPACE, &view.summary.id).await?;
+        shown.review_repairs = (!repairs.is_empty()).then(|| {
+            repairs
+                .into_iter()
+                .map(|one| ReviewRepair {
+                    accepted_at: one.accepted_at,
+                    owner: one.owner,
+                    head: one.head,
+                    attempt: one.attempt,
+                    writer: one.writer,
+                    request: one.request,
+                    state: one.state,
+                    draft: one.draft,
+                })
+                .collect()
+        });
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
             reviews: one.reviews.map(|right| HandleReviews {

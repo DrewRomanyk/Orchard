@@ -1171,6 +1171,26 @@ impl Orchard {
                 ));
             }
         }
+        let _repair = if let Some(artifact) = self.store.repair_artifact(worker).await? {
+            let all = self.all_kinds().await?;
+            let turn = self.artifacts.turn(&artifact).await;
+            self.look_with(&turn, &all, &artifact).await?;
+            let owner = self.owner_turn.lock().await;
+            let current = self.usable(account).await?;
+            if !self
+                .store
+                .repair_still_allowed(worker, self.tools.policy(&current))
+                .await?
+            {
+                return Err(Refusal::new(
+                    Problem::Blocked,
+                    "The request or its repair permission changed.",
+                ));
+            }
+            Some((turn, owner))
+        } else {
+            None
+        };
         fault::point("asked again");
         // No newer observation can pass the last check before the guard releases the agent.
         let observation = self
@@ -1207,6 +1227,7 @@ impl Orchard {
         let Some((run, events)) = runner(go).await? else {
             return Ok(Started::Stopped);
         };
+        drop(_repair);
         drop(observation);
         fault::point("agent runs");
         if talk.goes_on

@@ -10,6 +10,18 @@ use crate::{
     types::{Problem, Refusal},
 };
 
+pub(super) fn to_read(request: orchard_store::ReviewToAssess) -> ReviewToRead {
+    ReviewToRead {
+        number: request.number,
+        place: request.place,
+        comments: request
+            .comments
+            .into_iter()
+            .map(|(author, text)| ReviewComment { author, text })
+            .collect(),
+    }
+}
+
 impl Orchard {
     pub(super) async fn brief_with_reviews(&self, worker: &Holder, task: &str) -> Reply<Brief> {
         let reading = self.store.reviews_to_read(worker).await?.ok_or_else(over)?;
@@ -19,19 +31,7 @@ impl Orchard {
             .await?
             .filter(|one| one.publication == reading.publication)
             .ok_or_else(over)?;
-        let review_requests = reading
-            .requests
-            .into_iter()
-            .map(|request| ReviewToRead {
-                number: request.number,
-                place: request.place,
-                comments: request
-                    .comments
-                    .into_iter()
-                    .map(|(author, text)| ReviewComment { author, text })
-                    .collect(),
-            })
-            .collect();
+        let review_requests = reading.requests.into_iter().map(to_read).collect();
         Ok(Brief {
             task: Some(BriefTask {
                 title: view.summary.title.clone(),
@@ -198,10 +198,69 @@ impl Orchard {
                     self.refer_review(one, Owner::NoStart).await?;
                 }
             }
-            Next::Repair => self.refer_review(one, Owner::Repair).await?,
+            Next::Repair => {
+                if let Err(why) = self.repair_review(one).await {
+                    if matches!(why.error, Problem::Busy | Problem::Failed) {
+                        return Err(why);
+                    }
+                    self.refer_review(one, Owner::Repair).await?;
+                }
+            }
             Next::Ask(reason) => self.refer_review(one, reason).await?,
             Next::Reply => self.reply_to_review(one, &all, turn).await?,
             Next::Wait | Next::Quiet => {}
+        }
+        Ok(())
+    }
+
+    async fn repair_review(&self, one: &PendingReview) -> Reply<()> {
+        let (view, position) = self.phase_in_task(&one.builder).await?;
+        if !self.has_settled(&one.builder, view.phases[position].blocked)? {
+            return Ok(());
+        }
+        let account = self.account(&one.account).await?;
+        self.is_not_known_to_be_kept(&account).await?;
+        let room = self.disk_for_start(&view.summary.project).await?;
+        let attempt = self.attempt(&view, super::first::StartedBy::Itself);
+        self.look_before_start(&view, &attempt).await?;
+        self.ask_right_now(&one.account).await?;
+        self.name_when_asked(&one.account).await?;
+        let rest = self.leaves_the_rest(&account).await?;
+        let bound = Bound {
+            phase: &one.builder,
+            account: &account,
+            asks: &one.asks,
+            person: one.person.as_deref(),
+            limited: false,
+            same: one.same_model,
+        };
+        self.resolve_bound(bound, When::Approved(Moment::Retry))
+            .await?;
+        let _owner = self.owner_turn.lock().await;
+        let account = self.usable(&one.account).await?;
+        let who = self.tools.who(&one.account);
+        if self.is_closing() || who != one.person || !self.still_leaves_the_rest(&account, rest)? {
+            return Ok(());
+        }
+        let (view, position) = self.phase_in_task(&one.builder).await?;
+        if let Some(base) = &view.phases[position].base {
+            self.has_its_merges(&view, position, base, None).await?;
+        }
+        let order = self.order(
+            &account,
+            view.yes_for(position),
+            view.summary.plan.version,
+            &one.asks,
+        );
+        if let Some(worker) = self
+            .store
+            .begin_review_repair(SPACE, one, order, now())
+            .await?
+        {
+            self.launch_with(worker, account.id, who, Some(room));
+            self.changed();
+        } else {
+            self.refer_review(one, Owner::Repair).await?;
         }
         Ok(())
     }

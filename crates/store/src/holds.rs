@@ -637,7 +637,11 @@ pub(crate) async fn read_hold(
     Ok(())
 }
 
-async fn waiting(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+pub(crate) async fn waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
     sqlx::query_scalar("SELECT look_after_hold IS NOT NULL FROM artifacts WHERE space=? AND id=?")
         .bind(space)
         .bind(artifact)
@@ -1010,6 +1014,9 @@ pub(crate) async fn merge_gate(
     if hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await? {
         return Ok(Some(Refusal::Held));
     }
+    if crate::review_requests::changing(tx, space, artifact).await? {
+        return Ok(Some(Refusal::Outdated));
+    }
     let now = says_now(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
     let held = match (held_there(kind.1.merge.as_ref(), &now), other) {
@@ -1226,7 +1233,7 @@ impl Store {
 }
 
 /// The page shows only recent actions. An earlier request can still merge a change outside Orchard.
-async fn under_way(
+pub(crate) async fn under_way(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
