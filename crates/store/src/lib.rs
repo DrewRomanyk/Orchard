@@ -66,6 +66,8 @@ mod tries;
 mod values;
 mod waits;
 mod who_accepts;
+mod workflow_versions;
+pub use workflow_versions::{NewWorkflowVersion, WorkflowVersion};
 mod wishes;
 mod without_plugins;
 mod words;
@@ -154,8 +156,8 @@ pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
-    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
-    Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, PackOrigin,
+    ProposalView, Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
@@ -259,7 +261,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 112; // the sign-in for questions and logs
+pub const VERSION: i64 = 112; // the sign-in for automatic starts
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;

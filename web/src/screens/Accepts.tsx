@@ -18,6 +18,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
 import { accountName, list, needWord, packFrom, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, acceptsOf, choiceFor, draftOf, fits, isForLead, placeWords, reviewed, standing, stateOf, suggestedOf, withChoice, type Choice as Chosen, type Draft } from "./acceptDraft.ts";
+import { withCopies } from "./workflowDraft.ts";
 import { Compared } from "./DesignView.tsx";
 
 const QUIET = "text-sm text-muted-foreground";
@@ -29,12 +30,12 @@ const seenOf = (was: { number: number; endedAt: string | undefined }): SeenSetti
 
 /** The workflow that is open stands in the address, so that Back and a bookmark find it again. */
 export function AcceptsPage({ id, params }: { id: string; params: URLSearchParams }) {
-  const all = together({ projects: useRead(paths.read.projects), accepts: useRead(paths.read.accepts(id)), packs: useRead(paths.read.packs), accounts: useRead(paths.read.accounts) });
+  const all = together({ projects: useRead(paths.read.projects), accepts: useRead(paths.read.accepts(id)), packs: useRead(paths.read.packs), copies: useRead(paths.read.workflowCopies), accounts: useRead(paths.read.accounts) });
   return (
     <WaitPage of={all} name="project">
       {({ projects, ...facts }) => {
         const project = projects.find((one) => one.id === id);
-        return project ? <Accepts project={project} {...facts} open={params.get("workflow") ?? undefined} /> : <Missing title="This project does not exist" />;
+        return project ? <Accepts project={project} {...facts} packs={withCopies(facts.packs, facts.copies, id)} open={params.get("workflow") ?? undefined} /> : <Missing title="This project does not exist" />;
       }}
     </WaitPage>
   );
@@ -109,15 +110,15 @@ export function AcceptsPanel({ of }: { of: string }) {
 const NOTHING = "This project or this workflow does not exist any more.";
 
 function InPanel({ project: id, workflow }: { project: string; workflow: string }) {
-  const all = together({ projects: useRead(paths.read.projects), accepts: useRead(paths.read.accepts(id)), packs: useRead(paths.read.packs), accounts: useRead(paths.read.accounts) });
+  const all = together({ projects: useRead(paths.read.projects), accepts: useRead(paths.read.accepts(id)), packs: useRead(paths.read.packs), copies: useRead(paths.read.workflowCopies), accounts: useRead(paths.read.accounts) });
   // Closed first where the text has changed, because then the owner looks at that before they choose.
   const [chosen, choose] = useState<boolean>();
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-4 py-4">
       <Wait of={all} what="who accepts">
-        {({ projects, accepts, packs, accounts }) => {
+        {({ projects, accepts, packs, copies, accounts }) => {
           const project = projects.find((one) => one.id === id);
-          const pack = packs.find(({ workflows }) => workflows.some((one) => one.id === workflow));
+          const pack = withCopies(packs, copies, id).find(({ workflows }) => workflows.some((one) => one.id === workflow));
           if (!project || !pack) return <p className="text-muted-foreground">{NOTHING}</p>;
           const { lead } = project;
           const setting = accepts.settings.find((one) => one.workflow === workflow);
@@ -219,7 +220,7 @@ function Again({ project, lead, set, write, children }: { write: Write; project:
 /** So many lines stand there at once. More of them unfold. */
 const FEW = 12;
 
-function Changes({ all }: { all: WorkflowChange[] }) {
+export function Changes({ all }: { all: WorkflowChange[] }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
       <h3 className="font-semibold">What changed</h3>

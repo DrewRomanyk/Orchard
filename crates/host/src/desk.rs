@@ -209,6 +209,8 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        workflow_copies() -> Vec<WorkflowCopy>;
+        save_workflow(owner: &str, scope: &str, save: SaveWorkflow) -> Vec<WorkflowCopy>;
         /// How many tasks use each workflow now.
         workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
@@ -1366,6 +1368,8 @@ told! {
     }
 
     struct OfferedWorkflow {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
         id: Id,
         name: String,
         description: String,
@@ -1615,6 +1619,7 @@ taken! {
     struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
+        fingerprint: Option<String>,
         key: String,
         title: String,
         outcome: String,

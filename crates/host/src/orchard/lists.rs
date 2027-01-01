@@ -6,7 +6,7 @@ use orchard_core::{
     point::Point as Reached,
     wait::{Step, Wait},
 };
-use orchard_packs::{Pack, Snapshot, visible};
+use orchard_packs::{Snapshot, visible};
 use orchard_store::{
     Advice, GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, Part, ProposalView,
     Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
@@ -31,10 +31,14 @@ pub fn nothing_kept(why: &str) -> Refusal {
 }
 
 /// Those that the list names, as they are now. One that Orchard does not have is left out.
-pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
+pub fn workflows(
+    list: &ProposeTasks,
+    project: &str,
+    flows: &super::workflows::Workflows,
+) -> Workflows {
     let named = list.tasks.iter().filter_map(|line| {
         let id = &line.workflow;
-        let kept = packs.iter().find_map(|pack| brief::kept(pack, id, own))?;
+        let kept = flows.resolve(project, id)?;
         let parts = optional::parts(&kept.workflow);
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
@@ -49,6 +53,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
             skills: step.skills,
         });
         let workflow = Workflow {
+            origin: Some(kept.origin),
             name: kept.workflow.name,
             snapshot: kept.text,
             phases: phases.collect(),
@@ -78,6 +83,13 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         );
         return Err(nothing_kept(&why));
     };
+    let expected = super::workflows::label(&workflow.snapshot)
+        .map(|_| crate::secret::hash(&workflow.snapshot));
+    if task.fingerprint != expected {
+        return Err(nothing_kept(
+            "The workflow changed. Call read_plan and send a new list with its fingerprint.",
+        ));
+    }
     let waits = task
         .waits
         .into_iter()
@@ -261,11 +273,10 @@ pub fn state(view: &ProposalView) -> ProposalState {
     }
 }
 
-/// `packs` are those of now.
-pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> Proposal {
+pub fn shown(view: ProposalView, tasks: &[TaskLine]) -> Proposal {
     let names = Names::of(&view, tasks);
     let lines = view.list.tasks.iter();
-    let tasks = lines.map(|line| names.line(line, &view, packs)).collect();
+    let tasks = lines.map(|line| names.line(line, &view)).collect();
     Proposal {
         number: view.number,
         tasks,
@@ -299,10 +310,8 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
     }
 }
 
-fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWorkflow {
+fn workflow(id: &str, view: &ProposalView) -> ProposalWorkflow {
     let kept = view.workflows.get(id);
-    let has = |pack: &&types::Pack| pack.workflows.iter().any(|one| one.id == id);
-    let pack = packs.iter().find(has);
     let phases = kept.map_or(&[][..], |one| &one.phases).iter();
     let parts = kept.map_or(&[][..], |one| &one.optional);
     let is_optional =
@@ -323,6 +332,8 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         accept: None,
     });
     ProposalWorkflow {
+        version: kept.and_then(|w| super::workflows::label(&w.snapshot)),
+        stale: None,
         lead_by_hand: view.lead_may_accept.get(id).cloned(),
         checks_together: kept
             .filter(|_| !view.lead_may_accept.contains_key(id))
@@ -338,7 +349,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         // The ID begins with it.
         pack: id.split('/').next().unwrap_or(id).into(),
         phases: phases.collect(),
-        pack_from: pack.map(|pack| pack.from),
+        pack_from: kept.and_then(|one| one.origin).map(show::pack_from),
     }
 }
 
@@ -382,7 +393,7 @@ impl<'a> Names<'a> {
         phase.map_or("A phase", |phase| &phase.name)
     }
 
-    fn line(&self, line: &Line, view: &ProposalView, packs: &[types::Pack]) -> ProposalLine {
+    fn line(&self, line: &Line, view: &ProposalView) -> ProposalLine {
         let own = On::New(line.key.clone());
         let reached = view.reached.get(&line.key).into_iter().flatten();
         let waits = line.waits.iter().zip(reached).map(|(wait, reached)| {
@@ -463,7 +474,7 @@ impl<'a> Names<'a> {
         });
         let parts = self.workflows.get(&line.workflow);
         let parts = parts.map_or(&[][..], |one| &one.optional);
-        let workflow = workflow(&line.workflow, view, packs);
+        let workflow = workflow(&line.workflow, view);
         ProposalLine {
             waits: waits.collect(),
             key: line.key.clone(),

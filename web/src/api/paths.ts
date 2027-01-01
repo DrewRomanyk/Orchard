@@ -6,6 +6,7 @@ function segment(id: T.Id): string {
   return encodeURIComponent(/^\.*$/.test(id) ? "_" : id);
 }
 
+export const saveWorkflow = (scope: string) => `/api/workflow-copies/${segment(scope)}`;
 export const task = (id: T.Id) => `/api/tasks/${segment(id)}`;
 export const phase = (id: T.Id) => `/api/phases/${segment(id)}`;
 export const request = (id: T.Id) => `/api/requests/${segment(id)}`;
@@ -65,6 +66,7 @@ export const read = {
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
   /** One that no open task uses is not among them. */
+  workflowCopies: "/api/workflow-copies" as Read<T.WorkflowCopy[]>,
   workflowUses: "/api/workflow-uses" as Read<T.WorkflowUse[]>,
   tasks: (id: T.Id) => `${project(id)}/tasks` as Read<T.TaskSummary[]>,
   allTasks: "/api/tasks" as Read<T.TaskSummary[]>,

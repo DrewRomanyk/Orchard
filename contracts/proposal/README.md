@@ -9,6 +9,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | Field | Meaning |
 |---|---|
 | `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
+| `fingerprint` | When `read_plan` gives one with the workflow, send it unchanged. If the copy changed, read the plan again and send a new list. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `design.draft` | In place of `design.text`: the number of a [draft of a connected tool](../reader/README.md) that the owner gave the Lead. The design is then exactly that text, which the Host fills in. |
