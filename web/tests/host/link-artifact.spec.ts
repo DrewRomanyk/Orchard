@@ -40,7 +40,7 @@ test.describe("A published change", () => {
     await page.goto(`${orchard.url}#/tasks/${task.id}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
     const pull = page.getByRole("main").getByRole("region", { name: /#212/ });
-    await pull.getByText("2 review conversations").click();
+    await pull.locator("summary").getByText("2 review conversations", { exact: true }).click();
     const open = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Open", exact: true }) });
     await expect(open).toContainText("mira");
     await expect(open).toContainText("src/reminders.js:2");

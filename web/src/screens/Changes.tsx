@@ -207,13 +207,13 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         <div className="px-4 pb-2">
           {conversationsUnread && <p className="note">{shown ? "Some review conversations are unavailable." : "Cannot read review conversations now."}</p>}
           {!shown && conversationCount !== undefined && <p>{conversationsUnread ? "Last seen · " + count(total, "review conversation") : titleOfReviews}</p>}
-          {shown > 0 && <More title={titleOfReviews}>{() => conversations?.map(({ id, resolved, outdated, partial, comments, place }) => (
+          <More key={sent.artifactId} hidden={!shown} title={titleOfReviews}>{() => conversations?.map(({ id, resolved, outdated, partial, comments, place }) => (
             <section key={id} className="grid min-w-0 gap-2">
               <h4 className="font-semibold">{resolved ? "Resolved" : "Open"}{outdated && " · Line changed"}{!comments.length ? " · Comments unavailable" : partial && " · Some comments missing"}</h4>
               {!comments.length && place && <code className="wrap-anywhere"><Inert text={place} /></code>}
               {comments.map((comment) => <Entry key={comment.id} entry={comment} outside />)}
             </section>
-          ))}</More>}
+          ))}</More>
           {artifact?.readAt && <p className="text-sm text-muted-foreground">Last read <When at={artifact.readAt} /></p>}
         </div>
       )}
