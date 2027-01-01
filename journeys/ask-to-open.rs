@@ -271,17 +271,35 @@ fn the_task_names_the_rule_that_opens_and_comments_without_a_tap() {
 
 #[test]
 fn the_task_names_the_agent_who_can_comment_before_opening() {
+    fn allow_comment(host: &Orchard, project: &str, who: &str) {
+        let mut comment = rule_by_itself(host, "comment");
+        comment["who"] = who.into();
+        comment["input"] = json!([{"name":"text","is":"Checked"}]);
+        host.tap(&format!("/api/projects/{project}/rules"), &comment);
+    }
     for (who, source) in [("lead", "Lead"), ("worker", "Worker")] {
         let (desk, host, project) = begun(None);
         host.add_lead(&project);
         let task = host.add_task(&project, "Alarms");
-        let mut comment = rule_by_itself(&host, "comment");
-        comment["who"] = who.into();
-        comment["input"] = json!([{"name":"text","is":"Checked"}]);
-        host.tap(&format!("/api/projects/{project}/rules"), &comment);
+        allow_comment(&host, &project, who);
         let row = host.action_row(&task, "comment");
         assert_eq!(row["task"], "By itself", "{row}");
         assert_eq!(row["source"], source, "{row}");
+        assert_eq!(desk.comments(), 0);
+        host.stop();
+
+        let (desk, host, project) = with_request_rules();
+        host.add_lead(&project);
+        let linked = host.add_task(&project, "Timers");
+        linked_request(&desk, &host, &linked, false, 1, 0);
+        allow_comment(&host, &project, who);
+        let both = host.action_row(&linked, "comment");
+        assert_eq!(both["task"], "By itself", "{both}");
+        assert_eq!(
+            both["source"],
+            format!("{source} · Ask me for “By hand”"),
+            "{both}"
+        );
         assert_eq!(desk.comments(), 0);
     }
 }
@@ -3400,4 +3418,179 @@ finish
         body["resultId"]
     );
     orchard.stop();
+}
+
+fn with_request_rules() -> (Desk, Orchard, String) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    pull_kind(&desk);
+    let path = desk.place.data().join("kinds/pull/kind.json");
+    let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    kind["actions"].as_array_mut().unwrap().push(json!({
+        "name": "label", "title": "Label", "says": "Adds a label.", "input": [],
+        "asksBefore": true, "changes": "It has a label.", "protects": "Nothing.",
+        "seenByOthers": true, "canBeUndone": true
+    }));
+    fs::write(path, kind.to_string()).unwrap();
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    (desk, host, project)
+}
+
+fn request_rules(host: &Orchard, project: &str, draft: bool) {
+    for name in ["comment", "label", "merge"] {
+        let mut rule = rule_by_itself(host, name);
+        if name == "comment" {
+            rule["input"] = json!([{"name":"text","is":"Checked"}]);
+        }
+        host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    }
+    allow(host, project, ("by_itself", draft, false));
+}
+
+fn request_rows(host: &Orchard, task: &str, asks_for_other: &[&str]) {
+    for action in ["comment", "change", "ready", "merge"] {
+        let row = host.action_row(task, action);
+        if action == "ready" {
+            assert_eq!(row["task"], "Ask me", "{row}");
+        } else {
+            assert_eq!(row["task"], "By itself", "{row}");
+            if asks_for_other.contains(&action) {
+                assert!(
+                    text(&row["source"]).contains("Ask me for “By hand”"),
+                    "{row}"
+                );
+            }
+        }
+    }
+}
+
+fn actions_on(desk: &Desk, number: usize, allowed: &[&str]) {
+    for action in ["comment", "label", "ready", "merge"] {
+        let id = format!("node-{number}");
+        let count = || {
+            desk.read(&format!("{action}s"))
+                .lines()
+                .filter(|line| *line == id)
+                .count()
+        };
+        if allowed.contains(&action) {
+            until(&format!("{action} on #{number}"), || count() > 0);
+        }
+        assert_eq!(
+            count(),
+            usize::from(allowed.contains(&action)),
+            "{action} on #{number}"
+        );
+    }
+}
+
+#[test]
+fn the_request_that_can_open_counts_beside_each_link() {
+    for (linked, asks, acts) in [
+        ("none", &[][..], &[][..]),
+        ("allowed", &[], &["comment", "label", "merge"]),
+        ("held", &["merge"], &["comment", "label"]),
+        ("without access", &["comment", "change"], &["merge"]),
+    ] {
+        let (desk, host, project) = with_request_rules();
+        let (task, path, _) = last_of(&host, &project);
+        if linked != "none" {
+            let other = linked_request(&desk, &host, &task, false, 1, 0);
+            let at = format!("/api/artifacts/{}", text(&other["id"]));
+            if linked == "held" {
+                host.tap(&format!("{at}/hold"), &json!({}));
+            }
+            if linked != "without access" {
+                for action in ["comment", "change"] {
+                    let link = &host.get(&at)["links"][0];
+                    host.tap(&format!("/api/links/{}/access", text(&link["id"])),
+                        &json!({"number":link["number"],"shown":link["access"]["shown"],"action":action,"allow":true}));
+                }
+            }
+        }
+        request_rules(&host, &project, false);
+        actions_on(&desk, 42, acts);
+        request_rows(&host, &task, asks);
+        let (_, tap) = decide(&host.task(&task), "Review", "accept");
+        host.tap(&path, &tap);
+        actions_on(&desk, 7, &["comment", "label", "merge"]);
+        actions_on(&desk, 42, acts);
+        request_rows(&host, &task, asks);
+        host.stop();
+    }
+}
+
+#[test]
+fn each_change_can_get_its_own_request() {
+    for stood in ["closed", "merged"] {
+        let (desk, host, project) = with_request_rules();
+        desk.set("kind-counts", true);
+        request_rules(&host, &project, false);
+        let design = TWO_CHANGES.replace("stands on: data", "stands on: nothing");
+        let task = host.draft_task(&project, "Two", SMALL_CHANGE, &design);
+        let before = host.task(&task);
+        let mut yes = approval(&before);
+        yes["changes"] = read_changes(&before);
+        host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+        for index in 0..2 {
+            let mine = || of(&host.task(&task), index);
+            request_rows(&host, &task, &[]);
+            for name in ["Implement", "Verify", "Review"] {
+                let (path, body) = start(&mine(), name);
+                host.tap(&path, &body);
+                until("the result and its checks", || {
+                    let task = mine();
+                    let step = phase(&task, name);
+                    step["status"] == "result"
+                        && step.get("handoffBlocked").is_none()
+                        && checks_ended(step)
+                });
+                let (path, body) = decide(&mine(), name, "accept");
+                host.tap(&path, &body);
+            }
+            actions_on(&desk, 7 + index, &["comment", "label", "merge"]);
+            if index == 0 {
+                at_github(&desk, |one| {
+                    one["state"] = "closed".into();
+                    if stood == "merged" {
+                        one["merged_at"] = "2026-01-01T00:00:00Z".into();
+                        one["merge_commit_sha"] = one["head"]["sha"].clone();
+                    }
+                });
+                desk.place.in_database(async |db| {
+                    let sent = sqlx::query("UPDATE sendings SET stood=? WHERE task=? AND number=7")
+                        .bind(stood)
+                        .bind(&task)
+                        .execute(db)
+                        .await
+                        .unwrap();
+                    assert_eq!(sent.rows_affected(), 1);
+                });
+                let page = host.task(&task);
+                assert_eq!(page["changes"][0]["pullRequest"]["stands"], stood);
+                assert!(page["changes"][1]["pullRequest"].is_null());
+            }
+        }
+        actions_on(&desk, 7, &["comment", "label", "merge"]);
+        host.stop();
+    }
+}
+
+#[test]
+fn an_open_draft_is_the_only_request_when_every_change_has_its_own() {
+    let (desk, host, project) = with_request_rules();
+    request_rules(&host, &project, true);
+    let task = host.add_task(&project, "Only one");
+    accept_all(&host, &task);
+    let sent = desk.is_there_once(&host, &task);
+    assert_eq!(sent["draft"], true);
+    for action in ["comment", "change", "ready", "merge"] {
+        let row = host.action_row(&task, action);
+        assert_eq!(row["task"], "Ask me", "{row}");
+    }
+    actions_on(&desk, 7, &[]);
+    host.stop();
 }

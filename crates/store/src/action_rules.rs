@@ -85,6 +85,15 @@ pub struct RuleView {
     pub at: i64,
 }
 
+impl OfKind {
+    /// The rows this artifact can affect, including actions with no rule.
+    pub fn task_actions(&self, name: &str) -> impl Iterator<Item = Action> {
+        self.acts
+            .keys()
+            .flat_map(move |action| what_it_is((name, self), action, &Values::new()))
+    }
+}
+
 impl RuleView {
     pub fn actions(&self, kind: &OfKind) -> Vec<Action> {
         what_it_is(

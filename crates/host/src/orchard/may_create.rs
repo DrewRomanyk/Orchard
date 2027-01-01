@@ -280,6 +280,31 @@ fn how_it_went(task: String, change: Option<&OneChange>) -> CreateAnswer {
     }
 }
 
+fn can_still_open(line: &store::LineView) -> bool {
+    if line.is_out || line.is_merged {
+        return false;
+    }
+    let Some(sent) = &line.sending else {
+        return true;
+    };
+    match sent.state {
+        SendingState::Opened {
+            stood: store::Stood::Open,
+            ..
+        } => sent.artifact.is_none(),
+        SendingState::Opened {
+            stood: store::Stood::Merged,
+            ..
+        } => line.result.as_ref() != Some(&sent.what.result),
+        SendingState::Opened {
+            stood: store::Stood::Closed,
+            ..
+        }
+        | SendingState::Sending
+        | SendingState::Half { .. } => true,
+    }
+}
+
 impl Orchard {
     /// Who opens one in this project now, and what stands for that in a wish.
     async fn how_now(&self, project: &ProjectView) -> Reply<(String, Option<New>)> {
@@ -475,13 +500,13 @@ impl Orchard {
     pub(super) async fn opening_on_task(
         &self,
         project: &ProjectView,
-        page: &Task,
+        view: &TaskView,
         grants: &mut super::needs_person::Grants,
     ) -> Reply<()> {
         let Ok((_, Some(new))) = self.how_now(project).await else {
             return Ok(());
         };
-        let task = &page.summary.id;
+        let task = &view.summary.id;
         for design in [true, false] {
             if let Some(rule) = self.opening_rule(&project.id, task, design).await?
                 && let Some(creates) = opens_by(&new, &rule)
@@ -494,19 +519,23 @@ impl Orchard {
                 break;
             }
         }
-        // Once linked, only the rules at that artifact can speak for it.
-        if !page
-            .artifacts
-            .iter()
-            .any(|one| one.artifact.kind_id == new.known.kind.name)
+        // The same rules apply to every new request at this destination. A link
+        // made by hand says nothing about which changes can still open their own.
+        if view.review.is_none()
+            && !matches!(view.summary.plan.stage, Stage::Done | Stage::Dropped)
+            && view.lines.iter().any(can_still_open)
         {
             let to = named(project)?;
             let place = place_of_kinds(&to.host, &to.repository);
             let kind = new.known.of_kind_in(Place::At(&place));
             let whose = &[Who::ByItself, Who::Lead, Who::Worker];
-            for rule in self.after_opening(task, &new, &kind, whose).await? {
-                grants.artifact(&rule, rule.actions(&kind));
-            }
+            let rules = self.after_opening(task, &new, &kind, whose).await?;
+            grants.artifact(
+                "a new pull request",
+                &new.known.kind.name,
+                &kind,
+                rules.iter().map(|rule| (rule, rule.actions(&kind))),
+            );
         }
         Ok(())
     }

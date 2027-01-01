@@ -844,7 +844,7 @@ impl Orchard {
         if let Ok(snapshot) = brief::snapshot(&view) {
             let rules = self.store.task_limits(SPACE, task).await?;
             if shown.design.publication.is_some() {
-                self.opening_on_task(&project, &shown, &mut grants).await?;
+                self.opening_on_task(&project, &view, &mut grants).await?;
             }
             shown.limits = Some(super::needs_person::on_task(
                 &rules,

@@ -2,7 +2,7 @@
 //! [`orchard_core::needs_person`], and the store asks it before anything happens by itself, so nothing here
 //! decides whether something may happen. See decision 021.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Budget as Spending, RunFor,
@@ -376,6 +376,7 @@ pub(super) fn comparison<'a>(
 #[derive(Default)]
 pub(super) struct Grants {
     sources: BTreeMap<Action, Vec<&'static str>>,
+    asks: BTreeMap<Action, BTreeSet<String>>,
     opens_ready: bool,
 }
 
@@ -405,19 +406,55 @@ impl Grants {
         }
     }
 
-    pub(super) fn artifact(&mut self, rule: &store::RuleView, actions: Vec<Action>) {
-        let source = if rule.number == 0 {
-            "Artifact type"
-        } else if rule.artifact.is_some() {
-            "Artifact rule"
-        } else if rule.task.is_some() {
-            "Task rule"
-        } else {
-            "Project rule"
-        };
-        for action in actions {
-            self.record(action, rule.choice.who, source);
+    pub(super) fn artifact<'a>(
+        &mut self,
+        target: &str,
+        name: &str,
+        kind: &store::OfKind,
+        rules: impl Iterator<Item = (&'a store::RuleView, Vec<Action>)>,
+    ) {
+        let mut asks: BTreeSet<_> = kind
+            .task_actions(name)
+            .filter(|a| {
+                matches!(
+                    a,
+                    Action::Comment | Action::Change | Action::Answer | Action::Merge
+                )
+            })
+            .collect();
+        for (rule, actions) in rules {
+            let source = if rule.number == 0 {
+                "Artifact type"
+            } else if rule.artifact.is_some() {
+                "Artifact rule"
+            } else if rule.task.is_some() {
+                "Task rule"
+            } else {
+                "Project rule"
+            };
+            for action in actions {
+                asks.remove(&action);
+                self.record(action, rule.choice.who, source);
+            }
         }
+        for action in asks {
+            self.asks.entry(action).or_default().insert(target.into());
+        }
+    }
+
+    fn source(&self, action: Action) -> Option<String> {
+        let mut source = self.sources.get(&action)?.join(", ");
+        if let Some(asks) = self.asks.get(&action) {
+            source.push_str(" · Ask me for ");
+            source.push_str(
+                &asks
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+        Some(source)
     }
 
     pub(super) fn schedule(&mut self, source: &'static str) {
@@ -464,7 +501,7 @@ pub(super) fn on_task(
                 if action == Action::Open && grants.opens_ready {
                     row.title = action.title().into();
                 }
-                grants.sources.get(&action).map(|names| names.join(", "))
+                grants.source(action)
             }
             None => None,
         };
