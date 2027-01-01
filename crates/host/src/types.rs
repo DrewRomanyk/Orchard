@@ -109,6 +109,8 @@ words! {
     }
 
     enum KeptAt {
+        Workflow,
+        Task,
         Space,
         Project,
         Initiative,
@@ -326,7 +328,7 @@ words! {
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
-    enum AcceptanceKind { Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
+    enum AcceptanceKind { Action, Start, Finish, Exposure, Open, Draft, Add, Merge, Queued, AutoMerge, Uncertain, Merged, Send, SendDraft, }
     enum Stands { Open, Closed, Merged, }
     /// Who wants to open a pull request. `rule` means that nobody asked: a right of the owner lets it
     /// happen by itself, and something spoke against it.
@@ -510,6 +512,8 @@ sent! {
         /// Of the task.
         title: String,
         says: String,
+        ;
+        asks_again: bool,
     }
 
     /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
@@ -1017,6 +1021,12 @@ sent! {
         ends_with: Id,
     }
 
+    struct Behind {
+        says: Vec<String>,
+        ;
+        shown: String,
+    }
+
     struct Task {
         #[serde(flatten)]
         summary: TaskSummary,
@@ -1042,6 +1052,7 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        limits: ActionComparison,
         workflow_version: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
@@ -1063,6 +1074,7 @@ sent! {
         /// What approving the newest version of the design makes of its changes, also if it is approved
         /// already. Absent if that names none.
         names_changes: NamedChanges,
+        behind: Behind,
         /// Outcomes kept after the owner took a confirmed change off this task.
         merge_history: Vec<String>,
         /// The connected tool that wrote its first text, by the owner's name for it.
@@ -1112,6 +1124,8 @@ sent! {
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
+        /// When a new design would make the earlier result final, its own exposure applies.
+        after_approval: Box<AfterAcceptance>,
         merging: String,
         /// What the owner went on without.
         left_out: LeftOut,
@@ -1520,6 +1534,11 @@ sent! {
         reviewers: i64,
         review_runs: Vec<i64>,
         changes: usize,
+        ;
+        /// Removed changes that this approval brings back with no more steps.
+        returning: Vec<Id>,
+        effects: Vec<AcceptanceEffect>,
+        busy: bool,
     }
 
     struct ApprovalCopy {
@@ -2716,6 +2735,23 @@ sent! {
         at: String,
     }
 
+    struct ActionComparison {
+        rows: Vec<ActionRow>,
+        ;
+        shown: String,
+        changed: String,
+    }
+
+    struct ActionRow {
+        step: String,
+        action: String,
+        title: String,
+        workflow: String,
+        task: String,
+        ;
+        source: String,
+    }
+
     struct ProposalLine {
         /// Its name inside the list.
         key: String,
@@ -2728,6 +2764,7 @@ sent! {
         approves: bool,
         waits: Vec<ProposalWait>,
         ;
+        limits: ActionComparison,
         /// Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
         /// steps for that.
         is_brief: bool,
@@ -3127,6 +3164,7 @@ sent! {
         read_only: bool,
         skills: Vec<String>,
         ;
+        actions: Vec<ActionRow>,
         /// The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
         /// the workflow is a flat list.
         part_of: String,
@@ -4073,6 +4111,7 @@ received! {
 
     /// The owner lets agents design from a brief. It approves nothing.
     struct AcceptBrief {
+        limits: Option<String>,
         request_id: RequestId,
         /// `Designing.brief.number` on screen.
         revision: i64,
@@ -4113,6 +4152,7 @@ received! {
 
     struct Approval {
         reviews: Option<HandleReviews>,
+        limits: Option<String>,
         request_id: RequestId,
         access: Option<Vec<LinkChoice>>,
         effects: Option<Vec<AcceptanceFact>>,
@@ -4151,6 +4191,7 @@ received! {
         /// `Task.namesChanges` as it was on screen, or what the owner went on without in a task that has
         /// several changes.
         changes: Option<ReadChanges>,
+        behind: Option<String>,
     }
 
     struct ReadChanges {
@@ -4885,6 +4926,7 @@ received! {
 
     /// All tasks of the list on screen but those that the owner leaves out, or nothing.
     struct AcceptProposal {
+        limits: Option<Vec<String>>,
         request_id: RequestId,
         proposal: i64,
         /// The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
@@ -5103,6 +5145,8 @@ received! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EditedStep {
+    #[cfg_attr(test, ts(optional, rename = "askMe"))]
+    pub ask_me: Option<Vec<String>>,
     #[cfg_attr(test, ts(optional))]
     pub id: Option<String>,
     pub name: String,
@@ -5116,6 +5160,8 @@ impl<'de> Deserialize<'de> for EditedStep {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Fields {
+            #[serde(rename = "askMe")]
+            ask_me: Option<Vec<String>>,
             id: Option<String>,
             name: String,
             lane: String,
@@ -5125,6 +5171,7 @@ impl<'de> Deserialize<'de> for EditedStep {
             other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
         }
         let Fields {
+            ask_me,
             id,
             name,
             lane,
@@ -5138,6 +5185,7 @@ impl<'de> Deserialize<'de> for EditedStep {
             )));
         }
         Ok(Self {
+            ask_me,
             id,
             name,
             lane,

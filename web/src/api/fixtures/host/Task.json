@@ -23,6 +23,18 @@
     "kept": [
       {
         "action": "merge",
+        "id": "pr-1",
+        "level": "workflow",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "task",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
         "level": "space",
         "says": "Merging a pull request always needs a person in “Shop”."
       },
@@ -151,6 +163,34 @@
           "says": "Orchard can open a pull request when the project goes on and merge it after the release."
         }
       ],
+      "hasWork": false,
+      "nothing": "Accepting sends nothing.",
+      "onlyAccept": [],
+      "send": [],
+      "sendDraft": []
+    },
+    "afterApproval": {
+      "accept": [
+        {
+          "fact": {
+            "kind": "open",
+            "later": true,
+            "target": "github.com/tide/timer/main@abcdef",
+            "then": [
+              {
+                "action": "merge",
+                "conditions": [],
+                "shown": "m1"
+              }
+            ]
+          },
+          "rules": [
+            "Merge after the release."
+          ],
+          "says": "Orchard can open a pull request when the project goes on and merge it after the release."
+        }
+      ],
+      "endsWith": "r",
       "hasWork": false,
       "nothing": "Accepting sends nothing.",
       "onlyAccept": [],
@@ -386,6 +426,12 @@
         ]
       }
     ],
+    "behind": {
+      "says": [
+        "Quiet hours uses the menu flag."
+      ],
+      "shown": "flag-1"
+    },
     "cameFrom": {
       "begins": "Why is the export slow?",
       "threadId": "h-1"
@@ -870,6 +916,18 @@
     "kept": [
       {
         "action": "merge",
+        "id": "pr-1",
+        "level": "workflow",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "task",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
         "level": "space",
         "says": "Merging a pull request always needs a person in “Shop”."
       },
@@ -897,6 +955,19 @@
         "p-2"
       ],
       "sent": true
+    },
+    "limits": {
+      "rows": [
+        {
+          "action": "answer",
+          "source": "This task",
+          "step": "Build",
+          "task": "Ask me",
+          "title": "Reply",
+          "workflow": "No limit"
+        }
+      ],
+      "shown": "shown"
     },
     "mergeHistory": [
       "Pull request #4 merged."

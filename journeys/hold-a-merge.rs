@@ -980,6 +980,19 @@ async fn a_hold_follows_the_card_and_only_its_current_address() -> Result<()> {
             change.at(&card, ADDRESS, good("one")).await?;
             let number = done(change.desk.store.hold_merge(tap(), &card).await?);
             change.rests_as(Merging::Held, "same address").await?;
+            let rules = change
+                .desk
+                .store
+                .rules_here("home", &change.id, &change.kind, 9)
+                .await?;
+            let decision = rules[0].decision(&change.kind, rules[0].standing.merging);
+            assert!(rules[0].automatic_decision(&change.kind).armed());
+            assert!(decision.armed(), "{decision:?}");
+            assert!(
+                decision
+                    .reasons
+                    .contains(&orchard_core::artifact::Reason::OtherCard)
+            );
             let third = change.letter("8", MOVED).await?;
             change.at(&third, MOVED, good("another")).await?;
             assert_eq!(change.held_at(&third).await?, None);
@@ -3651,6 +3664,43 @@ async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Res
 }
 
 #[tokio::test]
+async fn a_question_and_the_last_try_belong_to_one_commit() -> Result<()> {
+    use orchard_core::artifact::Reason;
+    for (state, why) in [
+        ("asks", Reason::Question),
+        ("outdated", Reason::NoMoreTries),
+    ] {
+        let change = Change::open().await?;
+        let db = &change.desk.raw;
+        sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,operation,decided_by,reading,rests)
+            SELECT 'home','last',id,'merge','{}',version,'files','{}',?,'rule',?,1,'send','rule',reading,'As soon as it can'
+            FROM artifacts WHERE id=?")
+            .bind(state).bind(&change.task).bind(&change.id).execute(db).await?;
+        if why == Reason::NoMoreTries {
+            sqlx::query("INSERT INTO merge_failures VALUES ('home',?,'merge','one','last',3,NULL)")
+                .bind(&change.id)
+                .execute(db)
+                .await?;
+        }
+        let rules = change
+            .desk
+            .store
+            .rules_here("home", &change.id, &change.kind, 9)
+            .await?;
+        let rule = &rules[0];
+        let preview = rule.decision(&change.kind, rule.standing.merging);
+        assert_eq!(preview.reasons, [why]);
+        assert!(preview.armed());
+        assert!(change.plan().await?.is_none());
+        change.reads(&good("two")).await?;
+        assert!(
+            matches!(change.by_rule().await?, Allowed::Now { version, .. } if version == "two")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_inbox_only_offers_a_merge_while_the_same_change_can_be_merged() -> Result<()> {
     let change = Change::open().await?;
     let db = &change.desk.raw;
@@ -4118,5 +4168,86 @@ async fn the_preview_of_both_ways_to_finish_matches_the_rule_after_the_tap() -> 
             );
         }
     }
+    Ok(())
+}
+
+/// Both the look at the repository and a start waiting for this task use precisely
+/// the commits of the accepted change. None of its neighbours can borrow a squash.
+#[tokio::test]
+async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<()> {
+    let change = Change::open().await?;
+    let (desk, task) = (&change.desk, &change.task);
+    let commits = async |result: Option<&str>, sent: bool, merged: bool| -> Result<()> {
+        let accepted = desk.store.accepted_commits("home", &desk.project).await?;
+        let waited = desk.store.waited_commits("home", &desk.project).await?;
+        for rows in [accepted, waited] {
+            let in_result = |commit: &str| {
+                rows.iter()
+                    .any(|row| row.commit == commit && Some(row.result.as_str()) == result)
+            };
+            assert_eq!(in_result("base"), result.is_some(), "{rows:?}");
+            assert_eq!(in_result("one"), sent, "{rows:?}");
+            assert_eq!(in_result("squash"), merged, "{rows:?}");
+            assert!(
+                rows.iter()
+                    .all(|row| row.commit == "base" || Some(row.result.as_str()) == result),
+                "{rows:?}"
+            );
+        }
+        Ok(())
+    };
+    desk.accept(task, 0).await?;
+    desk.accept(task, 1).await?;
+    let handed = done(desk.start(task, 2).await?);
+    desk.store.lease(&handed.worker, order().policy).await?;
+    let first = desk.propose(&handed).await?;
+    change.sent_result("s-1", "one", &first).await?;
+    change
+        .sql("UPDATE sendings SET stood='merged', merged_as='squash'")
+        .await?;
+    commits(None, false, false).await?;
+    change
+        .sql("UPDATE sendings SET stood='open', merged_as=NULL")
+        .await?;
+    done(desk.decide(&desk.store, tap(), &first).await?);
+    commits(Some(&first), true, false).await?;
+    desk.take_back(task).await?;
+    commits(None, false, false).await?;
+    let current = desk.accept_all(task).await?;
+    assert_ne!(current, first);
+    // The pull request merged something else on the branch.
+    change
+        .sql("UPDATE sendings SET stood='merged', as_sent=0, merged_as='squash'")
+        .await?;
+    commits(Some(&current), true, false).await?;
+    change.sql("UPDATE sendings SET as_sent=1").await?;
+    commits(Some(&current), true, true).await?;
+
+    // The other change even has the same files.
+    desk.another_change(task).await?;
+    for position in 3..6 {
+        desk.accept(task, position).await?;
+    }
+    commits(Some(&current), true, true).await?;
+    change
+        .sql("UPDATE sending_results SET commit_id='old' WHERE first=0")
+        .await?;
+    commits(Some(&current), false, false).await?;
+    change
+        .sql(
+            "UPDATE sending_results SET commit_id='one' WHERE first=0;
+             UPDATE sendings SET files='other'",
+        )
+        .await?;
+    commits(Some(&current), false, false).await?;
+    // Another sending of the very same head never got this second acceptance.
+    change
+        .sql("UPDATE sendings SET files='base', later='s-2', stood='closed', merged_as=NULL")
+        .await?;
+    change.sent_result("s-2", "one", &first).await?;
+    change
+        .sql("UPDATE sendings SET number=8, stood='merged', merged_as='squash' WHERE id='s-2'")
+        .await?;
+    commits(Some(&current), true, false).await?;
     Ok(())
 }

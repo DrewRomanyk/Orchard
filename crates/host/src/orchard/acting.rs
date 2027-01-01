@@ -170,18 +170,11 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Blocked, why));
             }
         }
-        let draft = match new.again_of.as_deref().or(new.retry_of.as_deref()) {
-            Some(previous) => {
-                self.store
-                    .retry_of_draft(SPACE, artifact, &new.action, previous)
-                    .await?
-            }
-            None => false,
-        };
-        if new.proposal.is_some() || draft {
-            action
-                .check_credit(&given, posting_name(&there).as_deref())
-                .map_err(|why| Refusal::new(Problem::Invalid, why))?;
+        if (new.proposal.is_some() || new.again_of.is_some() || new.retry_of.is_some())
+            && let Err(why) = action.check_credit(&given, posting_name(&there).as_deref())
+            && self.store.needs_credit(SPACE, sent_yes).await?
+        {
+            return Err(Refusal::new(Problem::Invalid, why));
         }
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();

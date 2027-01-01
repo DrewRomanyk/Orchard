@@ -90,6 +90,7 @@ fn offered(kept: super::brief::Kept) -> OfferedWorkflow {
     let workflow = kept.workflow;
     let parts = optional::offered(&workflow);
     let phases = workflow.steps.into_iter().map(|step| OfferedPhase {
+        ask_me: step.ask_me,
         name: step.name,
         purpose: step.purpose,
     });

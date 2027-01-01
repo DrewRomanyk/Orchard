@@ -7,6 +7,7 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
+mod places;
 mod program;
 mod reviewed;
 #[allow(dead_code)]
@@ -107,6 +108,11 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     let yes = yes(&orchard, &task);
     let now = orchard.tap(&approve(&task), &yes);
     assert_eq!(now["drafts"]["says"], says);
+    for action in ["push", "open"] {
+        let row = orchard.action_row(&task, action);
+        assert_eq!(row["task"], "By itself", "{row}");
+        assert_eq!(row["source"], "Approved design");
+    }
     // The same tap again, after an answer that got lost.
     orchard.tap(&approve(&task), &yes);
     assert_eq!(
@@ -411,6 +417,9 @@ fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
     orchard.tap(&format!("{at}/look"), &json!({}));
     sleep(Duration::from_millis(1500));
     assert_eq!((desk.read("readys"), desk.merges()), (String::new(), 0));
+    for action in ["ready", "merge"] {
+        assert_eq!(orchard.action_row(&task, action)["task"], "Ask me");
+    }
     let now = orchard.get(&at);
     let mut rules = now["rules"].as_array().unwrap().iter();
     let old = rules.find(|one| one["action"] == "ready").unwrap();
@@ -1942,13 +1951,21 @@ fn stopping_while_the_program_reads_spends_no_try() {
 /// A workflow without a review cannot rely on a missing review to stop the old commit.
 #[test]
 fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
-    for point in [
+    taking_back_at(&[
         "accept recorded",
         "on its way",
-        "the same files",
         "released before accepting",
         "another pull request",
-    ] {
+    ]);
+}
+
+#[test]
+fn a_squash_after_a_repeated_review_finishes_the_task() {
+    taking_back_at(&["the same files"]);
+}
+
+fn taking_back_at(points: &[&str]) {
+    for &point in points {
         let (desk, host, project, hold) = held_with("accept recorded", show_pull_request);
         fs::copy(
             desk.place.scripts().join("implement.txt"),
@@ -2093,6 +2110,32 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
             });
             host.stop();
             assert_eq!(desk.merges(), 1);
+            let host = Orchard::start(&desk.place);
+            until("the pull request was merged", || {
+                host.task(&task)["pullRequest"]["stands"] == "merged"
+            });
+            until("the repeated review counts as merged", || {
+                host.task(&task)["stage"] == "done"
+            });
+            let pull = &serde_json::from_str::<Value>(&desk.read("all")).unwrap()[0];
+            let proof = format!(
+                "has {}, which GitHub names for the merge of pull request #7",
+                text(&pull["merge_commit_sha"])
+            );
+            let page = host.task(&task);
+            assert!(
+                page["plan"]["words"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|word| {
+                        word["proof"]
+                            .as_str()
+                            .is_some_and(|why| why.ends_with(&proof))
+                    }),
+                "{page}"
+            );
+            host.stop();
             continue;
         }
         let (path, body) = sends(false);
@@ -3365,4 +3408,85 @@ fn a_merge_review_says_what_the_tap_can_do() {
             assert!(desk.read("make_readys").is_empty());
         }
     }
+}
+
+#[test]
+fn confirming_a_merge_reads_the_flag_again_even_at_the_same_share() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    places::add_places(&desk.place);
+    let file = desk.place.path("flags.json");
+    let shop = desk.place.path("shop.json");
+    fs::write(&shop, json!({"version":"release","has":[]}).to_string()).unwrap();
+    let choose = |key: &str| {
+        let menu = json!({"state":"ENABLED","variants":{"new":true,"classic":false},
+            "defaultVariant":"classic","targeting":{"fractional":[{"var":key},["new",25],["classic",75]]}});
+        fs::write(&file, json!({"flags":{"menu":menu}}).to_string()).unwrap();
+    };
+    choose("targetingKey");
+    let (host, _) = reviewing(&desk);
+    let flag = "orchard/flag-file";
+    agree_to(&host, flag);
+    agree_to(&host, places::PLACE);
+    let project = project(&host, &desk, PASSES);
+    let design = format!(
+        "{DESIGN}\n```behind\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
+        file.display(),
+        shop.display()
+    );
+    let task = host.draft_task(&project, "Alarms", SMALL_CHANGE, &design);
+    let found = host.get(&format!(
+        "/api/artifacts/find?text={}%23menu",
+        file.display()
+    ));
+    host.tap("/api/artifacts", &json!({"kindId":flag,"theirs":found["found"][0]["theirs"],"taskId":task,"role":"Flag","wants":[]}));
+    places::link_place(&host, shop.to_str().unwrap(), &task);
+    let mut body = yes(&host, &task);
+    body["behind"] = host.task(&task)["behind"]["shown"].clone();
+    host.tap(&approve(&task), &body);
+    let result = hands_in(&host, &task);
+    until("the draft and its link", || {
+        let page = host.task(&task);
+        let sent = &page["pullRequest"];
+        sent["state"] == "opened"
+            && sent["work"] == result["commit"]
+            && sent["artifactId"].is_string()
+    });
+    let page = host.task(&task);
+    let sent = &page["pullRequest"];
+    let artifacts = page["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 3);
+    assert!(
+        artifacts
+            .iter()
+            .any(|a| a["artifact"]["id"] == sent["artifactId"])
+    );
+    assert_eq!(sent["draft"], true);
+    assert_eq!(sent["resultId"], result["id"]);
+    assert_eq!(desk.head(text(&sent["branch"])), sent["commit"]);
+    assert_eq!(desk.branches(), 1);
+    host.accept(&task, "Implement", true);
+    host.start_phase(&task, "Verify");
+    host.until_status(&task, "Verify", "result");
+    host.accept(&task, "Verify", true);
+    host.start_phase(&task, "Review");
+    host.until_status(&task, "Review", "result");
+    host.until(&task, "Review", checks_ended);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    host.tap(&format!("{at}/look"), &json!({}));
+    let review = || host.get(&format!("{at}/review-merge"));
+    let old = review();
+    assert!(text(&old["acceptance"]).contains("25%"), "{old}");
+    choose("account");
+    let path = format!("{at}/confirm-merge");
+    assert_eq!(host.refused(&path, &json!({"shown":old["shown"]})).0, 409);
+    assert_eq!(phase(&host.task(&task), "Review")["status"], "result");
+    assert_eq!(desk.merges(), 0);
+    let now = review();
+    assert_eq!(now["acceptance"], old["acceptance"]);
+    assert_ne!(now["shown"], old["shown"]);
+    host.tap(&path, &json!({"shown":now["shown"]}));
+    until("one merge", || desk.merges() == 1);
+    host.stop();
 }

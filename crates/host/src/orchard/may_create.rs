@@ -280,6 +280,31 @@ fn how_it_went(task: String, change: Option<&OneChange>) -> CreateAnswer {
     }
 }
 
+fn can_still_open(line: &store::LineView) -> bool {
+    if line.is_out || line.is_merged {
+        return false;
+    }
+    let Some(sent) = &line.sending else {
+        return true;
+    };
+    match sent.state {
+        SendingState::Opened {
+            stood: store::Stood::Open,
+            ..
+        } => sent.artifact.is_none(),
+        SendingState::Opened {
+            stood: store::Stood::Merged,
+            ..
+        } => line.result.as_ref() != Some(&sent.what.result),
+        SendingState::Opened {
+            stood: store::Stood::Closed,
+            ..
+        }
+        | SendingState::Sending
+        | SendingState::Half { .. } => true,
+    }
+}
+
 impl Orchard {
     /// Who opens one in this project now, and what stands for that in a wish.
     async fn how_now(&self, project: &ProjectView) -> Reply<(String, Option<New>)> {
@@ -459,12 +484,90 @@ impl Orchard {
         }))
     }
 
-    async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
-        let rule = if one.rule.is_design() {
-            self.store.draft_rule(SPACE, &one.task).await?
+    async fn opening_rule(
+        &self,
+        project: &str,
+        task: &str,
+        design: bool,
+    ) -> Reply<Option<CreateRule>> {
+        Ok(if design {
+            self.store.draft_rule(SPACE, task).await?
         } else {
-            self.store.create_rule(SPACE, &one.project).await?
+            self.store.create_rule(SPACE, project).await?
+        })
+    }
+
+    pub(super) async fn opening_on_task(
+        &self,
+        project: &ProjectView,
+        view: &TaskView,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<()> {
+        let Ok((_, Some(new))) = self.how_now(project).await else {
+            return Ok(());
         };
+        let task = &view.summary.id;
+        for design in [true, false] {
+            if let Some(rule) = self.opening_rule(&project.id, task, design).await?
+                && let Some(creates) = opens_by(&new, &rule)
+            {
+                grants.opening(
+                    rule.right.who,
+                    design,
+                    as_draft(&rule.right, None, Some(creates)),
+                );
+                break;
+            }
+        }
+        // The same rules apply to every new request at this destination. A link
+        // made by hand says nothing about which changes can still open their own.
+        if view.review.is_none()
+            && !matches!(view.summary.plan.stage, Stage::Done | Stage::Dropped)
+            && view.lines.iter().any(can_still_open)
+        {
+            let to = named(project)?;
+            let place = place_of_kinds(&to.host, &to.repository);
+            let kind = new.known.of_kind_in(Place::At(&place));
+            let whose = &[Who::ByItself, Who::Lead, Who::Worker];
+            let rules = self.after_opening(task, &new, &kind, whose).await?;
+            grants.artifact(
+                "a new pull request",
+                &new.known.kind.name,
+                &kind,
+                rules.iter().map(|rule| (rule, rule.actions(&kind))),
+            );
+        }
+        Ok(())
+    }
+
+    async fn after_opening(
+        &self,
+        task: &str,
+        new: &New,
+        kind: &store::OfKind,
+        whose: &[Who],
+    ) -> Reply<Vec<store::RuleView>> {
+        let rules = self
+            .store
+            .without_asking(
+                SPACE,
+                RulesFor::Task(task, None),
+                (&new.known.kind.name, kind),
+                whose,
+            )
+            .await?;
+        Ok(rules
+            .into_iter()
+            .filter_map(|(rule, needs, access)| {
+                (needs.always.is_none() && access == store::RuleAccess::Allowed).then_some(rule)
+            })
+            .collect())
+    }
+
+    async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
+        let rule = self
+            .opening_rule(&one.project, &one.task, one.rule.is_design())
+            .await?;
         Ok(rule.filter(|rule| rule.number == one.rule.number()))
     }
 
@@ -495,12 +598,9 @@ impl Orchard {
         let Some((how, Some(new))) = current else {
             return Ok(None);
         };
-        let Some(creates) = &new.creates else {
+        let Some(creates) = opens_by(new, &rule) else {
             return Ok(None);
         };
-        if new.known.kind.name != rule.kind || new.known.shown(creates) != rule.digest {
-            return Ok(None);
-        }
         let wish = self.store.wish(SPACE, &one.line).await?;
         let wish = wish
             .as_ref()
@@ -530,20 +630,11 @@ impl Orchard {
         let place = place_of_kinds(&to.host, &to.repository);
         let kind = new.known.of_kind_in(Place::At(&place));
         let rules = self
-            .store
-            .without_asking(
-                SPACE,
-                RulesFor::Task(task, None),
-                (&new.known.kind.name, &kind),
-                &[Who::ByItself],
-            )
+            .after_opening(task, &new, &kind, &[Who::ByItself])
             .await?;
         let fields = new.known.fields_in(Place::At(&place));
         let mut then = Vec::new();
-        for (action, needs, access) in rules {
-            if needs.always.is_some() || access != orchard_store::RuleAccess::Allowed {
-                continue;
-            }
+        for action in rules {
             let title = new
                 .known
                 .action_in(Place::At(&place), &action.action)
@@ -1324,10 +1415,7 @@ impl Orchard {
     ) -> Reply<tokio::sync::OwnedMutexGuard<()>> {
         let project = self.project_view(project).await?;
         let task = &*one.task;
-        let rule = match one.of_design {
-            true => self.store.draft_rule(SPACE, task).await?,
-            false => self.store.create_rule(SPACE, &project.id).await?,
-        };
+        let rule = self.opening_rule(&project.id, task, one.of_design).await?;
         let Some(rule) = rule else {
             return Err(blocked("You took back the right that sent it."));
         };
@@ -1366,6 +1454,11 @@ fn nothing_against(now: &Bound) -> Work<'_> {
         title_problem: None,
         now,
     }
+}
+
+fn opens_by<'a>(new: &'a New, rule: &CreateRule) -> Option<&'a Effective> {
+    let creates = new.creates.as_ref()?;
+    (new.known.kind.name == rule.kind && new.known.shown(creates) == rule.digest).then_some(creates)
 }
 
 fn as_draft(right: &Right, wish: Option<&WishView>, creates: Option<&Effective>) -> bool {

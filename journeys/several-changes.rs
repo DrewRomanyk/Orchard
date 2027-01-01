@@ -1904,3 +1904,25 @@ async fn leaving_the_rest_of_one_change_keeps_what_follows_a_limit_of_another() 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn an_old_approval_never_adopts_a_flag_from_the_text_on_upgrade() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let task = desk.task("Menu").await?;
+    desk.approve(&task).await?;
+    let line = only_line(&desk.store, &task).await?.id;
+    // In data 107 this block was ordinary prose.
+    sqlx::query("UPDATE revisions SET text=? WHERE task=?")
+        .bind("```behind\nflag: menu\nruns in: shop\n```")
+        .bind(&task)
+        .execute(&desk.raw)
+        .await?;
+    sqlx::raw_sql("DROP TABLE change_flags; PRAGMA user_version=107;")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    assert!(desk.store.flag_of_change("home", &line).await?.is_none());
+    desk.approve_again(&task, (1, 1), &[], None).await?;
+    assert!(desk.store.flag_of_change("home", &line).await?.is_none());
+    Ok(())
+}

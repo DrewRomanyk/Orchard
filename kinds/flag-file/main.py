@@ -141,8 +141,27 @@ def read(text, key):
     rule = flag.get("targeting")
     shares = distribution(rule, variants)
     mode = "fractional" if shares else "static" if "targeting" not in flag or rule == {} else "more_complex"
-    fields = dict(state=state, default_variant=default, targeting=mode,
-                  variant=shares[0][0] if shares else None, percent=shares[0][1] if shares else None,
+    # The panel may abbreviate labels. A decision needs complete, unambiguous names.
+    weights = dict(shares)
+    # People without a rule answer also get the default. Only 100% is exact for it.
+    fallback = default if state == "on" and shares and weights.get(default) != 100 else None
+    portions = {}
+    for name, value in variants.items():
+        if name == "off" and value is False:
+            continue
+        if state == "off":
+            portions[name] = 0
+        elif shares:
+            portions[name] = None if name == fallback else weights.get(name, 0)
+        elif mode == "static" and default is not None:
+            portions[name] = 100 if name == default else 0
+        else:
+            portions[name] = None
+    encoded = json.dumps(portions, ensure_ascii=False, separators=(",", ":"))
+    fields = dict(state=state, default_variant=default,
+                  variant_shares=encoded if len(encoded) <= 500 else None, targeting=mode,
+                  variant=shares[0][0] if shares else None,
+                  percent=shares[0][1] if shares and shares[0][0] != fallback else None,
                   variants=told(variants))
     data = dict(variants=variants, shares=shares, targeting=rule)
     if len(json.dumps(data, allow_nan=False)) > 240000:

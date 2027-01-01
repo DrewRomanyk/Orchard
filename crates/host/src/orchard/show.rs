@@ -643,11 +643,13 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }
     };
     Task {
+        limits: None,
         workflow_version: super::workflows::label(&view.snapshot),
         change,
         changes,
         // Only who asks the store what the newest design names can tell.
         names_changes: None,
+        behind: None,
         checks_choice: view.checks_choice,
         checks_under: view.checks_choice.map(|_| view.checks_under.clone()),
         lead_by_hand: view.lead_by_hand(),
@@ -807,6 +809,7 @@ fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
         merging: None,
         after_acceptance: None,
         after_ending: None,
+        after_approval: None,
         said_no: None,
     }
 }
@@ -2551,6 +2554,7 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
 
 pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
     WorkflowPhase {
+        actions: Some(super::needs_person::workflow_actions(step)),
         name: step.name.clone(),
         purpose: step.purpose.clone(),
         proof: step.proof.clone(),

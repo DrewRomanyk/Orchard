@@ -630,6 +630,14 @@ pub struct TaskView {
     pub optional: Vec<OptionalView>,
 }
 
+/// A change left out of the current design has no visible phases. Its accepted
+/// result and commit still count if the next approval brings it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishedStep {
+    pub id: String,
+    pub commit: String,
+}
+
 /// One change of a task, with a pull request of its own. See decision 024.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineView {
@@ -645,7 +653,7 @@ pub struct LineView {
     /// The merge counts for order. The work itself can be open again.
     pub merge_settled: bool,
     /// The accepted result that would count if the owner leaves out the remaining steps.
-    pub ending: Option<String>,
+    pub ending: Option<FinishedStep>,
     /// Its accepted result. `None` if the design left it out.
     pub result: Option<String>,
     /// What was sent to the place of the project.
@@ -2698,9 +2706,11 @@ impl ResultView {
 async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
     let rows = sqlx::query(
         "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out,
-            (SELECT e.result FROM step_results e WHERE e.space=l.space AND e.line=l.id
-                ORDER BY e.position DESC LIMIT 1) AS ending
-        FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
+            r.id AS ending, r.files AS ending_commit
+        FROM lines l LEFT JOIN results r ON r.space=l.space AND r.id=(
+            SELECT e.result FROM step_results e WHERE e.space=l.space AND e.line=l.id
+            ORDER BY e.position DESC LIMIT 1)
+        WHERE l.space=? AND l.task=? ORDER BY l.number",
     )
     .bind(space)
     .bind(task)
@@ -2723,7 +2733,13 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
             is_out,
             is_merged: merge.current(),
             merge_settled: merge.settled(),
-            ending: row.try_get("ending")?,
+            ending: match row.try_get("ending")? {
+                Some(id) => Some(FinishedStep {
+                    id,
+                    commit: row.try_get("ending_commit")?,
+                }),
+                None => None,
+            },
             result: result.filter(|_| !is_out).map(str::to_owned),
             sending: sending(tx, space, &id).await?,
             left_out: left_out(tx, space, &id).await?,

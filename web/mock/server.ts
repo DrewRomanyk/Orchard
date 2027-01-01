@@ -79,6 +79,7 @@ export class Mock {
   /** False makes every connection drop, as if the Host had stopped. */
   up = true;
   /** Why a phase that was started has not begun: the disk has no room for it. */
+  readonly approvalEffects = new Map<string, T.AcceptanceEffect[]>();
   readonly noRoom = new Map<string, string>();
   /** What it knows of phases where somebody wrote to an agent. It stays with the phase, whatever becomes of its result. */
   readonly #wrote = new Map<string, T.Steered>();
@@ -1203,16 +1204,30 @@ export class Mock {
     const workflow = new Map<string, typeof steps[number]>();
     for (const s of steps) if (!workflow.has(s.name) || available.includes(s)) workflow.set(s.name, s);
     const groups = [...Map.groupBy(open, (s) => task.changes?.find((one) => one.phaseIds.includes(s.id) || ("after" in s && s.changeId === one.id))?.id).values()];
-    const copies = (names?.changes ?? []).filter((c) => c.anew).flatMap(({ title, acceptedSteps }) => {
+    const returning = (names?.changes ?? []).flatMap(({ id, merged }) =>
+      merged && id && task.changes?.some((one) => one.id === id && one.out) ? [id] : []);
+    const copies = (names?.changes ?? []).filter((c) => c.anew).flatMap(({ title, id, acceptedSteps }) => {
       const candidates = [...workflow.values()].filter((s) => !acceptedSteps?.includes(s.name));
       for (const s of candidates) if (!available.includes(s)) available.push(s);
       const copy = candidates.filter((s) => !off.has(s.id));
-      if (!copy.length) return [];
+      if (!copy.length) {
+        if (id) returning.push(id);
+        return [];
+      }
       groups.push(copy);
       return [{ title, steps: copy.map((s) => s.id) }];
     });
     const counts = [0, 1, 2, 3].map((tries) => groups.map((g) => reviewRuns(task.optional, g.map((s) => s.name), tries)));
-    return { available: available.map((s) => s.id), open: open.map((s) => s.id), copies, changes: groups.length,
+    const ids = task.changes && names ? names.changes.flatMap((c) => c.id && (!c.merged || returning.includes(c.id)) ? [c.id] : []) : task.changes?.map((c) => c.id) ?? [undefined];
+    const effects = this.approvalEffects.get(task.id) ?? ids.map((id) => ofChange(task, id)).flatMap((one) => {
+      const after = one.afterApproval ?? one.afterEnding;
+      if (!after) return [];
+      if (one.change?.out) return returning.includes(one.change.id) ? after.accept : [];
+      const on = everyStep(one).filter((step) => !off.has(step.id));
+      if (on.some(({ id }) => open.some((s) => s.id === id))) return [];
+      return on.some((step) => "result" in step && step.result?.id === after.endsWith) ? after.accept : [];
+    });
+    return { effects, available: available.map((s) => s.id), open: open.map((s) => s.id), copies, returning, changes: groups.length,
       reviewers: counts[0]!.reduce((sum, one) => sum + one.reviewers, 0),
       runs: counts.map((all) => all.reduce((sum, one) => sum + one.total, 0)),
       reviewRuns: counts.map((all) => all.reduce((sum, one) => sum + one.runs, 0)) };
@@ -2787,16 +2802,16 @@ export class Mock {
       if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
+    if (task.behind?.shown !== body.behind || task.behind && !task.behind.shown) throw outdated("The flag for this change has changed.");
     const names = task.namesChanges;
     const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: [] };
     if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
-    if (body.effects) {
-      const endings = (task.changes?.filter((one) => !body.changes?.out.some(({ id }) => id === one.id)).map((one) => ofChange(task, one.id)) ?? [task]).flatMap((one) => {
-        const last = everyStep(one).findLast((step) => isOn(body.optional ?? [], step));
-        return last && "result" in last && last.result?.id === one.afterEnding?.endsWith ? one.afterEnding?.accept.map(({ fact }) => fact) ?? [] : [];
-      });
-      if (JSON.stringify(body.effects) !== JSON.stringify(endings)) throw outdated("This changed. Look again.");
+    if (body.effects || names?.changes.some((one) => (one.anew || one.merged) && one.id)) {
+      const off = everyStep(task).filter((s) => !isOn(body.optional ?? [], s)).map((s) => s.id);
+      const plan = this.#approvalPlan(task, new URLSearchParams({ off: off.join(",") }));
+      const endings = plan.effects?.map(({ fact }) => fact) ?? [];
+      if (JSON.stringify(body.effects ?? []) !== JSON.stringify(endings)) throw outdated("This changed. Look again.");
     }
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);
@@ -2804,6 +2819,7 @@ export class Mock {
     if (body.startsItself) this.#startsItself(task, body.startsItself);
     else this.#endStarts(task, "its brief changed");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
+    delete task.behind;
     this.#allowDrafts(task, body.drafts);
     if (task.drafts && body.reviews) task.drafts.reviews = body.reviews;
     delete design.edit;

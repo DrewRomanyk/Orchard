@@ -423,15 +423,21 @@ impl Store {
         }
         // Use the same before-image as an ordinary acceptance. A rule that
         // this tap would free can change even if the files have not moved.
-        if !now.accepted
-            && effects
+        let seen = if now.accepted {
+            "[]".to_owned()
+        } else {
+            let Some(seen) = effects
                 .await
-                .is_none_or(|seen| now.shown_with(&at, &seen) != shown)
-        {
-            return Ok(Refusal::EffectsChanged.into());
-        }
+                .filter(|seen| now.shown_with(&at, seen) == shown)
+            else {
+                return Ok(Refusal::EffectsChanged.into());
+            };
+            seen
+        };
         let (number, project) =
-            match Self::accept_reviewed(&mut tx, tap.space, tap.owner, at, &now, true).await? {
+            match Self::accept_reviewed(&mut tx, tap.space, tap.owner, at, &now, true, &seen)
+                .await?
+            {
                 Ok(done) => done,
                 Err(why) => return Ok(why.into()),
             };
@@ -450,6 +456,7 @@ impl Store {
         at: ReviewAt<'_>,
         now: &MergeBasis,
         merge: bool,
+        effects: &str,
     ) -> Result<Result<(Option<i64>, Option<String>), Refusal>> {
         let busy: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM merge_yes WHERE space=?1 AND (artifact=?2 OR sending=?3)
@@ -465,6 +472,11 @@ impl Store {
         if !now.accepted {
             if proposal.facts.status != Status::Result || !proposal.waits(&now.files) {
                 return Ok(Err(Refusal::Outdated));
+            }
+            if crate::behind::needs_owner(tx, space, &proposal.phase).await?
+                && !crate::behind::reviewed(tx, space, at.result, effects).await?
+            {
+                return Ok(Err(Refusal::EffectsChanged));
             }
             let setting = crate::who_accepts::in_force(tx, space, &proposal.phase).await?;
             proposal
@@ -1136,6 +1148,7 @@ mod tests {
                 "pause",
                 "new tip",
                 "ordinary tap",
+                "another publication",
                 "refusal",
             ] {
                 let dir = tempfile::tempdir().unwrap();
@@ -1200,6 +1213,20 @@ mod tests {
                     at,
                     operation: "op",
                 };
+                if event == "another publication" {
+                    // A confirmation belongs to its result on its original design,
+                    // even if the same change returns with identical files.
+                    sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES ('s','one',2,2,'owner')")
+                        .execute(&mut db).await?;
+                    assert!(store.merge_basis("s", at).await?.is_none());
+                    assert!(
+                        store
+                            .begin_confirmed("s", &order, Some(&words), 5)
+                            .await?
+                            .is_none()
+                    );
+                    continue;
+                }
                 let id = store
                     .begin_confirmed("s", &order, Some(&words), 5)
                     .await?

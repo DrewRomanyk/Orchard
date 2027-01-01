@@ -32,7 +32,11 @@ a bucket weight describes the rule, not observed traffic.
 Only a direct fractional rule with distinct known buckets, literal nonnegative
 integer weights (omitted means one) and an implicit seed, simple var or cat
 is summarized. Other rules show as more complex. The first bucket supplies
-`variant` and `percent`. All buckets are in the panel. Setting any share keeps
+`variant` and `percent`. The panel shows the weights in the rule. An enabled
+flag can serve its default when the rule gives no answer. A zero weight for
+that default leaves its share unknown, including for a rollout.
+
+Setting any share keeps
 the other buckets in proportion, refusing unrepresentable weights or an
 ambiguous redistribution from 100%. Changing weights can reassign users.
 

@@ -1,0 +1,1122 @@
+// Guards rights, tap, leaves, data: the approval names all the work it releases, and it happens once
+use super::*;
+use crate::{
+    automatic_writes::{BY_ITSELF, ByItself},
+    start_paths::{WAYS, Way},
+};
+use orchard_core::needs_person::Action;
+use std::{collections::BTreeSet, thread::sleep, time::Duration};
+
+#[derive(Clone, Copy, Debug, Ord, PartialOrd, Eq, PartialEq)]
+enum Case {
+    Start,
+    Finish,
+    Open,
+    Resume,
+    Comment,
+    Change,
+    Flag,
+    Merge,
+    Ready,
+    Earlier,
+    Lower,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Hold {
+    Now,
+    Paused,
+    Condition,
+    Unreadable,
+    Failed,
+    Label,
+    Objection,
+    Possible,
+    Already,
+    OtherPlace,
+}
+
+impl Hold {
+    pub(super) fn pause(self, host: &Orchard, project: &str) {
+        if self == Self::Paused {
+            pause(host, project);
+        }
+    }
+
+    pub(super) fn rule(self, host: &Orchard, action: &str) -> Value {
+        let mut rule = rule_by_itself(host, action);
+        if self == Self::Condition {
+            rule["conditions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"field":"approvals","atLeast":2}));
+        }
+        rule
+    }
+
+    pub(super) fn release(self, host: &Orchard, project: &str) {
+        if self == Self::Paused {
+            let page = host.get(&format!("/api/projects/{project}/pause"));
+            let starts: Vec<_> = page["starts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|one| json!({"phaseId":one["phaseId"],"approval":one["approval"]}))
+                .collect();
+            host.tap(
+                &format!("/api/projects/{project}/go-on"),
+                &json!({"pause":page["newest"],"starts":starts}),
+            );
+        }
+    }
+
+    pub(super) fn before_pull(self, host: &Orchard, desk: &Desk, look: &str) {
+        host.tap(look, &json!({}));
+        if self == Self::Unreadable {
+            fs::rename(desk.github.join("all"), desk.github.join("all.away")).unwrap();
+            let _ = host.try_tap(look, &json!({}));
+        }
+        let fields = match self {
+            Self::Failed => json!({"checked":false,"checks":"failed"}),
+            Self::Label => json!({"on_hold":true,"held_by":"a label"}),
+            Self::Objection => json!({"against":1,"approvals":0}),
+            _ => return,
+        };
+        fs::write(desk.github.join("kind-checks"), json!([fields]).to_string()).unwrap();
+        host.tap(look, &json!({}));
+    }
+
+    pub(super) fn release_pull(self, host: &Orchard, project: &str, desk: &Desk, look: &str) {
+        if self == Self::Condition {
+            at_github(desk, |one| one["extra"]["approvals"] = 2.into());
+        }
+        if self == Self::Unreadable {
+            fs::rename(desk.github.join("all.away"), desk.github.join("all")).unwrap();
+        }
+        if self == Self::Failed {
+            fs::write(
+                desk.github.join("kind-checks"),
+                json!([{"checked":true,"checks":"passed"}]).to_string(),
+            )
+            .unwrap();
+        }
+        if matches!(self, Self::Label | Self::Objection) {
+            fs::write(desk.github.join("kind-checks"), "[{}]").unwrap();
+        }
+        self.release(host, project);
+        host.tap(look, &json!({}));
+    }
+}
+
+fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
+    use Case::*;
+    let mut rows = BTreeSet::new();
+    for (path, way) in WAYS {
+        match way {
+            Way::Before => {
+                assert!(matches!(
+                    *path,
+                    "host/orchard/beforehand::hand_to" | "store/beforehand::start_approved"
+                ));
+                rows.insert(Start);
+            }
+            Way::ByItself(test) | Way::Same(test) => {
+                assert!(!test.is_empty());
+                // The trigger for each is independent of publishing a design.
+                match *path {
+                    "host/orchard/beforehand::continue_one"
+                    | "store/artifact_links::continue_awaited"
+                    | "host/orchard/limits::go_on_one"
+                    | "store/limits::go_on_after_limit"
+                    | "host/orchard/log_readers::begin_to_read"
+                    | "store/log_readers::may_ever"
+                    | "store/log_readers::may_begin"
+                    | "store/log_readers::begin"
+                    | "host/orchard/lead::try_wake_lead"
+                    | "store/leads::may_take"
+                    | "store/leads::start_lead"
+                    | "store/leads::start_or_not"
+                    | "host/orchard/interrupts::go_on"
+                    | "store/interrupts::begin"
+                    | "host/orchard/review_requests::start_reading_reviews"
+                    | "host/orchard/review_requests::repair_review"
+                    | "store/review_repairs::begin_review_repair"
+                    | "store/review_repairs::repair_still_allowed"
+                    | "store/review_requests::approve"
+                    | "store/review_requests::may_start"
+                    | "store/review_requests::begin_review"
+                    | "host/orchard/disk_room::goes_on_waiting" => {}
+                    new => panic!("Can an approval release {new}?"),
+                }
+            }
+            Way::Tap | Way::Helps | Way::Demo | Way::Unrelated => {}
+        }
+    }
+    for (right, writers) in writes {
+        if let ByItself::No(why) = right {
+            assert!(!why.is_empty());
+            for writer in *writers {
+                match *writer {
+                    "begin_confirmed" | "send_confirmed" => {
+                        rows.insert(Ready);
+                        rows.insert(Earlier);
+                    }
+                    // The quiet approval must leave all outside receipts and starts unchanged.
+                    "prior_reply"
+                    | "replace"
+                    | "send_tapped"
+                    | "start_interrupted"
+                    | "may_still_delete"
+                    | "next_check"
+                    | "start_check"
+                    | "end_check"
+                    | "record_given"
+                    | "advance_design"
+                    | "approve_implementation"
+                    | "acknowledge"
+                    | "ask_no_more"
+                    | "limit_choice_is_over"
+                    | "runs_known_as"
+                    | "rule_ended"
+                    | "stopped_sending"
+                    | "forget_by_use"
+                    | "person_is_unknown"
+                    | "end_interrupt"
+                    | "observe_merge"
+                    | "ask"
+                    | "wait_for"
+                    | "end_waits"
+                    | "next_try_waits"
+                    | "wait_for_request_checks"
+                    | "offer_result"
+                    | "plan"
+                    | "interpret"
+                    | "keep_look"
+                    | "wake_threads"
+                    | "news_for_lead"
+                    | "talk_for_lead"
+                    | "give_unreadable"
+                    | "hand_up_result"
+                    | "hand_up_overdue"
+                    | "pass_up"
+                    | "lead_does_not_start"
+                    | "start_no_lead"
+                    | "wait_for_owner"
+                    | "ask_what_is_left"
+                    | "wish_to_create"
+                    | "propose"
+                    | "write_design"
+                    | "propose_action"
+                    | "keep_proposals"
+                    | "leave_draft"
+                    | "reply_to_owner"
+                    | "interrupt_is_over"
+                    | "begin_look"
+                    | "read_again"
+                    | "end_first_look"
+                    | "deployment_kinds"
+                    | "forget_reads"
+                    | "renew_reader"
+                    | "looked"
+                    | "saw_flag"
+                    | "watch_flag_end"
+                    | "report_flags"
+                    | "stands"
+                    | "report"
+                    | "cannot_read"
+                    | "link_sending"
+                    | "found_elsewhere"
+                    | "begin_moment"
+                    | "forget_moments"
+                    | "moment_failed"
+                    | "moment_was_not_told"
+                    | "lease"
+                    | "save"
+                    | "fence"
+                    | "confirm_stopped"
+                    | "admit"
+                    | "begins_now"
+                    | "begin_call"
+                    | "repeat_save"
+                    | "keep_feedback"
+                    | "attach"
+                    | "reviews_to_read"
+                    | "assess_reviews"
+                    | "refer_review"
+                    | "finish_review"
+                    | "finish_lead"
+                    | "link_for_agent"
+                    | "decide_agent"
+                    | "begin_anew"
+                    | "rule_did_not_start"
+                    | "merge_interrupted"
+                    | "answer_logs"
+                    | "end_action"
+                    | "cut_off_actions"
+                    | "sent"
+                    | "see_news"
+                    | "see_thread"
+                    | "deleted"
+                    | "end_old_drafts"
+                    | "know_account"
+                    | "observed_person"
+                    | "observed_name"
+                    | "save_account"
+                    | "name_conversation"
+                    | "conversation_asks_for"
+                    | "read_its_brief"
+                    | "brief_arrived"
+                    | "brief_may_be_gone"
+                    | "finished_conversations"
+                    | "conversation_gone"
+                    | "keep_left_running"
+                    | "reach"
+                    | "record_kept"
+                    | "name_model"
+                    | "runs_for"
+                    | "record_process"
+                    | "end_run_for"
+                    | "add_to_end"
+                    | "set_aside"
+                    | "log_steps" => {
+                        rows.insert(Finish);
+                    }
+                    new => panic!("Which comparison proves {new} leaves no receipt?"),
+                }
+            }
+            continue;
+        }
+        let ByItself::Asks(actions) = right else {
+            unreachable!()
+        };
+        for action in *actions {
+            let row = match action {
+                Action::Start => Start,
+                Action::Accept => Finish,
+                Action::Push => Resume,
+                Action::Open => Open,
+                Action::Outside => {
+                    rows.insert(Change);
+                    Comment
+                }
+                Action::Comment | Action::Answer => Comment,
+                Action::Change => Change,
+                Action::Ready => Ready,
+                Action::Flag => Flag,
+                Action::Merge => Merge,
+            };
+            rows.insert(row);
+        }
+        for writer in *writers {
+            match *writer {
+                "send_by_rule" | "send_on_by_rule" | "may_push" | "may_ask" | "begin_by_rule"
+                | "prepare_action" | "send_prepared" | "may_still_merge" | "start_approved" => {}
+                // Each needs its own trigger: a question, news, a limit, a fresh result or a schedule.
+                "start_is_kept"
+                | "continue_awaited"
+                | "go_on_after_limit"
+                | "start_lead"
+                | "accept_as_lead"
+                | "accept_by_checks"
+                | "may_still_move"
+                | "move_on"
+                | "begin_review"
+                | "begin_review_repair"
+                | "may_read_reviews"
+                | "send_review_answer" => {}
+                new => panic!("Which approval can release {new}?"),
+            }
+        }
+    }
+    rows.insert(Lower);
+    rows
+}
+
+#[test]
+#[should_panic(expected = "Which comparison proves invented_quiet leaves no receipt?")]
+fn a_new_writer_cannot_skip_the_table_by_claiming_it_does_nothing() {
+    inventory(&[(ByItself::No("nothing happens by it"), &["invented_quiet"])]);
+}
+
+#[test]
+fn each_effect_of_an_approval_matches_what_happens() {
+    use Case::*;
+    let mut failures = vec![];
+    for row in inventory(BY_ITSELF) {
+        for hold in [Hold::Now, Hold::Paused, Hold::Condition] {
+            if hold == Hold::Condition
+                && !matches!(row, Comment | Change | Flag | Merge | Lower | Ready)
+            {
+                continue;
+            }
+            if std::panic::catch_unwind(|| match row {
+                Start => waiting(hold),
+                Finish => restored_under(false, hold),
+                Open => restored_under(true, hold),
+                Resume => resumes(hold),
+                Flag => linked_flag(true, hold),
+                Merge => request_under("rule", hold),
+                Ready => request_under("draft", hold),
+                Earlier => {
+                    request_under("previousYes", hold);
+                    request_under("afterDraft", hold);
+                }
+                Comment => comments(hold),
+                Change => linked_action(hold, "label"),
+                Lower => removed_dependency(hold),
+            })
+            .is_err()
+            {
+                failures.push((row, hold));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "approval rows that failed: {failures:?}"
+    );
+}
+
+fn receipts(place: &Place) -> Vec<String> {
+    place.rows("SELECT action FROM artifact_actions
+        UNION ALL SELECT CASE WHEN onto IS NOT NULL THEN 'add' WHEN draft THEN 'draft' ELSE 'open' END
+        FROM sendings WHERE state='opened'
+        UNION ALL SELECT 'start' FROM workers
+        UNION ALL SELECT 'rollout' FROM rollout_moves")
+}
+
+pub(super) fn compare(
+    place: &Place,
+    host: &Orchard,
+    task: &str,
+    page: &Value,
+    expected: &[&str],
+    hold: Hold,
+    wait: impl FnOnce(),
+) -> Value {
+    let before = receipts(place);
+    let lines = returned::plan(host, task, page);
+    let mut names = vec![];
+    for line in &lines {
+        let fact = &line["fact"];
+        let kind = text(&fact["kind"]);
+        if !matches!(kind, "action" | "merge" | "finish" | "exposure") {
+            names.push(kind);
+        }
+        for then in fact["then"].as_array().unwrap() {
+            names.push(text(&then["action"]));
+        }
+        assert!(!text(&line["says"]).is_empty());
+    }
+    names.sort();
+    assert_eq!(names, expected, "card: {lines:?}");
+    if !names.is_empty() {
+        let words = lines
+            .iter()
+            .map(|line| text(&line["says"]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if hold == Hold::Paused {
+            assert!(words.contains("project goes on"), "{words}");
+            assert!(
+                lines.iter().any(|line| line["fact"]["later"] == true),
+                "{words}"
+            );
+        } else if hold == Hold::Unreadable {
+            assert!(words.contains("can read it again"), "{words}");
+        } else if hold == Hold::Failed {
+            assert!(words.contains("checks pass"), "{words}");
+        } else if hold == Hold::Label {
+            assert!(words.contains("nobody holds it at GitHub"), "{words}");
+        } else if hold == Hold::Objection {
+            assert!(words.contains("objection at GitHub"), "{words}");
+        } else if hold == Hold::Already {
+            assert!(words.contains("changes again"), "{words}");
+        } else if hold == Hold::Possible {
+            assert!(
+                words.contains("Once ") && !words.contains("“0%”"),
+                "{words}"
+            );
+        } else if hold == Hold::Condition && names != ["switch"] {
+            assert!(words.contains("2 people have approved"), "{words}");
+        }
+    }
+    let path = format!("/api/tasks/{task}/approve");
+    let mut yes = returned::yes(page);
+    let facts: Vec<_> = lines.iter().map(|line| line["fact"].clone()).collect();
+    for i in 0..facts.len() {
+        let mut missing = facts.clone();
+        missing.remove(i);
+        yes["effects"] = missing.into();
+        assert_eq!(host.refused(&path, &yes).0, 409);
+    }
+    assert_eq!(receipts(place), before);
+    yes["effects"] = facts.into();
+    let published = host.tap(&path, &yes);
+    if hold != Hold::Now {
+        sleep(Duration::from_millis(800));
+        assert_eq!(receipts(place), before, "acted before {hold:?} ended");
+    }
+    wait();
+    sleep(Duration::from_millis(1200));
+    let mut actual = receipts(place);
+    for old in before {
+        actual.remove(actual.iter().position(|one| one == &old).unwrap());
+    }
+    actual.sort();
+    assert_eq!(actual, names, "card: {lines:?}");
+    published
+}
+
+fn resumes(state: Hold) {
+    let (desk, host, project, hold) = held_by_right("create opens");
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || hold.on());
+    hold.until_there();
+    pause(&host, &project);
+    hold.go_on();
+    until("interrupted", || {
+        host.task(&task)["changes"][0]["pullRequest"]["state"] == "half"
+    });
+    returned::leave_out(&host, &task);
+    if state != Hold::Paused {
+        go_on(&host, &project);
+    }
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    assert!(desk.asked("create").is_empty());
+    let after = &page["changes"][1]["afterApproval"]["accept"];
+    assert!(
+        text(&after[0]["says"]).contains("resume sending"),
+        "{after}"
+    );
+    compare(&desk.place, &host, &task, &page, &["open"], state, || {
+        state.release(&host, &project);
+        until("resumed once", || desk.asked("create").len() == 1);
+    });
+    host.stop();
+}
+
+fn comments(state: Hold) {
+    linked_action(state, "comment");
+}
+
+fn linked_action(state: Hold, action: &str) {
+    let (desk, host, project) = if action == "label" {
+        with_request_rules()
+    } else {
+        let (desk, host, project) = begun(None);
+        works(&desk, "", None);
+        (desk, host, project)
+    };
+    allow(&host, &project, ("by_itself", false, false));
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || {});
+    until("linked", || {
+        host.task(&task)["changes"][0]["pullRequest"]["artifactId"].is_string()
+    });
+    let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
+    let path = format!("/api/artifacts/{artifact}");
+    let look = format!("{path}/look");
+    let count = || host.get(&path)["actions"].as_array().unwrap().len();
+    let mut rule = state.rule(&host, action);
+    if action == "comment" {
+        rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
+    }
+    let add = |rule: &Value| host.tap(&format!("/api/projects/{project}/rules"), rule);
+    if state == Hold::Already {
+        rule["conditions"] = json!([{"field":"checked","is":true}]);
+        add(&rule);
+        host.tap(&look, &json!({}));
+        until("the first comment", || count() == 1);
+        host.tap(&look, &json!({}));
+    }
+    returned::leave_out(&host, &task);
+    if state != Hold::Already {
+        add(&rule);
+    }
+    state.pause(&host, &project);
+    state.before_pull(&host, &desk, &look);
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let before = usize::from(state == Hold::Already);
+    assert_eq!(count(), before);
+    assert_eq!(
+        page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
+        action
+    );
+    compare(&desk.place, &host, &task, &page, &[action], state, || {
+        if state != Hold::Now {
+            let name = if action == "label" { "change" } else { action };
+            let row = host.action_row(&task, name);
+            assert_eq!(row["task"], "By itself", "{state:?} {row}");
+        }
+        if state == Hold::Already {
+            at_github(&desk, |one| {
+                one["head"]["sha"] = "0123456789012345678901234567890123456789".into()
+            });
+        }
+        state.release_pull(&host, &project, &desk, &look);
+        until(action, || count() == before + 1);
+        assert_eq!(host.get(&path)["actions"][0]["action"], action);
+    });
+    host.stop();
+}
+
+#[test]
+fn a_flag_linked_only_to_the_step_can_wait_for_a_condition() {
+    linked_flag(false, Hold::Now);
+    linked_flag(false, Hold::Paused);
+    linked_flag(false, Hold::Condition);
+}
+
+#[test]
+fn a_resting_rule_can_move_the_same_flag_the_design_names() {
+    linked_flag(true, Hold::Now);
+}
+
+#[test]
+fn a_rule_waits_for_the_source_to_be_readable() {
+    comments(Hold::Unreadable);
+}
+
+#[test]
+fn a_merge_waits_for_the_source_to_be_readable() {
+    request_under("rule", Hold::Unreadable);
+}
+
+#[test]
+fn a_failed_look_does_not_hide_an_owners_hold() {
+    request_under("held", Hold::Unreadable);
+}
+
+#[test]
+fn a_rule_waits_for_failed_checks_to_pass() {
+    request_under("rule", Hold::Failed);
+}
+
+#[test]
+fn a_rule_waits_for_its_kind_to_allow_the_action() {
+    linked_flag(true, Hold::Possible);
+}
+
+#[test]
+fn the_source_can_lift_its_hold_but_not_the_owners() {
+    request_under("rule", Hold::Label);
+    request_under("held", Hold::Label);
+}
+
+#[test]
+fn a_reviewer_at_github_can_clear_an_objection() {
+    request_under("rule", Hold::Objection);
+}
+
+#[test]
+fn a_rule_can_comment_again_on_the_next_commit() {
+    comments(Hold::Already);
+}
+
+#[test]
+fn a_rule_can_switch_the_flag_again_only_after_its_condition_changes() {
+    linked_flag(true, Hold::Already);
+}
+
+#[test]
+fn unchecked_rules_share_a_line_and_leave_the_flag_audience_unknown() {
+    linked_flag(true, Hold::OtherPlace);
+}
+
+fn linked_flag(bound: bool, state: Hold) {
+    use crate::{
+        places::PLACE,
+        shop::{self, FLAG, Shop},
+    };
+    let shop = Shop::new();
+    shop.place.script(
+        "implement",
+        "write bells.txt Loud\ncall finish_phase {\"summary\":\"Built\",\"gaps\":[]}\nfinish\n",
+    );
+    shop.place.script("verify","call take_messages {}\ncall finish_phase {\"summary\":\"Read\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
+    shop.place.script("review", CLEAR);
+    let host = shop.host();
+    for kind in [FLAG, PLACE] {
+        shop::agree(&host, kind);
+    }
+    let project = host.add_project_with(&shop.place, &json!([]));
+    let task = host.draft_task(&project, "Menu", SMALL_CHANGE, TWO_CHANGES);
+    shop.link(&host, PLACE, "shop.json", &task);
+    returned::finish_data(&host, &task, || {});
+    let step = phase(&of(&host.task(&task), 0), "Review")["id"].clone();
+    let name = shop
+        .path("flags.json#menu")
+        .display()
+        .to_string()
+        .replace('#', "%23");
+    let found = host.get(&format!("/api/artifacts/find?text={name}"));
+    host.tap("/api/artifacts", &json!({"kindId":FLAG,"theirs":found["found"][0]["theirs"],"taskId":task,"phaseId":step,"role":"Its flag","wants":[]}));
+    let flag = shop
+        .place
+        .rows("SELECT id FROM artifacts WHERE kind='orchard/flag-file'")
+        .remove(0);
+    let link = &host.get(&format!("/api/artifacts/{flag}"))["links"][0];
+    if link["access"]["change"] != true {
+        host.tap(&format!("/api/links/{}/access", text(&link["id"])), &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
+    }
+    if state == Hold::OtherPlace {
+        let place = shop.path("other.json");
+        let switch = json!({"title":"Enable","says":"Switches the flag on.","does":"switch","with":{"state":"on"},
+            "who":{"may":"by_itself","conditions":[{"field":"state","is":"off"}]}});
+        let text = json!({"format":1,"kind":FLAG,"places":{place.to_str().unwrap():{
+            "actions":{"enable":switch,"enable_again":switch}
+        }}});
+        let now = kind(&host, FLAG);
+        host.tap(
+            &format!("/api/kinds/{}/override", FLAG.replace('/', "%2F")),
+            &json!({"text":text.to_string(),"after":0,"files":now["shown"]}),
+        );
+        agree_to(&host, FLAG);
+    }
+    let kinds = host.get("/api/kinds");
+    let kind = kinds["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["id"] == FLAG)
+        .unwrap();
+    let name = if state == Hold::Possible {
+        "advance"
+    } else {
+        "switch"
+    };
+    let action = kind["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == name)
+        .unwrap();
+    let mut rule = json!({"kindId":FLAG,"artifactId":flag,"action":"switch","who":"by_itself","input":[{"name":"state","is":"on"}],"conditions":[{"field":"state","is":"off"}],"shown":action["shown"],"number":0});
+    if state == Hold::Possible {
+        rule["action"] = name.into();
+        rule["input"] = json!([{"name":"variant","is":"new"},{"name":"percent","is":50}]);
+        rule["conditions"] = json!([{"field":"percent","atMost":10}]);
+    }
+    if state == Hold::Condition {
+        rule["conditions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"field":"percent","atLeast":5}));
+    }
+    let add = || host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let look = || host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
+    if state == Hold::Already {
+        let was = fs::read(shop.path("flags.json")).unwrap();
+        add();
+        look();
+        until("the first switch", || shop.flag().0);
+        fs::write(shop.path("flags.json"), was).unwrap();
+        look();
+        sleep(Duration::from_secs(2));
+    }
+    returned::leave_out(&host, &task);
+    if !matches!(state, Hold::Already | Hold::OtherPlace) {
+        add();
+    }
+    state.pause(&host, &project);
+    look();
+    let design = if bound {
+        format!(
+            "{TWO_CHANGES}\n```behind\nchange: data\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
+            shop.path("flags.json").display(),
+            shop.path("shop.json").display()
+        )
+    } else {
+        TWO_CHANGES.into()
+    };
+    let page = returned::back(&host, &task, &design);
+    if bound {
+        let lines = returned::plan(&host, &task, &page);
+        let exposure = lines
+            .iter()
+            .find(|line| line["fact"]["kind"] == "exposure")
+            .unwrap();
+        assert!(
+            text(&exposure["says"]).contains("may change who gets it"),
+            "{exposure}"
+        );
+        assert!(!text(&exposure["says"]).contains("Off for everyone"));
+    }
+    assert!(!shop.flag().0);
+    if state == Hold::OtherPlace {
+        let lines = returned::plan(&host, &task, &page);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let rule = lines
+            .iter()
+            .find(|line| line["fact"]["kind"] == "action")
+            .unwrap();
+        assert!(
+            text(&rule["says"]).contains("enable, enable_again can't be checked now"),
+            "{rule}"
+        );
+        let mut yes = returned::yes(&page);
+        let approve = format!("/api/tasks/{task}/approve");
+        yes["effects"] = json!([lines
+            .iter()
+            .find(|line| line["fact"]["kind"] == "exposure")
+            .unwrap()["fact"]]);
+        assert_eq!(host.refused(&approve, &yes).0, 409);
+        yes["effects"] = lines
+            .iter()
+            .map(|line| line["fact"].clone())
+            .collect::<Vec<_>>()
+            .into();
+        host.tap(&approve, &yes);
+        assert!(!shop.flag().0);
+        host.stop();
+        return;
+    }
+    assert_eq!(
+        page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
+        name
+    );
+    compare(&shop.place, &host, &task, &page, &[name], state, || {
+        if matches!(state, Hold::Condition | Hold::Already | Hold::Possible) {
+            let path = shop.path("flags.json");
+            let mut all: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if state == Hold::Possible {
+                all["flags"]["menu"]["state"] = "ENABLED".into();
+            } else {
+                all["flags"]["menu"]["targeting"]["fractional"] =
+                    json!([{"var":"targetingKey"},["new",5],["classic",95]]);
+            }
+            fs::write(path, all.to_string()).unwrap();
+        }
+        state.release(&host, &project);
+        look();
+        if state == Hold::Possible {
+            until("advanced", || shop.flag().1 == 50);
+        } else {
+            if state == Hold::Already {
+                // Changing just the share leaves the rule’s grounds alone.
+                sleep(Duration::from_millis(1200));
+                assert_eq!(shop.flag(), (false, 5));
+                let path = shop.path("flags.json");
+                let mut all: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                for state in ["ENABLED", "DISABLED"] {
+                    all["flags"]["menu"]["state"] = state.into();
+                    fs::write(&path, all.to_string()).unwrap();
+                    look();
+                }
+            }
+            until("switched", || shop.flag().0);
+        }
+    });
+    if state == Hold::Already {
+        assert_eq!(shop.flag(), (true, 5));
+    }
+    host.stop();
+}
+
+fn waiting(state: Hold) {
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::leave_data_out(&host, &task, || {});
+    let next = host.add_task(&project, "Next");
+    let waiting = host.tap(
+        &format!("/api/tasks/{next}/waits"),
+        &json!({
+            "version":host.task(&next)["plan"]["version"],
+            "waits":[{"on":task,"step":"phase","phase":"Implement","until":"accepted"}]
+        }),
+    );
+    host.allow_spending();
+    let (path, body) = by_itself(&host, &waiting, STAND_IN, &["Implement"]);
+    host.tap(&path, &body);
+    state.pause(&host, &project);
+    let only = TWO_CHANGES.split("```change\nname: page").next().unwrap();
+    let page = returned::back(&host, &task, only);
+    assert_eq!(phase(&host.task(&next), "Implement")["status"], "blocked");
+    compare(&desk.place, &host, &task, &page, &["start"], state, || {
+        state.release(&host, &project);
+        host.until_status(&next, "Implement", "result");
+    });
+    host.stop();
+}
+
+fn removed_dependency(state: Hold) {
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    allow(&host, &project, ("by_itself", false, false));
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || {});
+    until("linked", || {
+        host.task(&task)["changes"][0]["pullRequest"]["artifactId"].is_string()
+    });
+    let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
+    returned::leave_out(&host, &task);
+    host.tap(
+        &format!("/api/projects/{project}/rules"),
+        &state.rule(&host, "merge"),
+    );
+    let at = format!("/api/artifacts/{artifact}/look");
+    host.tap(&at, &json!({}));
+    let design = TWO_CHANGES.replace("```change\nname: data", "```change\nname: first\ntitle: A new base\nstands on: nothing\n```\n\n```change\nname: data")
+        .replace("in the data\nstands on: nothing", "in the data\nstands on: first");
+    let page = returned::back(&host, &task, &design);
+    let yes = if state == Hold::Condition {
+        let mut yes = returned::yes(&page);
+        let lines = returned::plan(&host, &task, &page);
+        assert!(text(&lines[0]["says"]).contains("A new base"));
+        yes["effects"] = json!([lines[0]["fact"]]);
+        yes
+    } else {
+        returned::checked(&host, &task, &page, "lower")
+    };
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    state.pause(&host, &project);
+    host.tap(&at, &json!({}));
+    let page = host.tap(
+        &format!("/api/tasks/{task}/design"),
+        &json!({"after":3,"text":TWO_CHANGES}),
+    );
+    assert_eq!(desk.merges(), 0);
+    compare(&desk.place, &host, &task, &page, &["merge"], state, || {
+        state.release_pull(&host, &project, &desk, &at);
+        until("one merge", || desk.merges() == 1);
+    });
+    host.stop();
+}
+
+/// The only automatic later commit is a repair of a draft. Its grant belongs
+/// to the old design, so this interrupted push must stay interrupted.
+#[test]
+fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (host, hold) = Orchard::start_and_hold_at(&desk.place, "create pushes");
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    let mut yes = returned::yes(&host.task(&task));
+    let may = host.get(&format!("/api/tasks/{task}/may-draft"));
+    yes["drafts"] = json!({"says":may["says"],"shown":may["shown"]});
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    let data = || of(&host.task(&task), 0);
+    let (path, body) = start(&data(), "Implement");
+    host.tap(&path, &body);
+    until("the draft", || {
+        let now = data();
+        let work = phase(&now, "Implement");
+        now["changes"][0]["pullRequest"]["state"] == "opened"
+            && checks_ended(work)
+            && work.get("handoffBlocked").is_none()
+    });
+    let first = data()["changes"][0]["pullRequest"].clone();
+    let (path, mut body) = decide(&data(), "Implement", "send_back");
+    body["note"] = "Quieter.".into();
+    host.tap(&path, &body);
+    hold.on();
+    let (path, body) = resume(&data(), "Implement");
+    host.tap(&path, &body);
+    hold.until_there();
+    pause(&host, &project);
+    hold.go_on();
+    until("interrupted draft update", || {
+        data()["changes"][0]["pullRequest"]["state"] == "half"
+    });
+    assert_eq!(data()["changes"][0]["pullRequest"]["onto"], true);
+    returned::leave_out(&host, &task);
+    go_on(&host, &project);
+    let page = host.tap(
+        &format!("/api/tasks/{task}/design"),
+        &json!({"after":2,"text":TWO_CHANGES}),
+    );
+    compare(&desk.place, &host, &task, &page, &[], Hold::Now, || {});
+    assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
+    assert_eq!(desk.asked("create").len(), 1);
+    host.stop();
+}
+
+fn stored_rule(case: &str) {
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    allow(&host, &project, ("by_itself", false, false));
+    let at = "github.com/tide/timer";
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || {});
+    until("linked", || {
+        host.task(&task)["changes"][0]["pullRequest"]["artifactId"].is_string()
+    });
+    let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
+    let path = format!("/api/artifacts/{artifact}");
+    let look = || {
+        let _ = host.try_tap(&format!("{path}/look"), &json!({}));
+    };
+    returned::leave_out(&host, &task);
+    let who = json!({"may":"by_itself","conditions":[{"field":"state","is":"open"}]});
+    match case {
+        "place who" | "place moves" => {
+            differs(
+                &host,
+                json!({}),
+                json!({at:{"actions":{"merge":{"who":who}}}}),
+            );
+            agree(&host);
+        }
+        "place own" => {
+            differs(
+                &host,
+                json!({}),
+                json!({at:{"actions":{"greet":{"title":"Greet","says":"Writes it there.","does":"comment","with":{"text":"Hello"},"who":who}}}}),
+            );
+            agree(&host);
+        }
+        _ => {
+            host.tap(
+                &format!("/api/projects/{project}/rules"),
+                &rule_by_itself(&host, "merge"),
+            );
+        }
+    }
+    look();
+    let file = desk.place.data().join("kinds/pull/main.mjs");
+    let was = fs::read(&file).unwrap();
+    let first = kind(&host, KIND);
+    let agreed = || {
+        let now = kind(&host, KIND);
+        now["shown"] == first["shown"] && now["agreed"] == first["agreed"]
+    };
+    match case {
+        "type changed" => {
+            let mut new = was.clone();
+            new.extend(b"\n// Another line.\n");
+            fs::write(&file, new).unwrap();
+            until("another type", || !agreed());
+        }
+        "type missing" => {
+            let f = desk.place.data().join("kinds/pull");
+            fs::rename(&f, desk.place.data().join("pull.away")).unwrap();
+        }
+        "closed" => at_github(&desk, |one| one["state"] = "closed".into()),
+        "merged" => at_github(&desk, |one| {
+            one["state"] = "closed".into();
+            one["merged_at"] = "2026-01-01T00:00:00Z".into();
+            one["merge_commit_sha"] = "2".repeat(40).into();
+        }),
+        "place who" | "place own" => desk.set("kind-no-place", true),
+        "place moves" => desk.set("kind-moves", true),
+        _ => {}
+    }
+    look();
+    let acted = || {
+        host.get(&path)["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| format!("{} {}", a["action"], a["state"]))
+            .collect::<Vec<_>>()
+    };
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let lines = returned::plan(&host, &task, &page);
+    assert_eq!(lines.len(), 1, "{case}: {lines:?}");
+    let says = text(&lines[0]["says"]);
+    let action = if case == "place own" {
+        "greet"
+    } else {
+        "merge"
+    };
+    if case == "merged" {
+        assert!(
+            !says.contains("Orchard may merge") && !says.contains("will merge"),
+            "{says}"
+        );
+    } else if case == "closed" {
+        assert!(says.contains("reopen"), "{says}");
+    } else {
+        assert!(
+            says.contains("can't be checked now") && says.contains(action),
+            "{case}: {says}"
+        );
+    }
+    let approve = format!("/api/tasks/{task}/approve");
+    let mut yes = returned::yes(&page);
+    assert_eq!(host.refused(&approve, &yes).0, 409);
+    yes["effects"] = json!([lines[0]["fact"]]);
+    host.tap(&approve, &yes);
+    assert!(acted().is_empty(), "{case}");
+    if !matches!(case, "merged" | "closed") {
+        let row = host.action_row(&task, if action == "greet" { "comment" } else { action });
+        if case.starts_with("place") {
+            // The next request can still open in the known place.
+            assert_eq!(row["task"], "By itself", "{case}: {row}");
+            assert!(
+                text(&row["source"]).contains("Can't tell for “Quiet hours in the data”"),
+                "{case}: {row}"
+            );
+            assert!(
+                !text(&row["source"]).contains("Ask me for “Quiet hours in the data”"),
+                "{case}: {row}"
+            );
+        } else {
+            assert_eq!(row["task"], "Can't tell", "{case}: {row}");
+        }
+    }
+    match case {
+        "closed" => at_github(&desk, |one| one["state"] = "open".into()),
+        "type changed" => {
+            fs::write(&file, &was).unwrap();
+            until("the same type again", agreed);
+        }
+        "type missing" => fs::rename(
+            desk.place.data().join("pull.away"),
+            desk.place.data().join("kinds/pull"),
+        )
+        .unwrap(),
+        "place who" | "place own" => desk.set("kind-no-place", false),
+        "place moves" => desk.set("kind-moves", false),
+        _ => {}
+    }
+    look();
+    if case != "merged" {
+        until(action, || !acted().is_empty());
+        assert_eq!(acted().len(), 1);
+        assert_eq!(host.get(&path)["actions"][0]["action"], action);
+    } else {
+        assert_eq!(desk.merges(), 0);
+    }
+    host.stop();
+}
+
+#[test]
+fn stored_rule_when_files_change() {
+    stored_rule("type changed");
+}
+
+#[test]
+fn stored_rule_when_folder_disappears() {
+    stored_rule("type missing");
+}
+
+#[test]
+fn stored_rule_when_place_is_unknown() {
+    stored_rule("place who");
+}
+
+#[test]
+fn stored_rule_when_action_is_missing() {
+    stored_rule("place own");
+}
+
+#[test]
+fn stored_rule_when_place_changes() {
+    stored_rule("place moves");
+}
+
+#[test]
+fn stored_rule_when_closed_request_reopens() {
+    stored_rule("closed");
+}
+
+#[test]
+fn stored_rule_when_request_has_merged() {
+    stored_rule("merged");
+}

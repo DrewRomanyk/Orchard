@@ -1,4 +1,5 @@
 mod action_rules;
+mod approval;
 mod archives;
 mod artifact_access;
 mod artifact_actions;
@@ -7,6 +8,7 @@ mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod begin;
+mod behind;
 mod board;
 mod briefs;
 mod came_back;
@@ -64,12 +66,14 @@ mod runs;
 mod sendings;
 mod sessions;
 mod talk;
+mod task_limits;
 mod tasks;
 mod threads;
 mod tries;
 mod values;
 mod waits;
 mod who_accepts;
+pub use task_limits::TaskLimits;
 mod workflow_versions;
 pub use workflow_versions::{NewWorkflowVersion, WorkflowVersion};
 mod wishes;
@@ -81,6 +85,8 @@ pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
     RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
+use approval::ApprovalState;
+pub use approval::{ApprovalEffects, ApprovalRules, AtApproval, RuleOutcome, StoredRule};
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,
@@ -106,6 +112,7 @@ pub use beforehand::{
     StartsView, StepAgent, ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
+pub use behind::{Binding, Exposure};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
@@ -195,7 +202,7 @@ pub use talk::{
     AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
     TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
-pub use tasks::{Approve, Began, NewPhase, NewTask, Published, Reviewed};
+pub use tasks::{ApprovalPreview, Approve, Began, NewPhase, NewTask, Published, Reviewed};
 pub use threads::{
     Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,

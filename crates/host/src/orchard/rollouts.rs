@@ -58,7 +58,7 @@ const MOST_QUOTED: usize = 200;
 
 /// Text of somebody else in a sentence that the owner takes for one of Orchard. It cannot end its own
 /// quotes or begin a new line, so whatever it says stays theirs.
-fn inside_quotes(text: &str) -> String {
+pub(super) fn inside_quotes(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
     words.join(" ").replace(['“', '”', '„', '‟', '"'], "'")
 }
@@ -1099,6 +1099,25 @@ pub(super) fn asks_although_put_away(
     ))
 }
 
+fn schedule_source(one: &RolloutView) -> Option<&'static str> {
+    if one.unwatched || one.paused || one.ended.is_some() || one.needs.is_some() {
+        return None;
+    }
+    match &one.stands {
+        Some((Next::Asks(_) | Next::Off(_) | Next::Done | Next::Stands(Why::Hold(_)), _)) => None,
+        None
+        | Some((Next::Stands(Why::NotMerged | Why::NotLive(_) | Why::CannotTellLive(_)), _)) => {
+            one.schedule.runs_in.as_ref()?;
+            if one.schedule.needs != [rule::THIS_CHANGE] {
+                Some("Flag schedule · Waiting for changes")
+            } else {
+                Some("Flag schedule")
+            }
+        }
+        _ => Some("Flag schedule"),
+    }
+}
+
 impl Orchard {
     /// The time that counts for a rollout. A demo and a test can turn it forward by the milliseconds in
     /// this file, because nobody waits for days there. Without stand-ins there is no such file.
@@ -1502,7 +1521,11 @@ impl Orchard {
     }
 
     /// The part of a task about its flags.
-    pub(super) async fn with_rollouts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_rollouts(
+        &self,
+        mut task: Task,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<Task> {
         let id = task.summary.id.clone();
         let all = self.store.rollouts_of(SPACE, &id).await?;
         // A brief that an agent designs from opens no flag, whatever it says.
@@ -1543,6 +1566,9 @@ impl Orchard {
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
             for one in &all {
+                if let Some(source) = schedule_source(one) {
+                    grants.schedule(source);
+                }
                 let mut shown = shown(one, &titles);
                 if one.ended.is_none()
                     && let Some(why) = lock(&self.log_model_waits).get(&one.id)
@@ -1576,6 +1602,41 @@ impl Orchard {
             let readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
             return Ok(Rights::ReadBefore(read, readers.collect()));
         }
+        let readers = read.iter().map(|one| one.reader.clone()).collect();
+        let all = self
+            .planned_rights(Some(tap), task, (approved, revision), readers)
+            .await?;
+        let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
+        let of_now = all.iter();
+        let of_now = of_now.map(|(_, ready, says, _)| (says, &ready.digest, &ready.before));
+        if !read.eq(of_now) {
+            return Err(outdated("What Orchard would do with a flag has changed."));
+        }
+        Ok(Rights::New(all, self.clock()))
+    }
+
+    pub(super) async fn preview_rights(
+        &self,
+        task: &str,
+        revision: i64,
+        readers: Vec<Option<Agent>>,
+    ) -> Reply<Rights<'static>> {
+        let all = if readers.is_empty() {
+            Vec::new()
+        } else {
+            self.planned_rights(None, task, (None, revision), readers)
+                .await?
+        };
+        Ok(Rights::New(all, self.clock()))
+    }
+
+    async fn planned_rights(
+        &self,
+        tap: Option<Tap<'_>>,
+        task: &str,
+        (approved, revision): (Option<i64>, i64),
+        readers: Vec<Option<Agent>>,
+    ) -> Reply<Vec<PlannedRight>> {
         let design = self.store.revision(SPACE, task, revision).await?;
         let design = design.ok_or_else(|| nothing_here("revision"))?;
         let schedules = if approved.is_some() {
@@ -1587,13 +1648,13 @@ impl Orchard {
         let given = self.store.rollouts_of(SPACE, task).await?;
         let schedules = without_a_right(schedules, &given, approved);
         let mut all = Vec::new();
-        let mut readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
+        let mut readers = readers.into_iter();
         for one in self.planned(task, revision, schedules, &given).await? {
             let mut ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
             })?;
-            let reader = readers.next().flatten();
+            let reader = readers.next().flatten().map(asks::agent);
             match (&reader, &ready.logs) {
                 (Some(agent), Some(_)) => {
                     if let Some(why) = one
@@ -1610,8 +1671,10 @@ impl Orchard {
                         let why = format!("This agent may not read the logs. {why}");
                         return Err(Refusal::new(Problem::Blocked, why));
                     }
-                    ready.known_as = self.confirm_sign_in(tap, &agent.account).await?;
-                    self.can_ask_later(tap, &agent.account, &agent.asks).await?;
+                    if let Some(tap) = tap {
+                        ready.known_as = self.confirm_sign_in(tap, &agent.account).await?;
+                        self.can_ask_later(tap, &agent.account, &agent.asks).await?;
+                    }
                 }
                 (None, None) => {}
                 (None, Some(_)) => {
@@ -1622,13 +1685,7 @@ impl Orchard {
             }
             all.push((one.schedule, ready, one.shown.says, reader));
         }
-        let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
-        let of_now = all.iter();
-        let of_now = of_now.map(|(_, ready, says, _)| (says, &ready.digest, &ready.before));
-        if !read.eq(of_now) {
-            return Err(outdated("What Orchard would do with a flag has changed."));
-        }
-        Ok(Rights::New(all, self.clock()))
+        Ok(all)
     }
 
     /// The yes for a design that is approved already, such as when the flag was made later.
@@ -1698,8 +1755,10 @@ impl Orchard {
     }
 }
 
+type PlannedRight = (Schedule, Ready, String, Option<store::Agent>);
+
 pub(super) enum Rights<'a> {
-    New(Vec<(Schedule, Ready, String, Option<store::Agent>)>, i64),
+    New(Vec<PlannedRight>, i64),
     /// For the same tap once more. Only what the owner read says whether it is the same.
     ReadBefore(&'a [ReadPlan], Vec<Option<store::Agent>>),
 }
@@ -1829,6 +1888,20 @@ mod tests {
 
     fn asks(one: &RolloutView) -> Option<String> {
         asks_owner(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn a_named_flag_waiting_for_the_owner_has_no_automatic_step() {
+        let mut one = at(0.0, Next::Stands(Why::NotLive("page is not merged".into())));
+        one.schedule.needs = vec!["page".into()];
+        assert_eq!(schedule_source(&one), None);
+        one.schedule.runs_in = Some("production".into());
+        assert_eq!(
+            schedule_source(&one),
+            Some("Flag schedule · Waiting for changes")
+        );
+        one.stands = Some((Next::Asks(Ask::IsLive("page".into())), 0));
+        assert_eq!(schedule_source(&one), None);
     }
 
     #[test]

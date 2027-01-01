@@ -1,3 +1,4 @@
+import { TaskActions } from "./TaskActions.tsx";
 import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
@@ -229,6 +230,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
                 <p>{draft ? <>Draft at <code>{draft.slice(0, 12)}</code></> : "No confirmed open draft"}</p>
               </section>
             ))}
+            {task.design.publication && !switches && <TaskActions limits={task.limits} choices={task.optional} />}
             <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
             {task.mergeHistory && <section aria-label="Merge history">{task.mergeHistory.map((line, index) => <p key={index}>{line}</p>)}</section>}
             <Covered value={covers}>

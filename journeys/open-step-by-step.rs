@@ -1460,12 +1460,16 @@ async fn everyone_using(input: Input) -> Result<(Menu, String)> {
         "14 days after everyone has it",
         "stays, because support needs it",
     );
+    everyone_with_schedule(input, &stays).await
+}
+
+async fn everyone_with_schedule(input: Input, schedule: &str) -> Result<(Menu, String)> {
     let place = if input == Input::OwnerLive {
         "ask me"
     } else {
         "production"
     };
-    let mut menu = named_menu("page", place, &stays).await?;
+    let mut menu = named_menu("page", place, schedule).await?;
     merge_first_two(&mut menu).await?;
     let help = menu.desk.accept_all(&menu.task).await?;
     if input == Input::Review {
@@ -1904,6 +1908,51 @@ async fn an_unreadable_place_stops_a_start_without_announcing_a_rollback() -> Re
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_ends_each_wait_for_the_changes_of_a_flag() -> Result<()> {
+    use orchard_core::artifact::{DecidedBy, FlagWait};
+    let (mut menu, wait) = everyone_with_schedule(Input::Pull, &block(STEPS)).await?;
+    let starts = async |menu: &Menu| -> Result<bool> {
+        Ok(menu
+            .desk
+            .store
+            .to_start("home")
+            .await?
+            .iter()
+            .any(|one| one.task == wait))
+    };
+    let check = async |menu: &Menu, everyone: bool, ended: bool| -> Result<()> {
+        for &reason in FlagWait::ALL {
+            let (actual, expected) = match reason {
+                FlagWait::Increase => (menu.wrote == [10.0, 50.0, 100.0], true),
+                FlagWait::Everyone => (starts(menu).await?, everyone),
+                FlagWait::End => {
+                    let open = menu.desk.store.open_flag_ends("home").await?;
+                    assert_eq!(open.len(), usize::from(ended));
+                    (menu.view().await?.ended.is_some(), ended)
+                }
+            };
+            assert_eq!(reason.decided_by(), DecidedBy::Itself);
+            assert_eq!(
+                actual,
+                expected,
+                "{reason:?} waits until {}",
+                reason.ends_when()
+            );
+        }
+        Ok(())
+    };
+    menu.later(DAY).await?;
+    check(&menu, false, false).await?;
+    Place::Says(Contains::Yes).read(&mut menu).await?;
+    check(&menu, true, false).await?;
+    menu.later(DAY).await?;
+    check(&menu, true, true).await?;
+    Place::Says(Contains::No).read(&mut menu).await?;
+    check(&menu, false, true).await?;
     Ok(())
 }
 
@@ -4543,6 +4592,35 @@ async fn a_failed_place_during_a_step_does_not_call_the_flag_back() -> Result<()
 }
 
 #[tokio::test]
+async fn ending_a_limit_leaves_a_flag_that_needs_another_yes_with_the_owner() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let project = menu.desk.project.clone();
+    let here = NeedsAt::Project(&project);
+    let number = done(
+        menu.desk
+            .store
+            .always_needs_person(tap(), here, Action::Flag)
+            .await?,
+    );
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&menu.task).execute(&menu.desk.raw).await?;
+    let first = Next::Asks(Ask::NextStep(10.0));
+    assert_eq!(menu.tick().await?, first);
+    let store = &menu.desk.store;
+    let then = store.goes_on_then("home", number).await?.unwrap();
+    assert!(then.flags.is_empty());
+    assert!(then.asks_again.contains(&menu.task));
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&then.shown(), &[]))
+            .await?,
+    );
+    assert_eq!(menu.tick().await?, first);
+    assert!(menu.wrote.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn upgrading_a_schedule_that_said_this_change_still_waits_for_every_line() -> Result<()> {
     let mut menu = Menu::open().await?;
     menu.desk.another_change(&menu.task).await?;
@@ -4633,4 +4711,118 @@ async fn a_named_flag_stops_if_a_dependency_changes_before_launch() -> Result<()
             .await?
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn the_task_limit_holds_a_named_flag_after_the_changes_arrive_and_at_launch() -> Result<()> {
+    for at_launch in [false, true] {
+        let mut menu = named_menu("page", "production", &block(STEPS)).await?;
+        let limit = r#"INSERT INTO task_limits(space,task,workflow,asks)
+            VALUES ('home',?,'[]','["flag:Implement"]')"#;
+        if !at_launch {
+            sqlx::query(limit)
+                .bind(&menu.task)
+                .execute(&menu.desk.raw)
+                .await?;
+        }
+        assert!(matches!(
+            menu.tick().await?,
+            Next::Stands(Why::NotLive(_) | Why::CannotTellLive(_))
+        ));
+        merge_first_two(&mut menu).await?;
+        if at_launch {
+            let FlagMove::Now { id, .. } = menu.begins().await? else {
+                unreachable!()
+            };
+            sqlx::query(limit)
+                .bind(&menu.task)
+                .execute(&menu.desk.raw)
+                .await?;
+            assert!(
+                !menu
+                    .desk
+                    .store
+                    .may_still_move("home", &id, menu.now)
+                    .await?
+            );
+        } else {
+            assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(10.0)));
+        }
+        let why = menu.view().await?.needs.unwrap();
+        assert_eq!(why.level, orchard_core::needs_person::Level::Task);
+        assert!(menu.wrote.is_empty());
+    }
+    Ok(())
+}
+
+/// A tap opened the pull request. The last review was reopened and then accepted on
+/// the very same head. Only the repository's answer about that result can free the flag.
+#[tokio::test]
+async fn a_named_flag_waits_for_the_squash_of_the_repeated_review_to_run() -> Result<()> {
+    let mut menu = named_menu("data", "production", &block(STEPS)).await?;
+    let desk = &menu.desk;
+    desk.accept(&menu.task, 0).await?;
+    desk.accept(&menu.task, 1).await?;
+    let first = desk.accept(&menu.task, 2).await?;
+    let undo = orchard_store::Undoes {
+        publication: 1,
+        ..Default::default()
+    };
+    done(
+        desk.store
+            .reopen(tap(), &first, undo, "Check again")
+            .await?,
+    );
+    let current = desk.accept(&menu.task, 2).await?;
+    assert_ne!(first, current);
+
+    // What GitHub and the link to the pull request recorded, as played in draft-from-a-design.
+    menu.merge_of_change(1, &first, "c1").await?;
+    sqlx::query("UPDATE sendings SET files='base' WHERE id='c1'")
+        .execute(&desk.raw)
+        .await?;
+    sqlx::query(
+        "INSERT INTO sending_results(space,sending,commit_id,result,first)
+        SELECT space,id,commit_id,?,0 FROM sendings WHERE id='c1'",
+    )
+    .bind(&current)
+    .execute(&desk.raw)
+    .await?;
+    let accepted = desk.store.accepted_commits("home", &desk.project).await?;
+    let waited = desk.store.waited_commits("home", &desk.project).await?;
+    for commits in [accepted, waited] {
+        assert!(
+            commits.iter().all(|one| one.result == current),
+            "{commits:?}"
+        );
+        assert!(
+            commits
+                .iter()
+                .any(|one| one.commit == "w" && one.merged_by.is_none()),
+            "{commits:?}"
+        );
+        assert!(
+            commits
+                .iter()
+                .any(|one| one.commit == "c1" && one.merged_by == Some(1)),
+            "{commits:?}"
+        );
+    }
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    starts_as_shown(&mut menu, Contains::CannotTell).await?;
+    menu.desk
+        .store
+        .report(repository(&menu.task, &current, true))
+        .await?;
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    assert_eq!(
+        menu.tick().await?,
+        Next::Stands(Why::NotLive("data is not running there.".into()))
+    );
+    assert!(menu.wrote.is_empty());
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    starts_as_shown(&mut menu, Contains::Yes).await
 }

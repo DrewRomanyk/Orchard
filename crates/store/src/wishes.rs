@@ -518,7 +518,7 @@ async fn stands(
     .await?;
     Ok(match (own, whole) {
         _ if dropped => WishState::Old(Old::Dropped),
-        _ if is_out => WishState::Old(Old::LeftOut),
+        _ if is_out && accepting.is_none() => WishState::Old(Old::LeftOut),
         _ if undone => WishState::Old(Old::NotAccepted),
         _ if newer => WishState::Old(Old::OtherRun),
         // The owner's no came first, and this run asked before it handed in the same files.
@@ -826,12 +826,12 @@ pub(crate) async fn due(
     }
     // For the preview only, supply the proposed final result in place of the view of
     // accepted work and look past the current pause. A pause delays dispatch without
-    // cancelling it. No decision, resumption or sending is written.
+    // cancelling it. The result can come from a change the proposed design restores.
+    // Only the preview includes that change before approval.
     let preview = if accepting.is_some() {
         "WITH task_results AS (
-            SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS turn, l.out_by IS NOT NULL AS is_out
+            SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS turn, 0 AS is_out
             FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
-            JOIN lines l ON l.space=p.space AND l.id=p.line
             WHERE r.space=?1 AND p.task=?2 AND r.id=?3 AND p.designs=0
             AND r.superseded=0 AND (r.decision IS NULL OR r.decision='accepted')),
          pauses AS (SELECT * FROM main.pauses WHERE ended_at IS NOT NULL)"

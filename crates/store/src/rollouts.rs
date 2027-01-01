@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    artifact::{ByShare, Contains, Drafted, Measured, Measurement, Value, Values},
+    artifact::{ByShare, Contains, Drafted, FlagWait, Measured, Measurement, Value, Values},
     flag_end,
     needs_person::Action,
     point::{Point, Reading, Source, Task},
@@ -1346,10 +1346,13 @@ pub(crate) async fn merged_on(
     let Some(result) = task.result else {
         return Ok(No(()));
     };
-    Ok(confirmation(
-        task.reads(Point::Merged),
-        Merged::Elsewhere(result.to_owned()),
-    ))
+    let reading = task.reads(Point::Merged);
+    if reading == Reading::Reached
+        && let Some(commit) = crate::words::reviewed_merge(tx, space, result).await?
+    {
+        return Ok(Yes(Merged::As(commit, result.to_owned())));
+    }
+    Ok(confirmation(reading, Merged::Elsewhere(result.to_owned())))
 }
 
 /// Both the approval and a move ask about the accepted work on this line. A review that
@@ -1442,18 +1445,22 @@ impl RolloutView {
 
 /// A named schedule can narrow the list for an increase only. The same proof is checked again
 /// at launch, because a merge, an owner's word or a deployment can change while a move waits.
-async fn live_now(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Result<Live> {
+async fn live_now(tx: &mut SqliteConnection, row: &SqliteRow, wait: FlagWait) -> Result<Live> {
     let board = Board::read(tx, row.try_get("space")?).await?;
-    live(tx, row, finishing, &board).await
+    live(tx, row, wait, &board).await
 }
 
 async fn live(
     tx: &mut SqliteConnection,
     row: &SqliteRow,
-    finishing: bool,
+    wait: FlagWait,
     board: &Board,
 ) -> Result<Live> {
     let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
+    let whole_task = match wait {
+        FlagWait::Increase => false,
+        FlagWait::Everyone | FlagWait::End => true,
+    };
     let proof: Option<&str> = row.try_get("required_lines")?;
     let place: Option<String> = row.try_get("place")?;
     let mut missing = vec![];
@@ -1470,7 +1477,7 @@ async fn live(
             ));
         }
         let mut ask = vec![];
-        for line in if finishing { all } else { required } {
+        for line in if whole_task { all } else { required } {
             match merged_for_flag(tx, space, task, board, &line.id).await? {
                 Yes(Merged::As(commit, sent)) => {
                     if place.is_some() {
@@ -1572,7 +1579,7 @@ async fn live(
                     if proof.is_none() {
                         return Ok(Live::Not(says()));
                     }
-                    if finishing || deployed != Unknown(()) {
+                    if whole_task || deployed != Unknown(()) {
                         deployed = No(());
                     }
                     missing.push(format!("{name} is not running there"));
@@ -1583,7 +1590,7 @@ async fn live(
                     }
                     // An increase asks again about every unread commit. At the end a
                     // confirmed rollback must still be reported alongside the missing answers.
-                    deployed = if finishing {
+                    deployed = if whole_task {
                         deployed.both(Unknown(()))
                     } else {
                         Unknown(())
@@ -1863,7 +1870,7 @@ async fn unread_place(
     let why = if failed {
         format!("Orchard could not read “{title}”.")
     } else {
-        match live_now(tx, row, true).await? {
+        match live_now(tx, row, FlagWait::Everyone).await? {
             Live::MergeUnknown {
                 lost_confirmation: false,
                 ..
@@ -2133,7 +2140,7 @@ pub(crate) async fn current(
             && !begun
             && row.try_get::<Option<&str>, _>("required_lines")?.is_some()
         {
-            let ready = match live(tx, row, true, board).await? {
+            let ready = match live(tx, row, FlagWait::Everyone, board).await? {
                 Live::Yes => Yes(()),
                 Live::NotMerged | Live::Not(_) => No(()),
                 Live::MergeUnknown { .. } | Live::CannotTell(_) | Live::OwnerSays(_) => Unknown(()),
@@ -2406,10 +2413,15 @@ impl Store {
         let schedule = schedule_of(row.try_get("schedule")?)?;
         // Reaching the last share is still an increase. Once there, the schedule cannot end
         // (and cleanup cannot begin) until the whole task runs.
-        let finishing = there
+        let wait = if there
             .share
-            .is_some_and(|share| schedule.after(share).is_none());
-        let mut live = live_now(&mut tx, &row, finishing).await?;
+            .is_some_and(|share| schedule.after(share).is_none())
+        {
+            FlagWait::End
+        } else {
+            FlagWait::Increase
+        };
+        let mut live = live_now(&mut tx, &row, wait).await?;
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
@@ -2682,7 +2694,7 @@ impl Store {
                 || number > 0
                     && !row.try_get::<bool, _>("is_off")?
                     && flag_ends::observation(&row)?==flag_ends::Observation::Present
-                    && matches!(live_now(tx,&row,false).await?,Live::Yes)
+                    && matches!(live_now(tx,&row,FlagWait::Increase).await?,Live::Yes)
                     && match held(tx, &row, &digest).await? {
                         Yes(()) => true,
                         // The owner tapped for exactly this step.

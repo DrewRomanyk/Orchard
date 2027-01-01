@@ -341,22 +341,22 @@ impl Store {
         only_archived(&self.0, space, artifact).await
     }
 
-    /// Approval and edits can change who decided, but the proposal stays in the history.
-    pub async fn retry_of_draft(
-        &self,
-        space: &str,
-        artifact: &str,
-        action: &str,
-        previous: &str,
-    ) -> Result<bool> {
+    /// A rule can leave an agent's draft with the owner, too. Only a question written by
+    /// the rule itself has the owner's words. Edits and retries keep the draft's origin.
+    pub async fn needs_credit(&self, space: &str, sent: SentYes<'_>) -> Result<bool> {
         sqlx::query_scalar(
             "WITH RECURSIVE tries(id) AS (
                 SELECT ?4 UNION SELECT a.again_of FROM artifact_actions a JOIN tries ON a.id=tries.id
                 WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3 AND a.again_of IS NOT NULL
-            ) SELECT EXISTS(SELECT 1 FROM artifact_actions a JOIN tries ON tries.id=a.id
+            ) SELECT (?5 IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM artifact_actions WHERE space=?1 AND artifact=?2 AND action=?3 AND id=?5
+                AND version=?6 AND by='rule' AND proposed_by IS NULL AND moment IS NULL AND again_of IS NULL
+            )) OR EXISTS(SELECT 1 FROM artifact_actions a JOIN tries ON tries.id=a.id
                 WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3
                 AND (a.proposed_by IS NOT NULL OR a.moment IS NOT NULL OR a.by IN ('agent','lead','kind')))"
-        ).bind(space).bind(artifact).bind(action).bind(previous).fetch_one(&self.0).await
+        ).bind(space).bind(sent.artifact).bind(sent.action)
+            .bind(sent.again_of.or(sent.retry_of)).bind(sent.proposal).bind(sent.version)
+            .fetch_one(&self.0).await
     }
 
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
@@ -463,6 +463,18 @@ impl Store {
             rule: None,
         };
         if let Some(draft) = new.proposal {
+            let stale: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions
+                WHERE space=? AND id=? AND kept AND reading>?)",
+            )
+            .bind(tap.space)
+            .bind(draft)
+            .bind(new.reading)
+            .fetch_one(&mut *tx)
+            .await?;
+            if stale {
+                return Ok(Refusal::Outdated.into());
+            }
             is_answered(&mut tx, tap.space, draft, now).await?;
         }
         let id = match start.begin(&mut tx, by, now).await? {

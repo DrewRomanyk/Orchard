@@ -126,6 +126,7 @@ function whoGetsWhat({ fields: { state, targeting, default_variant: usual }, dat
   if (state === "off") return "Off. Everybody gets what the app does without the flag.";
   if (targeting === "more_complex") return "On. A rule decides who gets what.";
   if (!shares.length) return usual === undefined ? "On, but no variant is the default." : `On. Everybody gets “${usual}”.`;
+  if (usual && !shares.some(([name, n]) => name === usual && n > 0)) return `On. If the rule gives no answer, people get “${usual}”.`;
   const all = shares.find(([, n]) => n === 100);
   return all ? `On. Everybody gets “${all[0]}”.` : `On. ${shares.slice(0, 2).map(([name, n]) => `${percent(n)} get “${name}”`).join(", ")}${shares.length > 2 ? " …" : "."}`;
 }
@@ -213,7 +214,7 @@ function draw(artifact) {
       h("section", {}, h("div", { class: "row between" }, h("p", { class: "state" }, whoGetsWhat(artifact)), button("switch", `Turn it ${next}…`, () => orchard.suggest("switch", { state: next })))),
       rollout(artifact),
       history(artifact),
-      fields.state === "on" && all && h("div", { class: "row between" }, h("p", {}, `Everybody gets “${all[0]}”, so the rule is not needed any more.`), button("finish", "Remove the rule…", () => orchard.suggest("finish_rollout", { variant: all[0] }))),
+      fields.state === "on" && all && h("div", { class: "row between" }, h("p", {}, `The rule gives “${all[0]}” 100%.`), button("finish", "Remove the rule…", () => orchard.suggest("finish_rollout", { variant: all[0] }))),
       variants(artifact),
       fields.targeting !== "static" && h("details", { id: "rule", open }, h("summary", {}, "The rule in the file"), h("pre", { class: "mono", tabIndex: 0 }, JSON.stringify(data.targeting, null, 2))),
     ].filter(Boolean));

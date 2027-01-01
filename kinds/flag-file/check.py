@@ -223,6 +223,30 @@ def targeting():
            '"targeting":{"fractional":[{"var":"email"},["red"],["blue"]]}}]}'
     args = main.read(text, "k")
     assert args[2]["fields"]["percent"] == 50
+    assert json.loads(args[2]["fields"]["variant_shares"]) == {"red": 50, "blue": 50}
+    for default, expected in [("off", 0), ("new", 100)]:
+        flag = dict(state="ENABLED", variants={"new": True, "off": False}, defaultVariant=default)
+        reading = main.read(json.dumps({"flags": {"k": flag}}), "k")[2]
+        assert json.loads(reading["fields"]["variant_shares"]) == {"new": expected}
+    for pairs in [[["new", 0], ["classic", 100]], [["classic", 100], ["new", 0]], [["classic", 100]]]:
+        flag = dict(state="ENABLED", variants={"new": True, "classic": False}, defaultVariant="new",
+                    targeting={"fractional": [{"var": "email"}, *pairs]})
+        reading = main.read(json.dumps({"flags": {"k": flag}}), "k")[2]
+        fields = reading["fields"]
+        assert json.loads(fields["variant_shares"]) == {"new": None, "classic": 100}
+        assert fields["percent"] == (None if pairs[0][0] == "new" else 100)
+        assert reading["data"]["shares"] == pairs
+    for weight in [1, 50, 100]:
+        pairs = [["new", weight], ["classic", 100 - weight]]
+        for order in [pairs, pairs[::-1]]:
+            flag = dict(state="ENABLED", variants={"new": True, "classic": False}, defaultVariant="new",
+                        targeting={"fractional": [{"var": "email"}, *order]})
+            reading = main.read(json.dumps({"flags": {"k": flag}}), "k")[2]
+            fields = reading["fields"]
+            known = 100 if weight == 100 else None
+            assert json.loads(fields["variant_shares"]) == {"new": known, "classic": 100 - weight}
+            assert fields["percent"] == (known if order[0][0] == "new" else 100 - weight)
+            assert reading["data"]["shares"] == order
     for inputs in [dict(variant="blue", percent=55), dict(variant="red", percent=40)]:
         try:
             main.change(*args, "advance", inputs)

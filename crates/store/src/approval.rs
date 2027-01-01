@@ -1,0 +1,430 @@
+// Decides: rights, start
+//! Read the queues on both sides of the publication, in its own transaction.
+use std::collections::BTreeSet;
+
+use orchard_core::merging::confirmed::{Next, Step};
+use sqlx::{Connection, Result, Row, SqliteConnection};
+
+use crate::{
+    ActionProgress, ApprovalLinks, ArtifactView, ReviewAt, RuleHere, SendingView, Store, ToCreate,
+    ToStart, beforehand, confirmed_actions, wishes,
+};
+
+pub struct AtApproval {
+    pub artifact: ArtifactView,
+    pub lines: BTreeSet<String>,
+    pub rules: ApprovalRules,
+    pub progress: Option<ActionProgress>,
+    pub confirmed: Option<(i64, Step, bool)>,
+}
+
+/// A rule as written, before resolving its type, place, action or scope.
+pub struct StoredRule {
+    pub task: String,
+    pub number: i64,
+    pub action: String,
+    pub place: Option<String>,
+    pub identity: String,
+    pub owner_only: bool,
+}
+
+pub enum RuleOutcome<T> {
+    OnCard(T),
+    OwnerOnly,
+    Impossible,
+}
+
+#[derive(Default)]
+pub struct ApprovalRules {
+    pub stored: Vec<StoredRule>,
+    pub effective: Vec<RuleHere>,
+    merged: bool,
+}
+
+impl Store {
+    pub async fn approval_rules(
+        &self,
+        space: &str,
+        there: &ArtifactView,
+        kind: Option<&crate::OfKind>,
+        now: i64,
+    ) -> Result<ApprovalRules> {
+        ApprovalRules::read(&mut *self.0.begin().await?, space, there, kind, now).await
+    }
+}
+
+impl ApprovalRules {
+    async fn read(
+        tx: &mut SqliteConnection,
+        space: &str,
+        there: &ArtifactView,
+        kind: Option<&crate::OfKind>,
+        now: i64,
+    ) -> Result<Self> {
+        let id = &there.id;
+        let stored = stored_rules(tx, space, id).await?;
+        let merged = there.kind == "orchard/pull-request"
+            && matches!(there.fields.get("state"), Some(orchard_core::artifact::Value::Text(s)) if s == "merged")
+            || sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM sendings
+                WHERE space=? AND artifact=? AND state='opened' AND stood='merged')",
+            )
+            .bind(space)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let effective = match kind {
+            Some(kind) => Store::rules_here_in(tx, space, id, kind, now).await?,
+            None => vec![],
+        };
+        Ok(Self {
+            stored,
+            effective,
+            merged,
+        })
+    }
+
+    /// None on a card means the rule can return but it cannot be checked now.
+    pub fn resolve(
+        &self,
+        row: &StoredRule,
+        there: &ArtifactView,
+    ) -> RuleOutcome<Option<&RuleHere>> {
+        use RuleOutcome::*;
+        if row.owner_only {
+            return OwnerOnly;
+        }
+        // A merged pull request cannot reopen. A merely closed one can.
+        if row.action == "merge" && self.merged {
+            return Impossible;
+        }
+        let Some(one) = self
+            .effective
+            .iter()
+            .find(|r| r.task == row.task && r.rule.action == row.action)
+        else {
+            return OnCard(None);
+        };
+        // The narrower saved choice remains in force until the owner changes it.
+        if one.rule.number != row.number {
+            return OwnerOnly;
+        }
+        let at_place = |place: &String| {
+            matches!(there.place.counts(),
+            orchard_core::effective::Place::At(at) if at.to_lowercase() == place.to_lowercase())
+        };
+        // A place can change outside Orchard. Its choice can take over from the
+        // default and give way to it again. Both share override number zero.
+        let shadowed = row.number == 0
+            && row.place.is_none()
+            && self.stored.iter().any(|other| {
+                other.task == row.task
+                    && other.number == 0
+                    && other.action == row.action
+                    && other.place.as_ref().is_some_and(at_place)
+            });
+        if shadowed
+            || row.place.as_ref().is_some_and(|p| !at_place(p))
+            || one.standing.unplaced
+            || one.standing.rests
+        {
+            return OnCard(None);
+        }
+        OnCard(Some(one))
+    }
+
+    pub fn account<T>(&self, rows: impl IntoIterator<Item = RuleOutcome<T>>) -> Option<Vec<T>> {
+        let mut card = Vec::new();
+        let (mut owner, mut impossible) = (0, 0);
+        for row in rows {
+            match row {
+                RuleOutcome::OnCard(line) => card.push(line),
+                RuleOutcome::OwnerOnly => owner += 1,
+                RuleOutcome::Impossible => impossible += 1,
+            }
+        }
+        (card.len() + owner + impossible == self.stored.len()).then_some(card)
+    }
+}
+
+// A row with binds opens a new artifact. It cannot act on this one and is
+// compared in the opening queue. Overrides can survive the entire type folder.
+async fn stored_rules(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Vec<StoredRule>> {
+    let rows = sqlx::query(
+        "WITH links AS (
+            SELECT DISTINCT l.task,t.project,a.kind FROM artifact_links l
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+            WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL
+        ), layers AS (
+            SELECT o.kind,o.number,NULL place,json_extract(o.text,'$.defaults.actions') actions
+            FROM kind_overrides o WHERE o.space=?1 AND o.ended_at IS NULL
+            UNION ALL
+            SELECT o.kind,o.number,p.key,json_extract(p.value,'$.actions')
+            FROM kind_overrides o,json_each(o.text,'$.places') p
+            WHERE o.space=?1 AND o.ended_at IS NULL
+        )
+        SELECT l.task,r.number,r.action,NULL place,0 overrides,r.who='by_itself' automatic
+        FROM links l JOIN action_rules r ON r.space=?1 AND r.project=l.project AND r.kind=l.kind
+        WHERE r.ended_at IS NULL AND r.binds IS NULL AND (r.task IS NULL OR r.task=l.task)
+            AND (r.artifact IS NULL OR r.artifact=?2)
+        UNION ALL
+        SELECT l.task,0,a.key,o.place,o.number,json_extract(a.value,'$.who.may') IS 'by_itself'
+        FROM links l JOIN layers o ON l.kind=o.kind,json_each(o.actions) a
+        WHERE json_type(a.value,'$.who') IS NOT NULL
+        ORDER BY 1,2,3,4",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut stored = Vec::with_capacity(rows.len());
+    let mut over_by_task = std::collections::BTreeMap::new();
+    for row in rows {
+        let task: String = row.try_get("task")?;
+        let number: i64 = row.try_get("number")?;
+        let action: String = row.try_get("action")?;
+        let place: Option<String> = row.try_get("place")?;
+        let over: i64 = row.try_get("overrides")?;
+        let identity = crate::values::json(&(&task, number, &action, &place, over));
+        // Only a new owner decision can bring back a change that stays out.
+        let inactive = match over_by_task.get(&task) {
+            Some(is_over) => *is_over,
+            None => {
+                let is_over = crate::action_rules::is_over(
+                    tx,
+                    space,
+                    (&task, artifact),
+                    orchard_core::artifact::Who::ByItself,
+                )
+                .await?;
+                over_by_task.insert(task.clone(), is_over);
+                is_over
+            }
+        };
+        let owner_only = inactive || !row.try_get::<bool, _>("automatic")?;
+        stored.push(StoredRule {
+            task,
+            number,
+            action,
+            place,
+            identity,
+            owner_only,
+        });
+    }
+    Ok(stored)
+}
+
+#[derive(Default)]
+pub(crate) struct ApprovalState {
+    whole: Vec<String>,
+    openings: Vec<ToCreate>,
+    resumes: Vec<SendingView>,
+    starts: Vec<ToStart>,
+    linked: Vec<AtApproval>,
+}
+
+pub struct ApprovalEffects {
+    pub endings: Vec<(String, Option<ToCreate>)>,
+    pub openings: Vec<ToCreate>,
+    pub resumes: Vec<SendingView>,
+    pub starts: Vec<(ToStart, String, String)>,
+    pub scheduled: BTreeSet<String>,
+    pub before: Vec<AtApproval>,
+    pub after: Vec<AtApproval>,
+}
+
+impl ApprovalState {
+    pub(crate) async fn read(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        links: &ApprovalLinks,
+    ) -> Result<Self> {
+        // A pause delays every queue. Compare both sides after the same resume,
+        // then discard even the change notices before the real publication proceeds.
+        let paused: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT t.id FROM tasks t JOIN pauses p USING(space,project)
+             WHERE t.space=? AND p.ended_at IS NULL",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+        if paused.is_empty() {
+            return Box::pin(Self::queues(tx, space, task, links, &paused)).await;
+        }
+        let held: BTreeSet<String> =
+            sqlx::query_scalar("SELECT task FROM held_tasks WHERE space=?")
+                .bind(space)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
+        let mut save = tx.begin().await?;
+        sqlx::query(
+            "UPDATE pauses SET ended_by='preview', ended_at=at WHERE space=? AND ended_at IS NULL",
+        )
+        .bind(space)
+        .execute(&mut *save)
+        .await?;
+        let mut state = Box::pin(Self::queues(&mut save, space, task, links, &paused)).await?;
+        save.rollback().await?;
+        for start in &mut state.starts {
+            start.paused = held.contains(&start.task);
+        }
+        Ok(state)
+    }
+
+    async fn queues(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        links: &ApprovalLinks,
+        paused: &BTreeSet<String>,
+    ) -> Result<Self> {
+        let mut state = Self {
+            whole: wishes::whole(tx, space, task).await?,
+            openings: wishes::due(tx, space, Some(task), None).await?,
+            starts: beforehand::armed(tx, space).await?,
+            ..Self::default()
+        };
+        for (of, sending) in Store::half_in(tx, space).await? {
+            if of == task
+                && let Some(one) =
+                    Store::resume_in(tx, space, task, (&sending.id, sending.tries)).await?
+            {
+                state.resumes.push(one);
+            }
+        }
+        let mut there = crate::artifacts::views(tx, space, None).await?;
+        there.retain(|a| a.links.iter().any(|l| l.task == task));
+        let ids: Vec<_> = there.iter().map(|a| a.id.as_str()).collect();
+        let mut lines = Store::linked_changes_in(tx, space, &ids).await?;
+        for artifact in there {
+            let id = &artifact.id;
+            let kind = links.kinds.get(id);
+            let mut rules = ApprovalRules::read(tx, space, &artifact, kind, links.now).await?;
+            for one in &mut rules.effective {
+                one.standing.paused = paused.contains(&one.task);
+            }
+            let progress = Store::action_progress_in(tx, space, &artifact, "merge").await?;
+            let mut confirmed = None;
+            if let Some(kind) = kind
+                && let Some(yes) = confirmed_actions::latest(tx, space, id).await?
+                && yes.ended.is_none()
+            {
+                let at = ReviewAt {
+                    task: &yes.task,
+                    artifact: id,
+                    sending: &yes.sending,
+                    result: &yes.result,
+                    target: &yes.target,
+                    kind,
+                    places: links.places.get(id).map_or(&[], Vec::as_slice),
+                };
+                if let Next::Start(step) = yes.next(tx, space, &at, yes.progress).await? {
+                    confirmed = Some((yes.number, step, paused.contains(&yes.task)));
+                }
+            }
+            state.linked.push(AtApproval {
+                lines: lines.remove(id).unwrap_or_default(),
+                artifact,
+                rules,
+                progress,
+                confirmed,
+            });
+        }
+        Ok(state)
+    }
+
+    pub(crate) async fn difference(
+        self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        links: &ApprovalLinks,
+    ) -> Result<ApprovalEffects> {
+        let after = Self::read(tx, space, task, links).await?;
+        // The ordinary selection skips paused projects. For an ending, include what
+        // the same right can send when the owner lets the project go on.
+        let endings = wishes::endings(tx, space, task, self.whole).await?;
+        let openings = after
+            .openings
+            .into_iter()
+            .filter(|one| {
+                !self.openings.contains(one) && !endings.iter().any(|(id, _)| *id == one.result)
+            })
+            .collect();
+        let resumes = after
+            .resumes
+            .into_iter()
+            .filter(|one| !self.resumes.contains(one))
+            .collect();
+        let mut starts = vec![];
+        for start in after.starts {
+            if start.needs.is_none()
+                && !self.starts.contains(&start)
+                && let Some(summary) = crate::read::summaries(tx, space, Some(&start.task))
+                    .await?
+                    .pop()
+                && let Some(phase) = summary.phases.iter().find(|p| p.id == start.phase)
+            {
+                starts.push((start, summary.title, phase.name.clone()));
+            }
+        }
+        let scheduled =
+            sqlx::query_scalar("SELECT artifact FROM rollouts WHERE space=? AND ended IS NULL")
+                .bind(space)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
+        Ok(ApprovalEffects {
+            scheduled,
+            endings,
+            openings,
+            resumes,
+            starts,
+            before: self.linked,
+            after: after.linked,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_missing_from_the_account_refuses_the_card() {
+        use RuleOutcome::*;
+        let rules = ApprovalRules {
+            stored: (1..=3)
+                .map(|number| StoredRule {
+                    task: "task".into(),
+                    number,
+                    action: "merge".into(),
+                    place: None,
+                    identity: number.to_string(),
+                    owner_only: false,
+                })
+                .collect(),
+            ..ApprovalRules::default()
+        };
+        assert_eq!(
+            rules.account([OnCard("wait"), OwnerOnly, Impossible]),
+            Some(vec!["wait"])
+        );
+        assert_eq!(rules.account([OnCard("wait"), OwnerOnly]), None);
+        assert_eq!(
+            rules.account([OnCard("wait"), OwnerOnly, Impossible, Impossible]),
+            None
+        );
+    }
+}

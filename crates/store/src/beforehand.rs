@@ -769,6 +769,15 @@ async fn given(
     space: &str,
     task: Option<&str>,
 ) -> Result<Vec<(String, Beforehand)>> {
+    let all = grants(tx, space, task).await?;
+    eligible(tx, space, all).await
+}
+
+async fn grants(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<Vec<(String, Beforehand)>> {
     let mut all = answered(tx, space, task).await?;
     all.extend(read(tx, space, task).await?);
     all.retain(|(_, one)| {
@@ -780,6 +789,14 @@ async fn given(
             }) == Decision::Start
             && one.has_left()
     });
+    Ok(all)
+}
+
+async fn eligible(
+    tx: &mut SqliteConnection,
+    space: &str,
+    all: Vec<(String, Beforehand)>,
+) -> Result<Vec<(String, Beforehand)>> {
     // Both the queue and the handoff read this. A look can come between them.
     let mut ready = Vec::new();
     for (task, mut one) in all {
@@ -807,7 +824,25 @@ pub(crate) async fn ready(
     paused: Option<&str>,
     active: Option<&Limits>,
 ) -> Result<Vec<ToStart>> {
-    let mut all = given(tx, space, None).await?;
+    let all = given(tx, space, None).await?;
+    starts_in(tx, space, paused, active, all, false).await
+}
+
+/// Compare all grants that have reached their step, before scheduling
+/// chooses one worker or waits for pull request checks.
+pub(crate) async fn armed(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let all = grants(tx, space, None).await?;
+    starts_in(tx, space, None, None, all, true).await
+}
+
+async fn starts_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    paused: Option<&str>,
+    active: Option<&Limits>,
+    mut all: Vec<(String, Beforehand)>,
+    preview: bool,
+) -> Result<Vec<ToStart>> {
     if all.is_empty() {
         return Ok(Vec::new());
     }
@@ -855,10 +890,10 @@ pub(crate) async fn ready(
                 }
             }
             for (phase, agent, again) in one.upcoming() {
-                if turn
-                    .phases
-                    .iter()
-                    .any(|(id, status)| *status == Status::Working && !turn.peers(id, &phase.id))
+                if !preview
+                    && turn.phases.iter().any(|(id, status)| {
+                        *status == Status::Working && !turn.peers(id, &phase.id)
+                    })
                 {
                     continue;
                 }
@@ -891,7 +926,8 @@ pub(crate) async fn ready(
                 // Only peers of one change run together. As before, a held answer
                 // can yield to another change when no member can start.
                 let chosen = &found[here..];
-                if let Some(other) = chosen.first()
+                if !preview
+                    && let Some(other) = chosen.first()
                     && !turn.peers(&other.phase, &phase)
                 {
                     if chosen.iter().any(|one| !one.limited && one.needs.is_none())
@@ -965,7 +1001,10 @@ pub(crate) async fn set_rested(
 }
 
 /// What has its turn, whether a pause is in its way too or not. An archived project is paused as well.
-async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+pub(crate) async fn ready_or_paused(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<Vec<ToStart>> {
     let mut all = ready(tx, space, None, None).await?;
     let paused: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT project FROM held_tasks WHERE space=?")
