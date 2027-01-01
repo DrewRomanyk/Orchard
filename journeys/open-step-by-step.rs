@@ -1335,6 +1335,10 @@ async fn a_review_after_the_merge_counts_only_for_the_work_that_was_merged() -> 
 }
 
 async fn at_everyone() -> Result<(Menu, String)> {
+    everyone_using(Input::Pull).await
+}
+
+async fn everyone_using(input: Input) -> Result<(Menu, String)> {
     let stays = block(STEPS).replace(
         "14 days after everyone has it",
         "stays, because support needs it",
@@ -1342,7 +1346,15 @@ async fn at_everyone() -> Result<(Menu, String)> {
     let mut menu = named_menu("page", "production", &stays).await?;
     merge_first_two(&mut menu).await?;
     let help = menu.desk.accept_all(&menu.task).await?;
-    menu.merge_of_change(3, &help, "c3").await?;
+    if input == Input::Review {
+        let before = menu.desk.phases(&menu.task).await?[3 * PHASES.len() - 2]
+            .3
+            .clone()
+            .unwrap();
+        menu.merge_of_change(3, &before, "c3").await?;
+    } else if input != Input::Repository {
+        menu.merge_of_change(3, &help, "c3").await?;
+    }
     menu.desk
         .store
         .report(repository(&menu.task, &help, true))
@@ -1360,6 +1372,192 @@ async fn at_everyone() -> Result<(Menu, String)> {
     menu.later(2 * DAY).await?;
     assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
     Ok((menu, wait))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Input {
+    Repository,
+    Review,
+    Pull,
+    Deployment,
+    Flag,
+    Hold,
+}
+
+#[tokio::test]
+async fn each_flag_input_distinguishes_a_no_from_a_failed_read_even_after_restart() -> Result<()> {
+    use Contains::*;
+    use Input::*;
+    for input in [Repository, Review, Pull, Deployment, Flag, Hold] {
+        for restart in [false, true] {
+            for answer in [CannotTell, No, Yes] {
+                let case = format!("{input:?} {answer:?} restart={restart}");
+                let (mut menu, wait) = everyone_using(input).await?;
+                menu.third_runs = Some(Yes);
+                menu.look_at_place().await?;
+                if input == Repository {
+                    assert!(matches!(menu.tick().await?, Next::Asks(Ask::IsLive(_))));
+                    done(menu.yes(&menu.asked().await?).await?);
+                }
+                menu.tick().await?;
+                if input != Hold && restart {
+                    menu.later(DAY).await?;
+                    assert!(menu.view().await?.ended.is_some(), "{case}");
+                }
+                let task = menu.task.clone();
+                let finished = menu.desk.plan(&task).await?.done;
+                assert!(finished.is_some(), "{case}");
+                let mut after = 0;
+                menu.desk.news(&mut after).await?;
+                if restart {
+                    menu.desk.restart().await?;
+                }
+                let desk = &menu.desk;
+                let results = desk.phases(&task).await?;
+                let help = results.last().unwrap().3.as_deref().unwrap();
+                let by_repo = matches!(input, Repository | Review | Pull);
+                if restart {
+                    for change in results.chunks_exact(PHASES.len()) {
+                        let result = change.last().unwrap().3.as_deref().unwrap();
+                        if result != help || !by_repo {
+                            desk.store.report(repository(&task, result, true)).await?;
+                        }
+                    }
+                }
+                if by_repo {
+                    match answer {
+                        Yes | No => {
+                            desk.store
+                                .report(repository(&task, help, answer == Yes))
+                                .await?;
+                        }
+                        CannotTell if !restart => {
+                            desk.store
+                                .cannot_read(
+                                    "home",
+                                    orchard_core::point::Source::Repository,
+                                    &desk.project,
+                                    Some((&task, Some(help))),
+                                )
+                                .await?;
+                        }
+                        CannotTell => {}
+                    }
+                }
+                if input == Deployment {
+                    menu.third_runs = Some(answer);
+                }
+                menu.look_at_place().await?;
+                if input == Flag {
+                    menu.outside.share = match answer {
+                        Yes => Some(100.0),
+                        No => Some(50.0),
+                        CannotTell => None,
+                    };
+                    menu.outside.version += 1;
+                }
+                if input == Hold {
+                    // A pause or an unavailable kind holds moves, not evidence of a rollback.
+                    match answer {
+                        Yes => {}
+                        No => done(menu.taps(RolloutTap::Pause).await?),
+                        CannotTell => {
+                            menu.is_usable = false;
+                            menu.digest = "";
+                        }
+                    }
+                    let movement = menu.tick().await?;
+                    match answer {
+                        Yes => assert!(
+                            matches!(movement, Next::Stands(Why::Watching { .. })),
+                            "{movement:?}"
+                        ),
+                        No => assert_eq!(
+                            movement,
+                            Next::Stands(Why::Hold(orchard_core::rollout::Hold::Owner))
+                        ),
+                        CannotTell => assert_eq!(
+                            movement,
+                            Next::Stands(Why::Hold(orchard_core::rollout::Hold::KindChanged))
+                        ),
+                    }
+                }
+                menu.look_at_flag().await?;
+                let starts = menu
+                    .desk
+                    .store
+                    .to_start("home")
+                    .await?
+                    .iter()
+                    .any(|one| one.task == wait);
+                let now = menu.desk.plan(&task).await?.done;
+                let news = menu.desk.news(&mut after).await?;
+                let rollback = answer == No && input != Hold;
+                assert_eq!(
+                    now,
+                    if rollback { None } else { finished },
+                    "{case} {news:?}"
+                );
+                assert_eq!(starts, answer == Yes || input == Hold, "{case} {news:?}");
+                let changed = news
+                    .iter()
+                    .any(|one| one.contains("waits again") || one.contains("not on for everyone"));
+                assert_eq!(changed, rollback, "{case} {news:?}");
+                if !rollback {
+                    assert!(news.is_empty(), "{case} {news:?}");
+                }
+                if answer == CannotTell && by_repo {
+                    menu.desk
+                        .store
+                        .report(repository(&task, help, true))
+                        .await?;
+                    menu.look_at_flag().await?;
+                    assert!(
+                        menu.desk
+                            .store
+                            .to_start("home")
+                            .await?
+                            .iter()
+                            .any(|one| one.task == wait),
+                        "{case}"
+                    );
+                    assert_eq!(menu.desk.plan(&task).await?.done, finished, "{case}");
+                    assert!(menu.desk.news(&mut after).await?.is_empty(), "{case}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_known_rollback_counts_beside_an_unread_commit() -> Result<()> {
+    let (mut menu, wait) = at_everyone().await?;
+    Place::Says(Contains::Yes).read(&mut menu).await?;
+    assert!(menu.desk.plan(&menu.task).await?.done.is_some());
+    let mut after = 0;
+    menu.desk.news(&mut after).await?;
+    menu.runs = Contains::No;
+    Place::Omitted.read(&mut menu).await?;
+    assert!(menu.desk.plan(&menu.task).await?.done.is_none());
+    assert!(
+        !menu
+            .desk
+            .store
+            .to_start("home")
+            .await?
+            .iter()
+            .any(|one| one.task == wait)
+    );
+    let news = menu.desk.news(&mut after).await?;
+    assert!(
+        news.iter()
+            .any(|s| s.contains("not on for everyone any more")),
+        "{news:?}"
+    );
+    Place::Failed.read(&mut menu).await?;
+    assert!(menu.desk.news(&mut after).await?.is_empty());
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug)]
