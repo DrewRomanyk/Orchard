@@ -101,7 +101,7 @@ function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Pa
   const list = (group: Review[]) => <ul className="grid w-full list-none divide-y divide-border/60">{group.map(({ name, type, pending, votes, requests, waiting: owed }, index) => (
       <li key={index} className="grid gap-1 py-1.5">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="font-medium">{type && <span className="text-xs font-normal text-muted-foreground">{type === "team" ? "Team" : "Person"} </span>}<Inert text={name} /></span>
+          <span className="font-medium">{type && <span className="text-xs font-normal text-muted-foreground">{type === "team" ? "Team" : type === "app" ? "App" : "Person"} </span>}<Inert text={name} /></span>
           <div className="grid gap-1 text-right">
             {waiting(pending, owed) && <span>{waiting(pending, owed)}</span>}
             {votes.map((vote, i) => <span key={i} className={vote.vote === "opposed" && vote.counts === "yes" && vote.version === artifact.version ? "font-semibold text-destructive" : undefined}>

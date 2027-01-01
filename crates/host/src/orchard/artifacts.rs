@@ -1380,7 +1380,8 @@ fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> 
             if vote["counts"] != "yes" || !matches!(word, "approved" | "opposed") {
                 return None;
             }
-            if let Some(other) = people.insert(vote["voter"].as_str()?, word)
+            let key = (vote["voterType"].as_str(), vote["voter"].as_str()?);
+            if let Some(other) = people.insert(key, word)
                 && other != word
             {
                 return None;
@@ -1762,6 +1763,13 @@ mod tests {
         let totals =
             |parts: serde_json::Value| review_counts(&json!({"parts":parts}).to_string(), "now");
         assert_eq!(totals(parts), None);
+        assert_eq!(
+            json!(totals(json!({"votes":{"status":"complete","items":[
+                {"voter":"one","voterType":"person","version":"now","vote":"approved","counts":"yes"},
+                {"voter":"one","voterType":"team","version":"now","vote":"opposed","counts":"yes"}
+            ]}}))),
+            json!({"approved":1,"opposed":1})
+        );
         let mut votes = vec![
             json!({"version":"now","vote":"approved","voter":"one","counts":"yes"}),
             json!({"version":"now","vote":"opposed","voter":"one","counts":"yes"}),

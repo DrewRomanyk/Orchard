@@ -427,6 +427,9 @@ function reviewProof() {
   after.state = "APPROVED";
   after.author = { __typename: "Bot", databaseId: 7 };
   assert.equal(parts().votes.items[0].counts, "no");
+  assert.equal(parts().votes.items[0].voterType, "app");
+  after.author.__typename = "Mannequin";
+  assert.equal(parts().votes.items[0].voterType, undefined);
   for (const key of ["discussion", "votes"]) {
     const items = Array.from({ length: 80 }, (_, i) => ({ entry: String(i) }));
     const reading = { details: { parts: { [key]: { items, status: "complete" } } } };
@@ -442,7 +445,7 @@ async function reviewComparison() {
     const [step] = read("test-merge.json").steps;
     const { body } = step.outside[0];
     if (hidden) body.errors = [{ path: ["node", "baseRefOid"] }];
-    else delete body.data.node.baseRefOid;
+    else body.data.node.baseRefOid = null;
     const { checks } = (await play(step))[0].reading.details.parts;
     assert.equal(checks.status, "partial");
     assert(checks.items.some((one) => one.result === "failed" && !one.testMerge));

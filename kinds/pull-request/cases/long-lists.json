@@ -303,7 +303,7 @@
               "labels": "",
               "merge_methods": "squash, rebase"
             },
-            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no"}]},"checks":{"status":"complete","items":[{"title":"test","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"failed","required":"no"},{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"no"}]},"discussion":{"status":"partial","items":[{"entry":"comment-311"},{"entry":"line-501"},{"entry":"line-502"}]}} },
+            "details": { "parts": {"reviewers":{"status":"complete","items":[]},"votes":{"status":"complete","items":[{"voter":"github.com/102","vote":"approved","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","counts":"no","voterType":"person"}]},"checks":{"status":"complete","items":[{"title":"test","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"failed","required":"no"},{"title":"build","version":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","result":"passed","required":"no"}]},"discussion":{"status":"partial","items":[{"entry":"comment-311"},{"entry":"line-501"},{"entry":"line-502"}]}} },
             "entries": [
               {
                 "id": "comment-311",

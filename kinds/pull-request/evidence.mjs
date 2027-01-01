@@ -7,6 +7,11 @@ function subject(host, who) {
   if (type) return { type, id: `${host}/${who.databaseId}` };
 }
 
+function voterOf(host, who) {
+  if (who?.databaseId && who.__typename === "Bot") return { type: "app", id: `${host}/${who.databaseId}` };
+  return subject(host, who);
+}
+
 export function requests(host, asked, by) {
   return asked.filter((event) => event.__typename === "ReviewRequestedEvent" && event.id).map((event) => ({
     id: `request-${event.id}`, type: "request", text: "Review requested", at: event.createdAt,
@@ -38,6 +43,7 @@ export function evidence(host, pr, hidden, reading, checks, complete, opinions) 
   }
   const votes = [...reviews.values()].map((review) => ({
     counts: counts(review),
+    voterType: voterOf(host, review.author)?.type,
     voter: review.author?.databaseId ? `${host}/${review.author.databaseId}` : undefined,
     vote: { APPROVED: "approved", CHANGES_REQUESTED: "opposed", COMMENTED: "commented", DISMISSED: "withdrawn" }[review.state] ?? "unknown",
     version: review.commit?.oid,
@@ -116,7 +122,7 @@ export function accountsOf(host, pr, asked, opinions, unapproved) {
   const names = new Map();
   const waiting = new Map();
   function add(who, voter = false) {
-    const of = voter && who?.databaseId ? { type: "person", id: `${host}/${who.databaseId}` } : subject(host, who);
+    const of = voter ? voterOf(host, who) : subject(host, who);
     const name = who?.login ?? who?.combinedSlug;
     if (!of || !name) return;
     const key = `${of.type}/${of.id}`;

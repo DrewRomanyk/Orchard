@@ -823,10 +823,14 @@
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
+                        "dependentRequired": { "voterType": ["voter"] },
                         "required": [
                           "vote"
                         ],
                         "properties": {
+                          "voterType": {
+                            "enum": ["person", "team", "app"]
+                          },
                           "voter": {
                             "$ref": "#/$defs/id"
                           },

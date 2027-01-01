@@ -18,7 +18,7 @@ test("the review view matches only known IDs and keeps requests distinct from vo
   const team = { type: "team", id: "12" } as const;
   const rows = reviewsOf({
     reviewers: { status: "complete", items: [{ subject: person, requested: true }, { subject: team, requested: false, required: "yes" }] },
-    votes: { status: "complete", items: [{ voter: "12", vote: "approved", version: "old" }, { voter: "13", vote: "opposed" }, { vote: "approved" }, { vote: "commented" }] },
+    votes: { status: "complete", items: [{ voterType: "person", voter: "12", vote: "approved", version: "old" }, { voterType: "person", voter: "13", vote: "opposed" }, { vote: "approved" }, { vote: "commented" }] },
   }, [], new Map([["person/12", "blue"], ["person/13", "blue"]]));
   assert.deepEqual(rows.map((row) => row.name), ["blue", "12", "blue", "Unknown reviewer", "Unknown reviewer"]);
   assert.equal(waiting(rows[0]!.pending), "waiting");
@@ -63,7 +63,7 @@ test("the review view keeps objections and pending requests open above folded ap
   const rows = reviewsOf({
     reviewers: { status: "complete", items: [{ subject: { type: "person", id: "a" }, requested: true }] },
     votes: { status: "complete", items: [
-      { voter: "a", vote: "approved" }, { voter: "b", vote: "approved" }, { voter: "c", vote: "opposed" },
+      { voterType: "person", voter: "a", vote: "approved" }, { voterType: "person", voter: "b", vote: "approved" }, { voterType: "person", voter: "c", vote: "opposed" },
     ] },
   }, [], new Map());
   assert.deepEqual(reviewGroups(rows, "now").folded, []);
@@ -84,4 +84,10 @@ test("the review view distinguishes a past request from an open one and an appro
   assert.equal(waiting(row!.pending), "required");
   assert.equal(waiting({ ...row!.pending, requested: true }, false), "required · waiting");
   assert.equal(waiting({ ...row!.pending, requested: false }, true), "required · approval owed");
+});
+
+test("a voter needs a verified actor type to share a name or request", () => {
+  const items = [{ voter: "7" }, ...(["person", "app", "team"] as const).map((voterType) => ({ voter: "7", voterType }))];
+  const rows = reviewsOf({ votes: { status: "complete", items } }, [], new Map([["app/7", "helper"], ["person/7", "reader"]]));
+  assert.deepEqual(rows.map(({ type, name }) => [type, name]), [[undefined, "7"], ["person", "reader"], ["app", "helper"], ["team", "7"]]);
 });

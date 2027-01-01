@@ -177,7 +177,10 @@ fn shape(part: &str) -> Result<Shape, String> {
             &["id", "title", "result", "version", "required", "testMerge"],
             &["title", "result"],
         ),
-        "votes" => (&["voter", "version", "vote", "counts", "title"], &["vote"]),
+        "votes" => (
+            &["voter", "voterType", "version", "vote", "counts", "title"],
+            &["vote"],
+        ),
         "reviewers" => (&["subject", "requested", "required"], &["subject"]),
         "discussion" => (&["entry"], &["entry"]),
         "diff" => (&["path", "patch"], &["patch"]),
@@ -228,6 +231,7 @@ fn check_item(part: &str, item: &Json) -> Checked {
             "result" => word(&[
                 "waiting", "running", "passed", "failed", "skipped", "stopped", "unknown",
             ]),
+            "voterType" => object.contains_key("voter") && word(&["person", "team", "app"]),
             "vote" => word(&["approved", "opposed", "commented", "withdrawn", "unknown"]),
             "counts" | "required" => word(&["yes", "no", "unknown"]),
             "application" => word(&["pending", "applied", "failed", "unknown"]),
@@ -398,6 +402,14 @@ mod tests {
             let mut reading = body.clone();
             *reading.pointer_mut(pointer).unwrap() = bad;
             assert!(kind.reading(&ask, &reading).is_err(), "{pointer}");
+        }
+        for actor in ["person", "team", "app"] {
+            let mut vote = json!({"vote":"approved","voterType":actor});
+            assert!(check_item("votes", &vote).is_err());
+            vote["voter"] = json!("one");
+            assert!(check_item("votes", &vote).is_ok());
+            vote["voterType"] = json!("company");
+            assert!(check_item("votes", &vote).is_err());
         }
         let batch = ["first", "second"].map(|id| ToLook {
             id: id.into(),

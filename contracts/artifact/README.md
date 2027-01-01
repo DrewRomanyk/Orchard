@@ -886,6 +886,9 @@ optional question and answers in one object.
   carry items. Unsupported, denied and unknown carry none. An omitted section
   is unknown. Only complete with no items proves absence. Targets have unique
   local IDs. Discussion refers to entries in this answer.
+* Give `voterType` alongside `voter` when the source identifies a `person`,
+  `team` or `app`. Without it the page shows the ID alone. Only a matching
+  type and ID can join a vote to a request or a display name.
 * Mark a vote `counts: "yes"` only when the source identifies it as this
   person’s eligible current position for the given version. Mark history and
   ineligible votes `"no"`. Order proves nothing. A check on a test merge of the

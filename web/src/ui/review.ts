@@ -4,7 +4,7 @@ export type Section = "diff" | "checks" | "reviewers" | "votes" | "discussion" |
 export type Subject = { type: "team" | "person"; id: string };
 export type Item = {
   id?: string; version?: string; testMerge?: boolean; required?: string; title?: string; result?: string;
-  subject?: Subject; requested?: boolean; vote?: string; counts?: string; voter?: string;
+  subject?: Subject; requested?: boolean; vote?: string; counts?: string; voter?: string; voterType?: Subject["type"] | "app";
   entry?: string; effects?: string[]; summary?: string; application?: string; patch?: string; path?: string;
 };
 export type Part = { added?: number; removed?: number; source?: boolean; status: "complete" | "partial" | "unknown" | "unsupported" | "denied"; items?: Item[] };
@@ -51,22 +51,22 @@ export function checksOf(items: Item[]) {
   return { visible, folded: fold ? passed : [] };
 }
 
-export type Review = { name: string; type?: Subject["type"] | undefined; waiting?: boolean | undefined; pending?: Item; votes: Item[]; requests: ArtifactEntry[] };
+export type Review = { name: string; type?: Item["voterType"]; waiting?: boolean | undefined; pending?: Item; votes: Item[]; requests: ArtifactEntry[] };
 
 /** Only a matching source ID joins a request to a vote. Equal display names never do. */
 export function reviewsOf(parts: Parts, entries: ArtifactEntry[], names: Map<string, string>, approval = new Map<string, boolean>()) {
   const rows = new Map<string, Review>();
-  const row = (subject: Subject | undefined) => {
+  const row = (subject?: { type: Item["voterType"]; id: string }) => {
     const key = subject ? `${subject.type}/${subject.id}` : `unknown/${rows.size}`;
     const found = rows.get(key);
     if (found) return found;
-    const name = subject ? names.get(key) ?? subject.id : "Unknown reviewer";
-    const made: Review = { name, type: subject?.type, waiting: approval.get(key), votes: [], requests: [] };
+    const name = (subject?.type && names.get(key)) ?? subject?.id ?? "Unknown reviewer";
+    const made: Review = { name, type: subject?.type, waiting: subject?.type && approval.get(key), votes: [], requests: [] };
     rows.set(key, made);
     return made;
   };
   for (const item of parts.reviewers?.items ?? []) row(item.subject).pending = item;
-  for (const item of parts.votes?.items ?? []) row(item.voter ? { type: "person", id: item.voter } : undefined).votes.push(item);
+  for (const item of parts.votes?.items ?? []) row(item.voter ? { type: item.voterType, id: item.voter } : undefined).votes.push(item);
   for (const entry of entries) {
     if (entry.reviewRequested) row(decoded<Subject>(entry.recipient)).requests.push(entry);
   }
