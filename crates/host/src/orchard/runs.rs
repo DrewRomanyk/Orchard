@@ -1181,9 +1181,7 @@ impl Orchard {
                 "Orchard could not save the sign-in. Check the account and try again.",
             ));
         }
-        if let Some(why) = self.tools.why_not_try(account, warning.as_deref()) {
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
+        self.tools.can_try(account, warning.as_deref())?;
         if self.tools.who(account).as_ref() != who {
             return Err(self.somebody_else(account).await);
         }

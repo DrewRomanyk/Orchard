@@ -669,16 +669,20 @@ impl Tools {
 
     /// A start needs a fresh answer, even if the owner wants to try once.
     pub fn why_not_start(&self, id: &str) -> Option<String> {
-        self.why_not_try(id, None)
+        self.can_try(id, None).err().map(|why| why.message)
     }
 
-    pub(super) fn why_not_try(&self, id: &str, seen: Option<&str>) -> Option<String> {
+    pub(super) fn can_try(&self, id: &str, seen: Option<&str>) -> Reply<()> {
         let (problem, warning) = self.readiness(id, true);
-        problem.or_else(|| match warning {
-            Some(one) if Some(one.mark.as_str()) != seen => Some(one.why.into()),
-            None if seen.is_some() => Some("The tool changed. Look again before starting.".into()),
-            _ => None,
-        })
+        if let Some(why) = problem {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        match (warning, seen) {
+            (Some(one), None) => Err(Refusal::new(Problem::Blocked, one.why)),
+            (Some(one), Some(mark)) if one.mark == mark => Ok(()),
+            (_, Some(_)) => Err(super::owner::outdated("The command check changed.")),
+            (None, None) => Ok(()),
+        }
     }
 
     /// Who is signed in, as a hash. `None` if the tool does not say. A script is always itself.
@@ -1113,7 +1117,7 @@ impl Tools {
             source_allowed: true,
             provider_allowed: match seen {
                 None => self.why_not(&account.id).is_none(),
-                Some(_) => self.why_not_try(&account.id, seen).is_none(),
+                Some(_) => self.can_try(&account.id, seen).is_ok(),
             },
             data_allowed: true,
             grant_active: true,
@@ -2111,26 +2115,44 @@ mod tests {
             assert_eq!(tools.why_not_start(id), shown.why);
             assert!(!tools.policy(&account).provider_allowed);
             let seen = Some(shown.command_warning.as_deref().unwrap());
-            assert_eq!(tools.why_not_try(id, seen), None);
+            tools.can_try(id, seen).unwrap();
             assert!(tools.policy_for(&account, seen).provider_allowed);
             assert!(tools.why_not_start(id).is_some(), "no standing permission");
-            assert!(tools.why_not_try("codex", seen).is_some());
+            assert!(tools.can_try("codex", seen).is_err());
             *lock(&told.version) = Some("two".into());
             ask(check);
-            assert!(tools.why_not_try(id, seen).is_some());
+            assert_eq!(
+                tools.can_try(id, seen).unwrap_err().error,
+                Problem::Outdated
+            );
             *lock(&told.version) = Some("one".into());
             assert!(
                 ask(CommandCheck::Missing("socat"))
                     .command_warning
                     .is_none()
             );
-            assert!(tools.why_not_try(id, seen).unwrap().contains("socat"));
+            assert!(
+                tools
+                    .can_try(id, seen)
+                    .unwrap_err()
+                    .message
+                    .contains("socat")
+            );
             says(&told, "No account", false);
             assert!(ask(check).command_warning.is_none());
-            assert!(tools.why_not_try(id, seen).unwrap().contains("No account"));
+            assert!(
+                tools
+                    .can_try(id, seen)
+                    .unwrap_err()
+                    .message
+                    .contains("No account")
+            );
             *lock(&told.says) = None;
             assert!(ask(CommandCheck::Ready).available);
-            assert!(tools.why_not_try(id, seen).is_some());
+            assert_eq!(
+                tools.can_try(id, seen).unwrap_err().error,
+                Problem::Outdated
+            );
             assert_eq!(tools.why_not_start(id), None);
         }
     }

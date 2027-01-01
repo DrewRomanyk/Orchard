@@ -1215,10 +1215,8 @@ impl Orchard {
         seen: Option<&str>,
     ) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not_try(account, seen) {
-            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
-            None => Ok(view),
-        }
+        self.tools.can_try(account, seen)?;
+        Ok(view)
     }
 
     pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
