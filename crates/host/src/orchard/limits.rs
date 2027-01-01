@@ -215,11 +215,7 @@ impl Orchard {
         {
             return Err(Refusal::new(Problem::Blocked, no.words()));
         }
-        let tap = Tap {
-            space: SPACE,
-            owner,
-            request: set.request_id.as_str(),
-        };
+        let tap = Tap::new(SPACE, owner, set.request_id.as_str());
         let done = self.store.set_keeps(tap, account, set.percent, set.was);
         did(done.await?)?;
         self.changed();
@@ -354,12 +350,13 @@ impl Orchard {
         account: &str,
         set: SetAtLimit,
     ) -> Reply<()> {
-        let tap = Tap {
-            space: SPACE,
-            owner,
-            request: set.request_id.as_str(),
-        };
         let then = set.then.as_ref();
+        let accounts = then.map(|one| [account, one.account_id.as_str()]);
+        let sign_ins = self
+            .store
+            .sign_ins(SPACE, accounts.as_ref().map_or(&[], |a| &a[..]))
+            .await?;
+        let tap = Tap::new(SPACE, owner, set.request_id.as_str()).checking(&sign_ins);
         let asks = asks::asked(then.and_then(|then| then.asks.as_ref()));
         if let Some(then) = then {
             self.can_ask_later(tap, &then.account_id, &asks).await?;

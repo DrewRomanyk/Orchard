@@ -97,7 +97,8 @@ impl Orchard {
     pub(super) async fn begin_thread(&self, owner: &str, start: StartThread) -> Reply<Thread> {
         needs_words("The message", &start.text)?;
         fits("The message", start.text.trim(), LONGEST_MESSAGE)?;
-        let tap = tap(owner, &start.request_id);
+        let sign_ins = self.store.sign_ins(SPACE, &[&start.account_id]).await?;
+        let tap = tap(owner, &start.request_id).checking(&sign_ins);
         let asks = asks::asked(start.asks.as_ref());
         let mut reads = asked_to_read(&start)?;
         if !self.store.was_made(tap).await? {
@@ -155,7 +156,9 @@ impl Orchard {
         if write.interrupt == Some(true) {
             return self.interrupt_there(owner, &view, write).await;
         }
-        let tap = tap(owner, &write.request_id);
+        let account = (!write.working).then_some(write.account_id.as_str());
+        let sign_ins = self.store.sign_ins(SPACE, account.as_slice()).await?;
+        let tap = tap(owner, &write.request_id).checking(&sign_ins);
         if steered {
             self.can_steer(tap, &view.phase, write.generation).await?;
         }

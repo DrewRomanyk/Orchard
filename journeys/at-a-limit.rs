@@ -3173,3 +3173,61 @@ async fn a_choice_says_what_is_known_about_the_sign_in() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_standing_choice_also_checks_the_name_on_the_run() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    desk.store.runs_known_as(&worker, "drew", true).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    desk.time_goes_by().await?;
+    for (name, expected) in [
+        (Some("drew"), 1),
+        (Some("kim"), 0),
+        (None, 0),
+        (Some("drew"), 1),
+    ] {
+        desk.store.observed_name("home", "codex", name).await?;
+        assert_eq!(
+            desk.store.to_go_on("home").await?.len(),
+            expected,
+            "{name:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn both_sign_ins_must_last_until_the_choice_is_saved() -> Result<()> {
+    use orchard_store::SignIn;
+    for account in ["codex", "google"] {
+        let desk = desk().await?;
+        let store = &desk.store;
+        let accounts = ["codex", "google"];
+        let request = tap();
+        let choose = |tap| {
+            store.choose_at_limit(tap, "codex", StartsShown::default(), Some(backup("google")))
+        };
+        let before = store.sign_ins("home", &accounts).await?;
+        store.observed_person("home", account, SignIn::Out).await?;
+        let out = store.sign_ins("home", &accounts).await?;
+        let refused = Tapped::Refused(Refusal::SignedOut);
+        assert_eq!(choose(request.checking(&out)).await?, refused);
+        store
+            .observed_person("home", account, SignIn::In(None))
+            .await?;
+        assert_eq!(choose(request.checking(&before)).await?, refused);
+        assert!(desk.chosen().await?.is_none());
+        let again = store.sign_ins("home", &accounts).await?;
+        store.observed_person("home", "claude", SignIn::Out).await?;
+        done(choose(request.checking(&again)).await?);
+        store.observed_person("home", account, SignIn::Out).await?;
+        assert!(matches!(
+            choose(request.checking(&again)).await?,
+            Tapped::Repeat(_)
+        ));
+    }
+    Ok(())
+}

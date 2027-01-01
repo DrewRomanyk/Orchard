@@ -1555,7 +1555,7 @@ impl Orchard {
                         let why = format!("This agent may not read the logs. {why}");
                         return Err(Refusal::new(Problem::Blocked, why));
                     }
-                    ready.known_as = self.confirm_sign_in(&agent.account).await?;
+                    ready.known_as = self.confirm_sign_in(tap, &agent.account).await?;
                     self.can_ask_later(tap, &agent.account, &agent.asks).await?;
                 }
                 (None, None) => {}
@@ -1583,7 +1583,9 @@ impl Orchard {
         task: &str,
         new: LetMove,
     ) -> Reply<Task> {
-        let tap = tap(owner, &new.request_id);
+        let accounts = super::owner::readers(&new.rollouts).collect::<Vec<_>>();
+        let sign_ins = self.store.sign_ins(SPACE, &accounts).await?;
+        let tap = tap(owner, &new.request_id).checking(&sign_ins);
         if new.rollouts.is_empty() {
             return Err(Refusal::new(
                 Problem::Invalid,

@@ -791,11 +791,7 @@ mod tests {
         let basis = store.merge_basis("s", at).await?.unwrap();
         assert!(basis.can_confirm(), "{basis:?}");
         assert_eq!(basis.results, ["r1", "r2"]);
-        let tap = Tap {
-            space: "s",
-            owner: "owner",
-            request: "yes",
-        };
+        let tap = Tap::new("s", "owner", "yes");
         assert!(matches!(
             store
                 .confirm_merge(tap, at, &basis.shown_with(&at, "[]"), async {
@@ -872,11 +868,7 @@ mod tests {
             kind: &kind,
             places: &[],
         };
-        let tap = |request| Tap {
-            space: "s",
-            owner: "owner",
-            request,
-        };
+        let tap = |request| Tap::new("s", "owner", request);
         let before = store.merge_basis("s", at).await?.unwrap();
         assert_eq!(before.here.place, Place::OnOpen);
         let Tapped::Done(number) = store
@@ -945,11 +937,7 @@ mod tests {
             kind: &kind,
             places: &[],
         };
-        let tap = |request| Tap {
-            space: "s",
-            owner: "owner",
-            request,
-        };
+        let tap = |request| Tap::new("s", "owner", request);
         let first = store.merge_basis("s", at(&target)).await?.unwrap();
         assert!(first.accepted && first.checks == Checks::Passed && first.reviewed);
         let shown = first.shown_with(&at(&target), "[]");
@@ -1028,11 +1016,7 @@ mod tests {
                 kind: &kind,
                 places: &[],
             };
-            let tap = |request| Tap {
-                space: "s",
-                owner: "owner",
-                request,
-            };
+            let tap = |request| Tap::new("s", "owner", request);
             sqlx::query("UPDATE artifacts SET was_draft=1")
                 .execute(&mut db)
                 .await?;
@@ -1151,11 +1135,7 @@ mod tests {
                     target: &target,
                     places: &[],
                 };
-                let tap = |request| Tap {
-                    space: "s",
-                    owner: "owner",
-                    request,
-                };
+                let tap = |request| Tap::new("s", "owner", request);
                 let needs_owner = async || {
                     let there = store.artifact("s", "a").await?.unwrap().artifact;
                     store

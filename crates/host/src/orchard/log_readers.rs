@@ -351,6 +351,10 @@ impl Orchard {
         task: &str,
         new: &LetLogsGo,
     ) -> Reply<Task> {
+        let sign_ins = self
+            .store
+            .sign_ins(SPACE, new.yes.then_some(new.account_id.as_str()).as_slice())
+            .await?;
         let tap = tap(owner, &new.request_id);
         let project = self.task_view(task).await?.summary.project;
         self.project_view(&project).await?;
@@ -369,8 +373,9 @@ impl Orchard {
                             logs.artifact == new.artifact_id && logs.agent.account == new.account_id
                         })
                 });
+        let tap = if renew { tap.checking(&sign_ins) } else { tap };
         let name = if renew {
-            self.confirm_sign_in(&new.account_id).await?
+            self.confirm_sign_in(tap, &new.account_id).await?
         } else {
             None
         };

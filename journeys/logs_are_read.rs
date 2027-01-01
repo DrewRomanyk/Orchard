@@ -519,3 +519,59 @@ fn a_log_from_an_older_answer_reaches_no_agent() {
     assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(1));
     host.stop();
 }
+
+#[test]
+fn each_yes_waits_for_the_same_sign_in() {
+    let shop = Shop::new();
+    let (at, hold) = Hold::at(&shop.place, "sign-in read");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+    let (task, log) = with_logs(&shop, &host);
+    let project = host.task(&task)["projectId"].clone();
+    let held = |path: &str, body: &Value| {
+        let name = shop.place.scripts().join("signed-in");
+        fs::write(&name, "kim").unwrap();
+        hold.on();
+        let (status, answer) = std::thread::scope(|scope| {
+            let tap = scope.spawn(|| host.try_tap(path, body).unwrap());
+            hold.until_there();
+            // The tool is ready again but gives neither name.
+            fs::remove_file(&name).unwrap();
+            shop.place.sql(
+                "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=0,
+                observed_person=NULL, checked_name=NULL WHERE id='stand-in'",
+            );
+            hold.go_on();
+            tap.join().unwrap()
+        });
+        assert_eq!(status, 409, "{path}: {answer}");
+        assert!(text(&answer["message"]).contains("signed out"), "{answer}");
+    };
+    let lead = format!("/api/projects/{}/lead", text(&project));
+    held(&lead, &json!({"accountId":"stand-in","startsItself":true}));
+    assert!(host.get("/api/projects")[0]["lead"].is_null());
+    lets_go(&host, &task, &log, true);
+    let approve = format!("/api/tasks/{task}/approve");
+    held(&approve, &chosen(&host, &task));
+    assert_eq!(shop.place.number("SELECT count(*) FROM rollouts"), Some(0));
+    host.tap(&approve, &approval(&host.task(&task)));
+    let flags = format!("/api/tasks/{task}/rollouts");
+    let mut plans = read_plans(&host.task(&task));
+    plans[0]["reader"] = json!({"accountId":"stand-in"});
+    let yes = json!({"publication":1,"revision":2,"rollouts":plans});
+    held(&flags, &yes);
+    assert_eq!(shop.place.number("SELECT count(*) FROM rollouts"), Some(0));
+    host.tap(&flags, &yes);
+    lets_go(&host, &task, &log, false);
+    held(
+        &format!("/api/tasks/{task}/log-readers"),
+        &json!({"artifactId":log,"accountId":"stand-in","yes":true}),
+    );
+    assert_eq!(
+        shop.place
+            .number("SELECT count(*) FROM logs_go_to WHERE ended_at IS NULL"),
+        Some(0)
+    );
+    lets_go(&host, &task, &log, true);
+    assert!(rollout(&host, &task)["logs"]["signInNotice"].is_null());
+    host.stop();
+}

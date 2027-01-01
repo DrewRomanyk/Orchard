@@ -810,10 +810,19 @@ impl Orchard {
         }
     }
 
-    async fn confirm_sign_in(&self, account: &str) -> Reply<Option<String>> {
+    async fn confirm_sign_in(
+        &self,
+        tap: orchard_store::Tap<'_>,
+        account: &str,
+    ) -> Reply<Option<String>> {
+        if !tap.sign_ins.iter().any(|(id, _)| id == account) {
+            return Err(owner::refused(orchard_store::Refusal::Outdated));
+        }
         self.ask_right_now(account).await?;
         self.usable(account).await?;
-        self.name_when_asked(account).await
+        let name = self.name_when_asked(account).await?;
+        fault::point("sign-in read");
+        Ok(name)
     }
 
     async fn accounts_on_current_plans(&self) -> Reply<Vec<AccountView>> {
