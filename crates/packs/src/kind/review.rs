@@ -361,6 +361,25 @@ mod tests {
             *reading.pointer_mut(pointer).unwrap() = bad;
             assert!(kind.reading(&ask, &reading).is_err(), "{pointer}");
         }
+        let batch = ["first", "second"].map(|id| ToLook {
+            id: id.into(),
+            ..Default::default()
+        });
+        let mut bad = body.clone();
+        bad["details"]["parts"]["checks"] = json!({"status":"denied","items":[]});
+        let answers = [bad, body.clone()]
+            .into_iter()
+            .zip(&batch)
+            .map(|(reading, one)| {
+                json!({"id": one.id, "reading": reading})
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            })
+            .collect();
+        let result = kind.looked(&batch, answers, |_, _| {}).unwrap();
+        assert!(matches!(result["first"], Seen::Unknown(..)));
+        assert!(matches!(result["second"], Seen::Reading(_)));
         let mut large = body.clone();
         large["data"] = json!("x".repeat(256 * 1024));
         assert!(kind.reading(&ask, &large).is_err());
@@ -384,6 +403,21 @@ mod tests {
         };
         assert!(kind.reading(&ask, &reading).is_err());
         ask.diff = Some("v2".into());
+        let mut compared = case["manifest"].clone();
+        compared["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"base", "type":"text", "title":"Compared with"}));
+        compared["supports"]["basis"] = json!("base");
+        let declared = load(&compared).unwrap();
+        for wrong in [json!(" "), json!("v2\n"), json!("x".repeat(SAYS + 1))] {
+            let mut different = reading.clone();
+            different["fields"]["base"] = wrong;
+            assert!(declared.reading(&ask, &different).is_err());
+        }
+        let mut no_role = reading.clone();
+        no_role["entries"][0]["for"] = json!({"type":"person","id":"reader"});
+        assert!(kind.reading(&ask, &no_role).is_err());
         reading["details"]["parts"]["targets"]["items"][1]["id"] = json!("env4/menu");
         assert!(kind.reading(&ask, &reading).is_err());
         reading["details"]["parts"]["targets"] = json!({"status":"unknown"});

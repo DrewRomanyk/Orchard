@@ -31,92 +31,92 @@
   },
   "answers": [
     {
-      "id": "github.com/PR_kwDODKw3uc8AAAABb7sTsw",
+      "id": "github.com/PR_menu17",
       "reading": {
-        "title": "Display immutable status in release list and view",
-        "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+        "title": "Label archived menu items",
+        "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
         "fields": {"state":"closed","reopens":0},
         "details": {
           "parts": {
             "reviewers": {"status":"complete","items":[{"subject":{"type":"person","id":"github.com/reader-1"},"requested":true}]},
             "votes": {
               "status": "complete",
-              "items": [{"voter":"github.com/reader-2","vote":"commented","version":"cfdbd1581bfbe3c110e110ce4a11f2f540f4a479"}]
+              "items": [{"voter":"github.com/reader-2","vote":"commented","version":"bf1a3cc1157bb499edd9170d91f0db5af8b0b013"}]
             },
             "checks": {
               "status": "partial",
               "items": [
                 {
-                  "title": "record-outcomes",
-                  "id": "164210958134",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Menu export",
+                  "id": "sample-1",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "skipped"
                 },
                 {
-                  "title": "close-from-default-branch / close-from-default-branch",
-                  "id": "164209524039",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Check translations",
+                  "id": "sample-2",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "skipped"
                 },
                 {
-                  "title": "close-no-help-wanted",
-                  "id": "164209523629",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Package",
+                  "id": "sample-3",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "skipped"
                 },
                 {
-                  "title": "ready-for-review",
-                  "id": "164209523542",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Mobile snapshot",
+                  "id": "sample-4",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "skipped"
                 },
                 {
-                  "title": "check-requirements / close-unmet-requirements",
-                  "id": "164209523454",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Live preview",
+                  "id": "sample-5",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "skipped"
                 },
                 {
-                  "title": "close-unmet-requirements",
-                  "id": "164209523190",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Search index",
+                  "id": "sample-6",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "skipped"
                 },
                 {
-                  "title": "check-requirements / check-requirements",
-                  "id": "164209521565",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Seasonal labels",
+                  "id": "sample-7",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "passed"
                 },
                 {
-                  "title": "label-external / label_issues",
-                  "id": "164209521355",
-                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "title": "Menu items",
+                  "id": "sample-8",
+                  "version": "bf1a3cc1157bb499edd9170d91f0db5af8b0b013",
                   "result": "passed"
                 }
               ]
             }
           }
         },
-        "link": "https://github.com/cli/cli/pull/15501",
+        "link": "https://github.com/cafe/shop/pull/17",
         "changedAt": "2026-12-31T20:20:49Z",
         "entries": [
           {
-            "id": "41402343284",
+            "id": "sample-9",
             "type": "request",
             "text": "Review requested",
             "at": "2026-12-31T20:15:33Z",
             "by": {"id":"github.com/author-1","name":"author-1"}
           },
           {
-            "id": "41402343397",
+            "id": "sample-10",
             "type": "request",
             "text": "Review requested",
             "at": "2026-12-31T20:15:33Z",
             "by": {"id":"github.com/author-1","name":"author-1"}
           },
           {
-            "id": "41402343610",
+            "id": "sample-11",
             "type": "request",
             "text": "Review requested",
             "at": "2026-12-31T20:15:33Z",

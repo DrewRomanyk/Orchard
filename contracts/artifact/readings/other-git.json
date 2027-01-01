@@ -18,25 +18,25 @@
   },
   "answers": [
     {
-      "id": "599210308",
+      "id": "202",
       "reading": {
-        "title": "Limit query growth in group, project and event list API specs",
-        "version": "f5a738634e5cd35e2563f3f92df992b2175eb959",
+        "title": "Show allergens beside each dish",
+        "version": "de28ac6a37e5404f3f19be2ab935c89e07f82eb1",
         "fields": {"state":"merged"},
         "details": {
           "parts": {
             "reviewers": {
               "status": "complete",
               "items": [
-                {"subject":{"type":"person","id":"reader-3"},"requested":false},
-                {"subject":{"type":"person","id":"reader-4"},"requested":false}
+                {"subject":{"type":"person","id":"berry"},"requested":false},
+                {"subject":{"type":"person","id":"sage"},"requested":false}
               ]
             },
-            "votes": {"status":"complete","items":[{"voter":"reader-3","vote":"approved"},{"voter":"reader-4","vote":"approved"}]}
+            "votes": {"status":"complete","items":[{"voter":"berry","vote":"approved"},{"voter":"sage","vote":"approved"}]}
           }
         },
         "changedAt": "2026-12-31T17:41:49.801Z",
-        "link": "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/287652"
+        "link": "https://gitlab.example/cafe/menu/-/merge_requests/17"
       }
     }
   ]

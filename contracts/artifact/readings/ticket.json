@@ -3,8 +3,8 @@
     "format": 1,
     "name": "sample/ticket",
     "version": "1.0.0",
-    "title": "Apache Jira issue",
-    "description": "Recorded reading for Apache Jira issue.",
+    "title": "Jira issue",
+    "description": "Recorded reading for Jira issue.",
     "command": ["./sample"],
     "finds": [{"says":"Enter the reference.","example":"ticket:17","starts":["ticket:"]}],
     "fields": [
@@ -16,10 +16,10 @@
   },
   "answers": [
     {
-      "id": "12328344",
+      "id": "7171",
       "reading": {
-        "title": "HADOOP-1 · initial import of code from Nutch",
-        "version": "fd863d7c0b633dc754a1eca8f26084fff1766aa7b4d23f251ea3aec31d93a11c",
+        "title": "CAFE-1 · add the winter menu",
+        "version": "6100a413166d2ed997da8d545e3125f05fecf0b0f4b77f3cd378fe016127dffe",
         "fields": {"state":"done","status":"Closed"}
       }
     }
