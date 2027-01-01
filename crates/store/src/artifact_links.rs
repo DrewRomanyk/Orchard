@@ -161,6 +161,8 @@ pub struct NewsWaitView {
     /// News came, and it ends then if no more comes.
     pub ends_at: Option<i64>,
     pub ended: Option<i64>,
+    /// The account to check before continuing on news.
+    pub check_account: Option<crate::CheckSignIn>,
     /// What ended it, if that was not the news.
     pub why: Option<String>,
 }
@@ -729,6 +731,11 @@ impl Store {
         held_by_budget(&mut tx, space, account).await
     }
 
+    /// The name can be available only in the conversation of an earlier run.
+    pub async fn name_before_news(&self, old: &Worker) -> Result<Option<String>> {
+        waiting_as(&mut *self.0.acquire().await?, old).await
+    }
+
     /// Continue a phase, because its agent waited for news and that came. The account of the last
     /// run goes on, and its setting decides whether it may start by itself. See decision 003.
     pub async fn continue_awaited(
@@ -765,6 +772,15 @@ impl Store {
         Ok(
             match hand_over(&mut tx, old, Asker::News, &order, facts).await? {
                 Next::Handed(handed) => {
+                    if let Some(name) = waiting_as(&mut tx, old).await? {
+                        sqlx::query("UPDATE runs SET allowed_as=? WHERE space=? AND phase=? AND generation=?")
+                            .bind(name)
+                            .bind(space)
+                            .bind(phase)
+                            .bind(handed.worker.generation)
+                            .execute(&mut *tx)
+                            .await?;
+                    }
                     tx.commit().await?;
                     Ok(handed)
                 }
@@ -946,20 +962,36 @@ pub(crate) async fn news_for_limits(
         .collect())
 }
 
+async fn waiting_as(tx: &mut SqliteConnection, old: &Worker) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT coalesce(r.allowed_as,iif(r.signed_in IS NULL,c.person,NULL)) FROM runs r LEFT JOIN conversations c
+        ON c.space=r.space AND c.phase=coalesce(r.conversation_in,r.phase) AND c.began=r.conversation
+        WHERE r.space=? AND r.phase=? AND r.generation=?",
+    )
+    .bind(&old.space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .fetch_one(tx)
+    .await
+}
+
 async fn news_came(
     tx: &mut SqliteConnection,
     space: &str,
     active: Option<&Limits>,
 ) -> Result<Vec<Came>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT p.task, w.phase, w.generation, r.account, r.signed_in, r.asked_model, r.asked_effort,
             (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) AS paused
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
-        WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
+        JOIN accounts a ON a.space=r.space AND a.id=r.account
+        WHERE w.space=? AND w.by_news=1 AND ",
+        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
+        " AND NOT EXISTS (SELECT 1 FROM workers n
             WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
-        ORDER BY w.ended",
-    )
+        ORDER BY w.ended"
+    ))
     .bind(space)
     .fetch_all(&mut *tx)
     .await?;
@@ -1655,11 +1687,16 @@ async fn waits(
     task: Option<&str>,
     only_open: bool,
 ) -> Result<Vec<NewsWaitView>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         // A request can end without a new reading. Count it if it arrived after the wait
         // began. For earlier news only changes since the agent's reading count.
-        "SELECT w.*, min(s.at) AS first, max(s.at) AS last
+        "SELECT w.*, min(s.at) AS first, max(s.at) AS last,
+            a.name AS check_account, CASE WHEN w.by_news THEN ",
+        crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
+        " END AS sign_in_change
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+        JOIN accounts a ON a.space=r.space AND a.id=r.account
         LEFT JOIN link_phases l ON l.space=w.space AND l.phase=w.phase AND w.ended IS NULL
         LEFT JOIN link_news n ON n.space=l.space AND n.link=l.link AND n.state IN ('held','waiting')
         LEFT JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq AND (n.wakes=1 OR
@@ -1670,8 +1707,8 @@ async fn waits(
         WHERE w.space=?1 AND (?2 IS NULL OR p.task=?2) AND (?3=0 OR w.ended IS NULL)
         AND w.generation=(SELECT max(o.generation) FROM workers o
             WHERE o.space=w.space AND o.phase=w.phase)
-        GROUP BY w.rowid ORDER BY w.since, w.rowid",
-    )
+        GROUP BY w.rowid ORDER BY w.since, w.rowid"
+    ))
     .bind(space)
     .bind(task)
     .bind(only_open)
@@ -1691,6 +1728,7 @@ async fn waits(
             since,
             until,
             ends_at: came,
+            check_account: crate::CheckSignIn::read(row)?,
             ended,
             why: row.try_get("why")?,
         })

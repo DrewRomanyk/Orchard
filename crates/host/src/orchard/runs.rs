@@ -1148,7 +1148,7 @@ impl Orchard {
             _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
             same = self.is_still_signed_in(account, who.cloned()) => same?,
         }
-        match self.is_still_there(talk, who, adapter).await? {
+        match self.is_still_there(account, talk, who, adapter).await? {
             Person::Same => {}
             Person::Another => return Err(self.somebody_else(account).await),
             Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
@@ -1172,6 +1172,31 @@ impl Orchard {
             }
         }
         fault::point("asked again");
+        // No newer observation can pass the last check before the guard releases the agent.
+        let observation = self
+            .tools
+            .observation(account)
+            .ok_or_else(not_listening)?
+            .lock()
+            .await;
+        if observation.is_some() {
+            return Err(Refusal::new(
+                Problem::Busy,
+                "Orchard could not save the sign-in. Check the account and try again.",
+            ));
+        }
+        if let Some(why) = self.tools.why_not_start(account) {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        if self.tools.who(account).as_ref() != who {
+            return Err(self.somebody_else(account).await);
+        }
+        if let Some(change) = self.store.sign_in_change(worker).await? {
+            return Err(Refusal::new(
+                Problem::Blocked,
+                super::check_sign_in(&change),
+            ));
+        }
         self.live.can_hear_soon(worker);
         let last = told.clone();
         let go = move || {
@@ -1182,6 +1207,7 @@ impl Orchard {
         let Some((run, events)) = runner(go).await? else {
             return Ok(Started::Stopped);
         };
+        drop(observation);
         fault::point("agent runs");
         if talk.goes_on
             && talk.model.is_none()
@@ -1232,6 +1258,10 @@ impl Orchard {
         use super::resolve_start::{Bound, When};
         use orchard_core::beforehand::Moment;
         let terms = self.store.launch_terms(worker).await?;
+        if terms.automatic {
+            self.check_named_sign_in(worker, account, terms.allowed_as.as_deref())
+                .await?;
+        }
         let moment = if terms.answer {
             Moment::Answer
         } else {

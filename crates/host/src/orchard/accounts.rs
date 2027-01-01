@@ -230,6 +230,8 @@ struct Tool {
     named: Vec<String>,
     /// Held while the tool is asked, so that never happens twice at a time.
     asking: Mutex<()>,
+    // Serialize each observation through its commit, including a retry of a failed write.
+    observation: tokio::sync::Mutex<Option<orchard_store::SignIn>>,
     answer: Mutex<Known>,
     /// Held while the tool is asked for them.
     listed: Mutex<Option<Listed>>,
@@ -479,6 +481,7 @@ impl Tools {
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
+                observation: Default::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
                 left: Mutex::default(),
@@ -493,6 +496,7 @@ impl Tools {
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
+                observation: Default::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
                 left: Mutex::default(),
@@ -509,6 +513,7 @@ impl Tools {
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
+                observation: Default::default(),
                 answer: Mutex::default(),
                 listed: Mutex::default(),
                 left: Mutex::default(),
@@ -729,6 +734,13 @@ impl Tools {
             }) => None,
             Some(tool) => why(&lock(&tool.answer)),
         }
+    }
+
+    pub(super) fn observation(
+        &self,
+        id: &str,
+    ) -> Option<&tokio::sync::Mutex<Option<orchard_store::SignIn>>> {
+        Some(&self.find(id)?.observation)
     }
 
     fn find(&self, id: &str) -> Option<&Tool> {
@@ -1290,6 +1302,7 @@ impl Tool {
             }),
             named: account.models.clone(),
             asking: Mutex::default(),
+            observation: Default::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
@@ -1322,6 +1335,7 @@ impl Tool {
             by_use: None,
             named: vec![],
             asking: Mutex::default(),
+            observation: Default::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
@@ -1345,6 +1359,7 @@ impl Tool {
                 says: None,
             },
             asking: Mutex::default(),
+            observation: Default::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),

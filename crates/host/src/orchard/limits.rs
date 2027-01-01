@@ -157,6 +157,20 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
         }
         NextAfterLimit::Asks(why) => (NextAtLimit::Asks, None, Some(why_asks(why))),
     };
+    let mut stuck = stuck;
+    let mut says = says;
+    if let Some(account) = &one.check_account {
+        match one.next {
+            NextAfterLimit::GoesOn(_) => stuck = Some(super::check_sign_in(account)),
+            // The choice itself ended. Continuing the task cannot renew it.
+            NextAfterLimit::Asks(WhyAsks::Over(Over::Person))
+                if matches!(account, store::CheckSignIn::Another(_)) => {}
+            NextAfterLimit::Asks(WhyAsks::Over(Over::Person | Over::Earlier | Over::SignedOut)) => {
+                says = Some(super::check_sign_in(account))
+            }
+            _ => {}
+        }
+    }
     AfterLimit {
         generation: one.generation,
         next,
@@ -201,11 +215,7 @@ impl Orchard {
         {
             return Err(Refusal::new(Problem::Blocked, no.words()));
         }
-        let tap = Tap {
-            space: SPACE,
-            owner,
-            request: set.request_id.as_str(),
-        };
+        let tap = Tap::new(SPACE, owner, set.request_id.as_str());
         let done = self.store.set_keeps(tap, account, set.percent, set.was);
         did(done.await?)?;
         self.changed();
@@ -340,12 +350,13 @@ impl Orchard {
         account: &str,
         set: SetAtLimit,
     ) -> Reply<()> {
-        let tap = Tap {
-            space: SPACE,
-            owner,
-            request: set.request_id.as_str(),
-        };
         let then = set.then.as_ref();
+        let accounts = then.map(|one| [account, one.account_id.as_str()]);
+        let sign_ins = self
+            .store
+            .sign_ins(SPACE, accounts.as_ref().map_or(&[], |a| &a[..]))
+            .await?;
+        let tap = Tap::new(SPACE, owner, set.request_id.as_str()).checking(&sign_ins);
         let asks = asks::asked(then.and_then(|then| then.asks.as_ref()));
         if let Some(then) = then {
             self.can_ask_later(tap, &then.account_id, &asks).await?;

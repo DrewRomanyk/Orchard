@@ -196,6 +196,7 @@ impl Orchard {
         self.is_known_to_have(account, asks).await?;
         self.is_not_known_to_be_kept(account).await?;
         self.ask_before_start(&account.id).await?;
+        self.name_when_asked(&account.id).await?;
         self.can_ask(account, asks, For::Start).await?;
         self.leaves_the_rest(account).await
     }
@@ -357,15 +358,45 @@ impl Orchard {
         task: &str,
         new: &LetLogsGo,
     ) -> Reply<Task> {
+        let sign_ins = self
+            .store
+            .sign_ins(SPACE, new.yes.then_some(new.account_id.as_str()).as_slice())
+            .await?;
         let tap = tap(owner, &new.request_id);
         let project = self.task_view(task).await?.summary.project;
         self.project_view(&project).await?;
+        // Permission for a provider alone does not choose an agent. Only a
+        // reader already on this task can have its sign-in renewed here.
+        let renew = new.yes
+            && !self.store.was_made(tap).await?
+            && self
+                .store
+                .rollouts_of(SPACE, task)
+                .await?
+                .iter()
+                .any(|one| {
+                    one.ended.is_none()
+                        && one.logs.as_ref().is_some_and(|logs| {
+                            logs.artifact == new.artifact_id && logs.agent.account == new.account_id
+                        })
+                });
+        let tap = if renew { tap.checking(&sign_ins) } else { tap };
+        let name = if renew {
+            self.confirm_sign_in(tap, &new.account_id).await?
+        } else {
+            None
+        };
         {
             let _turn = self.owner_turn.lock().await;
             let of = (&*new.artifact_id, &*new.account_id);
-            let kept = self
-                .store
-                .let_logs_go(tap, &project, of, new.yes, self.clock());
+            let kept = self.store.let_logs_go(
+                tap,
+                &project,
+                of,
+                new.yes,
+                renew.then_some((task, name.as_deref())),
+                self.clock(),
+            );
             did(kept.await?)?;
         }
         self.changed();

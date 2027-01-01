@@ -111,6 +111,7 @@ pub struct LimitChoiceView {
 /// What follows after the newest run of a phase, if that ended at a limit while a choice held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AfterLimitView {
+    pub check_account: Option<crate::CheckSignIn>,
     pub generation: i64,
     pub step: Step,
     /// Where it goes on, or would have.
@@ -412,7 +413,7 @@ impl Store {
     /// If the owner's choice for a limit started this run.
     pub async fn agreed_at_limit(&self, worker: &Worker) -> Result<Option<AgreedAtLimit>> {
         let row = sqlx::query(
-            "SELECT c.number, c.onto_known_as, c.ended FROM after_limits a
+            "SELECT c.number, c.onto_known_as, c.ended, c.sign_in_end FROM after_limits a
             JOIN limit_choices c ON c.number=a.choice
             WHERE a.space=? AND a.phase=? AND a.next=?",
         )
@@ -440,8 +441,16 @@ impl Store {
 
     /// The tool of this run's account said who is signed in when it was asked for it. The same as
     /// [`Store::runs_for`], for the tools that say it only then.
-    pub async fn runs_known_as(&self, worker: &Worker, known: &str) -> Result<()> {
+    pub async fn runs_known_as(&self, worker: &Worker, known: &str, separate: bool) -> Result<()> {
         let mut tx = self.write().await?;
+        // Preparing a new conversation cannot replace the name on the permission.
+        sqlx::query("UPDATE runs SET allowed_as=? WHERE space=? AND phase=? AND generation=? AND allowed_as IS NULL")
+            .bind(separate.then_some(known))
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL AND EXISTS
                 (SELECT 1 FROM runs r WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3
@@ -576,6 +585,19 @@ impl Store {
             NextAfterLimit::GoesOn(at) if at <= now => {}
             _ => return Ok(Err(Refusal::Outdated)),
         }
+        // A tool can name a person only when asked for a limit. The Host asks
+        // both accounts again, but a later sign-out still takes precedence.
+        let signed_out: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE space=? AND id IN (?,?) AND signed_out=1)",
+        )
+        .bind(space)
+        .bind(&row.own)
+        .bind(&row.account)
+        .fetch_one(&mut *tx)
+        .await?;
+        if row.check_account.is_some() || signed_out {
+            return Ok(Err(Refusal::Outdated));
+        }
         if row.known.as_deref() != known {
             end(&mut tx, row.choice, Over::Person).await?;
             tx.commit().await?;
@@ -623,8 +645,15 @@ async fn seconds(tx: &mut SqliteConnection) -> Result<i64> {
 }
 
 async fn end(tx: &mut SqliteConnection, choice: i64, why: Over) -> Result<()> {
-    sqlx::query("UPDATE limit_choices SET ended=? WHERE number=? AND ended IS NULL")
-        .bind(why.name())
+    // Earlier databases constrain ended to the original six reasons.
+    let detail = matches!(why, Over::Earlier | Over::SignedOut).then_some(why.name());
+    sqlx::query("UPDATE limit_choices SET ended=?,sign_in_end=? WHERE number=? AND ended IS NULL")
+        .bind(if detail.is_some() {
+            Over::Person.name()
+        } else {
+            why.name()
+        })
+        .bind(detail)
         .bind(choice)
         .execute(tx)
         .await?;
@@ -712,7 +741,8 @@ fn step_of(row: &SqliteRow, column: &str) -> Result<Option<Step>> {
 }
 
 fn over_of(row: &SqliteRow) -> Result<Option<Over>> {
-    let name: Option<&str> = row.try_get("ended")?;
+    let name: Option<&str> = row.try_get("sign_in_end")?;
+    let name = name.or(row.try_get("ended")?);
     Ok(name.map(|name| Over::named(name).unwrap_or(Over::TakenBack)))
 }
 
@@ -963,6 +993,7 @@ async fn busy_model(
 
 /// One row of `after_limits` whose phase had no other worker since.
 struct Waiting {
+    check_account: Option<crate::CheckSignIn>,
     task: String,
     phase: String,
     generation: i64,
@@ -1000,7 +1031,7 @@ impl Waiting {
 
     /// When it goes on by itself, whether a person has to start it here or not.
     fn may_go_on(&self) -> Option<i64> {
-        let is_free = !self.asked && !self.changed && !self.taps;
+        let is_free = !self.asked && !self.changed && !self.taps && self.check_account.is_none();
         (is_free && self.over.is_none() && self.rule.is_none()).then_some(self.at)
     }
 }
@@ -1014,7 +1045,11 @@ async fn read(
 ) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(concat!(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
-            c.ended, c.known_as, c.onto_known_as, c.onto_person,
+            c.ended, c.sign_in_end, sign.name AS check_account,
+            iif(r.signed_in IS NULL AND c.account=r.account AND c.known_as IS NOT NULL,NULL,",
+        crate::beforehand::sign_in_change!("sign", "r.signed_in", "r.sign_outs", "r.allowed_as"),
+        ") AS sign_in_change,
+            c.known_as, c.onto_known_as, c.onto_person,
             coalesce(a.asks, iif(c.step='lighter' AND ",
         same_model!(),
         ", 'same_model', NULL)) AS asks,
@@ -1043,6 +1078,7 @@ async fn read(
                 WHERE o.space=p.space AND o.task=p.task AND h.line=p.line AND o.at>a.at) AS changed
         FROM after_limits a JOIN limit_choices c ON c.number=a.choice
         JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation
+        JOIN accounts sign ON sign.space=r.space AND sign.id=r.account
         JOIN phases p ON p.space=a.space AND p.id=a.phase
         WHERE a.space=?1 AND a.next IS NULL AND (?2 IS NULL OR p.task=?2)
         AND (?3 IS NULL OR p.id=?3) AND NOT EXISTS (SELECT 1 FROM workers n
@@ -1084,6 +1120,7 @@ async fn read(
         let rule: Option<&str> = row.try_get("asks")?;
         let phase: String = row.try_get("phase")?;
         all.push(Waiting {
+            check_account: crate::CheckSignIn::read(row)?,
             needs: held(tx, space, Action::Start, About::Phase(&phase)).await?,
             task: row.try_get("task")?,
             phase,
@@ -1212,6 +1249,7 @@ pub(crate) async fn views(
             next: one.next(),
             guessed: one.guessed,
             needs: one.may_go_on().and(one.needs),
+            check_account: one.check_account,
             account: one.account,
             asks: one.asks,
         };

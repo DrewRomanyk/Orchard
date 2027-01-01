@@ -2233,6 +2233,70 @@ fn going_back_restores_the_rollouts_from_before_missing_numbers() {
 }
 
 #[test]
+fn going_back_restores_the_rollouts_from_before_a_flag_named_its_changes() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let previous = make_older(&place);
+    place.rows("ALTER TABLE rollouts DROP COLUMN required_lines");
+    let columns = || place.rows("SELECT name FROM pragma_table_info('rollouts') ORDER BY name");
+    let old = columns();
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{previous}")].into());
+    assert!(columns().iter().any(|name| name == "required_lines"));
+    assert_eq!(orchard.task(&task)["id"], task);
+    orchard.stop();
+    went_back(&place, &[], &format!("{previous}\n"));
+    assert_eq!(number(&place), previous);
+    assert_eq!(columns(), old);
+}
+
+#[test]
+fn upgrading_to_named_flags_and_going_back_preserves_each_earlier_schema() {
+    for previous in [104, 105, 106, 107] {
+        let place = Place::new();
+        let host = Orchard::start(&place);
+        let project = host.add_project_with(&place, &json!([]));
+        let task = host.add_task(&project, "Quiet hours");
+        let current = number(&place);
+        host.stop();
+        place.rows("ALTER TABLE rollouts DROP COLUMN required_lines");
+        if previous < 107 {
+            for name in place.rows(
+                "SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'merge_yes_*'",
+            ) {
+                place.rows(&format!("DROP TRIGGER {name}"));
+            }
+            place.rows("DROP TABLE merge_yes");
+        }
+        if previous < 106 {
+            place.rows("DROP TABLE workflow_versions");
+        }
+        place.rows(&format!("PRAGMA user_version = {previous}"));
+        let schema =
+            || place.rows("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type,name");
+        let before = schema();
+        let host = Orchard::start(&place);
+        assert_eq!(number(&place), current);
+        assert_eq!(copies(&place), [format!("data-{previous}")].into());
+        assert_eq!(host.task(&task)["id"], task);
+        assert_eq!(place.rows("SELECT name FROM sqlite_master WHERE name IN ('merge_yes','workflow_versions') ORDER BY name"), ["merge_yes","workflow_versions"]);
+        assert_eq!(
+            place
+                .rows("SELECT name FROM pragma_table_info('rollouts') WHERE name='required_lines'"),
+            ["required_lines"]
+        );
+        host.stop();
+        went_back(&place, &[], &format!("{previous}\n"));
+        assert_eq!(number(&place), previous);
+        assert_eq!(schema(), before);
+        assert_eq!(place.rows("SELECT id FROM tasks"), [task]);
+    }
+}
+
+#[test]
 fn a_workflow_copy_never_rewrites_an_older_task() {
     let place = Place::new();
     let host = Orchard::start(&place);

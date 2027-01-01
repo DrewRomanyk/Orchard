@@ -133,19 +133,31 @@ pub enum OnlyByTap {
     AccountAsks,
     /// The owner did not allow that this Lead starts by itself.
     LeadAsks,
+    CheckSignIn,
 }
 
 /// Only names what is in the way. [`may_take`] and [`RoutePolicy::evaluate`] decide. A pause and a
 /// usage limit end, so they do not count.
-pub fn only_by_tap(allowed_by_owner: bool, policy: RoutePolicy) -> Option<OnlyByTap> {
+pub fn only_by_tap(
+    allowed_by_owner: bool,
+    check_sign_in: bool,
+    policy: RoutePolicy,
+) -> Option<OnlyByTap> {
     let answer = policy.evaluate(Trigger::LeadQuestion, Pace::Runs);
-    let taken = may_take(allowed_by_owner, answer, LastRun::Never, false, Pace::Runs);
+    let taken = may_take(
+        allowed_by_owner && !check_sign_in,
+        answer,
+        LastRun::Never,
+        false,
+        Pace::Runs,
+    );
     taken.err()?;
     Some(match policy.route {
         ExecutionRoute::PersonalSubscription(plan) if !plan.may_start_itself() => OnlyByTap::Plan,
         _ if policy.budget == Budget::Spent => OnlyByTap::Spent,
         _ if policy.budget == Budget::NotSet => OnlyByTap::NoBudget,
         _ if !policy.balanced => OnlyByTap::AccountAsks,
+        _ if check_sign_in => OnlyByTap::CheckSignIn,
         _ => OnlyByTap::LeadAsks,
     })
 }
@@ -213,9 +225,14 @@ mod tests {
             (plan(Subscription::Claude), Some(OnlyByTap::Plan)),
         ] {
             for budget in [Budget::NotSet, Budget::NoLimit, Budget::Left, Budget::Spent] {
-                for (balanced, allowed) in
-                    [(false, false), (false, true), (true, false), (true, true)]
-                {
+                for (balanced, allowed, mut check_sign_in) in [
+                    (false, false, false),
+                    (false, true, false),
+                    (true, false, false),
+                    (true, true, false),
+                    (false, true, true),
+                    (true, true, true),
+                ] {
                     let mut allowed = allowed;
                     let mut policy = RoutePolicy {
                         route,
@@ -227,7 +244,10 @@ mod tests {
                         balanced,
                     };
                     let mut named = vec![];
-                    while let Some(why) = only_by_tap(allowed, policy) {
+                    while let Some(why) = only_by_tap(allowed, check_sign_in, policy) {
+                        if check_sign_in {
+                            assert_ne!(why, OnlyByTap::LeadAsks);
+                        }
                         assert!(!named.contains(&why), "{policy:?} {named:?}");
                         named.push(why);
                         match why {
@@ -237,6 +257,7 @@ mod tests {
                             }
                             OnlyByTap::AccountAsks => policy.balanced = true,
                             OnlyByTap::LeadAsks => allowed = true,
+                            OnlyByTap::CheckSignIn => check_sign_in = false,
                         }
                     }
                     let answer = policy.evaluate(Trigger::LeadQuestion, Pace::Runs);

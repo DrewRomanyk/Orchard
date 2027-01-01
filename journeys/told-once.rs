@@ -33,11 +33,11 @@ struct Desk {
 fn tap() -> Tap<'static> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    Tap {
-        space: "home",
-        owner: "Drew",
-        request: Box::leak(format!("tap-{}", NEXT.fetch_add(1, Relaxed)).into_boxed_str()),
-    }
+    Tap::new(
+        "home",
+        "Drew",
+        Box::leak(format!("tap-{}", NEXT.fetch_add(1, Relaxed)).into_boxed_str()),
+    )
 }
 
 fn done<T: std::fmt::Debug>(tapped: Tapped<T>) -> T {

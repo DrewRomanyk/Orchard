@@ -1523,8 +1523,9 @@ pub fn folders(up: Option<&str>) -> Folders {
 pub fn lead(status: LeadStatus) -> Lead {
     let working = status == LeadStatus::Working;
     Lead {
+        sign_in_notice: (status == LeadStatus::Stopped).then(|| "The sign-in changed.".into()),
         account_id: s("codex"),
-        starts_itself: true,
+        starts_itself: status != LeadStatus::Stopped,
         asks: working.then(asks),
         status,
         had: 9,
@@ -3313,6 +3314,7 @@ pub fn log_reading(says: LogsWere) -> LogReading {
 
 pub fn rollout_logs() -> RolloutLogs {
     RolloutLogs {
+        sign_in_notice: None,
         artifact_id: s("a-4"),
         title: s("shop.log"),
         account_id: s("codex"),
@@ -3377,6 +3379,8 @@ pub fn rollout(state: RolloutState) -> Rollout {
         paused: false,
         shown: s("[4,2,0.0,true]"),
         can: RolloutDoes::ALL.to_vec(),
+        place_warning: Some(s("Orchard could not read “Production”.")),
+        place_read_at: Some(s(AT)),
         since: Some(s(AT)),
         next_at: Some(s(AT)),
         asks: Some(rollout_asks()),

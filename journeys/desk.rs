@@ -49,11 +49,7 @@ pub fn reads(view: &TaskView, phase: &str) -> Option<i64> {
 }
 
 pub fn named(request: &str) -> Tap<'_> {
-    Tap {
-        space: "home",
-        owner: "drew",
-        request,
-    }
+    Tap::new("home", "drew", request)
 }
 
 #[track_caller]

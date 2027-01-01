@@ -1161,3 +1161,41 @@ fn each_number_has_one_allowance_even_when_the_step_begins_again() {
     }
     assert_eq!(last_report(Some(start), None, 0), 0);
 }
+
+#[test]
+fn a_flag_needs_the_named_changes_and_everything_they_stand_on() {
+    let change = |name: &str, on: &str| {
+        format!("\n```change\nname: {name}\ntitle: Same title\nstands on: {on}\n```\n")
+    };
+    let first = change("data", "nothing");
+    let all = first.clone()
+        + &change("api", "data")
+        + &change("page", "api")
+        + &change("help", "nothing");
+    let plan = |changes: &str, needs: &str| {
+        named(&format!(
+            "{changes}\n{BEGINS}\n{}\n{ENDS}",
+            BLOCK.replace(THIS_CHANGE, needs)
+        ))
+    };
+    assert_eq!(
+        plan(&all, "page, data").unwrap()[0].needs,
+        ["data", "api", "page"]
+    );
+    assert_eq!(
+        plan(&all, "help, api").unwrap()[0].needs,
+        ["data", "api", "help"]
+    );
+    assert_eq!(plan(&first, THIS_CHANGE).unwrap()[0].needs, [THIS_CHANGE]);
+    assert_eq!(plan(&first, "data").unwrap()[0].needs, ["data"]);
+    for wrong in [THIS_CHANGE, "other", "page, other"] {
+        let why = plan(&all, wrong).unwrap_err();
+        assert!(why.contains("data, api, page, help"), "{why}");
+    }
+    for wrong in ["page, page", "page,", "page, this change", ",page"] {
+        assert!(plan(&all, wrong).is_err(), "{wrong}");
+    }
+    assert!(plan("", "page").is_err());
+    let old = format!("{all}\n{BEGINS}\n{BLOCK}\n{ENDS}");
+    assert_eq!(approved(&old).unwrap()[0].needs, [THIS_CHANGE]);
+}
