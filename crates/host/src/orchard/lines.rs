@@ -316,6 +316,7 @@ pub(super) fn approval_plan(
         }
     }
     ApprovalPlan {
+        busy: None,
         effects: None,
         available,
         open,

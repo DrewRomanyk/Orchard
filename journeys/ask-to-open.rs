@@ -3667,6 +3667,7 @@ fn a_busy_writer_holds_only_the_approval_preview() {
         let plan = returned::preview(&host, &task, &yes);
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(plan.get("effects").is_none(), "{plan}");
+        assert_eq!(plan["busy"], true);
         assert_eq!(plan["returning"][0], page["changes"][1]["id"]);
     });
     assert_eq!(returned::plan_for(&host, &task, &yes), expected);

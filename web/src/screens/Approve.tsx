@@ -143,10 +143,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const plan = preview.value;
   const waiting = plan !== undefined && plan.effects === undefined;
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || !plan.busy) return;
     const timer = setInterval(() => void host.again(path), 2000);
     return () => clearInterval(timer);
-  }, [host, path, waiting]);
+  }, [host, path, waiting, plan?.busy]);
   const open = plan?.open ?? [];
   const effects = plan?.effects ?? [];
   const happensAnyway = ({ fact }: typeof effects[number]) => fact.kind === "merge" && !fact.then.length;
@@ -240,7 +240,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const follows = next?.name ?? (first && copies[0] && first.name + " of “" + copies[0].title + "”");
   const without = designing?.needsReview !== undefined;
   const older = designing?.versions.find((one) => one.revision === revision)?.forBrief === false;
-  const after = waiting && !notYet ? <p role="status">Orchard can’t tell what approving will do right now. Trying again…</p> : effects.length > 0 && <>
+  const after = waiting && !notYet ? <p role="status">Orchard can’t tell what approving will do right now.{plan.busy && " Trying again…"}</p> : effects.length > 0 && <>
     {due.length > 0 && <EffectList title="After you approve" items={due} />}
     {anyway.length > 0 && <EffectList title="Happens anyway" items={anyway} />}
   </>;

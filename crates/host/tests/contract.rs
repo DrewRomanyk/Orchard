@@ -771,7 +771,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add(
         "ApprovalPlan",
-        vec![json(&approval_plan()), json(&returning)],
+        vec![
+            json(&approval_plan()),
+            json(&returning),
+            json(&ApprovalPlan {
+                busy: Some(true),
+                ..approval_plan()
+            }),
+        ],
     );
     add("ApprovalCopy", vec![json(&approval_plan().copies[0])]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);

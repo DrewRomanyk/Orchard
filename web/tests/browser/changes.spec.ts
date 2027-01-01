@@ -489,11 +489,11 @@ test("a busy approval preview keeps the task readable and tries again before off
   let busy = true;
   await page.route("**/api/tasks/t-late/approval-plan?*", async (route) => {
     if (!busy) return route.fallback();
-    await route.fulfill({ json: { available: [], open: [], copies: [], runs: [0, 0, 0, 0], reviewRuns: [0, 0, 0, 0], reviewers: 0, changes: 1 } });
+    await route.fulfill({ json: { busy: true, available: [], open: [], copies: [], runs: [0, 0, 0, 0], reviewRuns: [0, 0, 0, 0], reviewers: 0, changes: 1 } });
   });
   await orchard.open("tasks/t-late?show=design");
   const card = dock(page);
-  await expect(card.getByText(/can’t tell what approving will do/)).toBeVisible();
+  await expect(card.getByText(/can’t tell what approving will do.*Trying again/)).toBeVisible();
   await expect(page.getByRole("region", { name: /Approve / }).first()).toBeVisible();
   const button = card.getByRole("button", { name: /^Approve/ }).first();
   await expect(button).toBeDisabled();
@@ -502,4 +502,16 @@ test("a busy approval preview keeps the task readable and tries again before off
   await expect(button).toBeEnabled();
   await button.click();
   await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ effects: [fact] });
+});
+
+test("an approval that needs different choices does not promise another try", async ({ page, orchard }) => {
+  takesOut(orchard);
+  await page.route("**/api/tasks/t-late/approval-plan?*", async (route) => {
+    await route.fulfill({ json: { available: [], open: [], copies: [], runs: [0, 0, 0, 0], reviewRuns: [0, 0, 0, 0], reviewers: 0, changes: 1 } });
+  });
+  await orchard.open("tasks/t-late?show=design");
+  const card = dock(page);
+  await expect(card.getByText(/can’t tell what approving will do/)).toBeVisible();
+  await expect(card.getByText(/Trying again/)).toHaveCount(0);
+  await expect(card.getByRole("button", { name: /^Approve/ }).first()).toBeDisabled();
 });

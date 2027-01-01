@@ -1517,6 +1517,7 @@ sent! {
         /// Removed changes that this approval brings back with no more steps.
         returning: Vec<Id>,
         effects: Vec<AcceptanceEffect>,
+        busy: bool,
     }
 
     struct ApprovalCopy {

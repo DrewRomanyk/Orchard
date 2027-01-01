@@ -610,6 +610,7 @@ export type ApprovalPlan = {
   /** Removed changes that this approval brings back with no more steps. */
   returning?: Array<string>,
   effects?: Array<AcceptanceEffect>,
+  busy?: boolean,
 };
 
 export type ArchiveBlocked = {

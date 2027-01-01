@@ -944,7 +944,7 @@ impl Orchard {
                 })
                 .collect();
             let links = self.approval_links(Some(access)).await?;
-            if let Some(effects) =
+            if let store::ApprovalPreview::Ready(effects) =
                 Box::pin(
                     self.store
                         .preview_approval(SPACE, task, revision, &optional, &links, &[]),
@@ -2176,7 +2176,7 @@ impl OwnerDesk for Orchard {
             let rights = self
                 .preview_rights(task, revision, choices.rollouts)
                 .await?;
-            if let Some(effects) = Box::pin(self.store.preview_approval(
+            match Box::pin(self.store.preview_approval(
                 SPACE,
                 task,
                 revision,
@@ -2186,11 +2186,15 @@ impl OwnerDesk for Orchard {
             ))
             .await?
             {
-                plan.effects = Some(
-                    Box::pin(self.approval_card(&view, revision, effects))
-                        .await?
-                        .list(),
-                );
+                store::ApprovalPreview::Ready(effects) => {
+                    plan.effects = Some(
+                        Box::pin(self.approval_card(&view, revision, effects))
+                            .await?
+                            .list(),
+                    )
+                }
+                store::ApprovalPreview::Busy => plan.busy = Some(true),
+                store::ApprovalPreview::Unavailable => {}
             }
         }
         Ok(plan)

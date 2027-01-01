@@ -603,11 +603,11 @@ impl Store {
         optional: &[Choice],
         links: &crate::ApprovalLinks,
         rollouts: &[MayMove<'_>],
-    ) -> Result<Option<crate::ApprovalEffects>> {
+    ) -> Result<ApprovalPreview> {
         // A task read can still show everything else while the only writer is busy.
         let mut tx =
             match tokio::time::timeout(std::time::Duration::from_secs(1), self.write()).await {
-                Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => return Ok(None),
+                Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => return Ok(ApprovalPreview::Busy),
                 Ok(result) => result?,
             };
         let current: Option<(i64, i64)> = sqlx::query_as("SELECT number,revision FROM publications WHERE space=? AND task=? ORDER BY number DESC LIMIT 1")
@@ -615,24 +615,24 @@ impl Store {
         let publication = current.map_or(0, |p| p.0);
         let is_another = current.is_none_or(|p| p.1 != revision);
         let Ok(changes) = lines::named(&mut tx, space, (task, revision)).await? else {
-            return Ok(None);
+            return Ok(ApprovalPreview::Unavailable);
         };
         if !optional::fits(&mut tx, space, task, optional).await? {
-            return Ok(None);
+            return Ok(ApprovalPreview::Unavailable);
         }
         let (_, skipped) = lines::ending(&mut tx, space, task, &changes, false).await?;
         let bindings = if is_another {
             let Ok(list) =
                 crate::behind::bindings(&mut tx, space, task, revision, &links.kinds).await?
             else {
-                return Ok(None);
+                return Ok(ApprovalPreview::Unavailable);
             };
             list
         } else {
             vec![]
         };
         let Some(access) = links.checked(&mut tx, space, task).await? else {
-            return Ok(None);
+            return Ok(ApprovalPreview::Unavailable);
         };
         let before = Box::pin(crate::ApprovalState::read(&mut tx, space, task, links)).await?;
         let change = Publication {
@@ -648,12 +648,18 @@ impl Store {
         };
         let tap = Tap::new(space, "preview", "preview");
         if Box::pin(change.apply(&mut tx, tap, task)).await?.is_err() {
-            return Ok(None);
+            return Ok(ApprovalPreview::Unavailable);
         }
         let effects = Box::pin(before.difference(&mut tx, space, task, links)).await?;
         tx.rollback().await?;
-        Ok(Some(effects))
+        Ok(ApprovalPreview::Ready(effects))
     }
+}
+
+pub enum ApprovalPreview {
+    Ready(crate::ApprovalEffects),
+    Busy,
+    Unavailable,
 }
 
 struct Publication<'a> {
