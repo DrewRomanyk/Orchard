@@ -442,6 +442,24 @@ function reviewProof() {
 }
 reviewProof();
 
+async function sourceAnswers() {
+  for (const [types, key] of [
+    [["FORBIDDEN", "INTERNAL"], "unsure"],
+    [["INSUFFICIENT_SCOPES", "RATE_LIMITED"], "unsure"],
+    [["FORBIDDEN", "UNPROCESSABLE"], "refused"],
+  ]) {
+    const [, step] = read("merge-queue.json").steps;
+    step.outside.at(-1).body.errors = types.map((type) => ({ type, message: type }));
+    const [answer] = await play(step);
+    assert.deepEqual(Object.keys(answer), [key], JSON.stringify({ types, answer }));
+  }
+  for (const data of [null, { viewer: null, node: null }, { viewer: { id: "one", login: "reader" }, node: null }]) {
+    const step = read("unknown.json").steps.find(({ outside }) => outside?.[0]?.body?.errors?.[0]?.type === "RATE_LIMITED");
+    step.outside[0].body = { data, errors: [{ type: "RATE_LIMITED", message: "Slow down" }] };
+    assert.deepEqual(await play(step), step.answers);
+  }
+}
+
 async function reviewComparison() {
   for (const name of ["parts.json", "why-failed.json"]) {
     const [, step] = read(name).steps;
@@ -681,6 +699,7 @@ for (const action of ["comment", "answer"]) {
   assert.ok((await play(recover))[0].unsure);
 }
 await fourAtOnce(FAULTS, withFault);
+await sourceAnswers();
 await reviewComparison();
 await longLists();
 names();

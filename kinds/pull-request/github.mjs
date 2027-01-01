@@ -36,10 +36,10 @@ function address(host, path) {
 }
 
 /** GitHub blocks who goes on asking after a limit. So the first one ends all requests of this run. */
-function limit(headers, message) {
+function limit(headers, message, explicit = false) {
   const wait = Number(headers.get("retry-after"));
   const until = headers.get("x-ratelimit-remaining") === "0" && Number(headers.get("x-ratelimit-reset"));
-  if (!wait && !until && !/rate limit/i.test(message)) return;
+  if (!explicit && !wait && !until && !/rate limit/i.test(message)) return;
   // GitHub wants a minute if it names no time.
   const end = until || Date.parse(headers.get("date") ?? new Date()) / 1000 + (wait || 60);
   stopped = new Refused("GitHub answers this account no more questions for a while, because there were too many.");
@@ -59,6 +59,8 @@ const reach = (url, options) => fetch(outside ? `${outside}/${url}` : url, { ...
 /** A server can repeat in its words what it was sent. */
 const without = (token, text) => text.replaceAll(token, "…");
 
+const reads = (query) => /^\s*query\b/.test(query);
+
 export async function send(host, method, path, body) {
   const token = tokenOf(host);
   const answer = await reach(address(host, path), {
@@ -74,10 +76,10 @@ export async function send(host, method, path, body) {
   }).catch(() => {
     throw new Error("GitHub could not be reached, or gave no answer in time.");
   });
-  checkSignIn(host, answer);
   const said = await answer.text().then((text) => JSON.parse(without(token, text))).catch(() => null);
   const message = [said?.message, ...(said?.errors ?? []).map((error) => error.message ?? error)].filter(Boolean).join(" ");
-  if (!answer.ok || (said?.errors && !said.data)) limit(answer.headers, message);
+  const limited = path === "/graphql" && reads(body.query) && said?.errors?.some(({ type }) => type === "RATE_LIMITED");
+  if (limited || !answer.ok || (said?.errors && !said.data)) limit(answer.headers, message, limited);
   // A gateway can ask us to wait after forwarding a write. Keep the delay for
   // further reads, but only a definite refusal lets the Host repeat the write.
   if (answer.status === 408 || answer.status >= 500) {
@@ -86,6 +88,7 @@ export async function send(host, method, path, body) {
     throw error;
   }
   if (stopped) throw stopped;
+  checkSignIn(host, answer);
   if (answer.ok && said) return said;
   if (answer.status >= 300 && answer.status < 400) throw new Refused("GitHub pointed to another address, and this program does not go there. If the repository just got another name, try again in a minute.");
   if (answer.status === 404) throw denied(HIDDEN);
@@ -126,10 +129,13 @@ export async function graphql(host, query, variables) {
   const { data, errors = [] } = await send(host, "POST", "/graphql", { query, variables });
   if (!data || Object.values(data).includes(null)) {
     const words = errors.map(({ message }) => message).join(" ");
-    if (data?.viewer === null) throw denied(signIn(host), true);
     const missing = errors.some(({ type }) => type === "NOT_FOUND");
-    if (!data?.node && (missing || errors.some(({ type }) => ["FORBIDDEN", "INSUFFICIENT_SCOPES"].includes(type)))) {
-      throw denied(missing ? HIDDEN : `GitHub refused it: ${words}`);
+    // A failed mutation can have no node even when GitHub has accepted the write.
+    if (reads(query)) {
+      if (data?.viewer === null) throw denied(signIn(host), true);
+      if (!data?.node && (missing || errors.some(({ type }) => ["FORBIDDEN", "INSUFFICIENT_SCOPES"].includes(type)))) {
+        throw denied(missing ? HIDDEN : `GitHub refused it: ${words}`);
+      }
     }
     if (missing) throw new Refused(HIDDEN);
     throw errors.length && errors.every(({ type }) => NO.includes(type)) ? new Refused(`GitHub refused it: ${words}`) : new Error(`GitHub gave no clear answer. ${words}`.trim());
