@@ -290,6 +290,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     reviews: reviewsOf(pr, opinions),
     awaited: (pr.reviewRequests?.nodes ?? []).map(({ asCodeOwner, requestedReviewer }) => ({ name: name(requestedReviewer), code_owner: asCodeOwner })),
     conversations: threads.map((thread) => ({
+      id: thread.id, partial: thread.comments.pageInfo.hasPreviousPage,
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
       comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
     })).sort((one, other) => one.resolved - other.resolved),
@@ -303,6 +304,16 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     cut: [files.length < pr.changedFiles && "files", pr.reviews.pageInfo.hasPreviousPage && "reviews", pr.reviewRequests?.totalCount > pr.reviewRequests?.nodes.length && "awaited"].filter(Boolean),
   }, Math.min(250_000, room / 2));
 
+  // A short reading can leave older entries in the store. Never bring back a hidden comment from one of them.
+  const read = entriesOf(host, pr, threads, room - size(data) - 10_000);
+  const shown = new Set(read.entries.map(({ id }) => id));
+  for (const talk of data.conversations) {
+    const comments = talk.comments.filter((id) => shown.has(id));
+    if (comments.length !== talk.comments.length) {
+      talk.partial = true;
+      talk.comments = comments;
+    }
+  }
   return {
     title: pr.title,
     link: pr.url,
@@ -349,7 +360,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
       merge_methods: methods(pr.repository).join(", "),
     },
     // The fields need some room too.
-    ...entriesOf(host, pr, threads, room - size(data) - 10_000),
+    ...read,
     data,
   };
 }

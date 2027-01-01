@@ -3854,8 +3854,19 @@ pub fn rules() -> Rules {
     }
 }
 
+pub fn review_conversation() -> ReviewConversation {
+    ReviewConversation {
+        id: s("thread-1"),
+        resolved: false,
+        outdated: false,
+        partial: false,
+        comments: vec![artifact_entry()],
+    }
+}
+
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
+        conversations: Some(vec![review_conversation()]),
         link_id: s("link-1"),
         artifact: artifact_summary(ArtifactState::Known),
         held: vec![artifact_news()],

@@ -285,6 +285,7 @@ const FAULTS = [
   ["create.json", "github.mjs", "answer.status === 408 || answer.status >= 500", "false"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
+  ["conversations.json", "look.mjs", "id isResolved isOutdated", "isResolved isOutdated"],
   ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],
   ["skipped.json", "checks.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
   ["whose-check.json", "checks.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
@@ -474,6 +475,18 @@ async function fourAtOnce(all, run) {
 
 const { token } = JSON.parse(readFileSync(join(HERE, "kind.json"), "utf8"));
 assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name gh gives the token of its default server");
+{
+  const [step] = read("conversations.json").steps;
+  const [first, second] = step.outside[0].body.data.node.threads.nodes;
+  first.comments.nodes[0].isMinimized = true;
+  second.comments.nodes[0].isMinimized = true;
+  const [{ reading }] = await play(step);
+  const talks = reading.data.conversations;
+  assert.deepEqual(talks[0].comments, ["line-502"]);
+  assert.equal(talks[0].partial, true);
+  assert.deepEqual(talks.find(({ id }) => id === "PRRT_2").comments, []);
+  assert(!reading.entries.some(({ id }) => id === "line-501" || id === "line-503"));
+}
 await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
 {
   const [step] = read("old-run.json").steps;

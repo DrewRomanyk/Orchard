@@ -1006,7 +1006,17 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
         ("MadeBy", vec![json(&made_by())]),
         ("ArtifactLink", vec![json(&artifact_link()), json(&link)]),
-        ("TaskArtifact", vec![json(&task_artifact())]),
+        ("ReviewConversation", vec![json(&review_conversation())]),
+        (
+            "TaskArtifact",
+            vec![
+                json(&task_artifact()),
+                json(&TaskArtifact {
+                    conversations: None,
+                    ..task_artifact()
+                }),
+            ],
+        ),
         ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),

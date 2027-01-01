@@ -564,12 +564,12 @@ function useSeen({ id, unseen, news }: Artifact): number {
   return before;
 }
 
-export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, ours, olderVersion }, outside }: { entry: ArtifactEntry; outside?: boolean }) {
+export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, ours, olderVersion, replyTo }, outside }: { entry: ArtifactEntry; outside?: boolean }) {
   const address = openableAddress(link);
   return (
     <div className="grid gap-1 border-l-3 border-input pl-3">
       <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
-        <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
+        <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>{replyTo ? "answered through Orchard" : "through Orchard"}</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
       {address !== undefined && outside && <><Address url={address} /><LinkOutside url={address} className="link min-h-6 justify-self-start text-sm touch:min-h-touch">Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></LinkOutside></>}

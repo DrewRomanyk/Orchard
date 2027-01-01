@@ -278,7 +278,17 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     // 2. A reviewer asks for a change.
     let asks = "Does an alarm still ring?";
     let comment = service.comments(&first["commit"], asks);
-    // #515 will let the task reply. Today a repeated reading leaves one comment for the owner.
+    // Today a repeated reading leaves one comment for the owner and one conversation on the task.
+    service.change(|now| {
+        now["comments"].as_array_mut().unwrap().push(json!({
+            "id": "line-1", "type": "line_comment", "by": { "id": "sam", "name": "Sam" },
+            "text": "Even at night?", "about": first["commit"], "where": "quiet.txt:1"
+        }));
+        now["conversations"] = json!([{
+            "id": "thread-1", "comments": ["line-1"], "partial": false,
+            "resolved": false, "outdated": false
+        }]);
+    });
     // Neither the findings of #300 nor the word about the design in #369 come from that comment.
     look(&orchard, change);
     look(&orchard, change);
@@ -297,9 +307,43 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     assert_eq!(phase(&now, STEP)["result"].get("review"), None);
     assert_eq!(phase(&now, STEP)["status"], "done");
     assert_eq!(*generation(&now), 1);
-    better(&orchard, task, "Sam asks whether an alarm still rings.");
-    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
+    let talks = &now["artifacts"][0]["conversations"];
+    assert_eq!(talks.as_array().unwrap().len(), 1, "{talks:#}");
+    assert_eq!(talks[0]["id"], "thread-1");
+    assert_eq!(talks[0]["resolved"], false);
+    let question = &talks[0]["comments"][0];
+    assert_eq!(question["id"], "line-1");
+    assert_eq!(question["byId"], "sam");
+    assert_eq!(question["place"], "quiet.txt:1");
+    assert_eq!(question["text"], "Even at night?");
+    assert_eq!(question["ours"], false);
+    service.change(|now| {
+        now["comments"][1]["text"] = "Even at midnight?".into();
+        now["comments"].as_array_mut().unwrap().push(json!({
+            "id": "line-2", "type": "line_comment", "replyTo": "line-1",
+            "text": "Yes, through Orchard.", "by": { "id": "lee", "name": "Lee" }
+        }));
+        let thread = &mut now["conversations"][0];
+        thread["resolved"] = true.into();
+        thread["comments"] = json!(["line-1", "line-2"]);
+    });
+    look(&orchard, change);
+    let now = orchard.task(task);
+    let talk = &now["artifacts"][0]["conversations"][0];
+    assert_eq!(talk["resolved"], true);
+    assert_eq!(talk["comments"][0]["text"], "Even at midnight?");
+    assert_eq!(talk["comments"][0]["edited"], true);
+    assert_eq!(talk["comments"][1]["replyTo"], "line-1");
+    assert_eq!(talk["comments"][1]["ours"], false);
+    assert_eq!(*generation(&now), 1);
+    reopen(&orchard, task, "Sam asks whether an alarm still rings.");
+    orchard.resume(task, STEP);
+    orchard.until_status(task, STEP, "result");
+    // A push that finishes between reading Accept and tapping it changes what that tap would send.
     let second = sent(&orchard, &service, task);
+    assert_eq!(second["beforeYes"], true);
+    orchard.accept(task, STEP, true);
+    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
     assert_ne!(second["commit"], first["commit"]);
     assert_eq!(second["artifactId"], first["artifactId"]);
 
@@ -339,6 +383,7 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
         assert_eq!(old["why"], why);
         assert_eq!(place.rows(passed), [""; 0]);
         let still = orchard.task(task);
+        assert!(still["artifacts"][0].get("conversations").is_none());
         assert_eq!(phase(&still, STEP)["status"], "waits");
         assert_eq!(&phase(&still, STEP)["waitsFor"], waits);
         assert_eq!(agents(), Some(0));

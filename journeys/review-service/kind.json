@@ -27,7 +27,7 @@
     "checked": [{ "field": "checks", "is": "passed" }],
     "reviewed": [{ "field": "approvals", "atLeast": 1 }]
   },
-  "entries": [{ "name": "comment", "title": "Comment" }],
+  "entries": [{ "name": "comment", "title": "Comment" }, { "name": "line_comment", "title": "Comment on a line" }],
   "events": [
     { "name": "checks_passed", "says": "The checks passed", "when": { "field": "checks", "becomes": "passed" }, "suggests": "wake" },
     { "name": "checks_failed", "says": "A check failed", "when": { "field": "checks", "becomes": "failed" }, "suggests": "wake" },
