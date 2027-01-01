@@ -914,7 +914,7 @@ reasons! {
     AsksFirst => Person,
     Access => Person,
     Question => Person,
-    Limit => Person,
+    ProjectLimit => Person,
     Draft => Person,
     Changed => Person,
     Already => Person,
@@ -959,6 +959,22 @@ impl Decision {
             .all(|why| why.decided_by() == DecidedBy::Itself)
     }
 
+    pub fn at_action<'a>(
+        &mut self,
+        action: &'a crate::effective::Effective,
+        now: &Values,
+        unreadable: bool,
+        draft: DraftKept,
+    ) -> Option<&'a Condition> {
+        self.add(action.rests.is_some(), Reason::Changed);
+        self.add(unreadable, Reason::Unreadable);
+        // Losing a reading does not undo a known draft.
+        self.add(unreadable && draft.was && !draft.yes, Reason::Draft);
+        let unmet = action.impossible(now);
+        self.add(unmet.is_some(), Reason::Possible);
+        unmet
+    }
+
     pub fn at_source(
         &mut self,
         kind: &crate::merging::MergeOf,
@@ -967,15 +983,15 @@ impl Decision {
     ) {
         for why in Merging::reasons(Some(kind), now, here) {
             // Missing evidence is a refusal now, but is not a reviewer's objection.
-            if why == Merging::OnAnother && here.place == crate::merging::Place::Unread {
-                self.add(true, Reason::Unreadable);
-            } else if why == Merging::Opposed
+            let unknown_head =
+                why == Merging::OnAnother && here.place == crate::merging::Place::Unread;
+            let unknown_review = why == Merging::Opposed
                 && !here.opposed
                 && !kind
                     .unopposed
                     .iter()
-                    .any(|test| test.holds(now) == Some(false))
-            {
+                    .any(|test| test.holds(now) == Some(false));
+            if unknown_head || unknown_review {
                 self.add(true, Reason::Unreadable);
             } else {
                 self.merge(why);

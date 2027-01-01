@@ -3508,6 +3508,9 @@ fn request_under(case: &str, state: approval_table::Hold) {
             }),
         );
     };
+    if case == "held" {
+        host.tap(&format!("{artifact}/hold"), &json!({}));
+    }
     if case == "afterDraft" {
         pause(&host, &project);
         merges_by_itself(&host, &project);
@@ -3535,7 +3538,12 @@ fn request_under(case: &str, state: approval_table::Hold) {
         TWO_CHANGES.to_owned()
     };
     let page = returned::back(&host, &task, &design);
-    let mut yes = if case == "rule" && state != approval_table::Hold::Now {
+    let mut yes = if case == "held" {
+        let lines = returned::plan(&host, &task, &page);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["fact"]["kind"], "finish");
+        returned::yes(&page)
+    } else if case == "rule" && state != approval_table::Hold::Now {
         let mut yes = returned::yes(&page);
         let lines = returned::plan(&host, &task, &page);
         assert_eq!(lines[0]["fact"]["then"][0]["action"], "merge", "{lines:?}");

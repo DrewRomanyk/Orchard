@@ -516,6 +516,11 @@ fn a_merge_waits_for_the_source_to_be_readable() {
 }
 
 #[test]
+fn a_failed_look_does_not_hide_an_owners_hold() {
+    request_under("held", Hold::Unreadable);
+}
+
+#[test]
 fn a_rule_waits_for_failed_checks_to_pass() {
     request_under("rule", Hold::Failed);
 }

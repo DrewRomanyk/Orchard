@@ -1748,14 +1748,12 @@ impl AllKinds {
                     one.standing.merging
                 },
             );
-            decision.add(action.rests.is_some(), Reason::Changed);
-            decision.add(there.why.is_some() || there.gone, Reason::Unreadable);
-            decision.add(
-                one.standing.drafted == Drafted::Unknown && there.draft.was && !there.draft.yes,
-                Reason::Draft,
+            let possible = decision.at_action(
+                &action,
+                &one.fields,
+                there.why.is_some() || there.gone,
+                there.draft,
             );
-            let possible = action.impossible(&one.fields);
-            decision.add(possible.is_some(), Reason::Possible);
             if merge && let (Some(of), Some((here, _))) = (&kind.merge, &at.source) {
                 decision.at_source(of, &one.fields, *here);
                 decision.add(progress.is_some(), Reason::Already);
@@ -1976,7 +1974,7 @@ mod tests {
                     held.asked_owner = true;
                     true
                 }
-                Limit => {
+                ProjectLimit => {
                     held.needs = Some(store::NeedsPerson {
                         action: Action::Merge,
                         level: Level::Space,

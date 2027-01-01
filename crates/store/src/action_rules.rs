@@ -128,7 +128,7 @@ pub enum MergeWhen {
 impl RuleHere {
     fn rights(&self, decision: &mut Decision) {
         decision.add(self.came_back.is_some(), Reason::AsksFirst);
-        decision.add(self.needs.is_some(), Reason::Limit);
+        decision.add(self.needs.is_some(), Reason::ProjectLimit);
         decision.add(self.asked_owner && !self.asks_anew, Reason::Question);
         decision.add(self.access != RuleAccess::Allowed, Reason::Access);
     }
