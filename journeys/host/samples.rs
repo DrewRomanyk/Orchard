@@ -1521,6 +1521,7 @@ pub fn folders(up: Option<&str>) -> Folders {
 pub fn lead(status: LeadStatus) -> Lead {
     let working = status == LeadStatus::Working;
     Lead {
+        sign_in_changed: None,
         account_id: s("codex"),
         starts_itself: true,
         asks: working.then(asks),
@@ -3216,6 +3217,7 @@ pub fn log_reading(says: LogsWere) -> LogReading {
 
 pub fn rollout_logs() -> RolloutLogs {
     RolloutLogs {
+        sign_in_changed: None,
         artifact_id: s("a-4"),
         title: s("shop.log"),
         account_id: s("codex"),

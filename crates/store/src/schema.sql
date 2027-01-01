@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS projects (
     base TEXT NOT NULL,
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     lead_account TEXT,
+    lead_person TEXT,
+    lead_sign_outs INTEGER,
     lead_starts_itself INTEGER NOT NULL DEFAULT 0 CHECK (lead_starts_itself IN (0, 1)),
     lead_questions INTEGER NOT NULL DEFAULT 0,
     lead_model TEXT,
@@ -1144,6 +1146,8 @@ CREATE TABLE IF NOT EXISTS log_readers (
     account TEXT NOT NULL,
     model TEXT,
     effort TEXT,
+    person TEXT,
+    sign_outs INTEGER,
     waits_since INTEGER,
     -- A step given to the owner stays there after they lift the setting.
     kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0,1)),

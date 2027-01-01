@@ -700,6 +700,7 @@ pub(crate) struct Lead {
     pub phase: String,
     pub account: String,
     pub allowed: bool,
+    pub sign_in_changed: bool,
     pub asks: Asks,
     pub questions: i64,
     pub worker: Option<Worker>,
@@ -718,25 +719,36 @@ impl Lead {
         space: &str,
         project: &str,
     ) -> Result<Option<Self>> {
-        type Setting = (String, String, bool, i64, Option<String>, Option<String>);
-        let setting: Option<Setting> = sqlx::query_as(
+        type Setting = (
+            String,
+            String,
+            bool,
+            i64,
+            Option<String>,
+            Option<String>,
+            bool,
+        );
+        let setting: Option<Setting> = sqlx::query_as(concat!(
             "SELECT p.id, j.lead_account, j.lead_starts_itself, j.lead_questions,
-            j.lead_model, j.lead_effort
-            FROM projects j JOIN phases p ON p.space=j.space AND p.project=j.id
-            WHERE j.space=? AND j.id=? AND p.task IS NULL AND j.lead_account IS NOT NULL",
-        )
+            j.lead_model, j.lead_effort, ",
+            crate::beforehand::confirmed_sign_in!("a", "j.lead_person", "j.lead_sign_outs"),
+            " FROM projects j JOIN phases p ON p.space=j.space AND p.project=j.id
+            JOIN accounts a ON a.space=j.space AND a.id=j.lead_account
+            WHERE j.space=? AND j.id=? AND p.task IS NULL"
+        ))
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((phase, account, allowed, questions, model, effort)) = setting else {
+        let Some((phase, account, allowed, questions, model, effort, same)) = setting else {
             return Ok(None);
         };
         let newest = Newest::read(tx, space, &phase, &account).await?;
         Ok(Some(Self {
             space: space.into(),
             account,
-            allowed,
+            allowed: allowed && same,
+            sign_in_changed: allowed && !same,
             asks: Asks { model, effort },
             questions,
             worker: newest.worker,

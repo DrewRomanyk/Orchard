@@ -977,6 +977,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
             most: one.schedule.logs.as_ref().map_or(0, |logs| logs.most),
             // Whoever shows it says so.
             gets_them: false,
+            sign_in_changed: logs.sign_in_changed.then_some(true),
             readings: logs.readings.iter().map(reading).collect(),
             asks: asks::shown(&logs.agent.asks),
         }),
@@ -1538,6 +1539,7 @@ impl Orchard {
             let reader = readers.next().flatten();
             match (&reader, &ready.logs) {
                 (Some(agent), Some(_)) => {
+                    self.confirm_sign_in(&agent.account).await?;
                     self.can_ask_later(tap, &agent.account, &agent.asks).await?;
                 }
                 (None, None) => {}

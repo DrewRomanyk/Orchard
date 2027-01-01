@@ -111,9 +111,10 @@ export function LogsNow({ task, of, logs, accounts, focus, open, to }: Read & { 
         <span><a href={to(logs.artifactId)} onClick={(event) => tapped(event, logs.artifactId, open)} className="text-foreground"><Inert text={logs.title} /></a> <span className="text-muted-foreground">read by <Inert text={name} /> before each step</span></span>
         {last && <span><b className="font-semibold">{WERE[last.says]}</b><span className="text-muted-foreground">, at {last.share}</span></span>}
       </p>
-      {!logs.getsThem && of.state !== "done" && (
+      {(!logs.getsThem || logs.signInChanged) && of.state !== "done" && (
         <div className="note grid gap-2">
-          <p><b><Inert text={name} /> may not have this log.</b> So nobody reads it, and the flag does not go up by itself.</p>
+          {logs.signInChanged ? <p>The sign-in changed. Check who is signed in before you allow the reader again.</p>
+            : <p><b><Inert text={name} /> may not have this log.</b> So nobody reads it, and the flag does not go up by itself.</p>}
           <Go task={task} artifactId={logs.artifactId} accountId={logs.accountId} name={name} yes focus={focus} />
         </div>
       )}

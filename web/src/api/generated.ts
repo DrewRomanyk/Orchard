@@ -3068,6 +3068,8 @@ export type Lead = {
   had: number,
   /** Questions it has not settled yet. Its next run gets them. */
   waiting: Array<Message>,
+  /** Check the sign-in before allowing questions to start it again. */
+  signInChanged?: boolean,
   /** What its next run asks its tool for. Absent if the owner chose nothing. */
   asks?: Asks,
   run?: Run,
@@ -5082,6 +5084,7 @@ export type RolloutLogs = {
   getsThem: boolean,
   /** The newest one first. */
   readings: Array<LogReading>,
+  signInChanged?: boolean,
   asks?: Asks,
 };
 

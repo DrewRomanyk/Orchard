@@ -72,6 +72,7 @@ pub enum LogsHere<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogsView {
+    pub sign_in_changed: bool,
     pub artifact: String,
     pub agent: Agent,
     /// How many agents started for it.
@@ -173,8 +174,9 @@ pub(crate) async fn begin(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO log_readers(space,rollout,phase,artifact,account,model,effort)
-        VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO log_readers(space,rollout,phase,artifact,account,model,effort,person,sign_outs)
+        SELECT ?1,?2,?3,?4,?5,?6,?7,observed_person,iif(signed_out IS 1,NULL,sign_outs)
+        FROM accounts WHERE space=?1 AND id=?5",
     )
     .bind(space)
     .bind(rollout)
@@ -198,6 +200,7 @@ pub(crate) struct Reader {
     asks: Asks,
     pub waits_since: Option<i64>,
     pub kept: bool,
+    sign_in_changed: bool,
 }
 
 impl Reader {
@@ -214,17 +217,21 @@ impl Reader {
             Option<String>,
             Option<i64>,
             bool,
+            bool,
         );
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT phase,artifact,account,model,effort,waits_since,kept FROM log_readers
-            WHERE space=? AND rollout=?",
-        )
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept, NOT ",
+            crate::beforehand::confirmed_sign_in!("a", "l.person", "l.sign_outs"),
+            " FROM log_readers l JOIN accounts a ON a.space=l.space AND a.id=l.account
+            WHERE l.space=? AND l.rollout=?"
+        ))
         .bind(space)
         .bind(rollout)
         .fetch_optional(tx)
         .await?;
         Ok(row.map(
-            |(phase, artifact, account, model, effort, waits_since, kept)| Self {
+            |(phase, artifact, account, model, effort, waits_since, kept, sign_in_changed)| Self {
+                sign_in_changed,
                 space: space.into(),
                 rollout: rollout.into(),
                 phase,
@@ -306,6 +313,11 @@ impl Reader {
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
             return Ok(Err(why.into()));
+        }
+        if self.sign_in_changed {
+            return Ok(Err(
+                "The sign-in changed. Check who is signed in and allow the reader again.".into(),
+            ));
         }
         let trigger = Trigger::LogsBeforeStep;
         let (account, policy) = (&self.account, agent.policy);
@@ -414,6 +426,7 @@ impl Reader {
         .await?;
         let readings = readings.into_iter();
         Ok(LogsView {
+            sign_in_changed: self.sign_in_changed,
             used,
             reads: reads.map(|generation| Worker {
                 space: self.space,
@@ -577,7 +590,24 @@ impl Store {
             .bind(tap.owner)
             .execute(&mut *tx)
             .await?;
-        if !yes {
+        if yes {
+            // The yes covers this log across the project. Only the account named on
+            // the button gets a new sign-in, even when two share a provider.
+            sqlx::query(
+                "UPDATE log_readers AS l SET (person,sign_outs)=(a.observed_person,a.sign_outs)
+                FROM accounts a, rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
+                WHERE l.space=?1 AND t.project=?2 AND l.artifact=?3 AND l.account=?4
+                AND r.space=l.space AND r.id=l.rollout AND r.ended IS NULL
+                AND a.space=l.space AND a.id=l.account
+                AND a.signed_out IS NOT 1",
+            )
+            .bind(space)
+            .bind(project)
+            .bind(artifact)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+        } else {
             stop_readers(&mut tx, space, project, (artifact, &provider)).await?;
         }
         tap.record(&mut tx, &what, artifact, Some(project)).await?;

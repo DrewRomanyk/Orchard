@@ -793,6 +793,12 @@ impl Orchard {
         }
     }
 
+    async fn confirm_sign_in(&self, account: &str) -> Reply<()> {
+        self.ask_right_now(account).await?;
+        self.usable(account).await?;
+        Ok(())
+    }
+
     async fn accounts_on_current_plans(&self) -> Reply<Vec<AccountView>> {
         Ok(self
             .store

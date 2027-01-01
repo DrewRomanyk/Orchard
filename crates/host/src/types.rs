@@ -936,6 +936,8 @@ sent! {
         /// Questions it has not settled yet. Its next run gets them.
         waiting: Vec<Message>,
         ;
+        /// Check the sign-in before allowing questions to start it again.
+        sign_in_changed: bool,
         /// What its next run asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         run: Run,

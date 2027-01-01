@@ -353,6 +353,9 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         let project = self.task_view(task).await?.summary.project;
         self.project_view(&project).await?;
+        if new.yes && !self.store.was_made(tap).await? {
+            self.confirm_sign_in(&new.account_id).await?;
+        }
         {
             let _turn = self.owner_turn.lock().await;
             let of = (&*new.artifact_id, &*new.account_id);

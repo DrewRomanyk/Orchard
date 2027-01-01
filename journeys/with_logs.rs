@@ -938,3 +938,121 @@ async fn a_setting_before_launch_keeps_the_log_reader_too() -> Result<()> {
     assert_eq!(menu.agents().await?, 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn the_reader_asks_again_when_the_sign_in_changed() -> Result<()> {
+    use orchard_store::SignIn;
+    let mut menu = Menu::with_logs().await?;
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    for sign_in in [SignIn::Out, SignIn::In(None)] {
+        menu.desk
+            .store
+            .observed_person("home", "codex", sign_in)
+            .await?;
+    }
+    menu.later(DAY).await?;
+    assert_eq!(menu.agents().await?, 0);
+    done(menu.lets_go("codex", true).await?);
+    assert_eq!(
+        menu.later(5 * 60_000).await?,
+        Next::Stands(Why::LogsAreRead)
+    );
+    assert_eq!(menu.agents().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn questions_and_logs_recognise_the_same_person_after_a_restart() -> Result<()> {
+    use orchard_store::SignIn;
+    let mut menu = Menu::with_logs().await?;
+    let who = |name: &str| SignIn::In(Some(name.into()));
+    let store = &menu.desk.store;
+    store.observed_person("home", "codex", who("one")).await?;
+    done(
+        store
+            .set_lead(tap(), &menu.desk.project, Some("codex"), true, None, None)
+            .await?,
+    );
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.desk.restart().await?;
+    let check = async |changed: bool| -> Result<()> {
+        let project = menu.desk.store.projects("home").await?.remove(0);
+        let lead = project.lead.unwrap();
+        assert_eq!(lead.sign_in_changed, changed);
+        assert_eq!(lead.starts_itself, !changed);
+        assert_eq!(menu.view().await?.logs.unwrap().sign_in_changed, changed);
+        Ok(())
+    };
+    check(false).await?;
+    for (answer, changed) in [
+        (SignIn::Uncertain, false),
+        (SignIn::Out, true),
+        (who("another"), true),
+        (who("one"), false),
+    ] {
+        menu.desk
+            .store
+            .observed_person("home", "codex", answer)
+            .await?;
+        check(changed).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn earlier_settings_ask_once_for_questions_and_logs() -> Result<()> {
+    let mut menu = Menu::with_logs().await?;
+    let store = &menu.desk.store;
+    done(
+        store
+            .set_lead(tap(), &menu.desk.project, Some("codex"), true, None, None)
+            .await?,
+    );
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    sqlx::raw_sql(
+        "ALTER TABLE projects DROP COLUMN lead_person;
+         ALTER TABLE projects DROP COLUMN lead_sign_outs;
+         ALTER TABLE log_readers DROP COLUMN person;
+         ALTER TABLE log_readers DROP COLUMN sign_outs;
+         PRAGMA user_version=111;",
+    )
+    .execute(&menu.desk.raw)
+    .await?;
+    menu.desk.restart().await?;
+    let store = &menu.desk.store;
+    let lead = store.projects("home").await?.remove(0).lead.unwrap();
+    assert!(lead.sign_in_changed && !lead.starts_itself);
+    assert!(menu.view().await?.logs.unwrap().sign_in_changed);
+    done(
+        store
+            .set_lead(
+                tap(),
+                &menu.desk.project,
+                Some("codex"),
+                true,
+                Some(("codex", false)),
+                None,
+            )
+            .await?,
+    );
+    done(menu.lets_go("codex", true).await?);
+    menu.desk.restart().await?;
+    let lead = menu
+        .desk
+        .store
+        .projects("home")
+        .await?
+        .remove(0)
+        .lead
+        .unwrap();
+    assert!(!lead.sign_in_changed && lead.starts_itself);
+    assert!(!menu.view().await?.logs.unwrap().sign_in_changed);
+    Ok(())
+}
