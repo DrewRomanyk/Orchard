@@ -44,9 +44,9 @@ export function ReviewRequests({ of, busy }: { of: ReturnType<typeof useReviewRe
         </Tick>
       ))}
       {!!reviewers.length && <>
-        <label>Up to <select value={starts} onChange={(e) => change({ starts: Number(e.target.value) })}>{Array.from({ length: 10 }, (_, i) => <option key={i}>{i + 1}</option>)}</select> {starts === 1 ? "start" : "starts"} on this draft</label>
+        <label>Up to <select className="min-h-9 min-w-14 rounded-md border bg-background px-2 touch:min-h-touch" value={starts} onChange={(e) => change({ starts: Number(e.target.value) })}>{Array.from({ length: 10 }, (_, i) => <option key={i}>{i + 1}</option>)}</select> {starts === 1 ? "start" : "starts"} on this draft</label>
         <Tick checked={answer} onTick={(answer) => change({ answer })}>Post the builder’s answers on the pull request</Tick>
-        {answer && <label>Up to <select value={rounds} onChange={(e) => change({ rounds: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select> {rounds === 1 ? "answer" : "answers"} per conversation</label>}
+        {answer && <label>Up to <select className="min-h-9 min-w-14 rounded-md border bg-background px-2 touch:min-h-touch" value={rounds} onChange={(e) => change({ rounds: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n}>{n}</option>)}</select> {rounds === 1 ? "answer" : "answers"} per conversation</label>}
       </>}
     </fieldset>
   );
