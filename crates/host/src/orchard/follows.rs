@@ -278,17 +278,15 @@ impl Orchard {
         &self,
         project: &ProjectView,
         previous: &Terms,
+        workflow: &str,
     ) -> Reply<Option<(Arc<Known>, Terms)>> {
         let Some(known) = self.review_source(project).await? else {
             return Ok(None);
         };
-        let Ok(pack) = self.own_pack().await else {
+        let Some(place) = place(project) else {
             return Ok(None);
         };
-        let (Some(kept), Some(place)) = (reviews::kept(&pack), place(project)) else {
-            return Ok(None);
-        };
-        let Some(current) = terms(&known, &kept.fingerprint, &place, &previous.link) else {
+        let Some(current) = terms(&known, workflow, &place, &previous.link) else {
             return Ok(None);
         };
         if current.artifact_type != previous.artifact_type
@@ -301,8 +299,9 @@ impl Orchard {
     }
 
     pub(super) async fn check_basis(&self, project: &ProjectView, follow: &Begin) -> Reply<()> {
+        let kept = reviews::kept(&self.own_pack().await?).ok_or_else(changed)?;
         if self
-            .basis(project, &follow.terms)
+            .basis(project, &follow.terms, &kept.fingerprint)
             .await?
             .is_none_or(|(_, current)| current != follow.terms)
         {
@@ -388,7 +387,10 @@ impl Orchard {
 
     async fn poll_follow(&self, f: &Follow) -> Reply<()> {
         let project = self.project_view(&f.project).await?;
-        let basis = self.basis(&project, &f.terms).await?;
+        // A new template changes future approvals only. The Store compares the
+        // pinned task snapshot again in the transaction that consumes this reply.
+        let workflow = hash(&f.snapshot);
+        let basis = self.basis(&project, &f.terms, &workflow).await?;
         if !self.store.may_read_follow(SPACE, f).await? {
             return Ok(());
         }
@@ -402,7 +404,7 @@ impl Orchard {
         let _turn = self.owner_turn.lock().await;
         let project = self.project_view(&f.project).await?;
         let same = self
-            .basis(&project, &f.terms)
+            .basis(&project, &f.terms, &workflow)
             .await?
             .is_some_and(|(_, t)| t == f.terms);
         let answer = if same { answer } else { Answer::Expired };
@@ -418,7 +420,7 @@ impl Orchard {
         if f.status != "expired" || f.ended.is_some() {
             return Ok(None);
         }
-        let Some((known, terms)) = self.basis(project, &f.terms).await? else {
+        let Some((known, terms)) = self.basis(project, &f.terms, &hash(&f.snapshot)).await? else {
             return Ok(None);
         };
         if states(&known).is_none_or(|state| !subset(&f.endings, &state.terminal)) {

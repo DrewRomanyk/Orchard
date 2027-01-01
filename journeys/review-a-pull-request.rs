@@ -850,3 +850,41 @@ fn a_direct_refusal_withholds_the_same_artifact_until_an_authorized_read() {
     assert_eq!(look()["title"], "Ring");
     assert_eq!(place.rows("SELECT phase FROM workers").len(), 1);
 }
+
+#[test]
+fn renewing_a_review_keeps_the_workflow_approved_before_an_update() {
+    use sha2::{Digest, Sha256};
+    let place = Place::new();
+    let (host, id, mut open) = waiting_review(&place);
+    host.stop();
+    // Simulate a task and its matching permission saved by an earlier workflow.
+    place.rows(
+        "UPDATE tasks SET snapshot=json_set(snapshot,'$.workflow.name','Earlier review')
+        WHERE id IN (SELECT task FROM task_follows)",
+    );
+    let snapshot = || {
+        place
+            .rows("SELECT snapshot FROM tasks WHERE id IN (SELECT task FROM task_follows)")
+            .remove(0)
+    };
+    place.rows("UPDATE task_follows SET status='expired'");
+    let host = follow_host(&place);
+    assert!(host.task(&id)["review"]["follow"]["renew"].is_null());
+    host.stop();
+    let pinned = snapshot();
+    let fingerprint = format!("{:x}", Sha256::digest(&pinned));
+    place.rows(&format!(
+        "UPDATE task_follows SET terms=json_set(terms,'$.workflow','{fingerprint}')"
+    ));
+    let host = follow_host(&place);
+    let check = format!("/api/tasks/{id}/follow/check");
+    let expired = host.task(&id);
+    let renew = &expired["review"]["follow"]["renew"];
+    assert!(renew.is_string(), "{}", expired["review"]["follow"]);
+    host.tap(&check, &json!({"renew":renew}));
+    open["reading"]["fields"]["state"] = "merged".into();
+    std::fs::write(place.path("reply"), open.to_string()).unwrap();
+    wait_follow(&host, &id, "outcome", "merged");
+    assert_eq!(snapshot(), pinned);
+    assert_eq!(place.rows("SELECT phase FROM workers").len(), 1);
+}

@@ -48,6 +48,7 @@ pub struct Begin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Follow {
     pub task: String,
+    pub snapshot: String,
     pub project: String,
     pub terms: Terms,
     pub subject: String,
@@ -84,12 +85,15 @@ fn evidence(data: &str) -> Result<Evidence> {
     })
 }
 
+const FOLLOW: &str = "SELECT f.*, t.snapshot FROM task_follows f
+    JOIN tasks t ON t.space=f.space AND t.id=f.task WHERE f.space=?1";
+
 pub(crate) async fn for_task(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
 ) -> Result<Option<Follow>> {
-    sqlx::query("SELECT * FROM task_follows WHERE space=? AND task=?")
+    sqlx::query(&format!("{FOLLOW} AND f.task=?2"))
         .bind(space)
         .bind(task)
         .fetch_optional(tx)
@@ -101,6 +105,7 @@ pub(crate) async fn for_task(
 fn follow(row: SqliteRow) -> Result<Follow> {
     Ok(Follow {
         task: row.try_get("task")?,
+        snapshot: row.try_get("snapshot")?,
         project: row.try_get("project")?,
         terms: from_json(row.try_get("terms")?)?,
         subject: row.try_get("subject")?,
@@ -227,7 +232,7 @@ async fn choices(tx: &mut SqliteConnection, space: &str, project: &str) -> Resul
     })
 }
 
-const OPEN: &str = "SELECT * FROM task_follows f WHERE space=?1 AND ended IS NULL
+const OPEN: &str = "f.ended IS NULL
     AND NOT EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=f.space AND h.task=f.task)
     AND NOT EXISTS (SELECT 1 FROM archived_projects p WHERE p.space=f.space AND p.project=f.project)
     AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL)";
@@ -308,7 +313,7 @@ impl Store {
 
     pub async fn due_follows(&self, space: &str, now: i64) -> Result<Vec<Follow>> {
         sqlx::query(&format!(
-            "{OPEN} AND status IN ('waiting','unknown') AND due<=?2 ORDER BY due"
+            "{FOLLOW} AND {OPEN} AND f.status IN ('waiting','unknown') AND f.due<=?2 ORDER BY f.due"
         ))
         .bind(space)
         .bind(now)
@@ -456,7 +461,7 @@ impl Store {
 
 async fn current(tx: &mut SqliteConnection, space: &str, f: &Follow) -> Result<bool> {
     let found = sqlx::query(&format!(
-        "{OPEN} AND task=?2 AND generation=?3 AND status IN ('waiting','unknown')"
+        "{FOLLOW} AND {OPEN} AND f.task=?2 AND f.generation=?3 AND f.status IN ('waiting','unknown')"
     ))
     .bind(space)
     .bind(&f.task)
@@ -516,7 +521,7 @@ impl Store {
         if let Some(old) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(old.into());
         }
-        let row = sqlx::query(&format!("{OPEN} AND task=?2"))
+        let row = sqlx::query(&format!("{FOLLOW} AND {OPEN} AND f.task=?2"))
             .bind(tap.space)
             .bind(task)
             .fetch_optional(&mut *tx)
