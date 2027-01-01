@@ -1985,6 +1985,8 @@ export type EndFlag = {
 
 export type EndFollow = {
   requestId: string,
+  generation: number,
+  resultId?: string,
 };
 
 /** After a fresh look the owner's rules count again. */

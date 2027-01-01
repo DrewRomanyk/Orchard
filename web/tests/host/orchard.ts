@@ -111,7 +111,8 @@ export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
  * Each test gets its own Orchard, repository and data. `orchard` has a proxy in front of it, with which a test sees and breaks
  * what is between the page and the Host. With `prepared` it begins with what the demo's stand-ins did, with `demo` it is the demo as somebody starts it, and else empty. `start` is for a test that needs the real port, a certain one, or something before it.
  */
-export const test = base.extend<{ web: string; packs: string | undefined; prepared: boolean; demo: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
+export const test = base.extend<{ limits: string | undefined; web: string; packs: string | undefined; prepared: boolean; demo: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
+  limits: [undefined, { option: true }],
   web: [DIST, { option: true }],
   /** A folder with the owner's own packs. */
   packs: [undefined, { option: true }],
@@ -148,7 +149,7 @@ export const test = base.extend<{ web: string; packs: string | undefined; prepar
     await proxy.close();
     if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
   },
-  start: async ({ page, web, packs, prepared, demo }, use) => {
+  start: async ({ page, web, packs, prepared, demo, limits }, use) => {
     const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "ridgeline-web") }; };
     // The demo makes its folder in there.
     const bare = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-"))); return { dir, repo: "" }; };
@@ -157,7 +158,7 @@ export const test = base.extend<{ web: string; packs: string | undefined; prepar
     let stop = async () => {};
     const start = async (port = 0): Promise<Real> => {
       const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, ...(packs === undefined ? [] : ["--packs", packs]), ...(demo ? ["--demo"] : ["--data", join(dir, "data"), "--stand-in", join(dir, "scripts")])], {
-        env: demo ? { ...ENV, TMPDIR: dir } : ENV,
+        env: demo ? { ...ENV, TMPDIR: dir } : { ...ENV, ORCHARD_LIMITS: limits },
         stdio: ["pipe", "pipe", "inherit"],
       });
       const ended = new Promise((done) => orchard.once("exit", done));

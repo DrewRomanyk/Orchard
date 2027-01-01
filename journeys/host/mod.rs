@@ -330,6 +330,7 @@ impl OwnerDesk for Desk {
         read may_create(project: &str) -> MayCreate = samples::may_create();
         read may_draft(task: &str) -> MayDraft = samples::may_draft();
         read may_draft_list(project: &str) -> MayDraft = samples::may_draft();
+        read follow_options(project: &str) -> FollowOptions = samples::follow_options();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -411,6 +412,9 @@ impl OwnerDesk for Desk {
         tap start_preview(StartPreview) -> Vec<Preview> =
             vec![samples::preview(PreviewState::Open)];
         tap add_task(NewTask) -> Task = samples::full_task();
+        tap set_follow(SetFollow) -> FollowOptions = samples::follow_options();
+        tap end_follow(EndFollow) -> Task = samples::full_task();
+        tap check_follow(CheckFollow) -> Task = samples::full_task();
         tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
         tap accept_brief(AcceptBrief) -> Task = samples::full_task();

@@ -119,13 +119,6 @@ mod tests {
                     continue;
                 };
                 let read = &answer["reading"];
-                if ended {
-                    if read["fields"]["reopens"] != 1 {
-                        continue;
-                    }
-                    last = None;
-                    ended = false;
-                }
                 if answer.get("gone").is_some() {
                     result.push('g');
                     continue;
@@ -135,14 +128,34 @@ mod tests {
                     pending = None;
                     continue;
                 }
-                let now = Evidence {
-                    state: read["fields"]["state"].as_str().unwrap().into(),
+                let field = case["state"]["field"].as_str().unwrap();
+                let again = case["state"]["again"].as_str();
+                let state = read["fields"][field].as_str().unwrap();
+                let mut reading = Reading {
                     version: read["version"].as_str().unwrap().into(),
-                    opening: read["fields"]["reopens"].as_i64(),
-                    changed: read["changedAt"]
+                    source_at: read["changedAt"]
                         .as_str()
                         .map(|v| v[11..16].replace(':', "").parse().unwrap()),
+                    ..Reading::default()
                 };
+                reading
+                    .fields
+                    .insert(field.into(), Value::Text(state.into()));
+                if let Some(key) = again {
+                    reading.fields.insert(
+                        key.into(),
+                        Value::Number(read["fields"][key].as_f64().unwrap()),
+                    );
+                }
+                let now = Evidence::read(&reading, field, &[state.into()], again).unwrap();
+                if ended {
+                    if !now.after_end(last.as_ref().unwrap()) {
+                        assert_eq!(last.as_ref(), Some(&now));
+                        continue;
+                    }
+                    last = None;
+                    ended = false;
+                }
                 let decision = last
                     .as_ref()
                     .map_or(Wait, |old| decide(old, pending.as_ref(), &now, &ends));
@@ -157,6 +170,7 @@ mod tests {
                         'c'
                     }
                     End => {
+                        last = Some(now);
                         ended = true;
                         'e'
                     }
@@ -166,6 +180,62 @@ mod tests {
             }
             assert_eq!(result, want, "{}", case["example"]);
         }
+    }
+
+    #[test]
+    fn only_a_complete_declared_choice_and_opening_can_be_evidence() {
+        let mut reading = Reading {
+            version: "version".into(),
+            ..Reading::default()
+        };
+        let evidence = |r: &Reading| {
+            Evidence::read(r, "state", &["open".into(), "closed".into()], Some("again"))
+        };
+        reading.fields.insert("again".into(), Value::Number(0.0));
+        assert!(evidence(&reading).is_none());
+        for invalid in [Value::Number(1.0), Value::Text("unknown".into())] {
+            reading.fields.insert("state".into(), invalid);
+            assert!(evidence(&reading).is_none());
+        }
+        reading
+            .fields
+            .insert("state".into(), Value::Text("open".into()));
+        let first = evidence(&reading).unwrap();
+        assert!(!first.after_end(&first));
+        reading.fields.remove("again");
+        assert!(evidence(&reading).is_none());
+        for invalid in [-1.0, 1.5, 9_007_199_254_740_992.0] {
+            reading
+                .fields
+                .insert("again".into(), Value::Number(invalid));
+            assert!(evidence(&reading).is_none());
+        }
+        reading.fields.insert("again".into(), Value::Number(1.0));
+        assert!(evidence(&reading).unwrap().after_end(&first));
+        reading.version.clear();
+        assert!(evidence(&reading).is_none());
+    }
+
+    #[test]
+    fn a_new_opening_without_a_count_needs_an_unambiguous_order() {
+        let old = Evidence {
+            state: "closed".into(),
+            version: "snapshot".into(),
+            opening: None,
+            changed: Some(10),
+        };
+        let mut open = Evidence {
+            state: "open".into(),
+            ..old.clone()
+        };
+        for time in [None, Some(9), Some(10), Some(11)] {
+            open.changed = time;
+            assert_eq!(open.after_end(&old), time == Some(11));
+        }
+        assert!(!open.after_end(&Evidence {
+            changed: None,
+            ..old
+        }));
     }
 
     #[test]

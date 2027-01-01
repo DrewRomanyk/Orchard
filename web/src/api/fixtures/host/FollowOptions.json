@@ -1,0 +1,25 @@
+[
+  {
+    "artifactType": "orchard/pull-request",
+    "available": [
+      "merged",
+      "closed"
+    ],
+    "general": [],
+    "revision": 1,
+    "shown": "current",
+    "suggested": [
+      "merged"
+    ],
+    "workflow": [
+      "merged"
+    ]
+  },
+  {
+    "available": [],
+    "revision": 1,
+    "shown": "current",
+    "suggested": [],
+    "unavailable": "No final states."
+  }
+]

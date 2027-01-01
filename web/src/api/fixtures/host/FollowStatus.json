@@ -1,0 +1,23 @@
+[
+  {
+    "endOn": [
+      "merged"
+    ],
+    "status": "waiting"
+  },
+  {
+    "endOn": [
+      "merged"
+    ],
+    "renew": "allow",
+    "status": "expired"
+  },
+  {
+    "endOn": [
+      "merged"
+    ],
+    "ended": "2026-12-24T10:00:00Z",
+    "outcome": "merged",
+    "status": "waiting"
+  }
+]

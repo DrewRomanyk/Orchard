@@ -1,6 +1,6 @@
 //! See decision 009.
 
-/// In the order in which a task reaches them. Each needs every one before it.
+/// Usual order. A followed review can finish independently of acceptance or merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Point {
     DesignApproved,
@@ -653,6 +653,8 @@ mod tests {
                     result: accepted.then_some("work"),
                     ..Task::default()
                 };
+                let step = (!ended && !accepted).then_some(crate::wait::FIRST);
+                assert_eq!(crate::wait::Step::of(&task, 1), step);
                 assert_eq!(task.done(None, 5), ended.then_some(5));
                 assert_eq!(task.stands(Point::Accepted), accepted);
                 assert!(!task.stands(Point::Merged));

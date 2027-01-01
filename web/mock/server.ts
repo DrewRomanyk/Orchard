@@ -1329,6 +1329,7 @@ export class Mock {
       if (part === "tasks") return this.#summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
       if (part === "downloads") return this.downloads;
+      if (part === "review-follow") return { revision: 0, shown: "none", available: [], suggested: [], unavailable: "Follow needs an approved pull request artifact type." };
       if (part === "pull-request") return this.#incoming(id, query.get("link") ?? "");
       if (part === "proposals") return this.proposals(id);
       if (part === "accepts") return this.#accepts(id);

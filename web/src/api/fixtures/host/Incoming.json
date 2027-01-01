@@ -38,6 +38,23 @@
         "was": "added"
       }
     ],
+    "follow": {
+      "artifactType": "orchard/pull-request",
+      "available": [
+        "merged",
+        "closed"
+      ],
+      "general": [],
+      "revision": 1,
+      "shown": "current",
+      "suggested": [
+        "merged"
+      ],
+      "workflow": [
+        "merged"
+      ]
+    },
+    "followingTask": "t1",
     "host": "github.com",
     "id": {
       "name": "12",

@@ -123,26 +123,66 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Upstream", vec![json(&upstream()), json(&unread)]);
     add("Downloads", vec![json(&downloads())]);
     let unknown = Incoming {
+        follow: None,
+        following_task: None,
         author: None,
         copy: None,
         earlier: None,
         ..incoming()
     };
     let alone = Review {
+        follow: None,
         author: None,
         copy: None,
         follows: None,
         ..review()
     };
+    let unavailable = FollowOptions {
+        general: None,
+        workflow: None,
+        artifact_type: None,
+        unavailable: Some(s("No final states.")),
+        available: vec![],
+        suggested: vec![],
+        ..follow_options()
+    };
+    add(
+        "FollowOptions",
+        vec![json(&follow_options()), json(&unavailable)],
+    );
+    let status = review().follow.unwrap();
+    let expired = FollowStatus {
+        status: s("expired"),
+        renew: Some(s("allow")),
+        ..status.clone()
+    };
+    let merged = FollowStatus {
+        outcome: Some(s("merged")),
+        ended: Some(s("2026-12-24T10:00:00Z")),
+        ..status.clone()
+    };
+    add(
+        "FollowStatus",
+        vec![json(&status), json(&expired), json(&merged)],
+    );
     add("EarlierReview", vec![json(&incoming().earlier)]);
     add("Review", vec![json(&review()), json(&alone)]);
     add("Incoming", vec![json(&incoming()), json(&unknown)]);
     add("Trial", all(CheckState::ALL, |state| json(&trial(state))));
     let mut lines = vec![summary()];
     lines.extend(summaries());
+    lines.push(TaskSummary {
+        follow_ended: Some(false),
+        only_reads: true,
+        ..summary()
+    });
     add("TaskSummary", lines.iter().map(json).collect());
     let full = Task {
-        summary: summaries().remove(0),
+        summary: TaskSummary {
+            follow_ended: Some(false),
+            only_reads: true,
+            ..summaries().remove(0)
+        },
         plan: full_plan(),
         ..full_task()
     };
@@ -1100,6 +1140,7 @@ const PARTS: &[&str] = &[
     "AskedNews",
     "AskedOnce",
     "AskedOutside",
+    "FollowChoice",
     "ChangeFacts",
     "ChangeOut",
     "ChangeThere",
@@ -1283,6 +1324,9 @@ fn the_host_reads_what_the_client_sends() {
             "SetLead" => reads::<SetLead>(name, &body, required),
             "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
+            "SetFollow" => reads::<SetFollow>(name, &body, required),
+            "CheckFollow" => reads::<CheckFollow>(name, &body, required),
+            "EndFollow" => reads::<EndFollow>(name, &body, required),
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),

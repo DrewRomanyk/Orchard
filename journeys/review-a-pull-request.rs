@@ -418,96 +418,6 @@ fn one_tap_reviews_exactly_what_was_shown() {
     assert_eq!(result["findings"], json!([small, umlaut]));
 }
 
-fn follow_source(place: &Place) {
-    use std::{fs, os::unix::fs::PermissionsExt};
-    let folder = place.data().join("kinds/review");
-    fs::create_dir_all(&folder).unwrap();
-    for dir in [place.data(), place.data().join("kinds")] {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let manifest = json!({
-        "format":1,"name":"test/review","version":"1.0.0","title":"Review","description":"A played pull request.",
-        "command":["node","./read.mjs"],"every":60,
-        "finds":[{"says":"Pull request","example":LINK,"starts":["https://github.com/"]}],
-        "place":{"title":"Repository","example":"github.com/tide/timer"},
-        "fields":[{"name":"state","title":"State","type":"choice","values":["open","merged","closed"]},
-            {"name":"reopens","title":"Openings","type":"number"}],
-        "supports":{"family":"change_request","form":"pull_request","state":{"field":"state","final":["merged","closed"],"again":"reopens"}},
-        "reaches":["The played answer"]
-    });
-    fs::write(folder.join("kind.json"), manifest.to_string()).unwrap();
-    let script = format!(
-        r#"
-import fs from 'node:fs';
-import readline from 'node:readline';
-const lines=readline.createInterface({{input:process.stdin}});
-const ask=JSON.parse((await lines[Symbol.asyncIterator]().next()).value);
-lines.close();
-fs.appendFileSync({},JSON.stringify(ask)+'\n');
-const say = line=>console.log(JSON.stringify(line));
-const id="subject12", link={LINK:?}, place="github.com/tide/timer";
-if(ask.question==="find" && ask.text===link) say({{found:{{id,place,link,title:"Ring"}}}});
-else if(ask.question==="look" && ask.artifacts[0].id===id && !ask.artifacts[0].diff) {{
-  const reply=JSON.parse(fs.readFileSync({},"utf8"));
-  if(reply.hold) {{
-    const hold=reply.hold;
-    delete reply.hold;
-    fs.writeFileSync(hold,"");
-    while(fs.existsSync(hold)) await new Promise(resolve=>setTimeout(resolve,20));
-  }}
-  if(reply.reading) reply.reading={{title:"Ring",link,place,actsAs:"reader",...reply.reading}};
-  say({{id,...reply}});
-}} else process.exit(1);
-say({{done:true}});
-"#,
-        json!(place.path("questions")),
-        json!(place.path("reply"))
-    );
-    fs::write(folder.join("read.mjs"), script).unwrap();
-}
-
-fn follow_host(place: &Place) -> Orchard {
-    Orchard::start_as(
-        place,
-        Some((
-            "ORCHARD_LIMITS",
-            "look around=150|follow interval=400|last words=6000|last calls=1000",
-        )),
-    )
-}
-
-fn agree_to_follow(host: &Orchard) {
-    let all = host.get("/api/kinds");
-    let kind = all["attached"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|one| one["id"] == "test/review")
-        .unwrap_or_else(|| panic!("{}", all["refused"]));
-    host.tap(
-        "/api/kinds/test%2Freview/agree",
-        &json!({"shown":kind["shown"]}),
-    );
-}
-
-fn following(shown: &Value) -> Value {
-    let mut new = starting(shown, &json!([]));
-    new["follow"] = json!({"shown":shown["follow"]["shown"],"endOn":shown["follow"]["suggested"]});
-    new
-}
-
-fn wait_follow(host: &Orchard, task: &str, field: &str, want: &str) -> Value {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
-    loop {
-        let read = host.task(task);
-        if read["review"]["follow"][field] == want {
-            return read;
-        }
-        assert!(std::time::Instant::now() < deadline, "{read}");
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
-
 #[test]
 fn pasted_review_waits_after_acceptance_and_ends_once_without_another_run() {
     use std::fs;
@@ -572,7 +482,10 @@ fn pasted_review_waits_after_acceptance_and_ends_once_without_another_run() {
     let ended = wait_follow(&host, id, "outcome", "merged");
     assert_eq!(ended["stage"], "done");
     assert_eq!(phase(&ended, "Review")["result"]["summary"], "Read it");
-    host.refused(&format!("/api/tasks/{id}/follow/end"), &json!({}));
+    host.refused(
+        &format!("/api/tasks/{id}/follow/end"),
+        &json!({"generation":1,"resultId":phase(&ended,"Review")["result"]["id"]}),
+    );
     assert_eq!(place.rows("SELECT phase FROM workers").len(), 1);
     assert!(place.rows("SELECT task FROM artifact_links").is_empty());
     let questions = fs::read_to_string(place.path("questions")).unwrap();
@@ -636,7 +549,7 @@ fn closure_fences_the_reviewer_and_an_old_opening_cannot_finish_its_successor() 
     reply("closed", 0, 4);
     wait_follow(&host, next_id, "status", "unknown");
     let path = format!("/api/tasks/{next_id}/follow/end");
-    let tap = json!({"requestId":new_id()});
+    let tap = json!({"requestId":new_id(),"generation":1});
     let ended = host.tap(&path, &tap);
     assert_eq!(ended["review"]["follow"]["outcome"], "manual");
     assert_eq!(
@@ -679,8 +592,9 @@ fn only_the_first_end_counts_and_only_a_prior_acceptance_stands() {
             assert!(Instant::now() < until, "the direct read never started");
             std::thread::sleep(Duration::from_millis(25));
         }
+        let manual = json!({"generation":1,"resultId":body["resultId"]});
         if first == "manual" {
-            host.tap(&end, &json!({}));
+            host.tap(&end, &manual);
         } else if first == "accept" {
             host.tap(&accept, &body);
         }
@@ -688,7 +602,7 @@ fn only_the_first_end_counts_and_only_a_prior_acceptance_stands() {
         fs::remove_file(&hold).unwrap();
         let outcome = if first == "manual" { "manual" } else { "gone" };
         let ended = wait_follow(&host, id, "outcome", outcome);
-        host.refused(&end, &json!({}));
+        host.refused(&end, &manual);
         host.refused(&accept, &body);
         assert_eq!(ended["stage"], "done");
         assert_eq!(phase(&ended, "Review")["result"]["summary"], "Read it");

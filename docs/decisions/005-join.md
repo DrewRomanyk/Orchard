@@ -57,7 +57,10 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, `initiative` if it belongs to one, which has to be an open one of this project, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
-| `POST /api/projects/:id/reviews` | `look` `id` `version` `design` `signedIn` `pause` | `checks`, of those that the look offered, `accountId` `asks` |
+| `POST /api/projects/:id/review-follow` | `revision` `shown` | `general` `workflow` |
+| `POST /api/tasks/:id/follow/check` | `renew` | |
+| `POST /api/tasks/:id/follow/end` | `generation` `resultId` | |
+| `POST /api/projects/:id/reviews` | `look` `id` `version` `design` `signedIn` `pause` | `follow` with its own comparison of the terms, `checks`, of those that the look offered, `accountId` `asks` |
 | `POST /api/projects/:id/agent` | `was` | `agent` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |

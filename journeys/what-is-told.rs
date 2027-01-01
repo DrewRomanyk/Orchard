@@ -2147,6 +2147,62 @@ fn tap_a_review(taps: &mut Taps, place: &Place, project: &str) {
     taps.tap("POST /api/projects/:id/reviews", &path, &start);
 }
 
+fn tap_follow(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    let github = GitHub::new(&place);
+    github.install(&place);
+    fs::write(github.copy.join("ring.txt"), "Later").unwrap();
+    let version = github.push();
+    follow_source(&place);
+    let orchard = follow_host(&place);
+    let id = orchard.add_project_with(&place, &json!([]));
+    let project = format!("/api/projects/{id}");
+    orchard.tap(
+        &format!("{project}/upstream"),
+        &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
+    );
+    agree_to_follow(&orchard);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let settings = format!("{project}/review-follow");
+    let options = orchard.get(&settings);
+    taps.tap(
+        "POST /api/projects/:id/review-follow",
+        &settings,
+        &json!({"revision":options["revision"],"shown":options["shown"],"workflow":["merged"]}),
+    );
+    let reply = |reader: &str| {
+        fs::write(place.path("reply"),json!({"reading":{"actsAs":reader,"version":version,"fields":{"state":"open","reopens":0}}}).to_string()).unwrap()
+    };
+    reply("reader");
+    place.script("review","call take_messages {}\ncall finish_phase {\"summary\":\"Read it\",\"gaps\":[],\"review\":\"clear\",\"handled\":\"$ids\"}\nfinish\n");
+    let task = orchard.tap(
+        &format!("{project}/reviews"),
+        &following(&orchard.get(&asking(&id, LINK))),
+    );
+    let id = text(&task["id"]);
+    let ready = orchard.until_status(id, "Review", "result");
+    reply("changed");
+    let expired = wait_follow(&orchard, id, "status", "expired");
+    reply("reader");
+    let path = format!("/api/tasks/{id}/follow");
+    taps.tap(
+        "POST /api/tasks/:id/follow/check",
+        &format!("{path}/check"),
+        &json!({"renew":expired["review"]["follow"]["renew"]}),
+    );
+    let review = phase(&ready, "Review");
+    taps.tap(
+        "POST /api/tasks/:id/follow/end",
+        &format!("{path}/end"),
+        &json!({"generation":review["run"]["generation"],"resultId":review["result"]["id"]}),
+    );
+    *left = taps.left;
+}
+
 /// Taps that are sent with every compared field wrong once, before they are sent as they are.
 struct Taps<'a> {
     orchard: &'a Orchard,
@@ -3878,6 +3934,7 @@ finish
     place.script("all-of-it.implement", &edits);
     accept_and_send_another(taps.orchard, &project);
     tap_a_review(&mut taps, &place, &project);
+    tap_follow(&mut taps.left);
     end_work(&mut taps, &project, &id);
     tap_a_first_lead(&mut taps.left);
     tap_the_storage(&mut taps.left);

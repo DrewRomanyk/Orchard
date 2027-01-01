@@ -226,7 +226,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
               {dropped && <Dropped task={whole} />}
               <PausedTask task={whole} project={project} accounts={accounts} />
               <AsksThere task={whole} free={free} artifacts={artifacts} />
-              {!task.followEnded && <Asked view={own} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />}
+              {!task.followEnded && !(task.review?.follow && task.stage === "on_its_way") && <Asked view={own} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />}
               {!task.review && textsOf(task).map((one) => {
                 const isShown = rev === undefined ? one === reading : one === which;
                 const text = { revision: isShown ? rev : undefined, shown: shown(one), canSwitch: one === "design" && canSwitch, read: (n: number) => read((was) => ({ ...was, [one]: n })) };

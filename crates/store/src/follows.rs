@@ -344,17 +344,29 @@ impl Store {
         Ok(Some(workers))
     }
 
-    pub async fn end_follow(&self, tap: Tap<'_>, task: &str) -> Result<Tapped<Vec<Worker>>> {
+    pub async fn end_follow(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        generation: i64,
+        result: Option<&str>,
+    ) -> Result<Tapped<Vec<Worker>>> {
         let mut tx = self.write().await?;
-        let what = json(&("end follow", task));
+        let what = json(&("end follow", task, generation, result));
         if let Some(old) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(old.into());
         }
         let project: Option<String> = sqlx::query_scalar(
-            "SELECT project FROM task_follows WHERE space=? AND task=? AND ended IS NULL",
+            "SELECT f.project FROM task_follows f JOIN phases p ON p.space=f.space AND p.task=f.task
+            WHERE f.space=? AND f.task=? AND f.ended IS NULL AND p.position=1
+            AND (SELECT max(generation) FROM workers WHERE space=p.space AND phase=p.id)=?
+            AND (SELECT id FROM results WHERE space=p.space AND phase=p.id AND superseded=0
+                 ORDER BY generation DESC LIMIT 1) IS ?",
         )
         .bind(tap.space)
         .bind(task)
+        .bind(generation)
+        .bind(result)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(project) = project else {

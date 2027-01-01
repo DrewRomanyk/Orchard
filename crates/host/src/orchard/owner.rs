@@ -2451,7 +2451,12 @@ impl OwnerDesk for Orchard {
         let _turn = self.owner_turn.lock().await;
         let done = did(self
             .store
-            .end_follow(tap(owner, &new.request_id), task)
+            .end_follow(
+                tap(owner, &new.request_id),
+                task,
+                new.generation,
+                new.result_id.as_deref(),
+            )
             .await?)?;
         self.end_cut_off(done, "follow ended", Why::ReviewEnded)
             .await?;

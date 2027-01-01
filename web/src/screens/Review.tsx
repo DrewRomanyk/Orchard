@@ -22,6 +22,7 @@ import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { NotListed } from "./AgentLine.tsx";
 import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, type InThePause, type Terms } from "./facts.ts";
+import { ReviewTextPart } from "./ReviewText.tsx";
 import { FollowChoice, Following } from "./FollowReview.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -426,14 +427,15 @@ export function Reviews({ of, task }: { of: Review; task: Task }) {
           )}
         </div>
       </div>
-      {of.follow && <Following task={task} follow={of.follow} />}
-      <More title="Details">{() => (
+      {of.follow && task.phaseDetails[0]?.result?.decision?.kind === "accepted" && <More title="Copy review comments">{() => <ReviewTextPart task={task} />}</More>}
+      <More title="Details">{() => (<>
         <Facts rows={[
           ["Pull request", <Link host={of.host} link={of.link} />],
           ["Commit", <>{matches.length === 1 ? <Commit task={task} phase={matches[0]!} commit={of.version} /> : <code>{short(of.version)}</code>}, read <When at={of.readAt} /></>],
           ["Checks", of.checks.length ? <Inert text={list(of.checks)} /> : "None"],
         ]} />
-      )}</More>
+        {of.follow && <Following task={task} follow={of.follow} manual />}
+      </>)}</More>
     </section>
   );
 }

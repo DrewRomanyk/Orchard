@@ -12,6 +12,7 @@ import { count, itemWord, stateWord } from "../ui/words.ts";
 import { newerIn, type TextAt } from "../ui/design.ts";
 import { type At, nextIn, wayOf } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
+import { Following } from "./FollowReview.tsx";
 import { begins, nextOf } from "./Next.tsx";
 import { decides } from "./Question.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -61,6 +62,7 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
       </p>
       {beside ? <h2 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h2>
         : <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>}
+      {task.review?.follow && <div className="mt-2"><Following task={task} follow={task.review.follow} /></div>}
     </header>
   );
 }

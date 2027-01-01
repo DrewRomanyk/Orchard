@@ -6,6 +6,12 @@
       "Tests"
     ],
     "copy": "sam/timer",
+    "follow": {
+      "endOn": [
+        "merged"
+      ],
+      "status": "waiting"
+    },
     "follows": "t1",
     "host": "github.com",
     "id": {

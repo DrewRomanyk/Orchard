@@ -38,25 +38,27 @@ export function FollowChoice(props: Choice) {
   );
 }
 
-export function Following({ task, follow }: { task: Task; follow: FollowStatus }) {
+export function Following({ task, follow, manual = false }: { task: Task; follow: FollowStatus; manual?: boolean }) {
   const change = useChange();
-  const shown = useShown({ follow, task: task.id, run: task.phaseDetails[0]?.run?.generation, result: task.phaseDetails[0]?.result?.id },
+  const shown = useShown({ follow, task: task.id, run: task.phaseDetails[0]?.run?.generation ?? 0, result: task.phaseDetails[0]?.result?.id },
     { follow: "what the review follows", task: "the task", run: "who is working", result: "the findings" });
   const { status, outcome, ended, renew } = follow;
   const word = outcome === "gone" ? "It is gone" : outcome === "manual" ? "Ended by you" : outcome && outcome[0]!.toUpperCase() + outcome.slice(1).replaceAll("_", " ");
-  if (word) return <p><b><Inert text={word} /></b>{ended && <> · <When at={ended} /></>}{!task.phaseDetails[0]?.result?.decision && <> · Unfinished review</>}</p>;
+  if (manual) return !word && task.stage !== "dropped" && (
+    <Act change={change} shown={shown} size="sm" second onAct={(was) => {
+      void change.send<Task, EndFollow>(paths.task(was.task) + "/follow/end", { generation: was.run, ...(was.result && { resultId: was.result }) }, { shows: paths.read.task(was.task), say: "Review ended" });
+    }}>End now</Act>
+  );
+  if (word) return <p><b><Inert text={word} /></b>{ended && <> · <When at={ended} /></>}{task.phaseDetails[0]?.result?.decision?.kind !== "accepted" && <> · Unfinished review</>}</p>;
   if (task.stage === "dropped") return null;
   const waiting = status === "unknown" ? "Couldn’t check" : status === "reopened" ? "Reopened · The earlier ending is unclear" : status === "expired" ? "Follow needs your permission" :
-    (task.stage === "on_its_way" ? "Waiting until it is " : "Following until ") + endings(follow.endOn);
+    (task.stage === "on_its_way" ? "Waiting until the pull request is " : "Following until ") + endings(follow.endOn);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span><Inert text={waiting} /></span>
       {(status === "unknown" || renew) && <Act change={change} shown={shown} size="sm" onAct={(was) => {
         void change.send<Task, CheckFollow>(paths.task(was.task) + "/follow/check", was.follow.renew ? { renew: was.follow.renew } : {}, { shows: paths.read.task(was.task), say: "Checking again" });
       }}>{renew ? "Follow again" : "Try again"}</Act>}
-      <Act change={change} shown={shown} size="sm" second={status === "unknown" || Boolean(renew)} onAct={(was) => {
-        void change.send<Task, EndFollow>(paths.task(was.task) + "/follow/end", {}, { shows: paths.read.task(was.task), say: "Review ended" });
-      }}>End now</Act>
     </div>
   );
 }

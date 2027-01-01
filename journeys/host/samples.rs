@@ -519,6 +519,7 @@ pub fn summary() -> TaskSummary {
         followed: vec![s("t-4")],
         waited_for_by: vec![s("t-3")],
         only_reads: false,
+        follow_ended: None,
         priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
         agent: None,
@@ -1382,6 +1383,19 @@ pub fn downloads() -> Downloads {
     }
 }
 
+pub fn follow_options() -> FollowOptions {
+    FollowOptions {
+        revision: 1,
+        shown: s("current"),
+        available: vec![s("merged"), s("closed")],
+        suggested: vec![s("merged")],
+        general: Some(vec![]),
+        workflow: Some(vec![s("merged")]),
+        unavailable: None,
+        artifact_type: Some(s("orchard/pull-request")),
+    }
+}
+
 pub fn review() -> Review {
     let Incoming {
         host,
@@ -1408,6 +1422,13 @@ pub fn review() -> Review {
         author,
         copy,
         follows: Some(s("t1")),
+        follow: Some(FollowStatus {
+            end_on: vec![s("merged")],
+            status: s("waiting"),
+            outcome: None,
+            ended: None,
+            renew: None,
+        }),
     }
 }
 
@@ -1420,6 +1441,8 @@ pub fn incoming() -> Incoming {
     };
     Incoming {
         look: s("look-1"),
+        follow: Some(follow_options()),
+        following_task: Some(s("t1")),
         host: s("github.com"),
         id: VersionOf {
             scope: s("tide/timer"),
@@ -2226,8 +2249,18 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "design": "# d", "draft": 7, "thread": "h-1", "initiative": "i-1"}),
         ),
         (
+            "SetFollow",
+            json!({"requestId":"1","revision":1,"shown":"current","general":[],"workflow":["merged"]}),
+        ),
+        (
+            "EndFollow",
+            json!({"requestId":"1","generation":1,"resultId":"r1"}),
+        ),
+        ("CheckFollow", json!({"requestId":"1","renew":"allow"})),
+        (
             "StartReview",
             json!({"requestId": "1", "look": "l", "id": {"scope": "tide/timer", "name": "12"}, "version": "a",
+            "follow":{"shown":"current","endOn":["merged"]},
             "design": "# d", "checks": ["c"], "accountId": "a", "signedIn": "m1", "pause": 1,
             "asks": asks()}),
         ),

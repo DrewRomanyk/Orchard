@@ -3962,7 +3962,7 @@ received! {
         general: Option<Vec<String>>,
         workflow: Option<Vec<String>>,
     }
-    struct EndFollow { request_id: RequestId, }
+    struct EndFollow { request_id: RequestId, generation: i64, result_id: Option<Id>, }
     struct CheckFollow { request_id: RequestId, renew: Option<String>, }
 
     struct NewTask {
