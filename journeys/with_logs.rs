@@ -772,6 +772,69 @@ async fn a_reader_on_another_model_never_releases_the_default() -> Result<()> {
 }
 
 #[tokio::test]
+async fn resume_lists_only_a_reader_that_can_start() -> Result<()> {
+    use orchard_store::{PauseArtifact, PauseFlag, SignIn};
+    for stop in [
+        "none",
+        "signed out",
+        "limit",
+        "permission withdrawn",
+        "flag paused",
+    ] {
+        let mut menu = Menu::with_logs().await?;
+        done(menu.lets_go("codex", true).await?);
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.merge().await?;
+        menu.runs = Contains::Yes;
+        menu.look_at_place().await?;
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        if stop == "limit" {
+            another_project_hits(&mut menu).await?;
+        }
+        let store = &menu.desk.store;
+        let project = &menu.desk.project;
+        done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+        match stop {
+            "signed out" => {
+                store.observed_person("home", "codex", SignIn::Out).await?;
+            }
+            "permission withdrawn" => {
+                done(menu.lets_go("codex", false).await?);
+            }
+            "flag paused" => {
+                done(menu.taps(RolloutTap::Pause).await?);
+            }
+            _ => {}
+        }
+        let view = menu.view().await?;
+        let artifact = PauseArtifact {
+            id: menu.flag.clone(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id,
+                turn: view.turn,
+                digest: menu.digest.into(),
+                now: menu.now,
+                reader: Some(order().policy),
+            }],
+        };
+        let before = menu.agents().await?;
+        let page = store
+            .after_pause("home", project, 1, &[artifact], menu.now)
+            .await?;
+        let listed = page.flags.iter().any(|one| one.reads);
+        assert_eq!(menu.agents().await?, before);
+        done(store.go_on(tap(), project, 1, &[]).await?);
+        menu.later(DAY).await?;
+        let started = menu.agents().await? > before;
+        assert_eq!(started, stop == "none", "{stop}");
+        assert_eq!(listed, started, "{stop}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_reader_waits_for_its_own_model() -> Result<()> {
     let mut menu = Menu::reads().await?;
     assert!(menu.answers(Says::CannotTell, "No idea.").await?);

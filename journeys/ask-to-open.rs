@@ -1507,6 +1507,23 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
 }
 
 #[test]
+fn taking_back_the_right_while_paused_stops_the_first_send_too() {
+    let (desk, orchard, project, _hold) = held_by_right("create opens");
+    let (task, path, mut body) = last_of(&orchard, &project);
+    body.as_object_mut().unwrap().remove("sends");
+    pause(&orchard, &project);
+    body["effects"] = effects(&orchard.task(&task), "accept");
+    orchard.tap(&path, &body);
+    let page = || orchard.get(&format!("/api/projects/{project}/pause"));
+    assert_eq!(page()["actions"][0]["taskId"], task);
+    take_back(&orchard, &project);
+    assert_eq!(page()["actions"], Value::Null);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    assert!(desk.asked("create").is_empty());
+}
+
+#[test]
 fn the_pause_lists_only_what_the_right_still_sends() {
     let (desk, orchard, project, hold) = held_by_right("create opens");
     let task = orchard.add_task(&project, "Alarms");

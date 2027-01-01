@@ -1120,6 +1120,115 @@ mod tests {
         }
         Ok(())
     }
+
+    #[tokio::test]
+    async fn resume_lists_only_confirmed_steps_that_can_still_begin() -> Result<()> {
+        use orchard_core::merging::confirmed::Step;
+        for step in [Step::MakeReady, Step::Merge] {
+            for event in ["same", "hold", "withdrawn", "failed checks", "new head"] {
+                let dir = tempfile::tempdir().unwrap();
+                let (store, mut db) = reviewed(dir.path()).await?;
+                let target = target();
+                let artifact = crate::PauseArtifact {
+                    id: "a".into(),
+                    kind: OfKind::default(),
+                    places: vec![],
+                    flags: vec![],
+                };
+                sqlx::query("UPDATE artifacts SET fields=json_set(fields,'$.draft',json(?),'$.merge','ready')")
+                    .bind(if step == Step::MakeReady {
+                        "true"
+                    } else {
+                        "false"
+                    })
+                    .execute(&mut db)
+                    .await?;
+                let at = ReviewAt {
+                    task: "one",
+                    artifact: "a",
+                    sending: "sending",
+                    result: "r1",
+                    target: &target,
+                    kind: &artifact.kind,
+                    places: &[],
+                };
+                let tap = |request| Tap::new("s", "owner", request);
+                let shown = store
+                    .merge_basis("s", at)
+                    .await?
+                    .unwrap()
+                    .shown_with(&at, "[]");
+                let Tapped::Done(number) = store
+                    .confirm_merge(tap("yes"), at, &shown, async { Some("[]".into()) })
+                    .await?
+                else {
+                    panic!("{step:?}")
+                };
+                sqlx::query(
+                    "INSERT INTO pauses(space,project,at,by) VALUES ('s','project',1,'owner')",
+                )
+                .execute(&mut db)
+                .await?;
+                match event {
+                    "withdrawn" => assert_eq!(
+                        store.withdraw_merge(tap("no"), "one", "a", number).await?,
+                        Tapped::Done(())
+                    ),
+                    "hold" => {
+                        sqlx::query("UPDATE artifacts SET hold='yes'")
+                            .execute(&mut db)
+                            .await?;
+                    }
+                    "failed checks" => {
+                        sqlx::query("UPDATE checks SET state='fail'")
+                            .execute(&mut db)
+                            .await?;
+                    }
+                    "new head" => {
+                        sqlx::query("UPDATE artifacts SET version='other'")
+                            .execute(&mut db)
+                            .await?;
+                    }
+                    _ => {}
+                }
+                let page = store
+                    .after_pause("s", "project", 1, std::slice::from_ref(&artifact), 5)
+                    .await?;
+                let words = crate::ActionWords {
+                    title: "One change".into(),
+                    changes: String::new(),
+                    protects: String::new(),
+                    risk: None,
+                    acts_as: None,
+                    seen_by_others: true,
+                    can_be_undone: false,
+                };
+                let order = crate::ConfirmedStep {
+                    number,
+                    step,
+                    at,
+                    operation: "op",
+                };
+                assert_eq!(
+                    store.go_on(tap("go"), "project", 1, &[]).await?,
+                    Tapped::Done(())
+                );
+                let began = store
+                    .begin_confirmed("s", &order, Some(&words), 5)
+                    .await?
+                    .is_some();
+                assert_eq!(began, event == "same", "{step:?}: {event}");
+                let expected = began.then(|| ("a".into(), "one".into(), step));
+                assert_eq!(
+                    page.confirmed,
+                    Vec::from_iter(expected),
+                    "{step:?}: {event}"
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn one_confirmation_checks_the_same_work_at_both_permissions() -> Result<()> {
         use crate::ConfirmedStep;

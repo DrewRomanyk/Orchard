@@ -34,6 +34,7 @@ pub struct PauseArtifact {
     pub id: String,
     pub kind: crate::OfKind,
     pub places: Vec<crate::OfKind>,
+    pub flags: Vec<crate::PauseFlag>,
 }
 
 /// What the owner reads of a run that a pause ended.
@@ -208,7 +209,6 @@ impl Store {
         .bind(project)
         .fetch_all(&mut *tx)
         .await?;
-        let flags = crate::rollouts::after_pause(&mut tx, space, project, now).await?;
         let ended = sqlx::query(
             "UPDATE pauses SET ended_at=at, ended_by='preview'
              WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
@@ -220,14 +220,29 @@ impl Store {
         .await?;
         let mut all = AfterPause::default();
         if ended.rows_affected() == 1 {
-            all.flags = flags;
             for (task, id, tries) in half {
                 all.retries
                     .extend(Self::resume_in(&mut tx, space, &task, (&id, tries)).await?);
             }
             all.openings = crate::wishes::due(&mut tx, space, None, None).await?;
             all.openings.retain(|one| one.project == project);
-            for PauseArtifact { id, kind, places } in artifacts {
+            for artifact in artifacts {
+                let PauseArtifact {
+                    id,
+                    kind,
+                    places,
+                    flags,
+                } = artifact;
+                for flag in flags {
+                    all.flags.extend(
+                        crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
+                            .await?,
+                    );
+                }
+                // A schedule owns the flag. The rule dispatcher refuses it with HasSchedule.
+                if crate::rollouts::is_moved(&mut tx, space, id).await? {
+                    continue;
+                }
                 let here = Self::rules_here_in(&mut tx, space, id, kind, now).await?;
                 all.rules.extend(
                     here.into_iter()

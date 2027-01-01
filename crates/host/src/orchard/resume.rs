@@ -17,7 +17,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         let artifacts = self.store.artifacts(SPACE).await?;
         let in_project = |task: &str| tasks.iter().any(|one| one.id == task);
-        let places: Vec<_> = artifacts
+        let mut places: Vec<_> = artifacts
             .iter()
             .filter(|one| one.links.iter().any(|link| in_project(&link.task)))
             .filter_map(|there| {
@@ -26,9 +26,50 @@ impl Orchard {
                     id: there.id.clone(),
                     kind: known.of_kind(there),
                     places: known.draft_places(there),
+                    flags: vec![],
                 })
             })
             .collect();
+        let of = store::RolloutsOf::Project(&project.id);
+        for one in self.store.rollouts_there(SPACE, of).await? {
+            if project
+                .pause
+                .now
+                .as_ref()
+                .is_some_and(|pause| pause.goes_on.contains(&one.task))
+            {
+                continue;
+            }
+            let Some(place) = places.iter_mut().find(|one_place| one_place.id == one.flag) else {
+                continue;
+            };
+            let Some(there) = artifacts.iter().find(|there| there.id == one.flag) else {
+                continue;
+            };
+            let Some(way) = all
+                .named(&there.kind)
+                .and_then(|known| super::rollouts::way(known, there, &one.schedule).ok())
+            else {
+                continue;
+            };
+            let mut reader = None;
+            if let Some(logs) = &one.logs
+                && let Ok(account) = self.account(&logs.agent.account).await
+                && self
+                    .reader_known_to_fit(&account, &logs.agent.asks)
+                    .await
+                    .is_ok()
+            {
+                reader = Some(self.reader_policy(&account));
+            }
+            place.flags.push(store::PauseFlag {
+                id: one.id,
+                turn: one.turn,
+                now: self.clock(),
+                digest: way.digest,
+                reader,
+            });
+        }
         let then = self
             .store
             .after_pause(SPACE, &project.id, project.pause.number, &places, now())

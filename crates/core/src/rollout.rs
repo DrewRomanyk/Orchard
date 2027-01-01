@@ -842,11 +842,6 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         }
     }
     let asks_first = given.hold == Some(Hold::NeedsPerson);
-    let needs_tap = schedule.needs_tap(at.share, asks_first);
-    let up = |at: At, share| match needs_tap && !at.next {
-        true => (at, Next::Asks(Ask::NextStep(share))),
-        false => (at, Next::Up(share)),
-    };
     // What stands still has no time that counts. A crossed limit was looked at above.
     let ask = match () {
         () if at.off || !is(share, at.share) => Some(Next::Asks(Ask::MovedByHand(share))),
@@ -864,8 +859,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         return (begins_again(at), ask);
     }
     if at.share <= SAME {
-        let first = schedule.steps.first().map_or(0.0, |step| step.share);
-        return up(at, first);
+        return after_checks(schedule, given, at);
     }
     if went_back {
         return (at, Next::Stands(Why::ClockWentBack));
@@ -889,6 +883,36 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     });
     if let Some(few) = few.next() {
         return (at, Next::Stands(few));
+    }
+    after_checks(schedule, given, at)
+}
+
+/// What could proceed when the current observation period passes its checks.
+/// A pause, a changed design, a missing merge or an owner decision still stops it.
+pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
+    let (at, outcome) = next(schedule, given);
+    match outcome {
+        Next::Stands(
+            Why::Watching { .. }
+            | Why::TooLittle { .. }
+            | Why::NumberUnknown(_)
+            | Why::Gap(_)
+            | Why::NotGood(_),
+        ) => after_checks(schedule, given, at),
+        other => (at, other),
+    }
+}
+
+fn after_checks(schedule: &Schedule, given: &Now<'_>, at: At) -> (At, Next) {
+    let asks_first = given.hold == Some(Hold::NeedsPerson);
+    let needs_tap = schedule.needs_tap(at.share, asks_first);
+    let up = |at: At, share| match needs_tap && !at.next {
+        true => (at, Next::Asks(Ask::NextStep(share))),
+        false => (at, Next::Up(share)),
+    };
+    if at.share <= SAME {
+        let first = schedule.steps.first().map_or(0.0, |step| step.share);
+        return up(at, first);
     }
     let step = schedule.after(at.share);
     if let Some(step) = step.filter(|_| given.logs.found && !at.next) {

@@ -1423,66 +1423,121 @@ async fn reader_kept(tx: &mut SqliteConnection, row: &SqliteRow, reader: &Reader
             .is_some())
 }
 
+struct State {
+    last: Option<(i64, Tried)>,
+    stood: At,
+    lost: bool,
+    reader: Option<Reader>,
+    logs: Logs,
+}
+
+async fn state(
+    tx: &mut SqliteConnection,
+    row: &SqliteRow,
+    schedule: &Schedule,
+    now: i64,
+) -> Result<State> {
+    let (space, id) = (row.try_get("space")?, row.try_get("id")?);
+    let last = last_move(tx, space, id).await?;
+    let mut stood = at_of(row)?;
+    // A setting that is newer than the yes takes it away.
+    let lost = stood.next && !has_yes(tx, row).await?;
+    stood.next &= !lost;
+    let reader = Reader::read(tx, space, id).await?;
+    let mut logs = match (&reader, &schedule.logs) {
+        (Some(reader), Some(logs)) => {
+            let step = (stood.share, stood.since);
+            reader.known(tx, step, logs.most, now).await?
+        }
+        _ => Logs::default(),
+    };
+    logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
+    Ok(State {
+        last,
+        stood,
+        lost,
+        reader,
+        logs,
+    })
+}
+
+/// What the Host knows without fetching a log or running a program.
+pub struct PauseFlag {
+    pub id: String,
+    pub turn: i64,
+    pub digest: String,
+    pub now: i64,
+    pub reader: Option<orchard_core::RoutePolicy>,
+}
+
 pub(crate) async fn after_pause(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
-    now: i64,
-) -> Result<Vec<FlagAfterPause>> {
-    let rows = sqlx::query(&format!(
-        "{COLUMNS} WHERE r.space=? AND t.project=? AND r.ended IS NULL AND r.is_off=0
-         AND r.task IN (SELECT task FROM held_tasks WHERE space=r.space) ORDER BY r.rowid"
-    ))
-    .bind(space)
-    .bind(project)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut all = vec![];
-    for row in &rows {
-        let schedule = schedule_of(row.try_get("schedule")?)?;
-        let at = at_of(row)?;
-        let Some(step) = schedule.after(at.share) else {
-            continue;
-        };
-        if held(tx, row, row.try_get("digest")?).await? != Some(Hold::Project) {
-            continue;
-        }
-        let yes = has_yes(tx, row).await?;
-        let id: String = row.try_get("id")?;
-        let mut moves = yes || !schedule.needs_tap(at.share, needs(tx, row).await?.is_some());
-        let mut reads = false;
-        if !yes
-            && !is(at.share, 0.0)
-            && let Some(logs) = &schedule.logs
-        {
-            if row.try_get::<Option<&str>, _>("found")?.is_some() {
-                continue;
-            }
-            let Some(reader) = Reader::read(tx, space, &id).await? else {
-                continue;
-            };
-            let known = reader
-                .known(tx, (at.share, at.since), logs.most, now)
-                .await?;
-            reads = known.left > 0 && !reader_kept(tx, row, &reader).await?;
-            moves &= reads
-                || known
-                    .last
-                    .is_some_and(|one| matches!(one.says, Says::Clear | Says::Reads));
-        }
-        if reads || moves {
-            all.push(FlagAfterPause {
-                id,
-                shown: on_screen(row)?,
-                task: row.try_get("task")?,
-                title: row.try_get("title")?,
-                to: step.share,
-                moves,
-                reads,
-            });
-        }
+    artifact: &crate::PauseArtifact,
+    flag: &PauseFlag,
+) -> Result<Option<FlagAfterPause>> {
+    let Some(row) = row(tx, space, &flag.id).await? else {
+        return Ok(None);
+    };
+    if row.try_get::<&str, _>("project")? != project
+        || row.try_get::<&str, _>("artifact")? != artifact.id
+        || row.try_get::<i64, _>("turn")? != flag.turn
+        || row.try_get::<Option<&str>, _>("ended")?.is_some()
+        || drafted(tx, space, &artifact.id, &artifact.kind).await? != Drafted::No
+    {
+        return Ok(None);
     }
-    Ok(all)
+    let schedule = schedule_of(row.try_get("schedule")?)?;
+    let State {
+        last,
+        stood,
+        reader,
+        logs,
+        ..
+    } = state(tx, &row, &schedule, flag.now).await?;
+    let (share, as_agreed) = observed(&row)?;
+    let given = Now {
+        now: flag.now,
+        at: stood,
+        logs,
+        share,
+        as_agreed,
+        live: &live(tx, &row).await?,
+        numbers: &measured_of(row.try_get("measured")?)?,
+        hold: held(tx, &row, &flag.digest).await?,
+        tried: last.map(|(_, tried)| tried),
+        off: may_turn_off(&row, &flag.digest)?,
+    };
+    let (at, next) = orchard_core::rollout::after_pause(&schedule, &given);
+    let (to, reads, moves) = match next {
+        Next::Up(to) => (to, false, true),
+        Next::Reads(to) => {
+            let (Some(reader), Some(policy)) = (reader, flag.reader) else {
+                return Ok(None);
+            };
+            if reader_kept(tx, &row, &reader).await?
+                || reader.may_dispatch(tx, project, policy).await?.is_err()
+            {
+                return Ok(None);
+            }
+            (
+                to,
+                true,
+                !schedule.needs_tap(at.share, given.hold == Some(Hold::NeedsPerson)),
+            )
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(FlagAfterPause {
+        id: flag.id.clone(),
+        shown: on_screen(&row)?,
+        task: row.try_get("task")?,
+        title: row.try_get("title")?,
+        to,
+        moves,
+        reads,
+    }))
 }
 
 /// A rollout with a step that waited for the owner only because a person opens flags there, whatever else
@@ -1698,6 +1753,16 @@ struct There {
     version: String,
     share: Option<f64>,
     as_agreed: bool,
+}
+
+fn may_turn_off(row: &SqliteRow, digest: &str) -> Result<Off> {
+    Ok(
+        if row.try_get("off_by_owner")? || off_of(row.try_get("digest")?) == off_of(digest) {
+            Off::Agreed
+        } else {
+            Off::Changed
+        },
+    )
 }
 
 /// The part of [`MayMove::digest`] about turning it off.
@@ -2060,20 +2125,13 @@ impl Store {
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
-        let last = last_move(&mut tx, space, looked.rollout).await?;
-        let mut stood = at_of(&row)?;
-        // A setting that is newer than the yes takes it away.
-        let lost = stood.next && !has_yes(&mut tx, &row).await?;
-        stood.next &= !lost;
-        let reader = Reader::read(&mut tx, space, looked.rollout).await?;
-        let mut logs = match (&reader, &schedule.logs) {
-            (Some(reader), Some(logs)) => {
-                let step = (stood.share, stood.since);
-                reader.known(&mut tx, step, logs.most, now).await?
-            }
-            _ => Logs::default(),
-        };
-        logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
+        let State {
+            last,
+            stood,
+            lost,
+            reader,
+            logs,
+        } = state(&mut tx, &row, &schedule, now).await?;
         let reports = looked.measured.unwrap_or_default();
         let values: Vec<_> = reports
             .iter()
@@ -2094,9 +2152,7 @@ impl Store {
             tried: last.map(|(_, tried)| tried),
             off: match looked.way {
                 None => Off::Impossible,
-                Some(_) if row.try_get("off_by_owner")? => Off::Agreed,
-                Some(_) if off_of(row.try_get("digest")?) == off_of(looked.digest) => Off::Agreed,
-                Some(_) => Off::Changed,
+                Some(_) => may_turn_off(&row, looked.digest)?,
             },
         };
         if looked.measured.is_none()

@@ -178,8 +178,8 @@ pub use results::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd,
-    RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
+    AtPlace, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView, PauseFlag,
+    RolloutEnd, RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{

@@ -174,8 +174,7 @@ impl Orchard {
         }
         let room = self.take_room(0);
         let room = room.map_err(|lack| failed(format!("{}.", lack.words())))?;
-        let mut policy = self.tools.policy(&account);
-        policy.provider_allowed &= self.tools.why_not_start(&account.id).is_none();
+        let policy = self.reader_policy(&account);
         Ok(Ready {
             text,
             policy,
@@ -188,9 +187,23 @@ impl Orchard {
         })
     }
 
-    async fn reader_can_begin(&self, account: &AccountView, asks: &store::Asks) -> Reply<LookedAt> {
+    pub(super) fn reader_policy(&self, account: &AccountView) -> RoutePolicy {
+        let mut policy = self.tools.policy(account);
+        policy.provider_allowed &= self.tools.why_not_start(&account.id).is_none();
+        policy
+    }
+
+    pub(super) async fn reader_known_to_fit(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+    ) -> Reply<()> {
         self.is_known_to_have(account, asks).await?;
-        self.is_not_known_to_be_kept(account).await?;
+        self.is_not_known_to_be_kept(account).await
+    }
+
+    async fn reader_can_begin(&self, account: &AccountView, asks: &store::Asks) -> Reply<LookedAt> {
+        self.reader_known_to_fit(account, asks).await?;
         self.ask_before_start(&account.id).await?;
         self.name_when_asked(&account.id).await?;
         self.can_ask(account, asks, For::Start).await?;

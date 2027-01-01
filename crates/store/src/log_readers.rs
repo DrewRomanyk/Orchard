@@ -312,6 +312,18 @@ impl Reader {
             Ok(agent) => agent,
             Err(why) => return Ok(Err(why.into())),
         };
+        Ok(self
+            .may_dispatch(tx, project, agent.policy)
+            .await?
+            .map(|()| agent))
+    }
+
+    pub(crate) async fn may_dispatch(
+        &self,
+        tx: &mut SqliteConnection,
+        project: &str,
+        policy: RoutePolicy,
+    ) -> Result<std::result::Result<(), String>> {
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
@@ -323,7 +335,7 @@ impl Reader {
             )));
         }
         let trigger = Trigger::LogsBeforeStep;
-        let (account, policy) = (&self.account, agent.policy);
+        let account = &self.account;
         let may = dispatch(
             tx,
             &self.space,
@@ -347,7 +359,7 @@ impl Reader {
         let newest = Newest::read(tx, &self.space, &self.phase, account).await?;
         let why = "Orchard has not confirmed yet that the agent before it ended.";
         Ok(match newest.settled && newest.is_proven {
-            true => Ok(agent),
+            true => Ok(()),
             false => Err(why.into()),
         })
     }

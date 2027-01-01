@@ -24,6 +24,84 @@ use serde_json::{Value, json};
 use shop::*;
 
 #[test]
+fn resume_only_lists_a_flag_that_can_go_ahead() {
+    for stop in [
+        "newer design",
+        "flag paused",
+        "withdrawn",
+        "not merged",
+        "none",
+    ] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        if stop != "not merged" {
+            shop.merged(&task);
+            shop.passes(HOUR, 0.01);
+            until_share(&shop, &host, &task, 10);
+        } else {
+            until_state(&host, &task, "waits");
+        }
+        let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+        let pause = format!("{project}/pause");
+        host.tap(&pause, &json!({"newest":0}));
+        match stop {
+            "newer design" => {
+                let new = shop
+                    .design()
+                    .replace("Navigation only.", "Navigation and search.");
+                host.tap(
+                    &format!("/api/tasks/{task}/design"),
+                    &json!({"after":1,"text":new}),
+                );
+            }
+            "flag paused" => {
+                taps(&host, &rollout(&host, &task), "pause");
+            }
+            "withdrawn" => {
+                taps(&host, &rollout(&host, &task), "leave");
+            }
+            _ => {}
+        }
+        let page = host.get(&pause);
+        let listed = page["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|one| one["taskId"] == task);
+        host.tap(
+            &format!("{project}/go-on"),
+            &json!({"pause":page["newest"],"starts":[]}),
+        );
+        shop.passes(DAY + HOUR, 0.01);
+        match stop {
+            "newer design" => {
+                until_seen(&host, &task, |one| {
+                    text(&one["now"]).contains("newer version")
+                });
+            }
+            "flag paused" => {
+                until_seen(&host, &task, |one| one["paused"] == true);
+            }
+            "withdrawn" => {
+                until_state(&host, &task, "left");
+            }
+            "not merged" => {
+                until_state(&host, &task, "waits");
+            }
+            _ => {
+                until_share(&shop, &host, &task, 100);
+            }
+        }
+        assert_eq!(shop.flag().1 == 100, stop == "none", "{stop}");
+        assert_eq!(listed, shop.flag().1 == 100, "{stop}: {page}");
+        host.stop();
+    }
+}
+
+#[test]
 fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     let shop = Shop::new();
     let host = shop.host();

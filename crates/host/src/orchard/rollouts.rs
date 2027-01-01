@@ -77,7 +77,7 @@ pub(super) struct Way {
     with: Values,
     shows: BTreeMap<String, String>,
     set: Effective,
-    digest: String,
+    pub(super) digest: String,
 }
 
 impl Way {
