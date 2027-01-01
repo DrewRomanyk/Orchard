@@ -5,7 +5,8 @@ import { Button } from "../components/button.tsx";
 import { ChangedLine, Inert } from "../text/Text.tsx";
 import { More, When } from "../ui/parts.tsx";
 import { useHost, useRead, useSay } from "../ui/use.ts";
-import { checksOf, decoded, lineCounts, partNotice, reviewsOf, waiting, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
+import { checksOf, decoded, lineCounts, outcomes, partNotice, reviewGroups, reviewsOf, waiting, type Review, type Item, type Part, type Parts, type Section } from "../ui/review.ts";
+import { ReviewCounts } from "../ui/ReviewCounts.tsx";
 import { LinkOutside } from "./OpenLink.tsx";
 
 export function Revision({ value }: { value: string }) {
@@ -55,6 +56,7 @@ function Comment({ entry, artifact }: { entry: ArtifactEntry; artifact: Artifact
 }
 
 function Checks({ artifact, part }: { artifact: Artifact; part: Part | undefined }) {
+  const counts = outcomes(artifact, "checks");
   const { visible, folded } = checksOf(part?.items ?? []);
   if (!visible.length && !folded.length && !partNotice("checks", part)) return null;
   const list = (items: Item[]) => <ul className="grid w-full list-none divide-y divide-border/60">{items.map((item, i) => (
@@ -63,10 +65,10 @@ function Checks({ artifact, part }: { artifact: Artifact; part: Part | undefined
       <span className={item.result === "failed" ? "font-semibold text-destructive" : item.result === "passed" ? "text-done" : "text-muted-foreground"}><Inert text={item.result ?? "unknown"} /></span>
     </li>
   ))}</ul>;
-  return <Block title="Checks">
+  return <Block title="Checks" count={<ReviewCounts counts={counts} />}>
     <Notice name="checks" part={part} />
     {visible.length > 0 && list(visible)}
-    {folded.length > 0 && <More title={`${folded.length} passed`}>{() => list(folded)}</More>}
+    {folded.length > 0 && <More title="Passed checks" summaryClassName="text-xs font-normal text-muted-foreground">{() => list(folded)}</More>}
   </Block>;
 }
 
@@ -92,15 +94,15 @@ function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Pa
   const rows = reviewsOf(parts, artifact.entries, names, approval);
   const notices = (["reviewers", "votes"] as const).filter((name) => supported.includes(name) && partNotice(name, parts[name]));
   if (!rows.length && !notices.length) return null;
-  return <Block title="Reviews">
-    {notices.map((name) => <Notice key={name} name={name} part={parts[name]} />)}
-    {rows.length > 0 && <ul className="grid list-none divide-y divide-border/60">{rows.map(({ name, pending, votes, requests, waiting: owed }, index) => (
+  const counts = outcomes(artifact, "review");
+  const { visible, folded } = counts.length ? reviewGroups(rows, artifact.version) : { visible: rows, folded: [] };
+  const list = (group: Review[]) => <ul className="grid w-full list-none divide-y divide-border/60">{group.map(({ name, pending, votes, requests, waiting: owed }, index) => (
       <li key={index} className="grid gap-1 py-1.5">
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-medium"><Inert text={name} /></span>
           <div className="grid gap-1 text-right">
             {waiting(pending, owed) && <span>{waiting(pending, owed)}</span>}
-            {votes.map((vote, i) => <span key={i}>
+            {votes.map((vote, i) => <span key={i} className={vote.vote === "opposed" ? "font-semibold text-destructive" : undefined}>
               <Inert text={voteText(vote)} />{vote.counts === "no" && " · doesn’t count"}
               <Older version={vote.version} artifact={artifact} />
             </span>)}
@@ -111,7 +113,11 @@ function Reviews({ artifact, parts, supported }: { artifact: Artifact; parts: Pa
           <Older version={entry.about} artifact={artifact} />
         </p>)}
       </li>
-    ))}</ul>}
+    ))}</ul>;
+  return <Block title="Reviews" count={<ReviewCounts counts={counts} />}>
+    {notices.map((name) => <Notice key={name} name={name} part={parts[name]} />)}
+    {visible.length > 0 && list(visible)}
+    {folded.length > 0 && <More title="Approvals" summaryClassName="text-xs font-normal text-muted-foreground">{() => list(folded)}</More>}
   </Block>;
 }
 

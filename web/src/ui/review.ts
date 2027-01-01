@@ -1,4 +1,4 @@
-import type { ArtifactEntry } from "../api/types.ts";
+import type { ArtifactEntry, ArtifactSummary } from "../api/types.ts";
 
 export type Section = "diff" | "checks" | "reviewers" | "votes" | "discussion" | "targets";
 export type Subject = { type: "team" | "person"; id: string };
@@ -26,11 +26,29 @@ export function partNotice(name: Section, part: Part | undefined) {
   }
 }
 
+export type Outcome = { label: string; count: number; bad?: boolean };
+
+export function outcomes(artifact: Pick<ArtifactSummary, "state" | "reviewCounts">, field: string | undefined): Outcome[] {
+  const totals = artifact.reviewCounts;
+  if (!totals || artifact.state !== "known") return [];
+  const counts: Outcome[] = [];
+  if (field === "checks") {
+    if (totals.failed) counts.push({ label: "failed", count: totals.failed, bad: true });
+    if (totals.running) counts.push({ label: "running", count: totals.running });
+    if (totals.passed) counts.push({ label: "passed", count: totals.passed });
+  } else if (field === "review" && totals.opposed) {
+    counts.push({ label: totals.opposed === 1 ? "asks for changes" : "ask for changes", count: totals.opposed, bad: true });
+    if (totals.approved) counts.push({ label: "approved", count: totals.approved });
+  }
+  return counts;
+}
+
 export function checksOf(items: Item[]) {
   const passed = items.filter((item) => item.result === "passed");
-  const visible = items.filter((item) => item.result !== "passed" || passed.length <= 5);
+  const fold = passed.length > 5 || items.some((item) => item.result === "failed");
+  const visible = items.filter((item) => !fold || item.result !== "passed");
   visible.sort((a, b) => Number(b.result === "failed") - Number(a.result === "failed"));
-  return { visible, folded: passed.length > 5 ? passed : [] };
+  return { visible, folded: fold ? passed : [] };
 }
 
 export type Review = { name: string; waiting?: boolean | undefined; pending?: Item; votes: Item[]; requests: ArtifactEntry[] };
@@ -59,6 +77,18 @@ export function waiting(item: Item | undefined, approval?: boolean) {
   if (approval ?? item?.requested) return "waiting";
   if (item?.required === "yes") return item.requested === false ? "required, not asked yet" : "required";
   return undefined;
+}
+
+/** Keep requests and disputed votes visible when folding approvals. */
+export function reviewGroups(rows: Review[], version: string | undefined) {
+  const opposed: Review[] = [], other: Review[] = [], approved: Review[] = [];
+  for (const row of rows) {
+    const current = row.votes.filter((item) => (!item.version || item.version === version) && item.counts !== "no");
+    if (current.some((item) => item.vote === "opposed")) opposed.push(row);
+    else if (current.length && current.every((item) => item.vote === "approved") && !waiting(row.pending, row.waiting)) approved.push(row);
+    else other.push(row);
+  }
+  return { visible: [...opposed, ...other], folded: approved };
 }
 
 export function lineCounts(items: Item[]) {
