@@ -221,6 +221,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
           <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-5 px-(--gutter) pt-4 pb-10 @2xl:pt-7">
             <Head task={whole} accounts={accounts} />
             <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
+            {task.mergeHistory && <section aria-label="Merge history">{task.mergeHistory.map((line, index) => <p key={index}>{line}</p>)}</section>}
             <Covered value={covers}>
               <Place id="task" />
               {dropped && <Dropped task={whole} />}

@@ -13,6 +13,7 @@ mod came_back;
 mod checks;
 mod checks_accept;
 mod commands;
+mod confirmed_actions;
 mod contained;
 mod conversations;
 mod copy;
@@ -39,6 +40,7 @@ mod left_out;
 mod limits;
 mod lines;
 mod log_readers;
+mod merge_yes;
 mod needs_person;
 mod optional;
 mod overrides;
@@ -108,6 +110,7 @@ pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use checks_accept::ToAccept;
 pub use commands::{Refusal, Tap, Tapped};
+pub use confirmed_actions::{Confirmation, ConfirmedStep};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
@@ -148,6 +151,7 @@ pub use limits::{
 };
 pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
+pub use merge_yes::{MergeBasis, MergeChoice, MergeSubject, MergeTarget, ReviewAt};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
@@ -1128,7 +1132,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
             'task_results','step_results','unfinished_reviews','accepted_tasks','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
             'artifacts_of_tasks')
-        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done')",
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done','merge_yes_reopened')",
     )
     .fetch_all(&mut *tx)
     .await?;

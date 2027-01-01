@@ -1,0 +1,96 @@
+[
+  {
+    "acceptance": "Accepts this result.",
+    "account": "owner",
+    "base": "main",
+    "changes": {
+      "files": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "src/lib.rs",
+          "removed": 0
+        },
+        {
+          "added": 1,
+          "patch": "+x",
+          "path": "src/lib.rs",
+          "removed": 0
+        }
+      ],
+      "from": "c0",
+      "more": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "tools/run",
+          "removed": 0
+        }
+      ],
+      "of": "c1",
+      "to": "c1"
+    },
+    "checks": "Passed",
+    "conditions": "Waits for the checks.",
+    "design": 1,
+    "evidence": [],
+    "gaps": [],
+    "head": "head",
+    "hold": "On hold.",
+    "method": "squash",
+    "number": 4,
+    "repository": "a/b",
+    "resultId": "r1",
+    "reviews": "Clear",
+    "shown": "this",
+    "summary": "Done",
+    "taskId": "t1",
+    "tip": "tip"
+  },
+  {
+    "acceptance": "Accepts this result.",
+    "account": "owner",
+    "base": "main",
+    "changes": {
+      "files": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "src/lib.rs",
+          "removed": 0
+        },
+        {
+          "added": 1,
+          "patch": "+x",
+          "path": "src/lib.rs",
+          "removed": 0
+        }
+      ],
+      "from": "c0",
+      "more": [
+        {
+          "added": 1,
+          "becomes": "program",
+          "path": "tools/run",
+          "removed": 0
+        }
+      ],
+      "of": "c1",
+      "to": "c1"
+    },
+    "checks": "Passed",
+    "conditions": "Waits for the checks.",
+    "design": 1,
+    "evidence": [],
+    "gaps": [],
+    "head": "head",
+    "method": "squash",
+    "number": 4,
+    "repository": "a/b",
+    "resultId": "r1",
+    "reviews": "Clear",
+    "summary": "Done",
+    "taskId": "t1",
+    "tip": "tip"
+  }
+]
