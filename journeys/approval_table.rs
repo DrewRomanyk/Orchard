@@ -944,6 +944,8 @@ fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
 }
 
 fn stored_rule(case: &str) {
+    let resume = case == "resume with missing type";
+    let case = if resume { "type missing" } else { case };
     let (desk, host, project) = begun(None);
     works(&desk, "", None);
     allow(&host, &project, ("by_itself", false, false));
@@ -1036,6 +1038,9 @@ fn stored_rule(case: &str) {
             .map(|a| format!("{} {}", a["action"], a["state"]))
             .collect::<Vec<_>>()
     };
+    if resume {
+        pause(&host, &project);
+    }
     let page = returned::back(&host, &task, TWO_CHANGES);
     let lines = returned::plan(&host, &task, &page);
     assert_eq!(lines.len(), 1, "{case}: {lines:?}");
@@ -1095,6 +1100,14 @@ fn stored_rule(case: &str) {
             assert_eq!(row["task"], "Can't tell", "{case}: {row}");
         }
     }
+    if resume {
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        let line = &plan["actions"][0];
+        assert_eq!(line["taskId"], task, "{plan}");
+        assert!(text(&line["says"]).contains("merge"), "{plan}");
+        go_on(&host, &project);
+        assert_eq!(desk.merges(), 0);
+    }
     match case {
         "closed" => at_github(&desk, |one| one["state"] = "open".into()),
         "type changed" => {
@@ -1115,6 +1128,9 @@ fn stored_rule(case: &str) {
         until(action, || !acted().is_empty());
         assert_eq!(acted().len(), 1);
         assert_eq!(host.get(&path)["actions"][0]["action"], action);
+        if resume {
+            until("the existing request merged", || desk.merges() == 1);
+        }
     } else {
         assert_eq!(desk.merges(), 0);
     }
@@ -1166,6 +1182,7 @@ fn stored_rule_when_only_another_repository_allows_it() {
 enum Return {
     Restart,
     Resume,
+    ResumeBeforeRestart,
     Interrupted,
 }
 
@@ -1258,9 +1275,38 @@ fn unavailable_opening(named: bool, when: Return, following: Option<&str>) {
         assert!(text(&lines[0]["says"]).contains(action), "{lines:?}");
         assert_eq!(host.action_row(&task, action)["task"], "Can't tell");
     }
+    let forecast = |missing: bool| {
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        if interrupted {
+            assert_eq!(plan["sendings"][0]["taskId"], task, "{plan}");
+        }
+        let line = &plan["actions"][0];
+        assert_eq!(line["taskId"], task, "{plan}");
+        let says = text(&line["says"]);
+        if !interrupted {
+            assert!(
+                says.contains("open") && says.contains("tide/timer"),
+                "{plan}"
+            );
+            if missing {
+                assert!(says.contains("can't be checked"), "{plan}");
+            }
+        }
+        if let Some(action) = following {
+            assert!(says.contains(action), "{plan}");
+        }
+    };
+    if paused {
+        forecast(true);
+    }
+    if when == Return::ResumeBeforeRestart {
+        go_on(&host, &project);
+        assert!(desk.asked("create").is_empty());
+    }
     fs::write(&file, &was).unwrap();
     until("the same type again", agreed);
-    let host = if paused {
+    let host = if matches!(when, Return::Resume | Return::Interrupted) {
+        forecast(false);
         go_on(&host, &project);
         host
     } else {
@@ -1308,4 +1354,19 @@ fn unavailable_opening_names_the_merge_after_an_interrupted_send() {
 #[test]
 fn unavailable_opening_names_other_automatic_actions() {
     unavailable_opening(false, Return::Resume, Some("comment"));
+}
+
+#[test]
+fn resume_previews_an_existing_request_without_its_type() {
+    stored_rule("resume with missing type");
+}
+
+#[test]
+fn resume_previews_an_opening_before_its_type_returns() {
+    unavailable_opening(true, Return::ResumeBeforeRestart, Some("merge"));
+}
+
+#[test]
+fn resume_previews_a_merge_after_opening_with_the_type_back() {
+    unavailable_opening(true, Return::Resume, Some("merge"));
 }
