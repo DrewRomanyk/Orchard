@@ -157,6 +157,20 @@ test.describe("while the page still loads after a tap of the owner", () => {
   // A request can go past `page.route` while the service worker takes the page over.
   test.use({ serviceWorkers: "block" });
 
+  test("Resume lists stopped repairs separately and starts no agent for them", async ({ page, orchard }) => {
+    const { mock } = orchard;
+    mock.pause("prj-orchard");
+    const one = { taskId: "t-logs", title: mock.task("t-logs").title, why: "Pausing the project ended the repair permission." };
+    await page.route("**/api/projects/prj-orchard/pause", (route) => route.fulfill({ json: { newest: 1, running: [], starts: [], goesOn: [], stoppedRepairs: [one] } }));
+    await orchard.open("projects/prj-orchard");
+    await expect(card(page).getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect(card(page)).toContainText(one.why);
+    await expect(card(page).getByRole("link", { name: one.title })).toHaveAttribute("href", /#\/tasks\/t-logs$/);
+    await expect(card(page)).not.toContainText(/May go on after Resume|Nothing is waiting/);
+    await expect(card(page).getByRole("button", { name: "Resume", exact: true })).toBeEnabled();
+    await audit(page);
+  });
+
   test("Resume shows each action even when no agent starts", async ({ page, orchard }) => {
     const { mock } = orchard;
     mock.pause("prj-orchard");

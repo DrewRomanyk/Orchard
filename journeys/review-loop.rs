@@ -1078,6 +1078,25 @@ fn resume_cannot_offer_a_limited_repair_whose_permission_the_pause_ended() {
 }
 
 #[test]
+fn resume_names_a_repair_that_was_waiting_for_a_budget_or_a_try() {
+    for wait in ["budget_pause", "tries_pause"] {
+        review_permissions(Some(true), Some(wait));
+    }
+}
+
+fn stopped_on_resume(shown: &Value, task: &str) {
+    assert_eq!(shown["starts"], json!([]), "{shown}");
+    assert_eq!(shown["goesOn"], json!([]), "{shown}");
+    let stopped = &shown["stoppedRepairs"];
+    assert_eq!(stopped.as_array().map(Vec::len), Some(1), "{shown}");
+    assert_eq!(stopped[0]["taskId"], task);
+    assert_eq!(
+        stopped[0]["why"],
+        "Pausing the project ended the repair permission."
+    );
+}
+
+#[test]
 fn two_small_requests_both_have_an_outcome_after_the_draft_moves() {
     review_permissions(Some(true), Some("two"));
 }
@@ -1293,12 +1312,12 @@ finish
     let question = matches!(stop, Some("question" | "question_end"));
     let reset = stop.is_some_and(|s| s.starts_with("reset"));
     let wait = match stop {
-        Some("tries_return") => Some((
+        Some("tries_return" | "tries_pause") => Some((
             "tries",
             "No tries remain for this repair.",
             "UPDATE beforehand SET tries=0",
         )),
-        Some("budget_spent") => Some((
+        Some("budget_spent" | "budget_pause") => Some((
             "spent",
             "The budget is spent.",
             "UPDATE accounts SET budget='spent' WHERE id='stand-in'",
@@ -1712,6 +1731,12 @@ finish
                 place.rows("SELECT waiting FROM review_referrals WHERE thread='thread-0'"),
                 [why]
             );
+            if matches!(stop, Some("budget_pause" | "tries_pause")) {
+                let path = format!("/api/projects/{project}/pause");
+                orchard.tap(&path, &json!({"newest":0}));
+                stopped_on_resume(&orchard.get(&path), &task);
+                return;
+            }
             orchard.stop();
             place.rows("DROP TRIGGER make_repair_wait");
             if why == "tries" {
@@ -1784,7 +1809,7 @@ finish
             if stop == Some("manual_pause") {
                 let path = format!("/api/projects/{project}/pause");
                 let paused = orchard.tap(&path, &json!({"newest":0}));
-                assert_eq!(orchard.get(&path)["starts"], json!([]));
+                stopped_on_resume(&orchard.get(&path), &task);
                 orchard.tap(
                     &format!("/api/projects/{project}/go-on"),
                     &json!({"pause":paused["paused"]["number"],"starts":[]}),
@@ -1894,6 +1919,7 @@ finish
                 let shown = orchard.get(&path);
                 assert_eq!(shown["starts"], json!([]), "{shown}");
                 assert_eq!(shown["goesOn"], json!([]), "{shown}");
+                stopped_on_resume(&shown, &task);
                 assert!(!shown.to_string().contains(REVIEW_ACTIONS[2]));
                 orchard.tap(
                     &format!("/api/projects/{project}/go-on"),

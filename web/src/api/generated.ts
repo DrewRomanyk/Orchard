@@ -4228,6 +4228,8 @@ export type Pausing = {
   sendings?: Array<SendingThen>,
   /** Other work that can go ahead without another tap. */
   actions?: Array<WouldGoOn>,
+  /** These still need the owner after Resume. They never count as starts. */
+  stoppedRepairs?: Array<StoppedRepair>,
 };
 
 export type Phase = {
@@ -6378,6 +6380,12 @@ export type StopTrial = {
   trialId: string,
 };
 
+export type StoppedRepair = {
+  taskId: string,
+  title: string,
+  why: string,
+};
+
 /** What takes room on the disk of this computer. */
 export type Storage = {
   /** Where all of it lies. */
@@ -7687,7 +7695,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector"],
   PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
-  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen", sendings: "SendingThen", actions: "WouldGoOn" },
+  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen", sendings: "SendingThen", actions: "WouldGoOn", stoppedRepairs: "StoppedRepair" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", requestChecks: "RequestChecks", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },

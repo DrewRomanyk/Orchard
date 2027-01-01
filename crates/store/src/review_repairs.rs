@@ -633,6 +633,70 @@ pub(crate) async fn missed_replies(
 }
 
 impl Store {
+    /// Resume cannot bring back a repair permission. Show the owner both work
+    /// that stopped and requests that never got as far as reserving a worker.
+    pub async fn stopped_repairs(
+        &self,
+        space: &str,
+        project: &str,
+        tasks: &[crate::TaskLine],
+    ) -> Result<Vec<(String, &'static str)>> {
+        use orchard_core::phase::Status;
+        let mut tx = self.0.begin().await?;
+        let mut stopped = std::collections::BTreeSet::new();
+        let phases: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT p.task,p.id,max(w.generation) FROM phases p
+             JOIN workers w ON w.space=p.space AND w.phase=p.id
+             WHERE p.space=?1 AND p.project=?2 AND p.id IN (
+                 SELECT phase FROM review_repairs WHERE space=?1
+                 UNION SELECT phase FROM repair_rechecks WHERE space=?1)
+             GROUP BY p.task,p.id",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (task, phase, generation) in phases {
+            let step = tasks
+                .iter()
+                .find(|t| t.id == task)
+                .and_then(|t| t.phases.iter().find(|p| p.id == phase));
+            if step.is_some_and(|p| {
+                matches!(
+                    p.status,
+                    Status::Stopped | Status::Continue | Status::Waits | Status::Asks
+                )
+            }) && let Some(why) =
+                repair_stop(&mut tx, space, &task, &phase, generation, None).await?
+            {
+                stopped.insert((task, why));
+            }
+        }
+        let waiting: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT DISTINCT a.task,a.number FROM review_referrals o
+             JOIN review_rights a ON a.space=o.space AND a.number=o.allowed_by
+             JOIN repair_rights arm ON arm.number=a.number
+             JOIN tasks t ON t.space=a.space AND t.id=a.task
+             JOIN review_questions q ON q.space=o.space AND q.seq=o.seq
+             JOIN review_batches b ON b.space=q.space AND b.id=q.batch AND b.allowed_by=a.number
+             JOIN results r ON r.space=b.space AND r.id=b.result AND NOT r.superseded
+             WHERE o.space=?1 AND t.project=?2 AND o.waiting IS NOT NULL
+               AND q.opinion='inside' AND q.ended IS NULL AND q.action IS NULL
+               AND NOT EXISTS (SELECT 1 FROM link_news n WHERE n.space=o.space
+                 AND n.link=b.link AND n.seq=o.seq AND n.state='dismissed')",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (task, grant) in waiting {
+            if let Permission::Stopped(why) = standing(&mut tx, space, Scope::Grant(grant)).await? {
+                stopped.insert((task, why));
+            }
+        }
+        Ok(stopped.into_iter().collect())
+    }
+
     pub async fn repair_history(&self, space: &str, task: &str) -> Result<Vec<RepairHistory>> {
         let rows=sqlx::query("SELECT f.seq,f.phase,f.generation,b.result AS previous,f.taken_over,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
           coalesce(n.by_name,n.by_id) AS writer, n.text, a.version AS draft,
@@ -1069,6 +1133,7 @@ mod tests {
                         ".repair_history(",
                         "::missed_replies(",
                         ".missed_replies",
+                        ".stopped_repairs(",
                         ".leave_repair(",
                         ".pending_reviews(",
                         ".send_review_answer(",
@@ -1106,6 +1171,8 @@ mod tests {
             ("store/review_repairs::repair_stop", "standing("),
             ("store/review_repairs::missed_replies", "standing("),
             ("store/read::summaries", "::missed_replies("),
+            ("store/review_repairs::stopped_repairs", "standing("),
+            ("host/orchard/owner::pausing", ".stopped_repairs("),
             ("store/approval::review_rules", "standing("),
             ("store/beforehand::select", "standing("),
             ("store/beforehand::start_approved", "::recheck("),

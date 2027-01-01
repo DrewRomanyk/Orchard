@@ -476,6 +476,14 @@ sent! {
         sendings: Vec<SendingThen>,
         /// Other work that can go ahead without another tap.
         actions: Vec<WouldGoOn>,
+        /// These still need the owner after Resume. They never count as starts.
+        stopped_repairs: Vec<StoppedRepair>,
+    }
+
+    struct StoppedRepair {
+        task_id: Id,
+        title: String,
+        why: String,
     }
 
     struct SendingThen {

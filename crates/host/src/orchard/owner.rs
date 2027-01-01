@@ -2207,6 +2207,19 @@ impl OwnerDesk for Orchard {
         }
         let mut now = show::pausing(&view.pause, running, starts, goes_on, sendings, &tasks);
         now.actions = (!actions.is_empty()).then_some(actions);
+        if view.pause.now.is_some() {
+            let stopped = self.store.stopped_repairs(SPACE, project, &tasks).await?;
+            now.stopped_repairs = (!stopped.is_empty()).then(|| {
+                stopped
+                    .into_iter()
+                    .map(|(task_id, why)| StoppedRepair {
+                        title: show::title_of(&tasks, &task_id),
+                        task_id,
+                        why: why.into(),
+                    })
+                    .collect()
+            });
+        }
         let waits = self.live.did_not_begin();
         for one in &mut now.running {
             let is_it = |(phase, generation): &(String, i64)| {

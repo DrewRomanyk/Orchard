@@ -651,6 +651,16 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         onto,
     };
     let mut resumes = pausing();
+    add(
+        "StoppedRepair",
+        resumes
+            .stopped_repairs
+            .take()
+            .unwrap()
+            .iter()
+            .map(json)
+            .collect(),
+    );
     resumes.sendings = Some(vec![sending(None)]);
     resumes.actions = Some(vec![WouldGoOn {
         asks_again: None,

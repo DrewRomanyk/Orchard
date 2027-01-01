@@ -2433,6 +2433,7 @@ pub fn pausing(
         starts,
         goes_on,
         actions: None,
+        stopped_repairs: None,
         sendings: (!sendings.is_empty()).then(|| {
             sendings
                 .into_iter()

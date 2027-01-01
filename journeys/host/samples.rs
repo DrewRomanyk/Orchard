@@ -1136,6 +1136,11 @@ pub fn pausing() -> Pausing {
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
         sendings: None,
         actions: None,
+        stopped_repairs: Some(vec![StoppedRepair {
+            task_id: s("t-1"),
+            title: s("Quiet hours"),
+            why: s("Pausing the project ended the repair permission."),
+        }]),
     }
 }
 
