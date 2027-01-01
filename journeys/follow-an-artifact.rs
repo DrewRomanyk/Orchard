@@ -2540,3 +2540,53 @@ async fn allowing_files_never_rebinds_an_unseen_override() -> Result<()> {
     assert_eq!(desk.overrides("home").await?[0].files, "after");
     Ok(())
 }
+
+#[tokio::test]
+async fn adopting_review_keeps_unseen_comments_and_their_delivery() -> Result<()> {
+    for sent in [false, true] {
+        for account in ["login", "example.org/user-7"] {
+            for window in ["same", "partial", "missing"] {
+                let desk = Desk::open().await?;
+                let (worker, ids) = desk.working("write").await?;
+                let id = &ids.artifact;
+                let mut files = letters("files");
+                let mut note = first().remark("note", "writer", "Check the total").look();
+                note.acts_as = Some("login".into());
+                if sent {
+                    assert_eq!(
+                        desk.wait(&worker, (&ids, 1), &["remarked"], 1).await?,
+                        Waiting::Began
+                    );
+                }
+                outside::see_as(&desk, ("home", id), 2, &files, &note).await?;
+                let seq = desk.artifact("home", id).await?.unwrap().news[0].id;
+                if sent {
+                    done(
+                        desk.handle_news(tap("home"), &ids.link, &[seq], true)
+                            .await?,
+                    );
+                    assert_eq!(desk.end(MINUTE).await?, ["write"]);
+                }
+                let queues = desk.queues("write").await?;
+                files.review = true;
+                files.digest = "new files".into();
+                note.acts_as = Some(account.into());
+                if window != "same" {
+                    note.reading.entries.clear();
+                    note.signed.clear();
+                    note.reading.more = window == "partial";
+                }
+                for now in [2 * MINUTE, 3 * MINUTE] {
+                    outside::see_as(&desk, ("home", id), now, &files, &note).await?;
+                    let shown = desk.artifact("home", id).await?.unwrap();
+                    assert!(shown.news.iter().any(|n| n.id == seq));
+                    assert_eq!(shown.artifact.unseen, 1);
+                    assert_eq!(desk.queues("write").await?, queues);
+                    assert_eq!(desk.news_for_owner("home").await?.len(), usize::from(!sent));
+                    assert_eq!(desk.to_continue("home").await?.len(), usize::from(sent));
+                }
+            }
+        }
+    }
+    Ok(())
+}

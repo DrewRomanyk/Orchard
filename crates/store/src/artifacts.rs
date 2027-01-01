@@ -765,10 +765,13 @@ async fn keep_reading(
     let denied = row.try_get::<bool, _>("access_denied")?;
     let previous = row.try_get::<Option<&str>, _>("review_entries")?;
     let tracks_access = kind.review || previous.is_some() || denied;
-    let account_changed = tracks_access
-        && !first
-        && (previous.is_none()
-            || row.try_get::<Option<&str>, _>("acts_as")? != look.acts_as.as_deref());
+    // Adopting review support may replace a login with an ID. Keep pending news
+    // until an actual refusal or a switch between accounts tracked by the reader.
+    let account_changed = !first
+        && match previous {
+            Some(_) => row.try_get::<Option<&str>, _>("acts_as")? != look.acts_as.as_deref(),
+            None => denied,
+        };
     let access_changed = denied || account_changed;
     let ids = (tracks_access || !reading.more).then(|| {
         json(
