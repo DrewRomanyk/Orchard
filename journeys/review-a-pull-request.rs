@@ -714,8 +714,36 @@ fn a_new_commit_has_only_a_linked_one_off_and_a_changed_reader_needs_permission(
     assert_eq!(host.task(id)["review"]["follow"]["status"], "expired");
     let check = format!("/api/tasks/{id}/follow/check");
     host.refused(&check, &json!({}));
+    let held = place.path("held");
+    fs::write(
+        place.path("reply"),
+        json!({"gone":"Deleted","hold":held}).to_string(),
+    )
+    .unwrap();
     host.tap(&check, &json!({"renew":renewal}));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !held.exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the renewed read never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let source = place.data().join("kinds/review/read.mjs");
+    let original = fs::read(&source).unwrap();
+    fs::write(&source, "throw Error('changed')").unwrap();
+    fs::remove_file(held).unwrap();
+    let expired = wait_follow(&host, id, "status", "expired");
+    assert!(expired["review"]["follow"].get("renew").is_none());
+    fs::write(&source, original).unwrap();
+    let restored = host.task(id);
+    assert_eq!(restored["review"]["follow"]["status"], "expired");
+    host.refused(&check, &json!({"renew":renewal}));
     reply("reader", "closed", 1);
+    host.tap(
+        &check,
+        &json!({"renew":restored["review"]["follow"]["renew"]}),
+    );
     wait_follow(&host, id, "status", "reopened");
     reply("reader", "closed", 0);
     host.refused(&check, &json!({"renew":renewal}));

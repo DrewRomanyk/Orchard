@@ -13,11 +13,14 @@ pub struct Evidence {
 impl Evidence {
     /// A later paste cannot turn a delayed open answer into another opening.
     pub fn after_end(&self, previous: &Self) -> bool {
+        if let Some(old) = previous.changed
+            && self.changed.is_none_or(|new| new <= old)
+        {
+            return false;
+        }
         match (previous.opening, self.opening) {
             (Some(old), Some(new)) => new > old,
-            (None, None) => {
-                matches!((previous.changed, self.changed), (Some(old), Some(new)) if new > old)
-            }
+            (None, None) => previous.changed.is_some(),
             _ => false,
         }
     }
@@ -231,6 +234,15 @@ mod tests {
         for time in [None, Some(9), Some(10), Some(11)] {
             open.changed = time;
             assert_eq!(open.after_end(&old), time == Some(11));
+            let next = Evidence {
+                opening: Some(1),
+                ..open.clone()
+            };
+            let prior = Evidence {
+                opening: Some(0),
+                ..old.clone()
+            };
+            assert_eq!(next.after_end(&prior), time == Some(11));
         }
         assert!(!open.after_end(&Evidence {
             changed: None,

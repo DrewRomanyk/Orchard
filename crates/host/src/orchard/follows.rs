@@ -268,15 +268,13 @@ impl Orchard {
         let Some(known) = self.review_source(project).await? else {
             return Ok(None);
         };
-        let Some(kept) = reviews::kept(&self.own_pack().await?) else {
+        let Ok(pack) = self.own_pack().await else {
             return Ok(None);
         };
-        let Some(current) = terms(
-            &known,
-            &kept.fingerprint,
-            &place(project).ok_or_else(changed)?,
-            &previous.link,
-        ) else {
+        let (Some(kept), Some(place)) = (reviews::kept(&pack), place(project)) else {
+            return Ok(None);
+        };
+        let Some(current) = terms(&known, &kept.fingerprint, &place, &previous.link) else {
             return Ok(None);
         };
         if current.artifact_type != previous.artifact_type
