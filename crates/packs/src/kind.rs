@@ -313,6 +313,7 @@ pub enum Seen {
     /// Nobody could read it. That says nothing about it. It can name a time before which nobody
     /// should ask again.
     Unknown(String, Option<String>),
+    Denied(String, Option<String>),
     Gone(String),
 }
 
@@ -1450,6 +1451,12 @@ impl Kind {
     }
 
     fn seen(&self, asked: &ToLook, mut line: Line) -> Result<Seen, String> {
+        let denied = self.supports.is_some()
+            && line.contains_key("unknown")
+            && line.get("denied") == Some(&Json::Bool(true));
+        if denied {
+            line.remove("denied");
+        }
         let not_before = match line.contains_key("unknown") {
             true => line.remove("notBefore").as_ref().map(time_of).transpose()?,
             false => None,
@@ -1460,6 +1467,7 @@ impl Kind {
         };
         match &*answer {
             "reading" => Ok(Seen::Reading(Box::new(self.reading(asked, &body)?))),
+            "unknown" if denied => Ok(Seen::Denied(says(&body)?, not_before)),
             "unknown" => Ok(Seen::Unknown(says(&body)?, not_before)),
             "gone" => Ok(Seen::Gone(says(&body)?)),
             _ => Err(other(&answer)),
@@ -1552,7 +1560,13 @@ impl Kind {
         })?;
         let acts_as = body
             .get("actsAs")
-            .map(|name| prose(name, "actsAs", NAME))
+            .map(|name| {
+                if self.supports_part("diff") {
+                    line_of(Some(name), "actsAs", NAME)
+                } else {
+                    prose(name, "actsAs", NAME).map(|text| one_line(&text))
+                }
+            })
             .transpose()?;
         let parts = body.get("parts");
         let parts = parts
@@ -1567,7 +1581,7 @@ impl Kind {
             )?),
             link: link_of(body.get("link"))?,
             place: self.place_of(body.get("place"))?,
-            acts_as: acts_as.map(|name| one_line(&name)),
+            acts_as,
             reading: Reading {
                 version,
                 source_at: body.get("changedAt").map(changed_at).transpose()?,

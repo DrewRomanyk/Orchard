@@ -17,10 +17,8 @@ struct Comparison {
     number: i64,
 }
 
-pub(super) struct CachedDiff {
-    comparison: Comparison,
-    part: String,
-}
+type Opening = tokio::sync::OnceCell<Option<String>>;
+pub(super) type OpenDiffs = BTreeMap<(String, String, i64), std::sync::Weak<Opening>>;
 
 fn stale() -> Refusal {
     outdated("Could not read this comparison. Check the artifact and try again.")
@@ -40,7 +38,8 @@ impl Comparison {
     fn shown(known: &Known, view: &ArtifactView, link: &str, reading: i64) -> Reply<Self> {
         if !known.kind.supports_part("diff")
             || view.digest != known.digest
-            || (known.kind.token.is_some() && view.acts_as.is_none())
+            || (known.kind.token.is_some()
+                && view.acts_as.as_ref().is_none_or(|id| id.trim().is_empty()))
             || view.gone
             || view.why.is_some()
             || view.version.is_empty()
@@ -78,17 +77,6 @@ impl Comparison {
     }
 }
 
-impl Looks {
-    pub(super) fn invalidate(&self, id: &str, kind: &OfPacks, said: store::Seen<'_>) {
-        let mut all = lock(&self.diffs);
-        if let Some(one) = all.get(id)
-            && !matches!(said, store::Seen::Reading(read) if one.comparison.matches(kind,read))
-        {
-            all.remove(id);
-        }
-    }
-}
-
 impl Orchard {
     pub(in crate::orchard) async fn review_diff(
         &self,
@@ -96,8 +84,29 @@ impl Orchard {
         link: &str,
         reading: i64,
     ) -> Reply<ArtifactDiff> {
+        // Share only a request still in flight. Reading the title again proves no patch access.
+        let opening = {
+            let mut all = lock(&self.artifacts.diffs);
+            all.retain(|_, weak| weak.strong_count() > 0);
+            let slot = all.entry((id.into(), link.into(), reading)).or_default();
+            slot.upgrade()
+                .filter(|one| !one.initialized())
+                .unwrap_or_else(|| {
+                    let one = Arc::new(Opening::new());
+                    *slot = Arc::downgrade(&one);
+                    one
+                })
+        };
+        let part = opening
+            .get_or_init(|| async { self.fetch_diff(id, link, reading).await.ok() })
+            .await;
+        Ok(ArtifactDiff {
+            part: part.clone().ok_or_else(stale)?,
+        })
+    }
+
+    async fn fetch_diff(&self, id: &str, link: &str, reading: i64) -> Reply<String> {
         let _turn = self.artifacts.turn(id).await;
-        let previous = lock(&self.artifacts.diffs).remove(id);
         let there = self
             .store
             .artifact(SPACE, id)
@@ -107,12 +116,10 @@ impl Orchard {
         let all = self.read_kinds().await?;
         let known = all.usable(&there.kind)?;
         let comparison = Comparison::shown(known, &there, link, reading)?;
-        let cached = previous.filter(|p| p.comparison == comparison);
-        // Even a hit needs a fresh access and account check from the source.
         let one = packs::ToLook {
             id: there.theirs.clone(),
             settings: known.settings_in(known.place(&there)),
-            diff: cached.is_none().then(|| comparison.version.clone()),
+            diff: Some(comparison.version.clone()),
             ..Default::default()
         };
         let answer = self
@@ -123,6 +130,9 @@ impl Orchard {
             })
             .await
             .map_err(|_| stale())?;
+        if matches!(answer, Some(Seen::Denied(..))) {
+            return Ok(serde_json::json!({"status":"denied", "source":true}).to_string());
+        }
         let Some(Seen::Reading(look)) = answer else {
             return Err(stale());
         };
@@ -140,30 +150,9 @@ impl Orchard {
         if comparison != Comparison::shown(current, &saved, link, reading)? {
             return Err(stale());
         }
-        let part = if let Some(hit) = cached {
-            hit.part
-        } else {
-            let details: Json = serde_json::from_str(look.details.as_deref().ok_or_else(stale)?)
-                .map_err(|_| stale())?;
-            let part = details["parts"].get("diff").ok_or_else(stale)?;
-            if !matches!(part["status"].as_str(), Some("complete" | "partial")) {
-                return Ok(ArtifactDiff {
-                    part: part.to_string(),
-                });
-            }
-            part.to_string()
-        };
-        let mut all = lock(&self.artifacts.diffs);
-        if all.len() >= 16 {
-            all.pop_first();
-        }
-        all.insert(
-            id.into(),
-            CachedDiff {
-                comparison,
-                part: part.clone(),
-            },
-        );
-        Ok(ArtifactDiff { part })
+        let details: Json = serde_json::from_str(look.details.as_deref().ok_or_else(stale)?)
+            .map_err(|_| stale())?;
+        let part = details["parts"].get("diff").ok_or_else(stale)?;
+        Ok(part.to_string())
     }
 }

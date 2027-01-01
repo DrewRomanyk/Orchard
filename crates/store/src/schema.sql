@@ -605,7 +605,7 @@ CREATE TABLE IF NOT EXISTS kind_yes (
 CREATE UNIQUE INDEX IF NOT EXISTS one_kind_yes ON kind_yes (space, kind) WHERE ended_at IS NULL;
 
 -- What is different for the owner at one kind, as the owner said yes to it. `files` are those of the kind
--- at the last yes for both. One never changes besides, and its number is never used again.
+-- at the last yes for both. Changed terms put grants at rest until a new save. Restrictions remain.
 CREATE TABLE IF NOT EXISTS kind_overrides (
     space TEXT NOT NULL,
     grants_rest INTEGER NOT NULL DEFAULT 0 CHECK (grants_rest IN (0, 1)),
@@ -673,6 +673,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     more INTEGER NOT NULL DEFAULT 0 CHECK (more IN (0, 1)),
     none_of_more INTEGER NOT NULL DEFAULT 0 CHECK (none_of_more IN (0, 1)),
     data TEXT NOT NULL DEFAULT 'null',
+    access_denied INTEGER NOT NULL DEFAULT 0 CHECK (access_denied IN (0, 1)),
     details TEXT CHECK (json_valid(details)),
     digest TEXT NOT NULL DEFAULT '',
     changed_at INTEGER NOT NULL,
@@ -1407,7 +1408,7 @@ OR (a.gone=0 AND a.version=x.version AND coalesce(a.fields->>'state','') NOT IN 
 -- input may be, and `says` the same in words. An exception is for one task or one artifact, and the
 -- narrowest that is in force counts. `digest` stands for the files that the owner said it about.
 -- `lead_account` is that of the Lead who may, so the right ends with that Lead, as in `who_accepts`. A
--- rule never changes and its number is never used again. All times are Unix milliseconds.
+-- rule keeps its original terms and number. A resting grant needs a new save. Times are Unix milliseconds.
 -- `binds` is only there for one that opens something new: the place, its readers, the author and
 -- everything else that the sentence named. `turn` is when it was given on the one `clock`, because two
 -- times can be the same.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import { NEW_TASK } from "../api/kept.ts";
@@ -36,6 +36,7 @@ import { OnHold } from "./OnHold.tsx";
 import { Address, LinkOutside, OpenLink, OpenOutside } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
+import { decoded, type Part as ReviewPart } from "../ui/review.ts";
 import { ArtifactReview, Revision } from "./ArtifactReview.tsx";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
 import { reopenPanel } from "./OnTask.tsx";
@@ -161,6 +162,20 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   };
   // A pull request and a flag say in one line where they stand. What that line, the checks and the reviewers say stands nowhere else but in Details.
   const support = kind?.agreedAt && artifact.reviewFiles === kind.shown && artifact.state !== "gone" ? kind.supports : undefined;
+  const diff = useRead(support?.parts.includes("diff") && here && artifact.state === "known"
+    ? paths.read.artifactDiff(artifact.id, here.id, artifact.reading) : undefined);
+  const denied = decoded<ReviewPart>(diff.value?.part)?.source === true;
+  const refreshed = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!denied) {
+      if (diff.value) refreshed.current = undefined;
+      return;
+    }
+    host.withholdReview(artifact);
+    if (refreshed.current === artifact.reading) return;
+    refreshed.current = artifact.reading;
+    lookAgain();
+  }, [denied, diff.value, host, artifact, lookAgain]);
   const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data, artifact.dataLinks) : undefined;
   const state = pull && prState(artifact);
   const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;
@@ -218,6 +233,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       })}
     </ul>
   );
+  if (denied) return <p role="status">Access denied</p>;
   const name = <Inert text={title} />;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>

@@ -61,7 +61,7 @@ switch (asked.question) {
       } catch (error) {
         // Never `gone`: to GitHub a deleted repository and one that this account may not see are the same.
         const { message, notBefore } = error;
-        say({ id: artifact.id, unknown: message, ...(notBefore && { notBefore }) });
+        say({ id: artifact.id, unknown: message, ...(error.denied && { denied: true }), ...(notBefore && { notBefore }) });
       }
     }
     break;

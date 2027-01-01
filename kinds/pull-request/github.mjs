@@ -82,8 +82,10 @@ export async function send(host, method, path, body) {
   if (stopped) throw stopped;
   if (answer.ok && said) return said;
   if (answer.status >= 300 && answer.status < 400) throw new Refused("GitHub pointed to another address, and this program does not go there. If the repository just got another name, try again in a minute.");
-  if (answer.status === 401) throw new Refused(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`);
-  if (answer.status === 404) throw new Refused(HIDDEN);
+  const denied = (message) => Object.assign(new Refused(message), { denied: true });
+  if (answer.status === 401) throw denied(`GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname ${host}`);
+  if (answer.status === 404) throw denied(HIDDEN);
+  if (answer.status === 403) throw denied(`GitHub refused it: ${message}`);
   if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) throw new Refused(`GitHub refused it: ${message}`);
   throw new Error(`GitHub has a problem of its own (${answer.status}).`);
 }

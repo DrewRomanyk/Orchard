@@ -425,6 +425,15 @@ async function reviewComparison() {
   );
   const [{ reading }] = await play(step);
   assert.deepEqual(reading.details.parts.diff, { status: "complete", items: [{ path: file.filename, patch: file.patch }] });
+  const patchDenied = structuredClone(step);
+  patchDenied.outside.pop();
+  patchDenied.outside.at(-1).status = 403;
+  assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "denied" });
+  for (const status of [401, 403, 404, 503]) {
+    const denied = structuredClone(step);
+    denied.outside = [{ ...step.outside[0], status, body: { message: "Unavailable" } }];
+    assert.equal((await play(denied))[0].denied, status === 503 ? undefined : true);
+  }
   for (const field of ["baseRefOid", "headRefOid", "url", "id"]) {
     const one = field === "id" ? after.viewer : after.node;
     const saved = one[field];

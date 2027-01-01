@@ -99,8 +99,10 @@ fn a_pull_request_from_its_link_to_the_merge() {
             r#"
         if (item.diff) process.getBuiltinModule("node:fs").appendFileSync({}, "x");
         const access = readFileSync({}, "utf8");
+        if (access === "source") {{ say({{ id, unknown: "Access refused.", denied: true }}); continue; }}
         if (access === "denied") {{ say({{ id, unknown: "No access." }}); continue; }}
         const copy = structuredClone(reading);
+        if (access === "patch" && item.diff) copy.details.parts.diff = {{ status: "denied" }};
         if (access === "different") copy.actsAs = "another";
     "#,
             json!(counter),
@@ -159,6 +161,25 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let panel = &artifact["panel"]["address"];
     assert!(panel.is_string(), "{artifact}");
 
+    let unread = |status: u16| {
+        let outside = json!([{"method":"POST", "url":"https://api.github.com/graphql", "status":status, "body":{"message":"Unavailable"}}]);
+        while_github(serde_json::from_value(outside).unwrap(), &|| {
+            look(&host, &artifact)
+        })
+    };
+    let outage = unread(503);
+    assert_eq!(outage["details"], artifact["details"]);
+    for status in [401, 503, 403, 404] {
+        let denied = unread(status);
+        assert!(denied.get("details").is_none(), "{status}");
+        assert!(denied.get("panel").is_none());
+        assert_eq!(denied["entries"], json!([]));
+        assert_eq!(denied["news"], json!([]));
+        assert!(!denied.to_string().contains("New menu"));
+        assert!(!host.get("/api/artifacts").to_string().contains("New menu"));
+    }
+    let restored = while_github(answers("life", 0), &|| look(&host, &artifact));
+    assert_eq!(restored["details"], artifact["details"]);
     // An unreadable source cannot disprove the last queue entry.
     place.sql("UPDATE artifacts SET fields=json_set(fields,'$.in_queue',json('true')), why='offline', why_since=1");
     let held = host.tap(&at(&artifact, "/hold"), &json!({}));
@@ -292,13 +313,21 @@ fn a_pull_request_from_its_link_to_the_merge() {
         );
     });
     assert_eq!(fs::read_to_string(&counter).unwrap(), "x");
+    fs::write(&access, "patch").unwrap();
+    let withheld = host.get(&url);
+    let part: Value = serde_json::from_str(withheld["part"].as_str().unwrap()).unwrap();
+    assert_eq!(part, json!({"status":"denied"}));
+    fs::write(&access, "source").unwrap();
+    let blocked = host.get(&url);
+    let part: Value = serde_json::from_str(blocked["part"].as_str().unwrap()).unwrap();
+    assert_eq!(part, json!({"status":"denied", "source":true}));
     for state in ["denied", "different"] {
         fs::write(&access, state).unwrap();
         assert_ne!(host.try_get(&url).unwrap().0, 200);
         fs::write(&access, "open").unwrap();
         host.get(&url);
     }
-    assert_eq!(fs::read_to_string(&counter).unwrap(), "xxx");
+    assert_eq!(fs::read_to_string(&counter).unwrap(), "xxxxxxx");
     assert_ne!(
         host.try_get(&format!("{path}/diff?link=other&reading={reading}"))
             .unwrap()

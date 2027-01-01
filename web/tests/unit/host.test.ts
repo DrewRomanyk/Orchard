@@ -3497,3 +3497,26 @@ test("one open review shares a diff and never polls it or shows it after closing
   assert.equal(host.peek(path).value, undefined);
   close();
 });
+
+test("review access loss hides the previous reading, task, list and patch together", async () => {
+  const { host, wire } = await open();
+  const item = read.artifact("item"), task = read.task("task"), diff = read.artifactDiff("item", "link", 2);
+  const artifact = { id: "item", kindId: "sample/proposal", reading: 2, title: "Private title", data: "Private data", details: "Private comments",
+    links: [{ taskId: "task" }], entries: [{ text: "Private entry" }], state: "known" };
+  for (const [path, body] of [
+    [item, artifact], [read.artifacts, [artifact]], [task, { artifacts: [{ artifact, held: ["Private news"] }] }],
+    [diff, { part: "Private patch" }],
+  ] as const) {
+    wire.held.add(`GET ${path}`);
+    host.watch(path);
+    await settle();
+    wire.calls.find((call) => call.path === path)!.answer(200, body);
+    await settle();
+    assert.match(JSON.stringify(host.peek(path as Read<unknown>)), /Private/);
+  }
+  host.withholdReview(host.peek(item).value!);
+  for (const path of [item, task, diff, read.artifacts]) {
+    assert.doesNotMatch(JSON.stringify(host.peek(path as Read<unknown>)), /Private/);
+  }
+  assert.equal(host.peek(item).value?.state, "unknown");
+});

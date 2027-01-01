@@ -306,6 +306,29 @@ mod tests {
     }
 
     #[test]
+    fn review_uses_the_exact_id_for_comparisons() {
+        let mut case = sample("github");
+        case["manifest"]["supports"]["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("diff"));
+        let kind = load(&case["manifest"]).unwrap();
+        let mut body = case["answers"][0]["reading"].clone();
+        body["actsAs"] = json!("a  b");
+        assert_eq!(
+            kind.reading(&ToLook::default(), &body)
+                .unwrap()
+                .acts_as
+                .as_deref(),
+            Some("a  b")
+        );
+        for bad in ["", " ", "a\nb"] {
+            body["actsAs"] = json!(bad);
+            assert!(kind.reading(&ToLook::default(), &body).is_err());
+        }
+    }
+
+    #[test]
     fn review_declarations_and_answers_are_closed() {
         let case = sample("github");
         let manifest = &case["manifest"];

@@ -348,7 +348,7 @@ impl Orchard {
         }
         for rule in Self::everywhere(known) {
             uses.push(KindUse {
-                id: format!("rule {} {}", rule.action, rule.place.unwrap_or_default()),
+                id: format!("rule override {} {:?}", rule.action, rule.place),
                 says: rule.says,
                 artifact_id: None,
             });

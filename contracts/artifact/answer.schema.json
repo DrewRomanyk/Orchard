@@ -381,6 +381,10 @@
           "description": "Words of others. Orchard drops hidden characters and direction marks, and cuts it after 500 characters.",
           "type": "string"
         },
+        "denied": {
+          "description": "This account has lost access to the source. Withhold its previous reading.",
+          "const": true
+        },
         "notBefore": {
           "description": "Orchard does not ask about it earlier, one day at most. Such as when a limit of the source is over.",
           "$ref": "#/$defs/time"

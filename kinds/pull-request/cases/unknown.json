@@ -32,6 +32,7 @@
       "answers": [
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "denied": true,
           "unknown": "GitHub does not accept the sign-in any more. Run this once in a terminal: gh auth login --hostname github.com"
         }
       ],

@@ -51,7 +51,13 @@ export async function comparison(host, id, pr, viewer, version) {
   let partial = pr.changedFiles > 200;
   for (let page = 1; page <= Math.min(2, Math.ceil(pr.changedFiles / 100)); page++) {
     const path = `/repos/${pr.repository.nameWithOwner}/pulls/${pr.number}/files?per_page=100&page=${page}`;
-    const files = await send(host, "GET", path);
+    let files;
+    try {
+      files = await send(host, "GET", path);
+    } catch (error) {
+      if (error.denied) return { status: "denied" };
+      throw error;
+    }
     for (const file of files) {
       if (!file.patch || !line(file.filename)) {
         partial = true;

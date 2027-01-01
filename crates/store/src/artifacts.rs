@@ -115,6 +115,7 @@ pub enum Seen<'a> {
     /// Nobody could read it. That says nothing about it. The source may want to be left alone until
     /// then, in Unix milliseconds.
     Unknown(&'a str, Option<i64>),
+    Denied(&'a str, Option<i64>),
     /// Its source says for sure that it is no more.
     Gone(&'a str),
 }
@@ -131,6 +132,7 @@ pub enum Kept {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArtifactView {
+    pub access_denied: bool,
     pub source_at: Option<i64>,
     pub details: Option<String>,
     pub id: String,
@@ -320,6 +322,14 @@ impl Store {
         let Some(artifact) = views(&mut tx, space, Some(id)).await?.pop() else {
             return Ok(None);
         };
+        if artifact.access_denied {
+            return Ok(Some(WholeArtifact {
+                artifact,
+                entries: vec![],
+                news: vec![],
+                actions: vec![],
+            }));
+        }
         // One without a time stands where it was first read.
         let entries = sqlx::query(
             "SELECT *, EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=e.space
@@ -500,7 +510,7 @@ impl Store {
                 let is = (&before, older);
                 keep_reading(&mut tx, space, id, is, kind, now_read, now).await?
             }
-            Seen::Unknown(why, not_before) => {
+            Seen::Denied(why, not_before) | Seen::Unknown(why, not_before) => {
                 flag_ends::unread(&mut tx, space, id, false).await?;
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
                 // A flag can be restored. Keep the new reason even after an absence.
@@ -512,7 +522,7 @@ impl Store {
                     "UPDATE artifacts SET gone=gone AND NOT ?8, why=iif(gone=1 AND NOT ?8,why,?1),
                     why_since=iif(?8,?2,min(coalesce(why_since,?2),?2)), not_before=?3,
                     older_since=iif(?6,min(coalesce(older_since,?2),?2),older_since),
-                    older_held=older_held OR ?7
+                    access_denied=access_denied OR ?9, older_held=older_held OR ?7
                     WHERE space=?4 AND id=?5",
                 )
                 .bind(why)
@@ -523,6 +533,7 @@ impl Store {
                 .bind(refused)
                 .bind(held)
                 .bind(flag)
+                .bind(matches!(seen, Seen::Denied(..)))
                 .execute(&mut *tx)
                 .await?;
                 if (before.why_since).is_some_and(|since| since + UNREADABLE <= now) {
@@ -740,7 +751,7 @@ async fn keep_reading(
     }
     sqlx::query(
         "UPDATE artifacts SET title=?1, link=?2, acts_as=?3, reading=?4, version=?5, fields=?6,
-        known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
+        known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL, access_denied=0,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
         parts=?18, contains=?19, source_at=?20, details=?21, older_since=NULL, older_held=0
@@ -1081,7 +1092,8 @@ async fn views(
             true => all.into_iter().map(Contained::unread).collect(),
             false => all,
         });
-        Ok(ArtifactView {
+        let mut view = ArtifactView {
+            access_denied: row.try_get("access_denied")?,
             source_at: row.try_get("source_at")?,
             contains,
             links: links.remove(&id).unwrap_or_default(),
@@ -1111,7 +1123,20 @@ async fn views(
             asks: row.try_get("asks")?,
             draft: kept_of(row)?,
             place: place_of(row)?,
-        })
+        };
+        if view.access_denied {
+            view.title = "Access denied".into();
+            view.link = None;
+            view.acts_as = None;
+            view.version.clear();
+            view.fields.clear();
+            view.more = false;
+            view.data = "{}".into();
+            view.details = None;
+            view.contains = None;
+            view.unseen = 0;
+        }
+        Ok(view)
     };
     rows.iter().map(view).collect()
 }
@@ -1132,7 +1157,8 @@ pub(crate) const NEWS_ROWS: &str =
         AND x.entry=n.entry) AS ours,
     n.action, o.words AS action_words, o.by AS action_by, o.task AS action_task,
     o.input AS action_input, n.request, iif(n.request IS NULL,NULL,n.link) AS request_link
-    FROM artifact_news n LEFT JOIN artifact_actions o ON o.space=n.space AND o.id=n.action WHERE n.space=?1 AND";
+    FROM artifact_news n LEFT JOIN artifact_actions o ON o.space=n.space AND o.id=n.action WHERE n.space=?1
+    AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.space=n.space AND a.id=n.artifact AND a.access_denied) AND";
 
 pub(crate) fn news(row: &SqliteRow) -> Result<ArtifactNewsView> {
     let value = |name: &str| {

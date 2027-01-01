@@ -44,7 +44,7 @@ use super::{
 use crate::{by_use::Token, types::*};
 
 mod diff;
-use diff::CachedDiff;
+use diff::OpenDiffs;
 
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
@@ -70,7 +70,7 @@ pub(super) struct Looks {
     busy: Mutex<BTreeSet<String>>,
     /// Why a kind could read nothing the last time.
     why: Mutex<BTreeMap<String, String>>,
-    diffs: Mutex<BTreeMap<String, CachedDiff>>,
+    diffs: Mutex<OpenDiffs>,
     stop: Arc<AtomicBool>,
 }
 
@@ -179,6 +179,10 @@ fn in_batches(
         for batch in rest.chunks(MOST_CHANGES) {
             one.contains = batch.to_vec();
             let next = read(std::slice::from_ref(one))?.0.remove(&one.id);
+            if let Some(denied @ Seen::Denied(..)) = next {
+                *first = denied;
+                break;
+            }
             if let (Seen::Reading(a), Some(Seen::Reading(b))) = (&mut *first, next)
                 && a.place == b.place
                 && a.reading == b.reading
@@ -458,6 +462,9 @@ impl Orchard {
             };
             let said = match &said {
                 Seen::Reading(look) => store::Seen::Reading(look),
+                Seen::Denied(why, until) => {
+                    store::Seen::Denied(why, until.as_deref().and_then(moment_of))
+                }
                 Seen::Unknown(why, until) => {
                     let until = until.as_deref().and_then(moment_of);
                     store::Seen::Unknown(why, until)
@@ -467,7 +474,6 @@ impl Orchard {
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             let kept = kept.await?;
-            self.artifacts.invalidate(&one.id, &known.kind, said);
             // An older answer says nothing about the time that somebody asked for either.
             if kept != Kept::Older {
                 then = from_look;
@@ -1006,7 +1012,9 @@ impl Orchard {
             by_itself,
             data: whole.artifact.data.clone(),
             data_links: data_links(&whole.artifact.data),
-            panel: known.and_then(|known| self.panel_at(known)),
+            panel: known
+                .filter(|_| !there.access_denied)
+                .and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
             rules_rest: self.rules_rest(store::RestsAt::Artifact(id)).await?,
             kept: (self.store.kept_at_artifact(SPACE, id).await?.iter())
@@ -1387,9 +1395,14 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     };
     let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     let review = known.filter(|k| {
-        k.may_run() && k.kind.supports.is_some() && k.digest == view.digest && !view.gone
+        !view.access_denied
+            && k.may_run()
+            && k.kind.supports.is_some()
+            && k.digest == view.digest
+            && !view.gone
     });
     ArtifactSummary {
+        access_denied: view.access_denied.then_some(true),
         review_files: review.map(|k| k.digest.clone()),
         review_counts: review
             .filter(|_| view.why.is_none() && view.reading > 0)
@@ -1402,14 +1415,18 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         title: view.title.clone(),
         state,
         reading: view.reading,
-        fields: fields(known, view),
-        steps: known.map_or_else(Vec::new, |known| steps(&known.kind, view)),
+        fields: if view.access_denied {
+            vec![]
+        } else {
+            fields(known, view)
+        },
+        steps: known.filter(|_| !view.access_denied).map_or_else(Vec::new, |known| steps(&known.kind, view)),
         links: view.links.iter().map(link).collect(),
         asks: view.asks,
         unseen: view.unseen,
         icon: known.and_then(|known| known.kind.icon.clone()),
         link: view.link.clone(),
-        place: view.place.place.clone(),
+        place: view.place.place.clone().filter(|_| !view.access_denied),
         version: some(&view.version),
         acts_as: view.acts_as.clone(),
         read_at: view.read_at.map(moment),

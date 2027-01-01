@@ -886,6 +886,10 @@ optional question and answers in one object.
   carry items. Unsupported, denied and unknown carry none. An omitted section
   is unknown. Only complete with no items proves absence. Targets have unique
   local IDs. Discussion refers to entries in this answer.
+* If access to the whole source is refused, answer `unknown` with `denied: true`.
+  Orchard withholds the saved contents until an authorized reading. An outage
+  leaves the previous reading visible with its age. If only one section is
+  refused, give that section status `denied`.
 * Only return a diff when `look.artifacts[].diff` asks for that exact version.
   Optional `supports.basis` names a text field holding the exact comparison
   revision. Without this declaration, the version alone identifies the comparison.

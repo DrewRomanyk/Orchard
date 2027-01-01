@@ -658,7 +658,7 @@ impl Store {
             "SELECT e.task, e.artifact, a.title, count(*) AS many, min(e.at) AS since,
                 count(*) FILTER (WHERE e.after_task) AS remaining,
                 min(e.at) FILTER (WHERE e.after_task) AS remaining_since
-            FROM ({OWNER_NEWS}) e JOIN artifacts a ON a.space=?1 AND a.id=e.artifact
+            FROM ({OWNER_NEWS}) e JOIN artifacts a ON a.space=?1 AND a.id=e.artifact WHERE NOT a.access_denied
             GROUP BY e.link ORDER BY since DESC"
         ))
         .bind(space)
@@ -1704,7 +1704,7 @@ async fn why_over(
     }
     for one in &wait.on {
         let row = sqlx::query(
-            "SELECT a.title, a.kind, a.gone, a.why_since, EXISTS (SELECT 1 FROM link_phases l
+            "SELECT iif(a.access_denied, 'Access denied', a.title) AS title, a.kind, a.gone, a.why_since, EXISTS (SELECT 1 FROM link_phases l
                 WHERE l.space=a.space AND l.artifact=a.id AND l.phase=?3) AS linked
             FROM artifacts a WHERE a.space=?1 AND a.id=?2",
         )
