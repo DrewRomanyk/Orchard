@@ -2422,6 +2422,7 @@ pub fn pausing(
     running: Vec<store::AtWork>,
     starts: Starting,
     goes_on: GoingOn,
+    sendings: Vec<store::SendingView>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
     let (starts, goes_on) = then(starts, goes_on, tasks);
@@ -2430,6 +2431,20 @@ pub fn pausing(
         running: at_work(running, tasks, &[]),
         starts,
         goes_on,
+        actions: None,
+        sendings: (!sendings.is_empty()).then(|| {
+            sendings
+                .into_iter()
+                .map(|one| SendingThen {
+                    shown: sending(&one),
+                    title: title_of(tasks, &one.task),
+                    task_id: one.task,
+                    repository: one.what.repository,
+                    branch: one.what.branch,
+                    onto: one.what.onto,
+                })
+                .collect()
+        }),
     }
 }
 

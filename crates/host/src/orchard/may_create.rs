@@ -1304,25 +1304,72 @@ impl Orchard {
         Ok(())
     }
 
+    async fn change_to_send(&self, one: &ToCreate) -> Reply<Option<OneChange>> {
+        let view = self.task_view(&one.task).await?;
+        let Some(view) = view.change(Some(&one.line)) else {
+            return Ok(None);
+        };
+        if one.rule.is_design() {
+            if one.needs.is_some()
+                || matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done)
+            {
+                return Ok(None);
+            }
+        } else if !show::may_go_on(&view.summary, &one.line) {
+            return Ok(None);
+        }
+        Ok(Some(view))
+    }
+
+    pub(super) async fn opening_after_pause(
+        &self,
+        one: &ToCreate,
+        project: &ProjectView,
+    ) -> Reply<Option<String>> {
+        // A send already in the owner's hands is not waiting for Resume.
+        if owner_sends(&lock(&self.accepting), one) {
+            return Ok(None);
+        }
+        // The approved opening rule and its destination must still match.
+        let Some(how) = self.opening(one, project).await? else {
+            return Ok(None);
+        };
+        // A withdrawn change or one that needs a person cannot be sent.
+        let Some(view) = self.change_to_send(one).await? else {
+            return Ok(None);
+        };
+        let when = match waits_for_below(&view) {
+            // A closed lower change goes to the owner, as in create_one.
+            Err(_closed) => return Ok(None),
+            Ok(true) => " once the change below is ready",
+            Ok(false) => "",
+        };
+        let what = match view.line.sending.as_ref().map(|one| &one.state) {
+            Some(SendingState::Opened { number, .. }) => format!("update pull request #{number}"),
+            Some(SendingState::Sending | SendingState::Half { .. }) | None => {
+                if matches!(how, AcceptanceKind::Draft) || one.rule.is_design() {
+                    "open a draft pull request".into()
+                } else {
+                    "open a pull request".into()
+                }
+            }
+        };
+        let branch = show::change_branch(&view.summary, &one.line);
+        let repository = &named(project)?.repository;
+        Ok(Some(format!(
+            "Orchard can {what} from {branch} in {repository}{when}."
+        )))
+    }
+
     /// Everything that the owner's own form compares, compared by the right that they gave.
     async fn create_one(&self, one: &ToCreate) -> Reply<()> {
         let of_design = one.rule.is_design();
         let Some(rule) = self.selected_rule(one).await? else {
             return Ok(());
         };
-        let view = self.task_view(&one.task).await?;
-        let Some(view) = view.change(Some(&one.line)) else {
+        let Some(view) = self.change_to_send(one).await? else {
             return Ok(());
         };
-        if of_design {
-            if one.needs.is_some()
-                || matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done)
-            {
-                return Ok(());
-            }
-        } else if !show::may_go_on(&view.summary, &one.line) {
-            return Ok(());
-        }
         match waits_for_below(&view) {
             Ok(true) => return Ok(()),
             Err(why) => return self.ask_owner(one, &why).await,

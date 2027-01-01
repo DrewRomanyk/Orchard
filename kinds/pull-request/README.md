@@ -42,6 +42,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 
 **GitHub's list of awaited reviews cannot tell this.** It takes somebody off [as soon as they send any review](https://docs.github.com/en/rest/pulls/review-requests), also one with only a comment. So the kind counts everybody in `ReviewRequestedEvent` of the timeline, without those whose last such event is `ReviewRequestRemovedEvent`.
 
+- Orchard matches requests, removals and approvals by the account or team ID that GitHub gives. A name can change or pass to somebody else. If an ID needed for the comparison is missing, the number is unknown.
 - Somebody has approved if their review in `latestOpinionatedReviews` is `APPROVED` for the newest commit and was sent after the last time that they were asked. Otherwise somebody who approved, was asked again and then only commented would count.
 - A team has approved if such a review names it in `onBehalfOf`. Apps do not count, because they mostly comment and never approve.
 - **The panel names them** below "Reviews", because a rule can wait for somebody who is not on GitHub's list any more.

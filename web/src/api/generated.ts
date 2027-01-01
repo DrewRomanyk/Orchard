@@ -4186,6 +4186,10 @@ export type Pausing = {
    * for, and work may start by itself on its account. Empty if the project is not paused.
    */
   goesOn: Array<GoesOnThen>,
+  /** Interrupted sendings that Orchard will try again. Absent when none qualify. */
+  sendings?: Array<SendingThen>,
+  /** Other work that can go ahead without another tap. */
+  actions?: Array<WouldGoOn>,
 };
 
 export type Phase = {
@@ -5639,6 +5643,16 @@ export type SendingShown = {
  * `stands` says how it is now.
  */
 export type SendingState = "sending" | "half" | "opened";
+
+export type SendingThen = {
+  shown: SendingShown,
+  taskId: string,
+  title: string,
+  repository: string,
+  branch: string,
+  /** An update of this pull request. Absent for a new one. */
+  onto?: number,
+};
 
 /** All that would leave this computer, besides the files, the title and the text. */
 export type Sends = {
@@ -7611,7 +7625,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector"],
   PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
-  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
+  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen", sendings: "SendingThen", actions: "WouldGoOn" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", requestChecks: "RequestChecks", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
@@ -7678,6 +7692,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SendFindings: { chosen: "FindingChosen", others: "OtherReview" },
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
+  SendingThen: { shown: "SendingShown" },
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },
   SendsThen: { sends: "Sends", instead: "SendingShown" },
   SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },

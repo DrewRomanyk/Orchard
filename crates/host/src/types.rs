@@ -471,6 +471,22 @@ sent! {
         /// What goes on right after that without an approval, because the news came that its agent waited
         /// for, and work may start by itself on its account. Empty if the project is not paused.
         goes_on: Vec<GoesOnThen>,
+        ;
+        /// Interrupted sendings that Orchard will try again. Absent when none qualify.
+        sendings: Vec<SendingThen>,
+        /// Other work that can go ahead without another tap.
+        actions: Vec<WouldGoOn>,
+    }
+
+    struct SendingThen {
+        shown: SendingShown,
+        task_id: Id,
+        title: String,
+        repository: String,
+        branch: String,
+        ;
+        /// An update of this pull request. Absent for a new one.
+        onto: i64,
     }
 
     /// One thing that Orchard can do without a tap, at the space, a project or an initiative.

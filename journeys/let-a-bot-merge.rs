@@ -1201,10 +1201,22 @@ fn a_pause_before_the_last_permission_spends_nothing() {
     assert!(doors.orders(42).is_empty());
     let held = host.tap(&format!("{at}/hold"), &json!({}));
     assert_eq!(held["hold"]["byItself"], true, "{held}");
+    let pause = format!("{project}/pause");
+    let merges = || {
+        let page = host.get(&pause);
+        let actions = page["actions"].as_array().into_iter().flatten();
+        let ours = actions.filter(|one| one["id"] == now["id"] && one["about"] == "merge");
+        (ours.cloned().collect::<Vec<_>>(), page)
+    };
+    let (held_back, page) = merges();
+    assert!(held_back.is_empty(), "{page}");
     host.tap(
         &format!("{at}/hold/end"),
         &json!({"number":held["hold"]["own"]["number"],"afterHold":held["hold"]["afterHold"]}),
     );
+    let (released, page) = merges();
+    assert_eq!(released.len(), 1, "{page}");
+    assert_eq!(released[0]["taskId"], doors.task);
     let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
     host.tap(&format!("{project}/go-on"), &on);
     let page = doors.look_until(&at, "one automatic order", |r| r["state"] == "failed");

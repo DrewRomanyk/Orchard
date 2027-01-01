@@ -1251,6 +1251,33 @@ fn a_question_of_a_rule_goes_away_with_the_rule() {
 }
 
 #[test]
+fn resume_lists_a_rule_before_its_test_passes() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let host = &desk.host;
+    let artifact = link_with_changes(host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    let project = format!("/api/projects/{}", desk.project);
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest": 0}));
+    let page = host.get(&pause);
+    assert_eq!(desk.acts(), 0);
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
+    assert_eq!(desk.acts(), 0);
+    desk.passes(&artifact);
+    desk.until_acted(&artifact, 1);
+    assert_eq!(desk.outside.says("new-menu")["percent"], 50);
+    assert_eq!(page["actions"][0]["taskId"], desk.task, "{page}");
+    assert!(
+        text(&page["actions"][0]["says"]).contains("conditions"),
+        "{page}"
+    );
+    desk.host.stop();
+}
+
+#[test]
 fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let host = &desk.host;

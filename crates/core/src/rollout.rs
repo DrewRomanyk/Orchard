@@ -303,6 +303,11 @@ impl Schedule {
         })
     }
 
+    /// Even a good reading cannot replace a tap for an unwatched step after the first.
+    pub fn needs_tap(&self, share: f64, kept: bool) -> bool {
+        kept || (share > SAME && self.watch.is_empty())
+    }
+
     /// The first step that is more than this.
     pub fn after(&self, share: f64) -> Option<Step> {
         let mut steps = self.steps.iter();
@@ -900,11 +905,6 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         }
     }
     let asks_first = given.hold == Some(Hold::NeedsPerson);
-    let needs_tap = asks_first || (at.share > SAME && schedule.watch.is_empty());
-    let up = |at: At, share| match needs_tap && !at.next {
-        true => (at, Next::Asks(Ask::NextStep(share))),
-        false => (at, Next::Up(share)),
-    };
     // What stands still has no time that counts. A crossed limit was looked at above.
     let ask = match () {
         () if at.off || !is(share, at.share) => Some(Next::Asks(Ask::MovedByHand(share))),
@@ -927,8 +927,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         return (begins_again(at), ask);
     }
     if at.share <= SAME {
-        let first = schedule.steps.first().map_or(0.0, |step| step.share);
-        return up(at, first);
+        return after_checks(schedule, given, at);
     }
     if went_back {
         return (at, Next::Stands(Why::ClockWentBack));
@@ -952,6 +951,104 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     });
     if let Some(few) = few.next() {
         return (at, Next::Stands(few));
+    }
+    after_checks(schedule, given, at)
+}
+
+/// What can clear without a tap, before the next increase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitFor {
+    Checks,
+    Merge,
+    Release,
+    Flag,
+    Move,
+    Retry,
+    Logs,
+}
+
+pub struct AfterPause {
+    pub to: f64,
+    pub moves: bool,
+    pub reads: bool,
+    pub waits: WaitFor,
+}
+
+impl Why {
+    pub(crate) fn after_pause(&self) -> Option<WaitFor> {
+        Some(match self {
+            Why::Hold(
+                Hold::Owner
+                | Hold::Project
+                | Hold::NewerDesign
+                | Hold::TaskIsOver
+                | Hold::KindChanged
+                | Hold::LinkEnded,
+            ) => return None,
+            Why::Hold(Hold::NeedsPerson) => WaitFor::Checks,
+            Why::NotMerged => WaitFor::Merge,
+            Why::NotLive(_) | Why::CannotTellLive(_) => WaitFor::Release,
+            Why::FlagUnknown => WaitFor::Flag,
+            Why::Moving => WaitFor::Move,
+            Why::TriesAt(_) => WaitFor::Retry,
+            Why::LogsAreRead | Why::LogsAreFetched | Why::LogsUnknown(_) => WaitFor::Logs,
+            Why::Watching { .. }
+            | Why::TooLittle { .. }
+            | Why::NumberUnknown(_)
+            | Why::Gap(_)
+            | Why::NotGood(_)
+            | Why::ClockWentBack => WaitFor::Checks,
+        })
+    }
+}
+
+/// A forecast only. A retry or an unread flag can mask an independent hold in
+/// `next`, so check that hold before looking past a temporary wait.
+pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
+    let (at, outcome) = next(schedule, given);
+    if at.off
+        || given
+            .hold
+            .is_some_and(|hold| Why::Hold(hold).after_pause().is_none())
+        || matches!(given.live, Live::OwnerSays(_))
+        || (schedule.runs_in.is_none() && !matches!(given.live, Live::Yes))
+    {
+        return None;
+    }
+    let waits = match outcome {
+        Next::Asks(_) | Next::Done | Next::Off(_) => return None,
+        Next::Up(_) | Next::Reads(_) => WaitFor::Checks,
+        Next::Stands(why) => why.after_pause()?,
+    };
+    // Apply the same step and log permissions even if the rollout stopped
+    // before it reached them. A reader already running need not start again.
+    let to = schedule.after(at.share)?.share;
+    let automatic = !schedule.needs_tap(at.share, given.hold == Some(Hold::NeedsPerson));
+    let (moves, reads) = match after_checks(schedule, given, at).1 {
+        Next::Up(_) => (true, false),
+        Next::Reads(_) => (automatic, true),
+        Next::Stands(Why::LogsAreRead) if automatic => (true, false),
+        Next::Stands(Why::LogsUnknown(_)) if given.logs.left > 0 => (automatic, true),
+        Next::Stands(_) | Next::Asks(_) | Next::Off(_) | Next::Done => return None,
+    };
+    Some(AfterPause {
+        to,
+        moves,
+        reads,
+        waits,
+    })
+}
+
+fn after_checks(schedule: &Schedule, given: &Now<'_>, at: At) -> (At, Next) {
+    let asks_first = given.hold == Some(Hold::NeedsPerson);
+    let needs_tap = schedule.needs_tap(at.share, asks_first);
+    let up = |at: At, share| match needs_tap && !at.next {
+        true => (at, Next::Asks(Ask::NextStep(share))),
+        false => (at, Next::Up(share)),
+    };
+    if at.share <= SAME {
+        let first = schedule.steps.first().map_or(0.0, |step| step.share);
+        return up(at, first);
     }
     let step = schedule.after(at.share);
     if let Some(step) = step.filter(|_| given.logs.found && !at.next) {
