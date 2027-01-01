@@ -59,11 +59,7 @@ fn tap() -> Tap<'static> {
 }
 
 fn named(request: &str) -> Tap<'_> {
-    Tap {
-        space: "home",
-        owner: "drew",
-        request,
-    }
+    Tap::new("home", "drew", request)
 }
 
 #[track_caller]

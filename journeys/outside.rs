@@ -199,11 +199,7 @@ pub fn unfinished_letters(digest: &str) -> OfKind {
 
 /// A tap of the owner that nobody made before.
 pub fn tap(space: &str) -> Tap<'_> {
-    Tap {
-        space,
-        owner: "drew",
-        request: Box::leak(request().into_boxed_str()),
-    }
+    Tap::new(space, "drew", Box::leak(request().into_boxed_str()))
 }
 
 pub fn request() -> String {

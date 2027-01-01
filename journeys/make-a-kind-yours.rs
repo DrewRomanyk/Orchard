@@ -2421,8 +2421,7 @@ fn first_approval_with_merge_proof(proven: bool) {
     desk.host.stop();
 }
 
-#[test]
-fn a_comment_that_might_merge_still_asks_the_owner_without_an_approval() {
+fn rule_question(start: impl FnOnce(&Place) -> Orchard) -> (Desk, Value) {
     let desk = Desk::open(|place| {
         merge_ticket(place, false);
         let ticket = place.data().join("kinds/ticket");
@@ -2438,7 +2437,7 @@ fn a_comment_that_might_merge_still_asks_the_owner_without_an_approval() {
             .unwrap()
             .replace("held: false", "held: false, approvals: 0");
         fs::write(main, program).unwrap();
-        Orchard::start(place)
+        start(place)
     });
     desk.write("menu", json!({"ready":true,"agreed":true}));
     let ticket = desk.link("menu");
@@ -2455,6 +2454,140 @@ fn a_comment_that_might_merge_still_asks_the_owner_without_an_approval() {
         after["rules"][0]["rests"], "Orchard cannot confirm a review. Only you can do it.",
         "{after}"
     );
+    assert!(desk.comments("menu").is_empty());
+    assert!(desk.asked("act").is_empty());
+    (desk, after)
+}
+
+#[test]
+fn a_comment_that_might_merge_still_asks_the_owner_without_an_approval() {
+    let (desk, _) = rule_question(Orchard::start);
+    desk.host.stop();
+}
+
+fn rule_answer(ticket: &Value) -> Value {
+    let question = &ticket["actions"][0];
+    let mut tap = yes(ticket, text(&question["action"]), question["input"].clone());
+    tap["proposal"] = question["id"].clone();
+    tap["requestId"] = new_id().into();
+    tap
+}
+
+#[test]
+fn the_owner_can_send_the_rule_command_once() {
+    let (desk, ticket) = rule_question(Orchard::start);
+    let tap = rule_answer(&ticket);
+    let path = at(&ticket, "/act");
+    let done = desk.host.tap(&path, &tap);
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(done["id"], tap["proposal"]);
+    assert_eq!(done["by"], "rule");
+    assert_eq!(desk.host.tap(&path, &tap)["id"], done["id"]);
+    assert_eq!(desk.host.refused(&path, &rule_answer(&ticket)).0, 409);
+    assert_eq!(desk.comments("menu"), ["/merge"]);
+    assert_eq!(desk.asked("act").len(), 1);
+    desk.host.stop();
+}
+
+#[test]
+fn the_owner_wrote_the_edit_to_a_rule_question() {
+    let (desk, ticket) = rule_question(Orchard::start);
+    let mut tap = rule_answer(&ticket);
+    tap["input"][0]["value"] = "Please wait.".into();
+    let done = desk.host.tap(&at(&ticket, "/act"), &tap);
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(done["by"], "owner");
+    assert_eq!(desk.comments("menu"), ["Please wait."]);
+    desk.host.stop();
+}
+
+#[test]
+fn a_rule_question_cannot_outlive_the_rule() {
+    for end in [true, false] {
+        let (desk, ticket) = rule_question(Orchard::start);
+        let tap = rule_answer(&ticket);
+        if end {
+            desk.host.tap(&desk.rules("/end"), &no_more());
+        } else {
+            let rule = desk.rule(
+                can(&ticket, "comment").unwrap(), "by_itself",
+                json!({"artifactId":ticket["id"], "number":desk.host.get(&desk.rules(""))["rules"][0]["number"],
+                    "input":[{"name":"text","is":"/merge later"}],
+                    "conditions":[{"field":"agreed","is":true}]}),
+            );
+            desk.host.tap(&desk.rules(""), &rule);
+        }
+        assert_eq!(desk.host.refused(&at(&ticket, "/act"), &tap).0, 409);
+        assert!(desk.comments("menu").is_empty());
+        assert!(desk.asked("act").is_empty());
+        desk.host.stop();
+    }
+}
+
+#[test]
+fn a_restart_before_sending_a_rule_answer_needs_a_new_tap() {
+    let mut stop = None;
+    let (mut desk, ticket) = rule_question(|place| {
+        let (host, hold) = Orchard::start_and_hold_at(place, "a merge asks to send");
+        stop = Some(hold);
+        host
+    });
+    let hold = stop.unwrap();
+    let path = at(&ticket, "/act");
+    let tap = rule_answer(&ticket);
+    hold.on();
+    std::thread::scope(|scope| {
+        let sending = scope.spawn(|| desk.host.try_tap(&path, &tap));
+        hold.until_there();
+        desk.host.signal("-KILL");
+        assert!(sending.join().unwrap().is_none());
+    });
+    desk.host.died();
+    desk.host = Orchard::start(&desk.place);
+    let stopped = desk.host.tap(&path, &tap);
+    assert_eq!(stopped["id"], tap["proposal"]);
+    assert_eq!(stopped["state"], "refused", "{stopped}");
+    assert!(desk.comments("menu").is_empty());
+    let mut retry = yes(
+        &desk.host.get(&at(&ticket, "")),
+        "comment",
+        stopped["input"].clone(),
+    );
+    retry["retryOf"] = stopped["id"].clone();
+    let done = desk.host.tap(&path, &retry);
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(desk.comments("menu"), ["/merge"]);
+    desk.host.stop();
+}
+
+#[test]
+fn a_worker_question_beside_the_rule_still_needs_credit() {
+    let (desk, ticket) = rule_question(Orchard::start);
+    let run = desk.host.start_phase(&desk.task, "Implement");
+    let worker = phase(&run, "Implement");
+    let read = call(
+        &desk.place,
+        worker,
+        "read_artifact",
+        &json!({"artifact":ticket["id"]}),
+    )
+    .unwrap();
+    let draft = call(
+        &desk.place,
+        worker,
+        "propose_action",
+        &json!({
+            "artifact":ticket["id"], "action":"comment", "reading":read["reading"],
+            "input":[{"name":"text","value":"Thanks"}], "why":"It is ready."
+        }),
+    )
+    .unwrap();
+    assert_eq!(draft["state"], "asks", "{draft}");
+    let mut tap = rule_answer(&ticket);
+    tap["proposal"] = draft["id"].clone();
+    let (status, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    assert_eq!(status, 400, "{why}");
+    assert!(why.contains("From Orchard"), "{why}");
     assert!(desk.comments("menu").is_empty());
     assert!(desk.asked("act").is_empty());
     desk.host.stop();

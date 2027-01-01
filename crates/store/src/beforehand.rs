@@ -157,6 +157,7 @@ pub struct GoesOnView {
 
 /// The run handed to the Host and the limits that hold now, including after a wait for disk space.
 pub struct LaunchTerms {
+    pub allowed_as: Option<String>,
     pub account: String,
     pub asks: Asks,
     pub person: Option<String>,
@@ -497,7 +498,7 @@ impl Store {
     pub async fn launch_terms(&self, worker: &Worker) -> Result<LaunchTerms> {
         let mut tx = self.0.begin().await?;
         let row = sqlx::query(
-            "SELECT r.account, r.asked_model, r.asked_effort, w.automatic, b.exact_models,
+            "SELECT r.account, r.allowed_as, r.asked_model, r.asked_effort, w.automatic, b.exact_models,
             b.answers IS NOT NULL AS answer, s.keep_model IS NOT NULL AS same_model,
             CASE WHEN s.agent IS NOT NULL THEN s.person WHEN b.number IS NOT NULL THEN b.signed_in
                 ELSE r.signed_in END AS person,
@@ -517,6 +518,7 @@ impl Store {
         let person: Option<String> = row.try_get("person")?;
         let asks = Asks::from(&row)?;
         Ok(LaunchTerms {
+            allowed_as: row.try_get("allowed_as")?,
             limited: crate::limits::is_at_limit(&mut tx, worker).await?,
             account,
             asks,
@@ -1604,15 +1606,92 @@ async fn select(
 }
 
 /// Only a definite answer. Some tools can confirm sign-in without identifying the person.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignIn {
     Uncertain,
     Out,
     In(Option<String>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckSignIn {
+    Earlier,
+    SignedOut(String),
+    Another(String),
+}
+
+impl CheckSignIn {
+    pub(crate) fn read(row: &sqlx::sqlite::SqliteRow) -> Result<Option<Self>> {
+        Ok(match row.try_get::<Option<&str>, _>("sign_in_change")? {
+            None => None,
+            Some("out") => Some(Self::SignedOut(row.try_get("check_account")?)),
+            Some("another") => Some(Self::Another(row.try_get("check_account")?)),
+            Some(_) => Some(Self::Earlier),
+        })
+    }
+}
+
+// Either name can prove a return, but neither can contradict the permission.
+// SQL comparisons with a missing name leave the decision to the other name
+// or, if neither is known on both sides, to the count.
+macro_rules! sign_in_change {
+    ($account:literal, $person:literal, $count:literal, $name:literal) => {
+        concat!(
+            "(CASE WHEN ",
+            $account,
+            ".signed_out=1 THEN 'out' ",
+            "WHEN ",
+            $person,
+            "<>",
+            $account,
+            ".observed_person OR ",
+            $name,
+            "<>",
+            $account,
+            ".checked_name THEN 'another' ",
+            "WHEN ",
+            $person,
+            "=",
+            $account,
+            ".observed_person OR ",
+            $name,
+            "=",
+            $account,
+            ".checked_name THEN NULL ",
+            "WHEN ",
+            $count,
+            " IS NULL THEN 'earlier' ",
+            "WHEN ",
+            $count,
+            "<>",
+            $account,
+            ".sign_outs THEN 'out' END)"
+        )
+    };
+}
+pub(crate) use sign_in_change;
+
+macro_rules! confirmed_sign_in {
+    ($account:literal, $person:literal, $count:literal, $name:literal) => {
+        concat!(
+            "(",
+            crate::beforehand::sign_in_change!($account, $person, $count, $name),
+            " IS NULL)"
+        )
+    };
+}
+pub(crate) use confirmed_sign_in;
+
+pub(crate) fn sign_in_notice(needs_check: bool, earlier: bool) -> Option<&'static str> {
+    needs_check.then_some(if earlier {
+        "Orchard doesn't know who was signed in when you allowed this."
+    } else {
+        "The sign-in changed."
+    })
+}
+
 impl Store {
-    /// Only accounts holding up a current approval, also when no page is open.
+    /// Accounts whose return can release work, also when no page is open.
     pub async fn waiting_for_sign_in(&self, space: &str) -> Result<BTreeSet<String>> {
         let mut tx = self.0.begin().await?;
         let any: bool = sqlx::query_scalar(
@@ -1636,13 +1715,83 @@ impl Store {
                 }
             }
         }
+        let returning: Vec<String> = sqlx::query_scalar(concat!(
+            "SELECT DISTINCT r.account FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+            WHERE r.space=? AND (r.signed_in IS NOT NULL OR r.allowed_as IS NOT NULL) AND r.generation=(
+                SELECT max(w.generation) FROM workers w WHERE w.space=r.space AND w.phase=r.phase)
+            AND NOT ", confirmed_sign_in!("a", "r.signed_in", "r.sign_outs", "r.allowed_as"),
+            " AND (EXISTS (SELECT 1 FROM news_waits n WHERE n.space=r.space AND n.phase=r.phase
+                AND n.generation=r.generation AND n.by_news=1)
+            OR EXISTS (SELECT 1 FROM after_limits l JOIN limit_choices c ON c.number=l.choice
+                WHERE l.space=r.space AND l.phase=r.phase AND l.generation=r.generation
+                AND l.next IS NULL AND c.ended IS NULL))"
+        ))
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        accounts.extend(returning);
         Ok(accounts)
+    }
+
+    /// Some tools identify the person separately from their sign-in status.
+    /// Silence cannot undo an earlier observation. Only a sign-out clears it.
+    pub async fn observed_name(
+        &self,
+        space: &str,
+        account: &str,
+        name: Option<&str>,
+    ) -> Result<bool> {
+        let Some(name) = name else { return Ok(false) };
+        let mut tx = self.write().await?;
+        let result = sqlx::query(
+            "UPDATE accounts SET checked_name=?3 WHERE space=?1 AND id=?2
+             AND signed_out IS NOT 1 AND checked_name IS NOT ?3",
+        )
+        .bind(space)
+        .bind(account)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
     }
 
     /// Only a different identity ends an approval. While signed out, even a later step
     /// waits. A tool without identities cannot prove a return to the same account.
     pub async fn observed_person(&self, space: &str, account: &str, sign_in: SignIn) -> Result<()> {
         let mut tx = self.write().await?;
+        match &sign_in {
+            SignIn::Uncertain => {}
+            SignIn::Out => {
+                sqlx::query(
+                    "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=1, observed_person=NULL, checked_name=NULL
+                    WHERE space=? AND id=? AND signed_out IS NOT 1",
+                )
+                .bind(space)
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "UPDATE limit_choices SET ended='person',sign_in_end='signed_out' WHERE space=?1 AND ended IS NULL
+                    AND (account=?2 AND person IS NULL AND known_as IS NULL
+                        OR onto=?2 AND onto_person IS NULL AND onto_known_as IS NULL)",
+                )
+                .bind(space)
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+            }
+            SignIn::In(who) => {
+                sqlx::query(
+                    "UPDATE accounts SET signed_out=0, observed_person=coalesce(?,observed_person) WHERE space=? AND id=?",
+                )
+                .bind(who)
+                .bind(space)
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
         if let SignIn::In(Some(who)) = &sign_in {
             lost_choice(&mut tx, space, account, Loss::Person(who)).await?;
             sqlx::query(

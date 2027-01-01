@@ -388,10 +388,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     host.stop();
 }
 
-/// The page says "Taken up again. Nothing has started.", and that stays so, also after Orchard died. The agent
-/// reads what it waited for once the owner lets it go on, and reads it once.
-#[test]
-fn an_agent_with_news_does_not_go_on_because_its_task_is_taken_up_again() {
+fn waiting_for_news(name: Option<&str>) -> (Outside, Orchard, String, String, Value) {
     let outside = Outside::new();
     let over = outside.place.path("over");
     let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", over.display());
@@ -403,6 +400,9 @@ fn an_agent_with_news_does_not_go_on_because_its_task_is_taken_up_again() {
         outside.place.path("until-over.sh").display()
     );
     outside.place.script("implement", &script);
+    if let Some(name) = name {
+        fs::write(outside.place.scripts().join("signed-in"), name).unwrap();
+    }
     let host = Orchard::start(&outside.place);
     // On this account agents start by themselves.
     host.allow_spending();
@@ -420,7 +420,97 @@ fn an_agent_with_news_does_not_go_on_because_its_task_is_taken_up_again() {
     call(&outside.place, run, "wait_for", &on).unwrap();
     fs::write(over, "").unwrap();
     host.until_status(&task, "Implement", "waits");
+    (outside, host, project, task, artifact)
+}
 
+fn bring_news(outside: &Outside, host: &Orchard, artifact: &Value) {
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    look(host, artifact);
+    // Leave the half minute for more news behind.
+    outside.place.sql("UPDATE news_waits SET since=since-30000");
+    outside.place.sql("UPDATE artifact_news SET at=at-30000");
+}
+
+#[test]
+fn news_asks_again_when_the_sign_in_changed() {
+    for name in ["lee", "kim"] {
+        let (outside, host, _, task, artifact) = waiting_for_news(Some("kim"));
+        let sign_in = outside.place.scripts().join("signed-in");
+        fs::write(&sign_in, name).unwrap();
+        bring_news(&outside, &host, &artifact);
+        if name != "kim" {
+            let shown = host.until(&task, "Implement", |p| {
+                p["run"]["generation"] != 1
+                    || p["waitsFor"]["needsTap"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("signed in"))
+            });
+            let step = phase(&shown, "Implement");
+            assert_eq!(step["run"]["generation"], 1, "{step}");
+            assert_eq!(
+                step["waitsFor"]["needsTap"],
+                "Somebody else is signed in to Stand-in. Check who is signed in and tap Continue."
+            );
+            assert_ne!(shown["artifacts"][0]["waiting"], json!([]));
+            host.resume(&task, "Implement");
+        }
+        let done = host.until_status(&task, "Implement", "result");
+        assert_eq!(phase(&done, "Implement")["run"]["generation"], 2);
+        assert_eq!(done["artifacts"][0]["waiting"], json!([]));
+        host.stop();
+    }
+}
+
+#[test]
+fn earlier_news_says_what_to_check() {
+    let (outside, host, _, task, artifact) = waiting_for_news(None);
+    outside
+        .place
+        .sql("UPDATE runs SET sign_outs=NULL, signed_in=NULL");
+    bring_news(&outside, &host, &artifact);
+    let shown = host.until(&task, "Implement", |p| {
+        p["waitsFor"]["needsTap"].is_string()
+    });
+    let step = phase(&shown, "Implement");
+    assert_eq!(
+        step["waitsFor"]["needsTap"],
+        "Orchard doesn't know who was signed in when you allowed this. Check and tap Continue."
+    );
+    assert_eq!(step["run"]["generation"], 1);
+    host.stop();
+}
+
+#[test]
+fn news_checks_the_sign_in_again_at_launch() {
+    let (outside, host, _, task, artifact) = waiting_for_news(Some("kim"));
+    host.stop();
+    let (host, hold) = Orchard::start_and_hold_at(&outside.place, "the news has its task");
+    hold.on();
+    bring_news(&outside, &host, &artifact);
+    hold.until_there();
+    fs::write(outside.place.scripts().join("signed-in"), "lee").unwrap();
+    hold.go_on();
+    let shown = host.until(&task, "Implement", |p| {
+        p["run"]["generation"] == 2 && p["run"]["endedAt"].is_string()
+    });
+    let step = phase(&shown, "Implement");
+    assert!(
+        step["run"]["detail"]
+            .as_str()
+            .is_some_and(|why| why.contains(
+                "Somebody else is signed in to Stand-in. Check who is signed in and tap Continue."
+            )),
+        "{step}"
+    );
+    assert_ne!(shown["artifacts"][0]["waiting"], json!([]));
+    host.stop();
+}
+
+/// The page says "Taken up again. Nothing has started.", and that stays so, also after Orchard died. The agent
+/// reads what it waited for once the owner lets it go on, and reads it once.
+#[test]
+fn an_agent_with_news_does_not_go_on_because_its_task_is_taken_up_again() {
+    let (outside, host, project, task, artifact) = waiting_for_news(None);
     let shown = host.task(&task);
     host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
     outside.change("new-menu", |switch| switch["on"] = false.into());

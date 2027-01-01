@@ -38,6 +38,7 @@ fn said(name: Option<&str>) -> Says {
 /// Whom the owner chose for it when they approved the design.
 #[derive(Clone, Copy, Debug)]
 pub struct LogReader<'a> {
+    pub known_as: Option<&'a str>,
     /// The artifact of the log.
     pub artifact: &'a str,
     pub agent: &'a Agent,
@@ -72,6 +73,7 @@ pub enum LogsHere<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogsView {
+    pub sign_in_notice: Option<&'static str>,
     pub artifact: String,
     pub agent: Agent,
     /// How many agents started for it.
@@ -173,8 +175,9 @@ pub(crate) async fn begin(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO log_readers(space,rollout,phase,artifact,account,model,effort)
-        VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO log_readers(space,rollout,phase,artifact,account,model,effort,known_as,person,sign_outs)
+        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,observed_person,iif(signed_out IS 1,NULL,sign_outs)
+        FROM accounts WHERE space=?1 AND id=?5",
     )
     .bind(space)
     .bind(rollout)
@@ -183,6 +186,7 @@ pub(crate) async fn begin(
     .bind(account)
     .bind(&asks.model)
     .bind(&asks.effort)
+    .bind(reader.known_as)
     .execute(tx)
     .await?;
     Ok(true)
@@ -198,6 +202,7 @@ pub(crate) struct Reader {
     asks: Asks,
     pub waits_since: Option<i64>,
     pub kept: bool,
+    sign_in_notice: Option<&'static str>,
 }
 
 impl Reader {
@@ -214,17 +219,22 @@ impl Reader {
             Option<String>,
             Option<i64>,
             bool,
+            bool,
+            bool,
         );
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT phase,artifact,account,model,effort,waits_since,kept FROM log_readers
-            WHERE space=? AND rollout=?",
-        )
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept,l.sign_outs IS NULL, NOT ",
+            crate::beforehand::confirmed_sign_in!("a", "l.person", "l.sign_outs", "l.known_as"),
+            " FROM log_readers l JOIN accounts a ON a.space=l.space AND a.id=l.account
+            WHERE l.space=? AND l.rollout=?"
+        ))
         .bind(space)
         .bind(rollout)
         .fetch_optional(tx)
         .await?;
         Ok(row.map(
-            |(phase, artifact, account, model, effort, waits_since, kept)| Self {
+            |(phase, artifact, account, model, effort, waits_since, kept, earlier, changed)| Self {
+                sign_in_notice: crate::beforehand::sign_in_notice(changed, earlier),
                 space: space.into(),
                 rollout: rollout.into(),
                 phase,
@@ -306,6 +316,11 @@ impl Reader {
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
             return Ok(Err(why.into()));
+        }
+        if let Some(notice) = self.sign_in_notice {
+            return Ok(Err(format!(
+                "{notice} Check who is signed in and allow the reader again."
+            )));
         }
         let trigger = Trigger::LogsBeforeStep;
         let (account, policy) = (&self.account, agent.policy);
@@ -414,6 +429,7 @@ impl Reader {
         .await?;
         let readings = readings.into_iter();
         Ok(LogsView {
+            sign_in_notice: self.sign_in_notice,
             used,
             reads: reads.map(|generation| Worker {
                 space: self.space,
@@ -534,6 +550,7 @@ impl Store {
         project: &str,
         (artifact, account): (&str, &str),
         yes: bool,
+        renew_on: Option<(&str, Option<&str>)>,
         now: i64,
     ) -> Result<Tapped<()>> {
         let space = tap.space;
@@ -577,7 +594,24 @@ impl Store {
             .bind(tap.owner)
             .execute(&mut *tx)
             .await?;
-        if !yes {
+        if yes && let Some((task, name)) = renew_on {
+            sqlx::query(
+                "UPDATE log_readers AS l SET (person,sign_outs,known_as)=(a.observed_person,a.sign_outs,?6)
+                FROM accounts a, rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
+                WHERE l.space=?1 AND t.project=?2 AND l.artifact=?3 AND l.account=?4
+                AND r.space=l.space AND r.id=l.rollout AND r.ended IS NULL AND r.task=?5
+                AND a.space=l.space AND a.id=l.account
+                AND a.signed_out IS NOT 1",
+            )
+            .bind(space)
+            .bind(project)
+            .bind(artifact)
+            .bind(account)
+            .bind(task)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        } else if !yes {
             stop_readers(&mut tx, space, project, (artifact, &provider)).await?;
         }
         tap.record(&mut tx, &what, artifact, Some(project)).await?;
