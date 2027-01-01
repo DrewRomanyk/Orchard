@@ -167,7 +167,10 @@ impl Orchard {
         // Another run may have taken the project over its limit while the tool answered.
         let started = match started.await.map_err(Refusal::from) {
             Err(why) if why.error == Problem::Blocked => {
-                return Err(Refusal::new(Problem::Busy, why.message));
+                return Err(Refusal {
+                    error: Problem::Busy,
+                    ..why
+                });
             }
             other => other?,
         };
