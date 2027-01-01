@@ -1014,6 +1014,20 @@ pub(crate) async fn hand_over(
     }
     let handed = follow(tx, old, facts, order, automatic).await?;
     if repair == Some(true) {
+        sqlx::query(
+            "UPDATE runs SET (approved_by,allowed_as)=(
+            SELECT a.starts_with,a.known_as FROM review_repairs f
+            JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
+            JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+            JOIN review_rights a ON a.number=b.allowed_by
+            WHERE f.space=?1 AND f.phase=?2 AND f.generation=?3)
+            WHERE space=?1 AND phase=?2 AND generation=?3+1",
+        )
+        .bind(&old.space)
+        .bind(&old.phase)
+        .bind(old.generation)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE review_repairs SET generation=generation+1 WHERE space=? AND phase=? AND generation=?")
             .bind(&old.space).bind(&old.phase).bind(old.generation).execute(&mut *tx).await?;
     }

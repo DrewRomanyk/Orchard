@@ -478,6 +478,7 @@ impl Orchard {
             // Somebody else was faster, the owner took it back, or another person is signed in. The page
             // says what holds now.
             Err(store::Refusal::Outdated | store::Refusal::Handoff(Blocked::AskOwner)) => {
+                fault::point("continuation declined after a limit");
                 self.changed();
                 return Ok(());
             }

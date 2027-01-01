@@ -252,7 +252,8 @@ async fn authorized(
         return Ok(false);
     };
     let matches:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
-        WHERE r.space=? AND r.phase=? AND r.generation=? AND r.account=? AND r.publication=(SELECT publication FROM review_rights WHERE number=?)
+        WHERE r.space=? AND r.phase=? AND r.generation=? AND r.account=? AND EXISTS (SELECT 1 FROM review_rights y WHERE y.number=? AND y.publication=r.publication
+            AND y.starts_with=r.approved_by AND (y.known_as IS NULL OR y.known_as=r.allowed_as))
         AND a.budget NOT IN ('spent','not_set'))")
         .bind(&worker.space).bind(&worker.phase).bind(worker.generation).bind(&one.account).bind(one.permission)
         .fetch_one(&mut *tx).await?;
@@ -267,6 +268,9 @@ impl Store {
         let rows=sqlx::query("SELECT f.phase,f.generation,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
           coalesce(n.by_name,n.by_id) AS writer, n.text, a.version AS draft,
           CASE WHEN w.state='active' THEN 'Changing the work'
+               WHEN made.id IS NULL AND EXISTS (SELECT 1 FROM requests req WHERE req.space=f.space
+                    AND req.phase=f.phase AND req.generation=f.generation AND req.state='open' AND req.blocking)
+                    THEN 'Waiting for an answer'
                WHEN made.id IS NULL AND EXISTS (
                     SELECT 1 FROM after_limits l JOIN limit_choices y ON y.number=l.choice
                     JOIN artifacts live ON live.space=l.space AND live.id=s.artifact AND NOT live.gone
@@ -563,8 +567,16 @@ mod tests {
             phase: "build".into(),
             generation: 2,
         };
-        db.execute("INSERT INTO beforehand_phases(space,number,phase) VALUES('s',1,'build')")
-            .await?;
+        db.execute(sqlx::raw_sql(
+            "INSERT INTO publications(space,task,number,revision,by) VALUES('s','t',1,1,'owner');
+            INSERT INTO lines(space,id,task,number) VALUES('s','change','t',1);
+            INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,line)
+            VALUES ('s','build','p','t',1,'Build','','',0,'[]','change');
+            INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan,tries)
+            VALUES ('s','t',1,'owner','a',1,1,0,1);
+            INSERT INTO beforehand_phases(space,number,phase) VALUES('s',1,'build')",
+        ))
+        .await?;
         assert!(!spend(&mut db, &worker, 1, 0).await?);
         assert!(spend(&mut db, &worker, 1, 1).await?);
         let spent: i64 = sqlx::query_scalar("SELECT review_rounds FROM beforehand_phases")

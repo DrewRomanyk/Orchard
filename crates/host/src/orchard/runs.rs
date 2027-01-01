@@ -1280,7 +1280,9 @@ impl Orchard {
         use super::resolve_start::{Bound, When};
         use orchard_core::beforehand::Moment;
         let terms = self.store.launch_terms(worker).await?;
-        if terms.automatic {
+        if terms.automatic
+            || (terms.allowed_as.is_some() && self.store.repair_artifact(worker).await?.is_some())
+        {
             self.check_named_sign_in(worker, account, terms.allowed_as.as_deref())
                 .await?;
         }

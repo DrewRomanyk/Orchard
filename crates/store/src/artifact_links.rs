@@ -1108,6 +1108,8 @@ async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: boo
                     WHERE k.space=?1 AND k.id=l.link
                     AND coalesce(b.position<=a.position AND coalesce(b.line=a.line,1),1)))
             AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
+                AND NOT EXISTS (SELECT 1 FROM review_referrals o JOIN review_rights a ON a.number=o.allowed_by
+                    WHERE o.space=n.space AND o.seq=n.seq AND a.task=l.task)
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>
             (SELECT coalesce(max(o.generation),0) FROM workers o
@@ -1226,7 +1228,9 @@ pub(crate) async fn take_news(
         JOIN artifact_links l ON l.space=n.space AND l.id=n.link
         WHERE n.space=?1 AND p.phase=?2 AND (n.state='waiting' OR ?3 AND n.state='held'
             AND (n.times>0 OR l.batches<?4)
-            AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))
+            AND NOT EXISTS (SELECT 1 FROM review_referrals o JOIN review_rights a ON a.number=o.allowed_by
+                    WHERE o.space=n.space AND o.seq=n.seq AND a.task=l.task)
+                AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))
         ORDER BY n.seq LIMIT ?5",
     )
     .bind(space)

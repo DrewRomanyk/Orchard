@@ -898,7 +898,11 @@ fn review_effects(page: &Value, expected: &[&str]) {
             .map(|e| text(&e["says"]))
             .filter(|s| REVIEW_ACTIONS.contains(s))
             .collect::<Vec<_>>();
-        assert_eq!(actions, expected, "{shown:?}");
+        assert_eq!(
+            actions, expected,
+            "{choice} {shown:?} {} {}",
+            page["pullRequest"], page["drafts"]
+        );
     }
 }
 
@@ -944,6 +948,16 @@ fn a_repair_waits_for_money_without_spending_a_try_or_losing_the_request() {
     }
 }
 
+#[test]
+fn a_waiting_request_can_spend_a_try_when_one_is_available_again() {
+    review_permissions(Some(true), Some("tries_return"));
+}
+
+#[test]
+fn answering_a_builders_question_keeps_the_same_repair_and_reply() {
+    review_permissions(Some(true), Some("question"));
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
@@ -974,10 +988,30 @@ finish
     let preparing = matches!(stop, Some("revoked" | "closed" | "merged"));
     let interrupt_repair = stop.and_then(|mode| mode.strip_prefix("repair_"));
     let reset = stop.is_some_and(|s| s.starts_with("reset"));
-    let budget = stop.and_then(|s| s.strip_prefix("budget_"));
+    let wait = match stop {
+        Some("tries_return") => Some((
+            "tries",
+            "No tries remain for this repair.",
+            "UPDATE beforehand SET tries=0",
+            "UPDATE beforehand SET tries=1",
+        )),
+        Some("budget_spent") => Some((
+            "spent",
+            "The budget is spent.",
+            "UPDATE accounts SET budget='spent' WHERE id='stand-in'",
+            "UPDATE accounts SET budget='left' WHERE id='stand-in'",
+        )),
+        Some("budget_not_set") => Some((
+            "not_set",
+            "No budget is set.",
+            "UPDATE accounts SET budget='not_set' WHERE id='stand-in'",
+            "UPDATE accounts SET budget='left' WHERE id='stand-in'",
+        )),
+        _ => None,
+    };
     let repair = reset
-        || budget.is_some()
-        || stop == Some("two")
+        || wait.is_some()
+        || matches!(stop, Some("two" | "question"))
         || repeat
         || interrupt_repair.is_some()
         || stop == Some("spent")
@@ -990,7 +1024,7 @@ finish
         // $ids would also pick up the external comment IDs within the messages.
         place.script(
             "implement",
-            &WORKER
+            &WORKER.split_once("== run 3").unwrap().0
                 .replace(
                     "append quiet.txt An alarm still does.",
                     match stop {
@@ -1004,11 +1038,18 @@ finish
                     "== run 2",
                     if reset {
                         "== run 2\ncall get_brief {}\nlimit 3600\n== run 3\ncall get_brief {}"
+                    } else if stop==Some("question") {
+                        r#"== run 2
+call get_brief {}
+call request_help {"kind":"clarification","goal":"Keep alarms on","situation":"Several alarms","ask":"Which alarm?","blocking":true,"safeDefault":"Wait.","options":[{"label":"All","consequence":"All ring."},{"label":"None","consequence":"None rings."}],"recommendation":"All"}
+finish
+== run 3
+call get_brief {}"#
                     } else {
                         "== run 2\ncall get_brief {}"
                     },
                 )
-                .replace("\"$ids\"", r#"["m1","m2","m3"]"#),
+                .replace("\"$ids\"", r#"["m1","m2"]"#),
         );
         place.script("review-request",r#"
 call get_brief {}
@@ -1126,6 +1167,8 @@ finish
     orchard.tap(&approve, &yes);
     orchard.until_status(&task, STEP, "result");
     let first = sent(&orchard, &service, &task);
+    let change = format!("/api/artifacts/{}", text(&first["artifactId"]));
+    look(&orchard, &change);
     let expected = &REVIEW_ACTIONS[..usize::from(answer.is_some())
         + usize::from(answer == Some(true))
         + usize::from(yes["reviews"]["repair"] == true)];
@@ -1146,7 +1189,6 @@ finish
         orchard.until_status(&task, "Review", "result");
         orchard.accept(&task, "Review", true);
     }
-    let change = format!("/api/artifacts/{}", text(&first["artifactId"]));
     service.change(|now|{
         now["comments"]=json!([]);
         now["conversations"]=json!([]);
@@ -1226,8 +1268,8 @@ finish
         );
         place.sql("UPDATE artifact_actions SET state='unsure',merge_send='sent' WHERE operation='merge-this'");
     }
-    if let Some(budget) = budget {
-        place.sql(&format!("CREATE TRIGGER budget_used AFTER UPDATE OF opinion ON review_questions WHEN new.opinion='inside' BEGIN UPDATE accounts SET budget='{budget}' WHERE id='stand-in'; END"));
+    if let Some((_, _, change, _)) = wait {
+        place.rows(&format!("CREATE TRIGGER make_repair_wait AFTER UPDATE OF opinion ON review_questions WHEN new.opinion='inside' BEGIN {change}; END"));
     }
     let (at, hold) = Hold::at(&place, "repair prepared");
     let orchard = if preparing {
@@ -1295,16 +1337,11 @@ finish
             assert!(service.questions("act").is_empty());
             return;
         }
-        let orchard = if let Some(budget) = budget {
+        let orchard = if let Some((why, message, _, restore)) = wait {
             until("the owner can see why the repair waits", || {
                 place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-0'")
                     == Some(1)
             });
-            let message = if budget == "spent" {
-                "The budget is spent."
-            } else {
-                "No budget is set."
-            };
             let page = orchard.task(&task);
             assert!(
                 page["artifacts"][0]["conversations"]
@@ -1318,12 +1355,11 @@ finish
             assert_eq!(place.number("SELECT count(*) FROM review_repairs"), Some(0));
             assert_eq!(
                 place.rows("SELECT waiting FROM review_referrals WHERE thread='thread-0'"),
-                [budget]
+                [why]
             );
             orchard.stop();
-            place.sql(
-                "DROP TRIGGER budget_used; UPDATE accounts SET budget='left' WHERE id='stand-in'",
-            );
+            place.rows("DROP TRIGGER make_repair_wait");
+            place.sql(restore);
             start()
         } else {
             orchard
@@ -1353,6 +1389,26 @@ finish
             place.rows("SELECT thread FROM review_questions ORDER BY position"),
             ["thread-0", "thread-1"]
         );
+        if stop == Some("question") {
+            let asked = orchard.until_status(&task, STEP, "asks");
+            assert_eq!(asked["reviewRepairs"][0]["state"], "Waiting for an answer");
+            let one = asked["requests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|q| q["ask"] == "Which alarm?")
+                .unwrap();
+            let (path, mut body) = program::answer(&asked, one);
+            body["requestId"] = new_id().into();
+            orchard.tap(&path, &body);
+            let page = orchard.until_status(&task, STEP, "result");
+            assert_eq!(*generation(&page), 3);
+            assert!(
+                orchard
+                    .log_text(phase(&page, STEP))
+                    .contains("Orchard reopened this work")
+            );
+        }
         let orchard = if reset {
             orchard.until(&task, STEP, |p| {
                 p["run"]["generation"] == 2
@@ -1378,8 +1434,13 @@ finish
             orchard.stop();
             place.sql("UPDATE runs SET limited_until=iif(limited_until>0,limited_until-7200,limited_until),
                 ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE limited_until IS NOT NULL");
-            let restarted = start();
             if stop != Some("reset") {
+                let (at, declined) = Hold::at(&place, "continuation declined after a limit");
+                declined.on();
+                let restarted =
+                    Orchard::start_build(&program, &place, Some(("ORCHARD_HOLD_AT", &at)));
+                declined.until_there();
+                declined.go_on();
                 until("the permission or the draft ended", || {
                     restarted.task(&task)["reviewRepairs"][0]["state"] == "Repair stopped"
                 });
@@ -1391,6 +1452,7 @@ finish
                 assert!(service.questions("act").is_empty());
                 return;
             }
+            let restarted = start();
             let page = restarted.until_status(&task, STEP, "result");
             assert_eq!(*generation(&page), 3);
             assert!(
@@ -1580,10 +1642,19 @@ finish
         if stop == Some("two") {
             let page = orchard.task(&task);
             assert!(
-                page.to_string()
-                    .contains("Another request reopened this draft."),
+                page["artifacts"][0]["conversations"].as_array().unwrap().iter()
+                    .any(|c|c["needsOwner"]=="Another request reopened this draft. Check this one against the new work."),
                 "{}",
                 page["artifacts"]
+            );
+            let inbox = orchard.get("/api/inbox");
+            assert!(
+                inbox["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["kind"] == "news" && item["taskId"] == task),
+                "{inbox}"
             );
             assert_eq!(place.number("SELECT count(*) FROM review_questions q WHERE (EXISTS(SELECT 1 FROM review_repairs f WHERE f.seq=q.seq))+(EXISTS(SELECT 1 FROM review_referrals o WHERE o.seq=q.seq))=1"), Some(2));
         }
