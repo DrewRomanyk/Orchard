@@ -284,10 +284,15 @@ impl Orchard {
 }
 
 fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
-    let at = rules.at(step, effect).or_else(|| match effect {
-        Action::Open => rules.at(step, Action::Push),
-        _ => None,
-    });
+    let at = if effect == Action::Open {
+        rules
+            .at(step, effect)
+            .into_iter()
+            .chain(rules.at(step, Action::Push))
+            .min()
+    } else {
+        rules.at(step, effect)
+    };
     let workflow = orchard_core::needs_person::restriction(
         effect,
         Some(step),
@@ -308,6 +313,8 @@ fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
         title: title.into(),
         workflow: if workflow.is_some() {
             "Ask me"
+        } else if effect == Action::Accept {
+            "By rule"
         } else {
             "By itself"
         }
@@ -392,10 +399,17 @@ pub(super) fn on_task(
                 .as_ref()
                 .is_some_and(|s| s.holds && phases().any(|p| s.phase_ids.contains(&p.id))),
             Some(Action::Accept) => phases().any(|p| {
-                [task.lead_by_hand.as_ref(), task.checks_under.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|names| names.contains(&p.name) || names.contains(&p.id))
+                let key = if task.changes.is_some() {
+                    &p.id
+                } else {
+                    &p.name
+                };
+                may_accept(
+                    key,
+                    task.lead_by_hand.as_deref(),
+                    task.checks_choice,
+                    task.checks_under.as_deref(),
+                )
             }),
             Some(Action::Open | Action::Push) => task.drafts.is_some(),
             Some(Action::Flag) => task
@@ -422,4 +436,32 @@ pub(super) fn on_task(
         row.task = if may { "By itself" } else { "Ask me" }.into();
     }
     limits
+}
+
+fn may_accept(
+    key: &str,
+    lead: Option<&[String]>,
+    checked: Option<bool>,
+    checks: Option<&[String]>,
+) -> bool {
+    let names = |steps: &[String]| steps.iter().any(|name| name == key);
+    lead.is_some_and(names) || checked == Some(true) && checks.is_some_and(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_available_check_alone_never_accepts_a_step() {
+        let steps = ["Build".to_owned()];
+        for checked in [None, Some(false), Some(true)] {
+            assert_eq!(
+                may_accept(&steps[0], None, checked, Some(&steps)),
+                checked == Some(true)
+            );
+            assert!(!may_accept("Review", None, checked, Some(&steps)));
+        }
+        assert!(may_accept(&steps[0], Some(&steps), None, None));
+    }
 }

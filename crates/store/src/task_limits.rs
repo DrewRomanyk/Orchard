@@ -111,6 +111,14 @@ pub(crate) async fn comparison(
         .bind(project)
         .fetch_all(&mut *tx)
         .await?;
+        // The owner can select any offered account before sending this page.
+        // Its choice number also changes when its original settings return.
+        let accounts: Vec<(String, String, i64, bool)> = sqlx::query_as(
+            "SELECT id,kind,choice,budget='not_set' FROM accounts WHERE space=? ORDER BY id",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
         limits.shown = Some(format!(
             "{:x}",
             Sha256::digest(json(&(
@@ -119,6 +127,7 @@ pub(crate) async fn comparison(
                 initiative,
                 identity,
                 &revisions,
+                &accounts,
                 &rows,
                 &limits.workflow,
                 &limits.asks
@@ -294,6 +303,15 @@ INSERT INTO task_limits(space,task,workflow,asks) VALUES ('s','t','["merge:Build
                 .await?
                 .is_none()
         );
+        db.execute("INSERT INTO accounts(space,id,name,kind) VALUES ('s','one','One','stand_in')")
+            .await?;
+        let seen = read(&mut db, "s", "t").await?;
+        for _ in 0..2 {
+            db.execute("UPDATE accounts SET balanced=NOT balanced, choice=choice+1")
+                .await?;
+        }
+        assert!(!confirm(&mut db, "s", "t", seen.shown.as_deref()).await?);
+        let rules = read(&mut db, "s", "t").await?;
         db.execute(
             "INSERT INTO needs_person(space,project,action,at,by) VALUES('s','p','open',1,'owner')",
         )
