@@ -872,6 +872,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let updated = kinds().attached.remove(0);
     let new_one = ArtifactSummary {
+        review_files: Some(s("files")),
         icon: None,
         link: None,
         place: None,
@@ -884,7 +885,6 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let summaries = all(ArtifactState::ALL, |state| json(&artifact_summary(state)));
     let bare = Artifact {
-        review_files: Some(s("files")),
         details: Some(s(r#"{"parts":{"votes":{"status":"unknown"}}}"#)),
         summary: new_one.clone(),
         data_links: None,

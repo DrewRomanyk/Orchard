@@ -659,8 +659,6 @@ export type Artifact = {
   rulesRest: Array<RulesRest>,
   /** What always needs a person in one of its tasks. */
   kept: Array<KeptForPerson>,
-  /** The allowed files whose declaration gives this reading its meaning. */
-  reviewFiles?: string,
   /** Only ordinary sections from the approved files. Never a requested diff. */
   details?: string,
   /** Only these whole values of `data` may open outside. The rest stays text. */
@@ -713,6 +711,8 @@ export type Artifact = {
   asks: number,
   /** How much of the news came since the owner had it open. */
   unseen: number,
+  /** The allowed files whose declaration gives this reading its meaning. */
+  reviewFiles?: string,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -902,6 +902,8 @@ export type ArtifactSummary = {
   asks: number,
   /** How much of the news came since the owner had it open. */
   unseen: number,
+  /** The allowed files whose declaration gives this reading its meaning. */
+  reviewFiles?: string,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */

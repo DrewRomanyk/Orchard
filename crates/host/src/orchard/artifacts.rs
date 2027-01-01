@@ -973,12 +973,8 @@ impl Orchard {
         }
         let (rules, auto_merge) = self.rules_at(known, there).await?;
         let (hold, stops) = self.merge_hold(all, there, auto_merge).await?;
-        let review = known.filter(|k| {
-            k.may_run() && k.kind.supports.is_some() && k.digest == there.digest && !there.gone
-        });
         Ok(Artifact {
-            review_files: review.map(|k| k.digest.clone()),
-            details: review.and(there.details.clone()),
+            details: summary.review_files.as_ref().and(there.details.clone()),
             summary,
             entries: (whole.entries.iter())
                 .map(|one| entry(known, version, one))
@@ -1352,6 +1348,11 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     };
     let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     ArtifactSummary {
+        review_files: known
+            .filter(|k| {
+                k.may_run() && k.kind.supports.is_some() && k.digest == view.digest && !view.gone
+            })
+            .map(|k| k.digest.clone()),
         id: view.id.clone(),
         kind_id: view.kind.clone(),
         theirs: view.theirs.clone(),

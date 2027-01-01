@@ -3488,6 +3488,7 @@ pub fn found_artifact() -> FoundArtifact {
 
 pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
+        review_files: None,
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
         theirs: s("/home/kim/shop/new-menu.switch.json"),
@@ -3641,7 +3642,6 @@ pub fn artifact_news() -> ArtifactNews {
 
 pub fn artifact() -> Artifact {
     Artifact {
-        review_files: None,
         details: None,
         summary: artifact_summary(ArtifactState::Known),
         entries: vec![artifact_entry()],

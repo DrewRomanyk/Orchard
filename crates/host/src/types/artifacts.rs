@@ -484,6 +484,8 @@ sent! {
         /// How much of the news came since the owner had it open.
         unseen: i64,
         ;
+        /// The allowed files whose declaration gives this reading its meaning.
+        review_files: String,
         icon: String,
         link: String,
         /// Where it is, as its kind says it.
@@ -525,8 +527,6 @@ sent! {
         /// What always needs a person in one of its tasks.
         kept: Vec<KeptForPerson>,
         ;
-        /// The allowed files whose declaration gives this reading its meaning.
-        review_files: String,
         /// Only ordinary sections from the approved files. Never a requested diff.
         details: String,
         /// Only these whole values of `data` may open outside. The rest stays text.
