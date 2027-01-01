@@ -290,7 +290,7 @@ const FAULTS = [
   ["skipped.json", "checks.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
   ["whose-check.json", "checks.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
   ["whose-check.json", "checks.mjs", "if (!known) return null;", ""],
-  ["apps-review.json", "look.mjs", ' && author?.__typename === "User"', ""],
+  ["apps-review.json", "evidence.mjs", ' && author?.__typename === "User"', ""],
   ["ask-review.json", "act.mjs", "organization.toLowerCase() !== owner.toLowerCase() || ", ""],
   ["ask-review.json", "act.mjs", "if (!names.some(", "if (false && !names.some("],
   ["merge-unsure.json", "act.mjs", " || pr.timelineItems.nodes.length > 0", ""],
