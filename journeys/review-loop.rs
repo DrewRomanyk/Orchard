@@ -323,9 +323,14 @@ fn review_loop(lost_receipt: bool) {
     assert_eq!(phase(&now, STEP)["result"].get("review"), None);
     assert_eq!(phase(&now, STEP)["status"], "done");
     assert_eq!(*generation(&now), 1);
-    better(&orchard, task, "Sam asks whether an alarm still rings.");
-    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
+    reopen(&orchard, task, "Sam asks whether an alarm still rings.");
+    orchard.resume(task, STEP);
+    orchard.until_status(task, STEP, "result");
+    // A push that finishes between reading Accept and tapping it changes what that tap would send.
     let second = sent(&orchard, &service, task);
+    assert_eq!(second["beforeYes"], true);
+    orchard.accept(task, STEP, true);
+    assert_eq!(*generation(&orchard.task(task)), 2, "the same task goes on");
     assert_ne!(second["commit"], first["commit"]);
     assert_eq!(second["artifactId"], first["artifactId"]);
 
