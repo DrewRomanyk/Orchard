@@ -106,11 +106,12 @@ impl Orchard {
         // A tool that keeps its conversation would write the log down.
         let keeps = adapter.goes_on() && !self.reads_logs.has(worker);
         let person = match keeps {
-            true => self.person(who, adapter).await?,
+            true => self.person(account, who, adapter).await?,
             false => None,
         };
         if let Some(person) = &person {
-            self.store.runs_known_as(worker, person).await?;
+            let separate = who.is_none_or(|id| hash(id) != *person);
+            self.store.runs_known_as(worker, person, separate).await?;
         }
         let last = self.store.last_conversation(worker).await?;
         let last = last.filter(|last| keeps && last.account == account);
@@ -267,6 +268,7 @@ impl Orchard {
     /// One that nobody knew then cannot be another one now, and nobody goes on with that conversation.
     pub(super) async fn is_still_there(
         &self,
+        account: &str,
         talk: &Talk,
         who: Option<&String>,
         adapter: &Arc<dyn Adapter>,
@@ -274,7 +276,7 @@ impl Orchard {
         if talk.kept.is_none() || talk.person.is_none() {
             return Ok(Person::Same);
         }
-        Ok(match self.person(who, adapter).await? {
+        Ok(match self.person(account, who, adapter).await? {
             None => Person::Unknown,
             now if now == talk.person => Person::Same,
             Some(_) => Person::Another,
@@ -290,6 +292,7 @@ impl Orchard {
             Some(adapter) => blocking(move || adapter.person()).await?,
             None => Said::Unknown,
         };
+        self.remember_name(&account.id, who.as_ref(), &said).await?;
         let has_mark = account.by_use.is_some() || account.kind.says_who();
         known_as(who.as_ref(), said, has_mark).ok_or_else(|| {
             let why = format!(
@@ -300,14 +303,64 @@ impl Orchard {
         })
     }
 
+    pub(super) async fn name_when_asked(&self, account: &str) -> Reply<Option<String>> {
+        let Some(adapter) = self.tools.adapter(account, "", "", None, None) else {
+            return Ok(None);
+        };
+        let who = self.tools.who(account);
+        let said = blocking(move || adapter.person()).await?;
+        self.remember_name(account, who.as_ref(), &said).await
+    }
+
+    async fn remember_name(
+        &self,
+        account: &str,
+        who: Option<&String>,
+        said: &Said,
+    ) -> Reply<Option<String>> {
+        let Said::Is(more) = said else {
+            return Ok(None);
+        };
+        let now = Some(named(who, more));
+        if self
+            .store
+            .observed_name(super::SPACE, account, now.as_deref())
+            .await?
+        {
+            self.everything_changed();
+        }
+        Ok(now)
+    }
+
+    pub(super) async fn check_named_sign_in(
+        &self,
+        worker: &Worker,
+        account: &str,
+        allowed: Option<&str>,
+    ) -> Reply<()> {
+        if allowed.is_some() {
+            self.name_when_asked(account).await?;
+        }
+        if let Some(change) = self.store.sign_in_change(worker).await? {
+            return Err(Refusal::new(
+                Problem::Blocked,
+                super::check_sign_in(&change),
+            ));
+        }
+        Ok(())
+    }
+
     /// As a hash. `None` if nobody says it.
     async fn person(
         &self,
+        account: &str,
         who: Option<&String>,
         adapter: &Arc<dyn Adapter>,
     ) -> Reply<Option<String>> {
         let adapter = adapter.clone();
-        Ok(as_hash(who, blocking(move || adapter.person()).await?))
+        let said = blocking(move || adapter.person()).await?;
+        self.remember_name(account, who, &said).await?;
+        Ok(as_hash(who, said))
     }
 
     /// Whatever tools and Orchard kept of conversations that nobody goes on with. What cannot go now is
@@ -365,11 +418,15 @@ impl Orchard {
     }
 }
 
+fn named(who: Option<&String>, more: &str) -> String {
+    hash(&format!("{who:?} {more}"))
+}
+
 fn as_hash(who: Option<&String>, said: Said) -> Option<String> {
     match said {
         Said::Unknown => None,
         Said::NoMore => who.map(|who| hash(who)),
-        Said::Is(more) => Some(hash(&format!("{who:?} {more}"))),
+        Said::Is(more) => Some(named(who, &more)),
     }
 }
 

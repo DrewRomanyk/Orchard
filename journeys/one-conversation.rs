@@ -297,11 +297,7 @@ async fn another_account_person_or_model_gets_another_agent() -> Result<()> {
 
 impl Hosts {
     async fn allow(&self, account: &str) -> Result<()> {
-        let tap = |request| Tap {
-            space: "home",
-            owner: "drew",
-            request,
-        };
+        let tap = |request| Tap::new("home", "drew", request);
         let codex = AccountKind::Codex;
         self.one
             .save_account("home", account, account, codex)
