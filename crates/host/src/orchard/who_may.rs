@@ -842,10 +842,20 @@ impl Orchard {
                             "Orchard cannot confirm that the checks passed. Only you can do it."
                                 .into(),
                         ),
-                        Merging::Unreviewed => {
+                        Merging::Unreviewed | Merging::NeedsApproval => {
                             Some("Orchard cannot confirm a review. Only you can do it.".into())
                         }
-                        other => of_merge(other)
+                        other @ (Merging::Free
+                        | Merging::Held
+                        | Merging::HoldUnknown
+                        | Merging::OnOpen
+                        | Merging::Out
+                        | Merging::OnAnother
+                        | Merging::Opposed
+                        | Merging::TakenBack
+                        | Merging::Replaced
+                        | Merging::Unaccepted
+                        | Merging::Sending) => of_merge(other)
                             .or_else(|| access.asks_once())
                             .map(str::to_owned),
                     },

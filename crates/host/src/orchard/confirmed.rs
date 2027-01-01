@@ -762,7 +762,7 @@ impl Orchard {
         if list.shown.is_some() {
             self.changed();
             for row in done.rows.iter().filter(|r| r.refused.is_none()) {
-                if let Some(Some((read, _))) = prepared.get(&row.line) {
+                if let Some(Some((read, _, _))) = prepared.get(&row.line) {
                     self.rules_soon(&read.artifact);
                 }
             }

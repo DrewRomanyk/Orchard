@@ -1850,16 +1850,16 @@ struct Place<'a> {
 // Proof for an automatic merge is not needed to ask the owner about a
 // possible bot command. Holds, other blockers and the send itself still count.
 fn for_question(mut standing: Standing, access: RuleAccess) -> Standing {
-    if matches!(
-        access,
-        RuleAccess::PossibleMerge {
-            before_approval: false
+    use Merging::*;
+    if let RuleAccess::PossibleMerge {
+        before_approval: false,
+    } = access
+    {
+        match standing.merging {
+            Unchecked | Unreviewed | NeedsApproval | Opposed => standing.merging = Free,
+            Free | Held | HoldUnknown | OnOpen | Out | OnAnother | TakenBack | Replaced
+            | Unaccepted | Sending => {}
         }
-    ) && matches!(
-        standing.merging,
-        Merging::Unchecked | Merging::Unreviewed | Merging::Opposed
-    ) {
-        standing.merging = Merging::Free;
     }
     standing
 }

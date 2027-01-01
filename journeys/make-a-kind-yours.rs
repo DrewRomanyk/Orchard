@@ -2422,6 +2422,45 @@ fn first_approval_with_merge_proof(proven: bool) {
 }
 
 #[test]
+fn a_comment_that_might_merge_still_asks_the_owner_without_an_approval() {
+    let desk = Desk::open(|place| {
+        merge_ticket(place, false);
+        let ticket = place.data().join("kinds/ticket");
+        let path = ticket.join("kind.json");
+        let mut kind: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kind["fields"].as_array_mut().unwrap().push(json!({
+            "name":"approvals","title":"Approvals","type":"number","perVersion":true
+        }));
+        kind["merge"]["reviewed"] = json!([{"field":"approvals","atLeast":1}]);
+        fs::write(path, kind.to_string()).unwrap();
+        let main = ticket.join("main.mjs");
+        let program = fs::read_to_string(&main)
+            .unwrap()
+            .replace("held: false", "held: false, approvals: 0");
+        fs::write(main, program).unwrap();
+        Orchard::start(place)
+    });
+    desk.write("menu", json!({"ready":true,"agreed":true}));
+    let ticket = desk.link("menu");
+    let ask = desk.rule(
+        can(&ticket, "comment").unwrap(),
+        "by_itself",
+        json!({"artifactId":ticket["id"], "input":[{"name":"text","is":"/merge"}],
+            "conditions":[{"field":"agreed","is":true}]}),
+    );
+    desk.host.tap(&desk.rules(""), &ask);
+    let after = desk.waits(&ticket);
+    assert_eq!(after["actions"][0]["state"], "asks", "{after}");
+    assert_eq!(
+        after["rules"][0]["rests"], "Orchard cannot confirm a review. Only you can do it.",
+        "{after}"
+    );
+    assert!(desk.comments("menu").is_empty());
+    assert!(desk.asked("act").is_empty());
+    desk.host.stop();
+}
+
+#[test]
 fn what_the_rule_says_before_approval_matches_what_it_does_after() {
     enum Outcome {
         Asks,
