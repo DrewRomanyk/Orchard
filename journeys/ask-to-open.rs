@@ -3128,8 +3128,8 @@ fn accept_together(first: &str, last: &str, race: bool, skip: bool) {
         "phases":[{"name":"Build","steps":[{"name":"Implement","purpose":"Build it.","proof":"A file.","skills":[],"readOnly":false}]},
         {"name":"Review","parallel":true,"steps":reviews}]});
     if skip {
-        flow_json["phases"].as_array_mut().unwrap().push(json!({"name":"Later","steps":[
-            {"name":"Report","purpose":"Sum up.","proof":"What changed.","skills":[],"readOnly":true,"optional":"When a report helps."}
+        flow_json["phases"].as_array_mut().unwrap().push(json!({"name":"Later","optional":"When a report helps.","steps":[
+            {"name":"Report","purpose":"Sum up.","proof":"What changed.","skills":[],"readOnly":true}
         ]}));
     }
     fs::write(flow.join("workflow.json"), flow_json.to_string()).unwrap();
@@ -3149,7 +3149,7 @@ fn accept_together(first: &str, last: &str, race: bool, skip: bool) {
         yes["optional"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"part":"step","name":"Report","on":true}));
+            .push(json!({"part":"phase","name":"Later","on":true}));
     }
     orchard.tap(&format!("/api/tasks/{id}/approve"), &yes);
     orchard.start_phase(&id, "Implement");
