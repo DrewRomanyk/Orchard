@@ -298,6 +298,11 @@ async fn runner<T: Send + 'static>(
 
 impl From<orchard_store::Error> for Refusal {
     fn from(error: orchard_store::Error) -> Self {
+        if let orchard_store::Error::Configuration(why) = &error
+            && why.is::<orchard_core::project_limits::Wait>()
+        {
+            return Self::new(Problem::Blocked, why.to_string());
+        }
         if orchard_store::is_busy(&error) {
             let why = "Orchard was too busy to write this down. Try the same again in a minute.";
             return Self::new(Problem::Busy, why);

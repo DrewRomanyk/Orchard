@@ -2232,6 +2232,45 @@ fn the_page_and_the_store_mean_the_same_icon() {
     assert_eq!(names, ICONS);
 }
 
+fn project_limits(usage: &store::ProjectUsage) -> Option<ProjectLimits> {
+    let limits = &usage.limits;
+    if usage.ended == 0
+        && limits.running.is_empty()
+        && limits.tasks.is_none()
+        && limits.tokens.is_none()
+    {
+        return None;
+    }
+    let readings = usage
+        .readings
+        .iter()
+        .map(|one| RunReading {
+            phase_id: one.phase.clone(),
+            name: one.name.clone(),
+            generation: one.generation,
+            title: one.title.clone(),
+            tokens: one.tokens.map(|n| n.to_string()),
+        })
+        .collect();
+    Some(ProjectLimits {
+        running: limits.running.iter().cloned().collect(),
+        ended: usage.ended,
+        used: limits.used.to_string(),
+        readings,
+        tasks: limits.tasks,
+        tokens: limits.tokens,
+        warning: limits.warning().map(|why| why.to_string()),
+        full: limits.full().map(|why| why.to_string()),
+        review: (limits.warning() == Some(orchard_core::project_limits::Wait::Unknown))
+            .then_some(limits.missing),
+        charge: usage.charge_micros.map(|n| {
+            let amount = format!("{}.{:06}", n / 1_000_000, n % 1_000_000);
+            let trimmed = amount.trim_end_matches('0');
+            amount[..trimmed.len().max(amount.len() - 4)].to_string()
+        }),
+    })
+}
+
 pub fn project(
     project: &store::ProjectView,
     asked: &Asked,
@@ -2247,6 +2286,7 @@ pub fn project(
     });
     let older: Vec<_> = older.collect();
     Project {
+        limits: project_limits(&project.usage),
         id: project.id.clone(),
         name: project.name.clone(),
         identity: identity(&project.identity),

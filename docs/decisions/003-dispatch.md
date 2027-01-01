@@ -206,6 +206,14 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **It starts like every other start,** with the same checks and the budget of that moment. The run before has to be confirmed stopped.
 - **It ends if the owner puts the work aside,** by dropping the task or going on without the phase. [Taking it up again starts nothing](009-waiting.md#a-task-that-others-wait-for-is-dropped), whether the news came before, meanwhile or later. The news stays, and the next agent that the owner starts reads it. That also holds for a phase that comes back because earlier work or the design was opened again, or because a flag is taken out of the code.
 
+### Project limits
+
+Both choices start unset. Choosing no limit leaves a record of the choice. A task takes one place from its first worker until the last one has stopped, including a reader of its logs. The Lead only uses tokens. The store checks both limits in the write that gives a worker its place. Lowering a limit leaves work in progress alone.
+
+A worker can hand in its work before the tool reports its total. Orchard counts the reading once the tool has stopped, even for a run that failed. A thread total on a resumed conversation needs a reading from before this turn. Without one, the amount stays unknown. Only a charge reported on an account paid by key counts as money.
+
+At the token limit, or with a missing total, automatic starts wait. A tap can still start with the warning shown. Missing readings stay missing, so the number the owner reviewed covers exactly those runs until another ends without a total. Neither a review nor changing a limit grants a start.
+
 ### When the limit of a plan is reached
 
 **Asked for by the owner on 2026-12-27.** Each account has a choice under Settings, "Agents and plans". It is about work on tasks that ended at the limit. The Lead and threads wait for the owner as before, and so does an approved start: it keeps its account and model, and begins once the limit is over.

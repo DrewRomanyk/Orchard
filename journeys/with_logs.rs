@@ -1250,3 +1250,17 @@ async fn automatic_starts_remember_the_last_confirmed_name() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_log_reader_counts_toward_its_task_and_project() -> Result<()> {
+    let menu = Menu::reads().await?;
+    let store = &menu.desk.store;
+    let before = store.projects("home").await?.remove(0).usage;
+    assert!(before.limits.running.contains(&menu.task));
+    store.report_usage(menu.reader(), Some(37), None).await?;
+    menu.ends_as(Ending::Finished, "").await?;
+    let after = store.projects("home").await?.remove(0).usage;
+    assert!(!after.limits.running.contains(&menu.task));
+    assert_eq!(after.limits.used, before.limits.used + 37);
+    Ok(())
+}

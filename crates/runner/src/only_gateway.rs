@@ -110,6 +110,9 @@ struct Both {
 }
 
 impl Reader for Both {
+    fn usage(&self) -> crate::Usage {
+        self.reader.usage()
+    }
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         self.reader.line(stream, line)
     }

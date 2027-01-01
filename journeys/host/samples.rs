@@ -1016,6 +1016,33 @@ pub fn off_step() -> OffStep {
 
 pub fn project(lead: Option<Lead>) -> Project {
     Project {
+        limits: lead.as_ref().map(|_| ProjectLimits {
+            running: vec![s("task-1")],
+            ended: 2,
+            used: s("120"),
+            tasks: Some(1),
+            tokens: Some(150),
+            full: Some(s("1 task running")),
+            warning: Some(s("Token total unknown")),
+            review: Some(1),
+            charge: Some(s("0.02")),
+            readings: vec![
+                RunReading {
+                    tokens: None,
+                    phase_id: s("p-1"),
+                    name: s("Build"),
+                    generation: 1,
+                    title: Some(s("A clock")),
+                },
+                RunReading {
+                    tokens: Some(s("120")),
+                    phase_id: s("p-2"),
+                    name: s("Review"),
+                    generation: 1,
+                    title: Some(s("A clock")),
+                },
+            ],
+        }),
         id: s("pr-1"),
         starts_from: r#"["main",["github.com","tide/timer","main"]]"#.into(),
         name: s("Orchard"),
@@ -2282,6 +2309,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "accountId": "a", "startsItself": true,
             "was": {"accountId": "codex", "startsItself": true, "asks": asks()}, "working": 2,
             "asks": asks()}),
+        ),
+        (
+            "SetProjectLimit",
+            json!({"requestId":"1","field":"tasks","value":2,"was":1}),
         ),
         (
             "SetAgent",

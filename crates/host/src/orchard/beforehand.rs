@@ -204,6 +204,21 @@ impl Orchard {
         self.tasks_changed(tasks.map(|(_, (task, _))| task.clone()).collect());
     }
 
+    // Avoid asking the tool while the project waits. The write checks again before it
+    // spends the approval, since two tasks can see the same last place here.
+    pub(super) async fn project_room(
+        &self,
+        project: &str,
+        task: &str,
+        automatic: bool,
+    ) -> Reply<()> {
+        let limits = self.store.project_limits(SPACE, project).await?;
+        if let Some(wait) = limits.wait(Some(task), automatic) {
+            return Err(Refusal::new(Problem::Blocked, wait.to_string()));
+        }
+        Ok(())
+    }
+
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
         if let Some(needs) = &one.needs {
             return Err(Refusal::new(Problem::Blocked, needs.says()));
@@ -214,6 +229,8 @@ impl Orchard {
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
+        self.project_room(&view.summary.project, &one.task, !one.answers)
+            .await?;
         // A recent negative list can rule out a start before asking about the
         // login again. Only the resolver can decide what the approval requires.
         if self.is_known_to_have(&account, &one.asks).await.is_err() {
@@ -363,6 +380,7 @@ impl Orchard {
         let account = self.usable(&one.account).await?;
         may_spend(&account)?;
         let project = self.task_view(&one.task).await?.summary.project;
+        self.project_room(&project, &one.task, true).await?;
         let room = self.disk_for_start(&project).await?;
         self.is_not_known_to_be_kept(&account).await?;
         self.after_news(one, &account, false).await?;

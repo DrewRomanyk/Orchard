@@ -1,3 +1,4 @@
+import { fullFor, ProjectWait } from "./ProjectLimits.tsx";
 import { Commit } from "../ui/comparison.tsx";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
@@ -175,6 +176,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const brings = wanted && newer !== undefined && would.value?.commits !== 0 && would.refusal?.error !== "blocked";
   // Without the project nobody knows whether it is paused. If the Host refuses to name it, it still refuses a start that needs that.
   const shown = useShown(accounts && sure && (project || view.projectUnread) ? {
+    warning: project?.limits?.warning,
     pause: pauseFor(project, task),
     design: yesFor(task, phase),
     newer,
@@ -192,6 +194,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     without: phase.startsWithout?.says,
     accounts: accounts.map(terms),
   } : undefined, {
+    warning: "the project’s token limit",
     pause: pauseChanged,
     design: designChanged,
     base: (was, now) => (was && now ? `the commit it starts at, from ${short(was)} to ${short(now)}` : "the commit it starts at"),
@@ -218,8 +221,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const reviews = phase.id === task.designing?.reviewAgain ? nameOf(task, task.designing.versions.at(-1)!.revision) : undefined;
   // Whoever finished has said all about what they read. If one ended before that, the owner reads how.
   const anew = last && last.ending !== "finished" ? undefined : reviews;
-  const off =
-    phase.handoffBlocked ? "Not possible yet. The reason is above."
+  const full = fullFor(project, task.id);
+  const off = full ??
+    (phase.handoffBlocked ? "Not possible yet. The reason is above."
     : phase.yes === 0 ? phase.designs ? "Send the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
@@ -228,7 +232,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : brings && !would.value && !would.refusal ? "Off until it is known what comes in."
-    : undefined;
+    : undefined);
 
   // It waits for the owner only if they can do something about it here.
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
@@ -272,20 +276,21 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }
   return (
     <section className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3" aria-label={`${verb} ${phase.name}`}>
-      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{anew ? `Have ${anew} reviewed` : sent ? `You sent ${nameOf(task, sent.revision)} back` : last ? <>The last worker {hasFailed(last) ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
+      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{anew ? `Have ${anew} reviewed` : sent ? `You sent ${nameOf(task, sent.revision)} back` : last ? <>The last worker {hasFailed(last) ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> {full || project?.limits?.warning ? "is waiting" : "can start"}</>}</h2>
       {phase.handoffBlocked && phase.handoffBlocked !== tries && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
+      {(!tries || tries !== (full ?? project?.limits?.warning)) && <ProjectWait project={project} task={task.id} />}
       {itself && <StartsItself task={task} accounts={accounts} />}
       {(tries || after?.stuck || phase.handoffBlocked || last?.atLimit || phase.status === "stopped" || last && hasFailed(last)) && <ChangeReviewers view={view} name={phase.name} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
-      {goesOn && (goesOn.stuck ? <Stuck kept={task.kept} what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
+      {goesOn && (goesOn.stuck ? <Stuck projectId={task.projectId} taskId={task.id} kept={task.kept} what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {after?.says !== undefined && <p className="note"><Why text={after.says} kept={task.kept} /></p>}
       {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
       {phase.limitIsOver && <p className="note">That limit no longer applies. You can continue now.</p>}
       {after?.next === "taps" && after.says === undefined && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
-      {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
+      {after?.stuck && <>{after.stuck !== (full ?? project?.limits?.warning) && <p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p>}<AskMeInstead phase={phase} task={task} /></>}
       {reviews && <p>{anew && `An agent reads ${anew} from the beginning. `}You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve {reviews} as it is</button>.</p>}
       {last && (
         <>
@@ -352,7 +357,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         }, then);
       }}>
         {/* The way will stand behind it: "Start with Claude Code of the whole team". */}
-        <span>{account?.limit ? "Try anyway" : anew ? `Review ${anew}` : verb}{account && <> with <Inert text={account.name} /></>}</span>
+        <span>{account?.limit || project?.limits?.warning ? "Try anyway" : anew ? `Review ${anew}` : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act></Decide>
     </section>
   );

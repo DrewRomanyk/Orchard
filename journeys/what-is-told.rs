@@ -3937,6 +3937,13 @@ finish
         &json!({ "identity": identity, "was": shown }),
     );
     let agent = json!({ "accountId": STAND_IN });
+    let path = format!("{project}/limits");
+    orchard.tap(&path, &json!({"field":"tasks","value":4}));
+    taps.tap(
+        "POST /api/projects/:id/limits",
+        &path,
+        &json!({"field":"tasks","value":0,"was":4}),
+    );
     let path = format!("{project}/agent");
     orchard.tap(&path, &json!({ "agent": agent }));
     let was = json!({ "was": agent });

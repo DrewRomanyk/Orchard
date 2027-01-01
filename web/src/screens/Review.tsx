@@ -1,3 +1,4 @@
+import { ProjectWait } from "./ProjectLimits.tsx";
 import { Commit, ExactLink } from "../ui/comparison.tsx";
 import { artifactAt, besideTask, openableAddress } from "../ui/chips.ts";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -260,7 +261,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
   const account = accounts?.find((a) => a.id === choosing.agent?.accountId);
   const whyNot = notReady;
   const off =
-    written && written !== link ? "Press Enter above to load the new link, or clear the field."
+    project.limits?.full ? project.limits.full : written && written !== link ? "Press Enter above to load the new link, or clear the field."
     : again ? "Waiting for GitHub…"
     : !account ? "Choose a reviewer first."
     : whyNot(account) ? whyNot(account)
@@ -292,6 +293,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
         </>
       )}
       {account && <ExtraAccess account={account} />}
+      <ProjectWait project={project} task="" />
       {project.paused && <p className="note"><b><ProjectName of={project} /> is paused.</b> This review will start; other work stays paused.</p>}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === was.takes?.accountId);

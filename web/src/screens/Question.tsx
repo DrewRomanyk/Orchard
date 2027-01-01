@@ -1,3 +1,4 @@
+import { ProjectWait } from "./ProjectLimits.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
@@ -372,6 +373,7 @@ function Send({ asked, begun, phase, view, before, reads, done, leave }: {
   };
   return (
     <>
+      {next === "continues" && <ProjectWait project={view.project} task={view.task.id} />}
       {next === "loads" && view.projectUnread && <Unread />}
       <Decide next={<Follows view={view} />} {...(several && { about: <span>{ready.length} of {begun.length} ready{next === "continues" && <>, then <Inert text={phase.name} /> {waits ? "waits" : "goes on"}</>}</span> })}>
         {!several && replaces && <Button variant="outline" onClick={() => { only.drop(); leave(only.request.id); }}>Keep the Lead’s answer</Button>}
@@ -470,6 +472,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
           ? <>Asking starts it with {account ? <AgentWords account={account} of={agent} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
+      {starts && <ProjectWait project={view.project} />}
       {starts && account && <NotListed account={account} asks={lead.asks} />}
       {lead.waiting.length > 0 && (
         <>

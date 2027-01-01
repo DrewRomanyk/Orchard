@@ -105,6 +105,7 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
+    pub usage: crate::Usage,
     pub ending: Ending,
     /// It ended by itself, and it is certain that no model answered: everything that it wrote arrived
     /// here, and says so.
@@ -439,6 +440,7 @@ impl Watcher {
         lock(&self.shared.state).ended = Some(stopped.clone());
         self.shared.changed.notify_all();
         self.log.send(Event::Ended(Ended {
+            usage: self.log.reader.usage(),
             ending,
             did_nothing,
             stopped,

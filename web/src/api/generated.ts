@@ -3347,6 +3347,8 @@ export type LimitChoice = {
   ended?: string,
 };
 
+export type LimitField = "tasks" | "tokens" | "review";
+
 /**
  * What follows when a run on a task ended at the limit of its account.
  * - `reset`: the same agent goes on when the limit starts again.
@@ -4466,6 +4468,7 @@ export type Project = {
    * lets work start later.
    */
   startsFrom: string,
+  limits?: ProjectLimits,
   /** Where its work goes outside of this computer. Absent means nowhere. */
   upstream?: Upstream,
   /** Absent if the owner did not say how. */
@@ -4512,6 +4515,26 @@ export type ProjectIdentity = {
   color: string,
   /** 2 to 4 of A to Z and 0 to 9, starting with a letter. Its tasks are called by it, such as `RGW-14`. */
   key: string,
+};
+
+export type ProjectLimits = {
+  running: Array<string>,
+  ended: number,
+  /** Known tokens from ended runs, as a decimal integer. */
+  used: string,
+  /** All ended runs while any total is missing, with unknown readings first. */
+  readings: Array<RunReading>,
+  /** Zero means No limit. Absent until chosen. */
+  tasks?: number,
+  tokens?: number,
+  /** Applies to tasks other than those already running. */
+  full?: string,
+  /** For every start, including the Lead. */
+  warning?: string,
+  /** Number of missing readings the owner can acknowledge together. */
+  review?: number,
+  /** Only amounts reported for runs paid by key, in US dollars. */
+  charge?: string,
 };
 
 /**
@@ -5414,6 +5437,14 @@ export type RunOfTask = {
   model?: string,
 };
 
+export type RunReading = {
+  phaseId: string,
+  name: string,
+  generation: number,
+  title?: string,
+  tokens?: string,
+};
+
 /** Two tasks can have the same commit. Then it counts for both, and this names the first. */
 export type RunningCheck = {
   name: string,
@@ -5906,6 +5937,15 @@ export type SetPriority = {
   was?: Priority,
   /** Absent to take what stands above it. */
   priority?: Priority,
+};
+
+export type SetProjectLimit = {
+  requestId: string,
+  field: LimitField,
+  /** A positive whole number or zero for No limit. For review, the count on screen. */
+  value: number,
+  /** The previous choice. For review, the token limit on screen. */
+  was?: number,
 };
 
 export type SetRule = {
@@ -7521,6 +7561,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LetMove: { rollouts: "ReadPlan" },
   LetRulesAct: { tasks: "RestShown" },
   LimitChoice: { backups: "LimitBackup", step: "LimitStep", asks: "Asks" },
+  LimitField: ["tasks", "tokens", "review"],
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
@@ -7582,9 +7623,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Priority: ["low", "normal", "high", "urgent"],
   PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { identity: "ProjectIdentity", priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { identity: "ProjectIdentity", priority: "Ranked", checks: "CheckCommand", limits: "ProjectLimits", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
   ProjectIdentity: { icon: "ProjectIcon" },
+  ProjectLimits: { readings: "RunReading" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched", optional: "Optional" },
   ProposalStarts: { suggestedModels: "SuggestedModel", agents: "PlannedAgent" },
@@ -7646,6 +7688,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetMayCreate: { who: "WhoMay" },
   SetPlan: { waits: "NewWait" },
   SetPriority: { was: "Priority", priority: "Priority" },
+  SetProjectLimit: { field: "LimitField" },
   SetRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   SetStarts: { starts: "Starts", byUse: "PaidByUse" },
   SetUpstream: { upstream: "UpstreamAt", was: "UpstreamAt" },

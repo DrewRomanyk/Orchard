@@ -5,7 +5,7 @@ use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor, lead::Skip};
 use orchard_store::{AccountView, Asks, LeadStarted, LeadView, ToOffer, Worker};
 
 use super::{Orchard, Reply, SPACE, asks::For, fault, limits::LookedAt, lock, runner, runs::Why};
-use crate::types::{Changed, Problem};
+use crate::types::{Changed, Problem, Refusal};
 
 /// Where there is no account.
 pub(super) fn allows_nothing() -> RoutePolicy {
@@ -86,10 +86,18 @@ impl Orchard {
         };
         let mut took_too_long = false;
         let (account, ready, base, _turn) = loop {
-            let Some(asked) = self.project_view(project).await?.lead else {
+            let view = self.project_view(project).await?;
+            let Some(asked) = view.lead else {
                 return Ok(());
             };
             let held = self.store.pause_holds_lead(SPACE, project).await?;
+            if !held
+                && asked.starts_itself
+                && !asked.waiting.is_empty()
+                && let Some(wait) = view.usage.limits.warning()
+            {
+                return Err(Refusal::new(Problem::Busy, wait.to_string()));
+            }
             let before = self.account(&asked.account).await?;
             // If it may not start by itself or the project is paused, the store says no in any case.
             // Then its tool is not asked for nothing.
@@ -151,7 +159,14 @@ impl Orchard {
         policy.provider_allowed &= ready && self.tools.why_not_start(&account.id).is_none();
         let who = self.tools.who(&account.id);
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
-        if let LeadStarted::New(handed) = started.await? {
+        // Another run may have taken the project over its limit while the tool answered.
+        let started = match started.await.map_err(Refusal::from) {
+            Err(why) if why.error == Problem::Blocked => {
+                return Err(Refusal::new(Problem::Busy, why.message));
+            }
+            other => other?,
+        };
+        if let LeadStarted::New(handed) = started {
             fault::point("lead started");
             self.launch_with(handed.worker, account.id, who, room);
         }

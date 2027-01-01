@@ -560,6 +560,7 @@ fn harmless(custom: &Path, shown: &str) -> Result<()> {
 
 #[derive(Default)]
 struct AntigravityReader {
+    usage: crate::Usage,
     ending: Option<Ending>,
     words: Words,
     trouble: Trouble,
@@ -568,6 +569,9 @@ struct AntigravityReader {
 }
 
 impl Reader for AntigravityReader {
+    fn usage(&self) -> crate::Usage {
+        self.usage
+    }
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
@@ -579,6 +583,7 @@ impl Reader for AntigravityReader {
         match at(&event, "/event") {
             "step_update" => self.step(&event["step_update"]),
             "result" => {
+                self.usage.tokens = super::usage::count(&event["result"]["usage"]["total_tokens"]);
                 self.ending = Some(result(&event["result"]));
                 Vec::new()
             }

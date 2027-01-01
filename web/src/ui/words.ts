@@ -431,6 +431,8 @@ export function sayBytes(bytes: number): string {
   return bytes < 10 * GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / GB)} GB`;
 }
 
+const WHOLE = new Intl.NumberFormat("en");
+export const tokenCount = (total: string) => WHOLE.format(BigInt(total));
 const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const FULL = new Intl.NumberFormat("en", { maximumSignificantDigits: 6 });
 export const sayNumber = (value: number): string => FULL.format(value);

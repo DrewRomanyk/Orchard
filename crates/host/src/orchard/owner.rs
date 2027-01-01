@@ -2679,6 +2679,27 @@ impl OwnerDesk for Orchard {
         Ok(self.all_previews())
     }
 
+    async fn set_project_limit(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetProjectLimit,
+    ) -> Reply<Project> {
+        let _turn = self.owner_turn.lock().await;
+        let field = match set.field {
+            LimitField::Tasks => store::ProjectLimit::Tasks,
+            LimitField::Tokens => store::ProjectLimit::Tokens,
+            LimitField::Review => store::ProjectLimit::Review,
+        };
+        let tap = tap(owner, &set.request_id);
+        did(self
+            .store
+            .set_project_limit(tap, project, field, set.value, set.was)
+            .await?)?;
+        self.changed();
+        self.full_project(project).await
+    }
+
     async fn set_agent(&self, owner: &str, project: &str, set: SetAgent) -> Reply<Project> {
         let tap = tap(owner, &set.request_id);
         let (new, was) = (set.agent.map(asks::agent), set.was.map(asks::agent));

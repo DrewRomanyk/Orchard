@@ -282,6 +282,7 @@ desk! {
         clear_storage(owner: &str, clear: ClearStorage) -> Storage;
         /// Its new key counts from now on, and the old one goes on finding its tasks.
         set_identity(owner: &str, project: &str, set: SetIdentity) -> Project;
+        set_project_limit(owner: &str, project: &str, set: SetProjectLimit) -> Project;
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;

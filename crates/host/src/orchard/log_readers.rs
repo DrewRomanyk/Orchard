@@ -145,6 +145,14 @@ impl Orchard {
         until: &mut i64,
     ) -> Reply<Ready> {
         let failed = |why| Refusal::new(Problem::Failed, why);
+        if let Some(wait) = self
+            .store
+            .project_limits(SPACE, &one.project)
+            .await?
+            .wait(Some(&one.task), true)
+        {
+            return Err(Refusal::new(Problem::Busy, wait.to_string()));
+        }
         let logs = one.logs.as_ref().ok_or_else(|| nothing_here("log"))?;
         let account = self.account(&logs.agent.account).await?;
         let rest = self.reader_can_begin(&account, &logs.agent.asks).await;

@@ -290,6 +290,8 @@ pub(super) struct TalkReader {
     thread: String,
     /// Words go to this turn only, and never to a later one.
     turn: Option<String>,
+    before: Option<i64>,
+    tokens: Option<i64>,
     is_over: bool,
     /// They came before the turn began.
     early: Vec<OwnerWords>,
@@ -313,6 +315,8 @@ impl TalkReader {
         let about = json!({ "name": NAME, "title": null, "version": env!("CARGO_PKG_VERSION") });
         let hello = json!({ "clientInfo": about, "capabilities": null });
         let mut all = Self {
+            before: begins.earlier.is_none().then_some(0),
+            tokens: None,
             begins,
             reader: CodexReader::default(),
             says: Vec::new(),
@@ -523,6 +527,25 @@ impl TalkReader {
             return Vec::new();
         }
         let kind = match at(event, "/method") {
+            "thread/tokenUsage/updated" => {
+                // The total belongs to the whole thread. On a resume only a reading
+                // before this turn can tell how much of it was already counted.
+                if other == Some(&self.thread) && !self.thread.is_empty() && !self.is_over {
+                    let n =
+                        crate::adapter::usage::count(&params["tokenUsage"]["total"]["totalTokens"]);
+                    if !self.reader.may_have_asked {
+                        self.before = n;
+                    } else if self.turn.is_some()
+                        && self.turn.as_deref() == params["turnId"].as_str()
+                    {
+                        self.tokens = n
+                            .zip(self.before)
+                            .and_then(|(n, b)| n.checked_sub(b))
+                            .filter(|n| *n >= 0);
+                    }
+                }
+                return Vec::new();
+            }
             "item/started" => "item.started",
             "item/completed" => "item.completed",
             "turn/started" => {
@@ -700,6 +723,12 @@ fn snake(name: &str) -> String {
 }
 
 impl Reader for TalkReader {
+    fn usage(&self) -> crate::Usage {
+        crate::Usage {
+            tokens: self.tokens,
+            cost_micros: None,
+        }
+    }
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let said = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(said)) if said.is_object() => said,
@@ -923,6 +952,35 @@ mod tests {
         }
         fs::write(work.join(".codex"), "").unwrap();
         assert!(rules.none().is_err(), "Nobody can look into it");
+    }
+
+    #[test]
+    fn a_turn_counts_only_its_own_part_of_the_thread_total() {
+        let report = |thread: &str, turn: &str, n: i64| {
+            json!({
+                "method": "thread/tokenUsage/updated",
+                "params": { "threadId": thread, "turnId": turn, "tokenUsage": { "total": {"totalTokens": n} } }
+            })
+        };
+        for (earlier, before, expected) in [
+            (None, None, Some(80)),
+            (Some(THREAD_ID), None, None),
+            (Some(THREAD_ID), Some(45), Some(35)),
+        ] {
+            let mut agent = reader_of(true, earlier);
+            agent.thread = THREAD_ID.into();
+            if let Some(n) = before {
+                agent.told(&report(THREAD_ID, "old", n));
+            }
+            agent.reader.may_have_asked = true;
+            agent.turn = Some("this".into());
+            for n in [50, 80, 80] {
+                agent.told(&report(THREAD_ID, "this", n));
+            }
+            agent.told(&report("another", "this", 99));
+            agent.told(&report(THREAD_ID, "old", 99));
+            assert_eq!(agent.usage().tokens, expected);
+        }
     }
 
     fn reader() -> TalkReader {

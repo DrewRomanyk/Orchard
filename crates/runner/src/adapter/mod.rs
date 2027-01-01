@@ -8,6 +8,8 @@ mod models;
 mod probe;
 mod stand_in;
 mod steers;
+mod usage;
+pub use usage::Usage;
 
 use std::{
     env, fs,
@@ -457,6 +459,9 @@ pub enum Became {
 
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
+    fn usage(&self) -> Usage {
+        Usage::default()
+    }
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;
     /// The model that the last line named, if that is news. Only what the tool itself says counts.
     fn answered(&mut self) -> Option<Answered> {

@@ -1,3 +1,4 @@
+import { ProjectWait } from "./ProjectLimits.tsx";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
@@ -175,6 +176,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   return (
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
+      <ProjectWait project={project} />
       <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
         {...rests} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
@@ -387,6 +389,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
           : idle ? <Act key="send" {...button} second={form.busy} shown={lead} off={without} onAct={() => undefined}>{says ?? SEND}</Act>
           : <Act key="send" {...button} second={form.busy} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
+      <ProjectWait project={project} />
       {more && project && <p><ProjectName of={project} /> has no Lead yet. The Lead sees worker questions before you do.</p>}
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
       {more && account && (

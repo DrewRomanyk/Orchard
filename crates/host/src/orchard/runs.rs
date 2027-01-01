@@ -738,6 +738,7 @@ fn is_work(event: &Event) -> bool {
 /// How a run ended, for the store.
 #[derive(Clone, Debug)]
 pub struct End {
+    pub usage: orchard_runner::Usage,
     pub ending: Ending,
     /// Only [`Because::NoResult`] lets anything start again.
     pub reason: Option<Because>,
@@ -749,6 +750,7 @@ impl End {
     pub fn new(ending: Ending, detail: impl Into<String>) -> Self {
         Self {
             ending,
+            usage: orchard_runner::Usage::default(),
             reason: None,
             detail: detail.into(),
             limit: None,
@@ -893,7 +895,13 @@ impl Orchard {
             Ok(Some((ended, process))) => {
                 let left = (!ended.stopped.confirmed)
                     .then_some(Remains::Process(process, ended.stopped.known));
-                (self.meaning(worker, ended.ending, why).await, left)
+                (
+                    End {
+                        usage: ended.usage,
+                        ..self.meaning(worker, ended.ending, why).await
+                    },
+                    left,
+                )
             }
             Err(refusal) => {
                 if let Some(end) = self.lead_was_kept(worker, &refusal).await {
@@ -1422,7 +1430,11 @@ impl Orchard {
     ) -> Reply<Ended> {
         let (send, mut lines) = mpsc::unbounded_channel();
         // The runner's channel blocks, so a thread of its own passes the events on.
-        std::thread::spawn(move || events.into_iter().try_for_each(|event| send.send(event)));
+        std::thread::spawn(move || {
+            events
+                .into_iter()
+                .try_for_each(|event| send.send(event).ok())
+        });
         let run = Arc::new(run);
         self.live.opens(worker, &run);
         let mut patience: Option<Instant> = None;
@@ -1739,6 +1751,7 @@ impl Orchard {
                 let (detail, limit) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
+                    usage: orchard_runner::Usage::default(),
                     reason: Some(reason),
                     detail,
                     limit,
@@ -1809,6 +1822,7 @@ impl Orchard {
         remains: Option<Remains>,
     ) -> Reply<()> {
         let End {
+            usage,
             ending,
             reason,
             detail,
@@ -1817,6 +1831,11 @@ impl Orchard {
         let detail = self.tokens.hide(&detail);
         if fault::fails("end recorded") {
             return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+        }
+        if usage.tokens.is_some() || usage.cost_micros.is_some() {
+            self.store
+                .report_usage(worker, usage.tokens, usage.cost_micros)
+                .await?;
         }
         // The first ending holds. This also fences, so nothing can be saved from here on.
         let news = (self.store).end_run_for(worker, ending, reason, &detail, limit);

@@ -23,6 +23,7 @@ import { hasLimits } from "./whatIsLeft.ts";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { ListsWait } from "./Proposal.tsx";
+import { ProjectWait } from "./ProjectLimits.tsx";
 import { ToTheLead } from "./ToLead.tsx";
 
 // Where the owner and the Lead of a project write to each other, beside any page. What the Lead writes is a word and decides nothing.
@@ -98,6 +99,7 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
   return (
     <>
       {gone && <p className="note">What you opened this from is not there any more, so the Lead gets only your words.</p>}
+      <ProjectWait project={project} />
       <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={TO_LEAD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...rests}
         about={isAbout} done={sent} back={(was) => swap(at, was)} tools={<LeadTool project={project} lead={lead} />} />
     </>

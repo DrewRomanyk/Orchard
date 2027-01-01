@@ -164,6 +164,7 @@ words! {
     enum PartKind { Extension, Kind, Connector, }
     /// `open` waits for the owner. A newer list of the Lead takes its place.
     enum ProposalState { Open, Accepted, Declined, }
+    enum LimitField { Tasks, Tokens, Review, }
     enum LeadStatus { Idle, Working, Stopped, }
     /// The pictures that Orchard draws for a project. None of them says anything about a state.
     enum ProjectIcon {
@@ -413,6 +414,7 @@ sent! {
         /// lets work start later.
         starts_from: String,
         ;
+        limits: ProjectLimits,
         /// Where its work goes outside of this computer. Absent means nowhere.
         upstream: Upstream,
         /// Absent if the owner did not say how.
@@ -437,6 +439,36 @@ sent! {
         /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
         /// if none runs.
         running_check: RunningCheck,
+    }
+
+    struct ProjectLimits {
+        running: Vec<Id>,
+        ended: i64,
+        /// Known tokens from ended runs, as a decimal integer.
+        used: String,
+        /// All ended runs while any total is missing, with unknown readings first.
+        readings: Vec<RunReading>,
+        ;
+        /// Zero means No limit. Absent until chosen.
+        tasks: i64,
+        tokens: i64,
+        /// Applies to tasks other than those already running.
+        full: String,
+        /// For every start, including the Lead.
+        warning: String,
+        /// Number of missing readings the owner can acknowledge together.
+        review: i64,
+        /// Only amounts reported for runs paid by key, in US dollars.
+        charge: String,
+    }
+
+    struct RunReading {
+        phase_id: Id,
+        name: String,
+        generation: i64,
+        ;
+        title: String,
+        tokens: String,
     }
 
     /// A worker's words about trying its result. Nothing runs it until the owner takes it over.
@@ -3996,6 +4028,15 @@ received! {
         working: Option<i64>,
         /// What it asks its tool for, from its next run on.
         asks: Option<Asks>,
+    }
+
+    struct SetProjectLimit {
+        request_id: RequestId,
+        field: LimitField,
+        /// A positive whole number or zero for No limit. For review, the count on screen.
+        value: i64,
+        /// The previous choice. For review, the token limit on screen.
+        was: Option<i64>,
     }
 
     struct SetAgent {
