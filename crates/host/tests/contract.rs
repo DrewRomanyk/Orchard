@@ -147,12 +147,28 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let mut lines = vec![summary()];
     lines.extend(summaries());
     add("TaskSummary", lines.iter().map(json).collect());
-    let full = Task {
+    let behind = Behind {
+        says: vec!["Quiet hours uses the menu flag.".into()],
+        shown: Some("flag-1".into()),
+    };
+    add(
+        "Behind",
+        vec![
+            json(&behind),
+            json(&Behind {
+                shown: None,
+                ..behind.clone()
+            }),
+        ],
+    );
+    let mut full = Task {
+        behind: Some(behind),
         workflow_version: Some("All projects · Version 1".into()),
         summary: summaries().remove(0),
         plan: full_plan(),
         ..full_task()
     };
+    full.change.after_approval = full.change.after_ending.clone();
     add(
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
@@ -181,7 +197,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("LeftOut", vec![json(&full.change.left_out)]);
     let first = TaskChange {
-        facts: ChangeFacts::default(),
+        facts: ChangeFacts {
+            after_approval: full.change.after_approval.clone(),
+            ..ChangeFacts::default()
+        },
         stands_on: None,
         out: None,
         ..task_change(ChangeState::Waits)
@@ -744,7 +763,15 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             }),
         ],
     );
-    add("ApprovalPlan", vec![json(&approval_plan())]);
+    let returning = ApprovalPlan {
+        returning: Some(vec!["t-1-2".into()]),
+        effects: Some(vec![acceptance_effect()]),
+        ..approval_plan()
+    };
+    add(
+        "ApprovalPlan",
+        vec![json(&approval_plan()), json(&returning)],
+    );
     add("ApprovalCopy", vec![json(&approval_plan().copies[0])]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);
