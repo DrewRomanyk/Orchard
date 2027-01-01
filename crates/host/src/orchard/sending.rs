@@ -1497,7 +1497,7 @@ impl Orchard {
         let (owner, task, phase) = (owner.to_owned(), task.to_owned(), phase.to_owned());
         self.to_the_end(|orchard| async move {
             // A right to open must not send it first, without the words that the owner saw.
-            lock(&orchard.accepting).insert(change.clone());
+            Arc::make_mut(&mut lock(&orchard.accepting)).insert(change.clone());
             let done = async {
                 let how = super::owner::Acceptance::Send {
                     draft: send.draft.unwrap_or_default(),
@@ -1509,7 +1509,7 @@ impl Orchard {
                 sent.map_err(accepted)
             };
             let done = done.await;
-            lock(&orchard.accepting).remove(&change);
+            Arc::make_mut(&mut lock(&orchard.accepting)).remove(&change);
             done
         })
         .await
@@ -2023,12 +2023,16 @@ impl Orchard {
             return Ok(all);
         }
         let ids: Vec<_> = changes.iter().map(|(task, _)| &*task.id).collect();
-        // Before what was sent. The other way round, one that goes out in between is in neither, and
-        // the owner would be asked for what they just did.
-        let accepting = lock(&self.accepting).clone();
-        let due = self.store.to_create(SPACE).await?;
-        fault::point("way read");
-        let sent = self.store.sendings_of(SPACE, &ids).await?;
+        // An owner can accept and send between these reads. Compare snapshots by identity:
+        // even a tap that began and ended while we read the store leaves a different Arc.
+        let (accepting, sent) = loop {
+            let accepting = Arc::clone(&lock(&self.accepting));
+            fault::point("way read");
+            let sent = self.store.sendings_of(SPACE, &ids).await?;
+            if Arc::ptr_eq(&accepting, &lock(&self.accepting)) {
+                break (accepting, sent);
+            }
+        };
         let projects = self.store.projects(SPACE).await?;
         let noes = self.store.noes_to_wishes(SPACE).await?;
         let requests: Vec<_> = linked.pull_requests().collect();
@@ -2092,7 +2096,8 @@ impl Orchard {
                 opens_itself: accepting.contains(change)
                     || match (
                         project,
-                        due.iter()
+                        sent.due
+                            .iter()
                             .find(|one| super::may_create::covers(one, change)),
                     ) {
                         (Some(project), Some(one)) => self.opening(one, project).await?.is_some(),

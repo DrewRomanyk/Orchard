@@ -207,7 +207,7 @@ pub struct Parts {
     unsure: Mutex<HashMap<String, i64>>,
     creating: may_create::Tries,
     /// The changes that the owner accepts and sends with one tap, until the sending is on record.
-    accepting: Mutex<HashSet<String>>,
+    accepting: Mutex<Arc<HashSet<String>>>,
     /// How often a kind did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.

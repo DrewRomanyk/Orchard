@@ -3097,30 +3097,35 @@ fn sending_a_draft_with_accept_does_not_also_merge_it() {
     orchard.stop();
 }
 
-#[test]
-fn sending_to_a_ready_request_with_accept_adds_to_that_number() {
-    let (desk, orchard, project) = begun(None);
-    let (task, path, first) = last_of(&orchard, &project);
-    orchard.tap(&path, &first);
-    let sent = desk.is_there_once(&orchard, &task);
-    for step in reopen(&orchard, &task, "Quieter.") {
+fn accept_and_add(orchard: &Orchard, task: &str) -> (String, Value) {
+    for step in reopen(orchard, task, "Quieter.") {
         let name = text(&step["name"]);
-        orchard.resume(&task, name);
-        orchard.until_status(&task, name, "result");
+        orchard.resume(task, name);
+        orchard.until_status(task, name, "result");
         if name != "Review" {
-            orchard.accept(&task, name, true);
+            orchard.accept(task, name, true);
         }
     }
-    let shown = orchard.until(&task, "Review", checks_ended);
+    let shown = orchard.until(task, "Review", checks_ended);
     let (path, mut again) = decide(&shown, "Review", "accept");
     let result = text(&again["resultId"]);
-    let would = orchard.get(&format!("{}?result={result}", pull_request(&task)));
+    let would = orchard.get(&format!("{}?result={result}", pull_request(task)));
     assert_eq!(would["sends"]["onto"], 7);
     again["sends"] = send_all(&would);
     again["sends"]["wish"] = would["wish"]["id"].clone();
     again["effects"] = effects(&shown, "send");
     assert_eq!(again["effects"][0]["kind"], "add");
     assert!(text(&again["effects"][0]["target"]).contains("tide/timer#7@"));
+    (path, again)
+}
+
+#[test]
+fn sending_to_a_ready_request_with_accept_adds_to_that_number() {
+    let (desk, orchard, project) = begun(None);
+    let (task, path, first) = last_of(&orchard, &project);
+    orchard.tap(&path, &first);
+    let sent = desk.is_there_once(&orchard, &task);
+    let (path, again) = accept_and_add(&orchard, &task);
     orchard.tap(&path, &again);
     until("the new work arrived", || {
         let now = &orchard.task(&task)["pullRequest"];
@@ -3129,6 +3134,61 @@ fn sending_to_a_ready_request_with_accept_adds_to_that_number() {
     assert_eq!(desk.is_there_once(&orchard, &task)["number"], 7);
     assert_eq!(desk.asked("create").len(), 1);
     orchard.stop();
+}
+
+fn home_before_the_update(finished: bool) {
+    let (desk, orchard, task, hold) = home_while_review_changes();
+    let first = orchard.task(&task)["pullRequest"]["commit"].clone();
+    let held = desk.place.path("hold.here");
+    let there = || fs::read_dir(&held).map_or(vec![], |all| all.flatten().collect::<Vec<_>>());
+    hold.on();
+    let (during, fresh, result) = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| says(&orchard, &task));
+        hold.until_there();
+        let home = there()[0].path();
+        let (path, body) = accept_and_add(&orchard, &task);
+        let result = body["resultId"].clone();
+        hold.on();
+        let host = &orchard;
+        let tap = scope.spawn(move || host.tap(&path, &body));
+        until("the update is accepted", || there().len() == 2);
+        let (during, fresh) = if finished {
+            let update = there().into_iter().find(|one| one.path() != home).unwrap();
+            fs::remove_file(update.path()).unwrap();
+            tap.join().unwrap();
+            hold.go_on();
+            (reading.join().unwrap(), says(&orchard, &task))
+        } else {
+            fs::remove_file(home).unwrap();
+            let during = reading.join().unwrap();
+            let fresh = says(&orchard, &task);
+            hold.go_on();
+            tap.join().unwrap();
+            (during, fresh)
+        };
+        (during, fresh, result)
+    });
+    until("the new work arrived", || {
+        let now = &orchard.task(&task)["pullRequest"];
+        now["state"] == "opened" && now["commit"] != first
+    });
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["number"], 7);
+    assert_eq!(sent["resultId"], result);
+    assert_eq!(sent["holdsAccepted"], true);
+    assert_eq!(desk.merges(), 0);
+    assert!(!fresh.contains(&"needs_you to_open".into()), "{fresh:?}");
+    assert_eq!(during, fresh);
+}
+
+#[test]
+fn home_started_before_accept_and_send_does_not_ask_for_that_update() {
+    home_before_the_update(false);
+}
+
+#[test]
+fn home_does_not_ask_for_an_update_that_was_sent_while_it_loaded() {
+    home_before_the_update(true);
 }
 
 #[test]
@@ -4121,7 +4181,7 @@ fn home_while_review_changes() -> (Desk, Orchard, String, Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "way read");
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "way read|accept recorded");
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     let task = orchard.add_task(&project, "Louder");

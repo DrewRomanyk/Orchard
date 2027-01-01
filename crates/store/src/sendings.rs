@@ -23,6 +23,8 @@ use crate::{
 
 /// What each change has accepted and what its task sent, read together for Home.
 pub struct Sendings {
+    /// What a rule can still open, as in [`Store::to_create`].
+    pub due: Vec<ToCreate>,
     pub accepted: BTreeMap<String, String>,
     pub by_task: BTreeMap<String, Vec<SendingView>>,
 }
@@ -1556,7 +1558,11 @@ impl Store {
                 accepted.insert(line, result);
             }
         }
-        Ok(Sendings { accepted, by_task })
+        Ok(Sendings {
+            due: wishes::due(&mut tx, space, None, None).await?,
+            accepted,
+            by_task,
+        })
     }
 
     /// All that was opened for one change or went onto one that was open, the newest first.
