@@ -4,6 +4,7 @@ import type { Account, Agent, AskFirst, ByItself, CheckCommand, Id, Phase, Proje
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
+import { ofStep, stepIn, whoAccepts } from "../ui/changes.ts";
 import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
 import { lastOfAgent } from "../ui/phases.ts";
@@ -12,7 +13,7 @@ import { accountName, isFinished, joinCommand, list, lastToChange, whatItDoes } 
 import { isSameAgent } from "../talk/models.ts";
 import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
-import { CHECKS_ACCEPT, ChecksAccept, decisions, RequestChecks } from "./ChecksAccept.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, RequestChecks } from "./ChecksAccept.tsx";
 import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, type Terms } from "./facts.ts";
@@ -31,11 +32,11 @@ interface Chosen {
   requestChecks: boolean;
 }
 
-const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
+const named = (task: Pick<Task, "changes">) => ({ id, name, run }: Phase) => ({ id, name: stepIn(task, { id, name }), generation: run?.generation ?? 0 });
 /** Only a phase without a worker so far can be let go later. Some are over without any: what designs where the owner wrote the design, and what they went on without. */
-export const unstarted = (task: Pick<Task, "phaseDetails">) => task.phaseDetails.filter((p) => !p.run && !isFinished(p)).map(named);
+export const unstarted = (task: Pick<Task, "phaseDetails" | "changes">) => task.phaseDetails.filter((p) => !p.run && !isFinished(p)).map(named(task));
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
-export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: p.name, generation: p.generation }] : p.status !== "done" ? [named(p)] : []));
+export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: stepIn(task, p), generation: p.generation }] : p.status !== "done" ? [named(task)(p)] : []));
 
 /** What each of these phases would start without, in the Host's words. */
 interface Without extends WithoutMerge { id: Id }
@@ -111,7 +112,7 @@ export function whyNotStarting(project: Project | undefined, chosen: Chosen, acc
 }
 
 /** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. Without a new design, the agent of the `first` of them can go on. */
-export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase, opens = false) {
+export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase, opens = false, approval?: { design: Task["namesChanges"]; on: { name: string }[] }) {
   const { task, project } = view;
   const [not, leaveOut] = useState<Id[]>([]);
   const [tries, setTries] = useState(MOST);
@@ -124,8 +125,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const commands = commandsOf(view)?.commands;
   const pending = everyStep(task).filter((step) => phases.some((one) => one.id === step.id)
     || (!("after" in step) && !!step.run && !isFinished(step)));
-  const starts = phases.filter(({ id }) => phaseIds.includes(id)).map(({ name }) => name);
-  const steps = decisions(task, pending.map(({ name }) => name), starts, commands);
+  const steps = whoAccepts(task, pending, phaseIds, commands, approval);
   const can = steps.some((step) => step.byChecks);
   const checksAccept = can && accepts;
   const changes = pending.some((step) => phaseIds.includes(step.id) && ("after" in step || !step.readOnly));
@@ -146,16 +146,21 @@ export const HeldBack = ({ task, held, chosen }: { task: Task; held: boolean; ch
 );
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
-export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, of: { chosen, agent, setTries, accepts } }: {
+export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, fresh = 0, of: { chosen, agent, setTries, accepts } }: {
   task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
   /** The steps that the task has with this tap. */
   all?: (Pick<Phase, "id" | "name" | "readOnly" | "partOf"> & { review?: boolean })[];
+  /** So many changes come with this tap, each with the same steps, and what is chosen here counts for them too. */
+  fresh?: number | undefined;
   /** The design stays, so an agent that worked on it can go on. */
   goesOn?: boolean;
 }) {
   const change = lastToChange(all);
   const steps = task.phaseDetails.filter(({ id }) => chosen.phaseIds.includes(id));
   const first = steps[0];
+  // Each change has as many tries as the owner says.
+  const each = new Set(steps.map(({ id }) => ofStep(task, id).change?.id)).size;
+  const runs = chosen.phaseIds.length + fresh * new Set(all.flatMap(({ id, name }) => (chosen.phaseIds.includes(id) ? [name] : []))).size + chosen.tries * (each + fresh);
   const asks = agent.takes?.asks;
   const account = accounts?.find(({ id }) => id === agent.accountId);
   /** The model that the agent of this step keeps, or that it is a new one. */
@@ -176,7 +181,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
           </Fragment>
         );
       })}
-      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
+      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={runs} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} each={each + fresh > 1 ? "change" : undefined} />}
       <ChecksAccept {...accepts} />
       <HeldBack {...{ task, held, chosen }} />
       {chosen.requestChecks && <RequestChecks />}

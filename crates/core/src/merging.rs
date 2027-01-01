@@ -21,6 +21,17 @@ pub struct MergeOf {
     pub reviewed: Vec<Condition>,
 }
 
+/// The result behind this exact head of a pull request sent by Orchard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Work {
+    #[default]
+    LinkedOnly,
+    Accepted,
+    Replaced,
+    Unaccepted,
+    Unknown,
+}
+
 /// What Orchard itself knows about exactly this version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InOrchard {
@@ -32,6 +43,7 @@ pub struct InOrchard {
     pub opposed: bool,
     /// Orchard sent this exact commit for a result that the owner took back.
     pub taken_back: bool,
+    pub work: Work,
     /// The push of this head has no certain answer yet.
     pub sending: bool,
     /// Every check of its project passed on it.
@@ -41,6 +53,39 @@ pub struct InOrchard {
     /// Its workflow asks for a review that did not end like that on it. No approval elsewhere stands in
     /// for that one.
     pub awaited: bool,
+    pub place: Place,
+}
+
+/// Where a change is among the others of its task.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// It stands on none, or on one that was merged as the commit that this one was built on.
+    #[default]
+    Free,
+    /// The one that it stands on is not merged. Its work would go along.
+    OnOpen,
+    /// The one that it stands on was merged as something else than this one was built on. So nobody
+    /// checked or reviewed both together.
+    OnAnother,
+    /// The design does not name it any more.
+    Out,
+}
+
+impl Place {
+    /// Check the current dependency and any commit already brought along. None means there is no such dependency.
+    pub fn of(out: bool, below_merged: Option<bool>, same_commit: Option<bool>) -> Self {
+        match (out, below_merged, same_commit) {
+            (_, Some(false), _) => Self::OnOpen,
+            (true, _, _) => Self::Out,
+            (_, _, Some(false)) => Self::OnAnother,
+            _ => Self::Free,
+        }
+    }
+
+    /// Only an open dependency would merge another change without its own decision.
+    pub fn stops_tap(self) -> bool {
+        self == Self::OnOpen
+    }
 }
 
 /// Whether somebody holds it at its source.
@@ -63,11 +108,17 @@ pub enum Merging {
     Held,
     /// Nobody can tell whether somebody holds it.
     HoldUnknown,
+    /// See [`Place`], like the next two. Only this one stops the owner's tap too.
+    OnOpen,
+    Out,
     /// Somebody wants changes first, or nobody can tell.
     Opposed,
+    OnAnother,
     Unchecked,
     Unreviewed,
     TakenBack,
+    Replaced,
+    Unaccepted,
     Sending,
 }
 
@@ -94,6 +145,12 @@ pub fn held_there(kind: Option<&MergeOf>, now: &Values) -> HeldThere {
 }
 
 impl Merging {
+    pub const ON_OPEN: &str = "Merge the change below this one first.";
+    pub const ON_ANOTHER: &str = "Orchard cannot confirm that these changes were checked together. Only you can merge this change.";
+    pub const OUT: &str = "The design no longer includes this change. Only you can merge it.";
+    pub const REPLACED: &str = "Newer work replaced this result.";
+    pub const UNACCEPTED: &str = "This result still needs acceptance in Orchard.";
+
     /// `now` is empty if nobody could read it. What nobody knows is never a yes.
     pub fn of(kind: Option<&MergeOf>, now: &Values, here: InOrchard) -> Self {
         let all = |of: fn(&MergeOf) -> &Vec<Condition>| {
@@ -107,18 +164,36 @@ impl Merging {
             _ if here.hold_unknown => return Self::HoldUnknown,
             HeldThere::No | HeldThere::NoSuch => {}
         }
-        if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
-            return Self::Opposed;
+        if here.place.stops_tap() {
+            return Self::OnOpen;
         }
-        let only_here = kind.is_none() || all(|kind| &kind.no_checks);
-        if !(all(|kind| &kind.checked) || only_here && here.checked) {
-            return Self::Unchecked;
+        if here.place == Place::Out {
+            return Self::Out;
         }
         if here.taken_back {
             return Self::TakenBack;
         }
         if here.sending {
             return Self::Sending;
+        }
+        if here.work == Work::Replaced {
+            return Self::Replaced;
+        }
+        if here.work == Work::Unaccepted {
+            return Self::Unaccepted;
+        }
+        if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
+            return Self::Opposed;
+        }
+        if here.place == Place::OnAnother {
+            return Self::OnAnother;
+        }
+        let only_here = kind.is_none() || all(|kind| &kind.no_checks);
+        if !(all(|kind| &kind.checked) || only_here && here.checked) {
+            return Self::Unchecked;
+        }
+        if here.work == Work::Unknown {
+            return Self::Unreviewed;
         }
         match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
             true => Self::Free,
@@ -178,21 +253,152 @@ mod tests {
         hold_unknown: false,
         opposed: false,
         taken_back: false,
+        work: Work::LinkedOnly,
         sending: false,
         checked: false,
         reviewed: false,
         awaited: false,
+        place: Place::Free,
     };
     const ALL: InOrchard = InOrchard {
         held: false,
         hold_unknown: false,
         opposed: false,
         taken_back: false,
+        work: Work::LinkedOnly,
         sending: false,
         checked: true,
         reviewed: true,
         awaited: false,
+        place: Place::Free,
     };
+
+    /// A hold still says more, and what speaks against this one alone comes before the place.
+    #[test]
+    fn it_merges_only_from_the_bottom_and_as_it_was_built() {
+        let kind = kind();
+        let at = |place, held| InOrchard { place, held, ..ALL };
+        for (out, merged, same, expected) in [
+            (false, None, None, Place::Free),
+            (false, Some(true), Some(true), Place::Free),
+            (false, Some(false), Some(true), Place::OnOpen),
+            (true, Some(false), Some(false), Place::OnOpen),
+            (true, Some(true), Some(true), Place::Out),
+            (false, Some(true), Some(false), Place::OnAnother),
+            (false, None, Some(false), Place::OnAnother),
+        ] {
+            let actual = Place::of(out, merged, same);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.stops_tap(), expected == Place::OnOpen);
+        }
+        for (place, why) in [
+            (Place::Free, Merging::Free),
+            (Place::OnOpen, Merging::OnOpen),
+            (Place::Out, Merging::Out),
+            (Place::OnAnother, Merging::OnAnother),
+        ] {
+            assert_eq!(Merging::of(Some(&kind), &good(), at(place, false)), why);
+            assert_eq!(Merging::of(None, &good(), at(place, false)), why);
+            let held = Merging::of(Some(&kind), &good(), at(place, true));
+            assert_eq!(held, Merging::Held);
+        }
+        let against = with("against", Some(Value::Number(1.0)));
+        let both = Merging::of(Some(&kind), &against, at(Place::OnAnother, false));
+        assert_eq!(both, Merging::Opposed);
+    }
+
+    #[test]
+    fn only_a_hold_an_open_dependency_or_removal_comes_before_withdrawal() {
+        let back = InOrchard {
+            taken_back: true,
+            ..NOTHING
+        };
+        for (also, expected) in [
+            (InOrchard { held: true, ..back }, Merging::Held),
+            (
+                InOrchard {
+                    hold_unknown: true,
+                    ..back
+                },
+                Merging::HoldUnknown,
+            ),
+            (
+                InOrchard {
+                    place: Place::OnOpen,
+                    ..back
+                },
+                Merging::OnOpen,
+            ),
+            (
+                InOrchard {
+                    place: Place::Out,
+                    ..back
+                },
+                Merging::Out,
+            ),
+            (
+                InOrchard {
+                    place: Place::OnAnother,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    sending: true,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    work: Work::Replaced,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    work: Work::Unaccepted,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    work: Work::Unknown,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    opposed: true,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+            (
+                InOrchard {
+                    awaited: true,
+                    ..back
+                },
+                Merging::TakenBack,
+            ),
+        ] {
+            assert_eq!(
+                Merging::of(Some(&kind()), &good(), also),
+                expected,
+                "{also:?}"
+            );
+        }
+        for field in ["green", "approvals"] {
+            assert_eq!(
+                Merging::of(Some(&kind()), &with(field, None), back),
+                Merging::TakenBack
+            );
+        }
+    }
 
     #[test]
     fn everything_at_its_source_is_enough() {

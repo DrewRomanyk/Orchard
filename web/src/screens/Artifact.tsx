@@ -12,6 +12,7 @@ import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
+import { ofPull } from "../ui/changes.ts";
 import { openableAddress, verifiedAddress } from "../ui/chips.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid, whatItIs } from "../ui/kinds.ts";
@@ -189,7 +190,8 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   // As in the bar of the task: GitHub may take a merge that is not what helps next, and then it is in the menu.
   const later = offered?.name === "merge" && !mergeHelps(artifact, pull) ? offered : undefined;
   const nextAction = later ? undefined : offered;
-  const reopens = state === "open" && task.pullRequest?.artifactId === artifact.id && prWrong(artifact, pull) ? inPull(task) : undefined;
+  const sent = ofPull(task, artifact.id);
+  const reopens = state === "open" && sent.pullRequest?.artifactId === artifact.id && prWrong(artifact, pull) ? inPull(sent) : undefined;
   const lines = linesOf(artifact);
   const freshLines = lines.filter(({ news }) => news.some(({ id, actionId }) => actionId === undefined && id > newest));
   const again = kind?.agreedAt === undefined || artifact.state === "gone" ? undefined : ask;

@@ -132,6 +132,7 @@ fn held(commit: &str) -> Look {
 }
 
 struct Change {
+    action: &'static str,
     desk: Desk,
     kind: OfKind,
     task: String,
@@ -147,6 +148,7 @@ impl Change {
         new.link = Some(ADDRESS);
         let ids = outside::link(&desk.store, "home", new).await?;
         let change = Self {
+            action: MERGE,
             desk,
             kind: kind(),
             task,
@@ -177,7 +179,7 @@ impl Change {
         };
         let new = NewRule {
             kind,
-            action: MERGE,
+            action: self.action,
             place: RulePlace::Project,
             choice: Some(&choice),
             says: "As soon as it can",
@@ -337,7 +339,7 @@ impl Change {
     fn wanted(&self) -> ToActFor<'_> {
         ToActFor {
             artifact: &self.id,
-            action: MERGE,
+            action: self.action,
             task: &self.task,
             draft: None,
         }
@@ -439,25 +441,30 @@ impl Change {
 
     /// Orchard sent these files as this commit, for a phase that is or is not a review of another one.
     async fn sent(&self, commit: &str) -> Result<String> {
+        self.sent_as("s-1", commit).await
+    }
+
+    async fn sent_as(&self, id: &str, commit: &str) -> Result<String> {
         let result = self.desk.accept_all(&self.task).await?;
-        self.sent_result(commit, &result).await?;
+        self.sent_result(id, commit, &result).await?;
         Ok(result)
     }
 
-    async fn sent_result(&self, commit: &str, result: &str) -> Result<()> {
+    async fn sent_result(&self, id: &str, commit: &str, result: &str) -> Result<()> {
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
-                branch_there,request_there,artifact)
-            SELECT space,'s-1',?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
-                files,'Kim','Alarms','','',1,?5,?3,'opened',7,'open','yes','yes',?4
+                branch_there,request_there,artifact,line)
+            SELECT space,?6,?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
+                files,'Kim','Alarms','','',1,?5,?3,'opened',7,'open','yes','yes',?4,?2||'-1'
                 FROM results WHERE id=?1";
         let done = sqlx::query(sql)
             .bind(result)
             .bind(&self.task)
             .bind(commit)
             .bind(&self.id)
-            .bind(tap().owner);
+            .bind(tap().owner)
+            .bind(id);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
         Ok(())
     }
@@ -503,6 +510,96 @@ fn goes(allowed: Allowed) -> String {
         Allowed::Now { id, .. } => id,
         other => panic!("it does not go: {other:?}"),
     }
+}
+
+/// Nobody works on that change any more, so nothing happens to its pull request without a tap of the owner.
+/// What still had to look at it is no less than before.
+#[tokio::test]
+async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Result<()> {
+    let mut change = Change::open().await?;
+    let result = change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    let of = format!("UPDATE sendings SET artifact='{}'", change.id);
+    change.sql(&of).await?;
+    let planned = change.plan().await?;
+    assert!(planned.is_some(), "it could be merged");
+    let out = |is: &str| format!("UPDATE lines SET out_by={is} WHERE number=1");
+    change.sql(&out("1")).await?;
+    let store = &change.desk.store;
+    let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+    assert_ne!(
+        store
+            .merge_after_acceptance("home", &there, &change.kind, &result)
+            .await?,
+        Merging::Free,
+        "an old approval cannot free a change the design left out"
+    );
+    let over = Allowed::No(NotNow::TaskIsOver);
+    assert_eq!(change.by_rule().await?, over);
+    assert_eq!(change.plan().await?.map(|_| ()), None);
+
+    // Somebody else opened it, and the step that it was linked to is of that change.
+    let by_hand = "UPDATE sendings SET artifact=NULL, number=9;
+        UPDATE artifact_links SET phase=(SELECT id FROM phases WHERE position=1)";
+    change.sql(by_hand).await?;
+    assert_eq!(change.by_rule().await?, over);
+    // Another kind knows it too, and the owner linked that one to the whole task.
+    let card = change.by_another_kind(ADDRESS).await?;
+    change.card_reads(&card, good("one")).await?;
+    let first = std::mem::replace(&mut change.id, card.clone());
+    assert_eq!(change.by_rule().await?, over);
+    let raw = &change.desk.raw;
+    let next: String = sqlx::query_scalar("SELECT id FROM phases WHERE line=?1||'-2' LIMIT 1")
+        .bind(&change.task)
+        .fetch_one(raw)
+        .await?;
+    let not_its = change.desk.store.of_other_changes("home", &next).await?;
+    assert_eq!(not_its, [first.clone(), card.clone()].into());
+    let news = async || -> Result<Vec<Option<String>>> {
+        let all = "SELECT phase FROM link_phases";
+        sqlx::query_scalar(all).fetch_all(raw).await
+    };
+    let nobody = [None, None];
+    assert_eq!(news().await?, nobody, "the next change hears nothing of it");
+    // Also if its agent says that it is of their step.
+    let asks = "UPDATE artifact_links SET phase=?, confirmed=0, by='agent' WHERE artifact=?";
+    let asks = sqlx::query(asks)
+        .bind(&next)
+        .bind(&card)
+        .execute(raw)
+        .await?;
+    assert_eq!(asks.rows_affected(), 1);
+    assert_eq!(news().await?, nobody);
+    let back = "UPDATE artifact_links SET phase=NULL, confirmed=1, by='owner' WHERE phase=?";
+    sqlx::query(back).bind(&next).execute(raw).await?;
+    // The same for another task that has it.
+    let other = change.desk.task("Colors").await?;
+    let moves = format!("UPDATE artifact_links SET task='{other}' WHERE artifact='{card}'");
+    change.sql(&moves).await?;
+    assert_eq!(change.by_rule().await?, over);
+    // An agent can say of anything that it is of its step.
+    change
+        .sql("UPDATE artifact_links SET confirmed=0 WHERE phase IS NOT NULL")
+        .await?;
+    assert_ne!(change.by_rule().await?, over);
+    change
+        .sql("UPDATE artifact_links SET confirmed=1; UPDATE artifact_links SET ended=1 WHERE phase IS NULL")
+        .await?;
+    change.id = first;
+    change.sql(&out("NULL")).await?;
+    assert!(change.plan().await?.is_some(), "it is back");
+    // Nobody knows of which change it is, only that its commit is one that was sent for this one. So the review of
+    // that is still to come, whether somebody works on the change or not.
+    let review =
+        "UPDATE artifact_links SET phase=NULL; UPDATE phases SET review=1 WHERE position=1";
+    change.sql(review).await?;
+    // A missing review can still arrive. It cannot bring back a change the design left out.
+    for (is, reason) in [("NULL", Merging::Unreviewed), ("1", Merging::Out)] {
+        change.sql(&out(is)).await?;
+        change.rests_as(reason, is).await?;
+    }
+    done(change.taps(MERGE).await?);
+    Ok(())
 }
 
 /// The owner sets it in Orchard. Their own tap does not go around it, everything else at the change goes on,
@@ -1305,7 +1402,7 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     change
         .sql("UPDATE results SET decision=NULL,decided_at=NULL,decided_by=NULL")
         .await?;
-    change.rests_as(Merging::Unreviewed, "an old one").await?;
+    change.rests_as(Merging::Unaccepted, "an old one").await?;
     change
         .sql("UPDATE results SET decision='accepted',decided_at='today',decided_by='Kim'")
         .await?;
@@ -1388,18 +1485,915 @@ async fn every_review_that_the_workflow_asks_for_has_to_end_with_clear() -> Resu
     word("1", "'clear'").await?;
     word(last, "'clear'").await?;
     assert!(change.plan().await?.is_some(), "both are clear");
+    // Another change of the task has reviews of its own, and nobody did those.
+    change.desk.another_change(&change.task).await?;
+    assert!(change.plan().await?.is_some(), "of another change");
+    change
+        .sql("DELETE FROM phases WHERE line LIKE '%-2'; DELETE FROM lines WHERE number=2")
+        .await?;
     // It was about other files.
-    let of_last = format!("WHERE phase=(SELECT id FROM phases WHERE position={last})");
-    let files = format!("UPDATE results SET files='other' {of_last}");
-    change.sql(&files).await?;
+    change
+        .sql(
+            "UPDATE results SET files='other' WHERE phase=(SELECT id FROM phases WHERE position=1)",
+        )
+        .await?;
     change
         .rests_as(Merging::Unreviewed, "of an earlier commit")
         .await?;
     // A step that the owner did not switch on asks for nothing.
     let off = "INSERT INTO optional_parts(space,task,part,name)
-        SELECT space,task,'step',name FROM phases ORDER BY position DESC LIMIT 1";
+        SELECT space,task,'step',name FROM phases ORDER BY position LIMIT 1";
     change.sql(off).await?;
     goes(change.by_rule().await?);
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum By {
+    Rule,
+    Bot,
+    Owner,
+}
+
+impl Change {
+    async fn tries_merge(mut self, by: By, why: Merging) -> Result<()> {
+        match by {
+            By::Owner => {
+                let tap = self.taps(MERGE).await?;
+                if why == Merging::OnOpen {
+                    refused(tap, Refusal::BelowNotMerged("The data".into()));
+                } else {
+                    done(tap);
+                }
+                return Ok(());
+            }
+            By::Bot => {
+                self.action = "comment";
+                let mut comment = outside::as_the_kind_has_it(self.action, "files");
+                comment
+                    .fixed
+                    .insert("text".into(), Value::Text("/merge".into()));
+                self.kind.acts.insert(self.action.into(), comment);
+                let kind = self
+                    .desk
+                    .store
+                    .artifact("home", &self.id)
+                    .await?
+                    .unwrap()
+                    .artifact
+                    .kind;
+                self.lets(&kind).await?;
+            }
+            By::Rule => {}
+        }
+        if why == Merging::Free {
+            assert!(self.plan().await?.is_some(), "{by:?}");
+            goes(self.by_rule().await?);
+        } else {
+            self.rests_as(why, &format!("{by:?}")).await?;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_rule_for_a_pull_request_only_linked_still_trusts_its_source() -> Result<()> {
+    for by in [By::Rule, By::Bot] {
+        let change = Change::open().await?;
+        change.reads(&good("another")).await?;
+        change.tries_merge(by, Merging::Free).await?;
+    }
+    Ok(())
+}
+
+/// The source approves whatever is there now. That is no right to merge another commit.
+#[tokio::test]
+async fn a_rule_or_a_bot_merges_only_the_commit_of_its_change() -> Result<()> {
+    for several in [false, true] {
+        for (version, expected) in [("one", Merging::Free), ("other", Merging::Unreviewed)] {
+            for by in [By::Rule, By::Bot, By::Owner] {
+                let mut change = Change::open().await?;
+                change.sent("one").await?;
+                if several {
+                    change.desk.another_change(&change.task).await?;
+                    change.id = change.by_another_kind(ADDRESS).await?;
+                }
+                change.reads(&good(version)).await?;
+                change.tries_merge(by, expected).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Two changes of a task can have the same files and with them the same commit. Each pull request has the
+/// checks and reviews of its own change.
+#[tokio::test]
+async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<()> {
+    let mut change = Change::open().await?;
+    change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    for position in 3..6 {
+        change.desk.accept(&change.task, position).await?;
+    }
+    let mut other = outside::letter("8", &change.task);
+    other.link = Some(OTHER);
+    let other = outside::link(&change.desk.store, "home", other)
+        .await?
+        .artifact;
+    change
+        .sql(
+            "UPDATE projects SET checks='[[\"test\",[\"true\"]]]';
+            INSERT INTO checks(space,project,files,name,state)
+                SELECT DISTINCT r.space,p.id,r.files,'test','pass' FROM results r, projects p;
+            UPDATE sendings SET artifact=NULL;
+            CREATE TEMP TABLE second AS SELECT * FROM sendings;
+            UPDATE second SET id='s-2', number=8, branch='orchard/y', line=task||'-2',
+                result=(SELECT t.result FROM task_results t WHERE t.line=task||'-2');
+            INSERT INTO sendings SELECT * FROM second; DROP TABLE second;",
+        )
+        .await?;
+    // Nobody can tell yet which of the two this pull request is of, whatever its source says.
+    change
+        .rests_as(Merging::Unreviewed, "of one of two, green there")
+        .await?;
+    change.kind = silent();
+    change.rests_as(Merging::Unchecked, "of one of two").await?;
+    let of_other = "(SELECT id FROM phases WHERE line LIKE '%-2')";
+    let says = async |change: &Change, word: &str, of: &str| {
+        // A reviewer said it, and the Lead accepted that.
+        let sql = format!(
+            "UPDATE phases SET review=1 WHERE id {of} AND position IN (3,6);
+            UPDATE results SET review={word} WHERE phase IN (SELECT id FROM phases WHERE id {of} AND review=1);
+            UPDATE result_decisions SET role='lead', permission='setting', setting=1, generation=1
+                WHERE result IN (SELECT id FROM results WHERE phase {of})"
+        );
+        change.sql(&sql).await
+    };
+    says(&change, "'findings'", &format!("IN {of_other}")).await?;
+    change.rests_as(Merging::Opposed, "one has a no").await?;
+    let link = async |id: &str, artifact: &str| {
+        let sql = "UPDATE sendings SET artifact=? WHERE id=?";
+        sqlx::query(sql)
+            .bind(artifact)
+            .bind(id)
+            .execute(&change.desk.raw)
+            .await
+    };
+    link("s-2", &other).await?;
+    change.rests_as(Merging::Opposed, "still").await?;
+    link("s-1", &change.id).await?;
+    assert!(change.plan().await?.is_some(), "that no is about another");
+
+    // Nor does a yes to the other one count here.
+    says(&change, "'clear'", &format!("IN {of_other}")).await?;
+    says(&change, "NULL", &format!("NOT IN {of_other}")).await?;
+    change.rests_as(Merging::Unreviewed, "of another").await?;
+    says(&change, "'clear'", &format!("NOT IN {of_other}")).await?;
+    goes(change.by_rule().await?);
+
+    // What the owner went on without in this one leaves out no review of the other.
+    let without = "INSERT INTO left_out(space,id,task,result,publication,at,by)
+        SELECT space,'l-1',task,(SELECT r.id FROM results r JOIN phases p ON p.id=r.phase
+            WHERE p.position=1),number,1,'owner' FROM publications";
+    change.sql(without).await?;
+    says(&change, "NULL", &format!("IN {of_other}")).await?;
+    change.id = other;
+    let mut its = good("one");
+    its.link = Some(OTHER.into());
+    change.reads(&its).await?;
+    change
+        .rests_as(Merging::Unreviewed, "the other one")
+        .await?;
+    let clear = "UPDATE results SET review='clear' WHERE phase IN
+        (SELECT id FROM phases WHERE line LIKE '%-2' AND position=6)";
+    change.sql(clear).await?;
+    assert!(change.plan().await?.is_some(), "its own review");
+
+    // Somebody puts the commit of the first change onto this pull request, which had another one. What is
+    // known about that is no yes here, and a no is one. All of its reviews are on again, so they could count.
+    change
+        .sql(
+            "UPDATE left_out SET taken_back=2;
+            UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'",
+        )
+        .await?;
+    says(&change, "'clear'", &format!("NOT IN {of_other}")).await?;
+    change
+        .rests_as(Merging::Unchecked, "of another change")
+        .await?;
+    // If its source has the checks, neither a review of the other change nor the owner's yes to that is one.
+    change.kind = kind();
+    let unread = but(its, "approvals", Some(Value::Number(0.0)));
+    change.reads(&unread).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a review of another change")
+        .await?;
+    let by_owner = "UPDATE phases SET review=0; UPDATE result_decisions
+        SET role='owner', permission='own_tap', setting=NULL, generation=NULL";
+    change.sql(by_owner).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a yes to another change")
+        .await?;
+    // Another kind still says where it was before its repository moved, and it is the same change.
+    let card = change.by_another_kind(OTHER).await?;
+    change.at(&card, OTHER, unread.clone()).await?;
+    change.at(&change.id, MOVED, unread.clone()).await?;
+    let own = std::mem::replace(&mut change.id, card.clone());
+    change
+        .rests_as(Merging::Unreviewed, "a yes to another change, elsewhere")
+        .await?;
+    change.id = own;
+    change.at(&change.id, OTHER, unread.clone()).await?;
+    // Then the other kind names the first pull request, which Orchard has not linked. So it stays with this one
+    // for now, and this one is none of the first change for that.
+    let not_there = format!(
+        "UPDATE sendings SET artifact=NULL WHERE id='s-1';
+        UPDATE artifacts SET link=NULL WHERE link='{ADDRESS}'"
+    );
+    change.sql(&not_there).await?;
+    change.at(&card, ADDRESS, unread).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a yes to where the other kind is now")
+        .await?;
+    // Its address says of which change it is, also before Orchard links what it sent.
+    change
+        .sql("UPDATE sendings SET artifact=NULL WHERE id='s-2'")
+        .await?;
+    change
+        .rests_as(Merging::Unreviewed, "not linked yet")
+        .await?;
+    says(&change, "'findings'", &format!("NOT IN {of_other}")).await?;
+    change
+        .rests_as(Merging::Opposed, "a no of another change")
+        .await?;
+    // Its repository moved, and a new one with the old name has another pull request with this number.
+    change.at(&change.id, MOVED, good("two")).await?;
+    let new = change.letter("9", OTHER).await?;
+    let sent =
+        "UPDATE sendings SET artifact=(SELECT id FROM artifacts WHERE theirs='8') WHERE id='s-2'";
+    change.sql(sent).await?;
+    let its = "SELECT artifact FROM changes_of_artifacts WHERE line LIKE '%-2'";
+    let its: Vec<String> = sqlx::query_scalar(its).fetch_all(&change.desk.raw).await?;
+    assert!(its.contains(&change.id) && !its.contains(&new), "{its:?}");
+    Ok(())
+}
+
+async fn stack() -> Result<Change> {
+    let change = Change::open().await?;
+    change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    for position in 3..6 {
+        change.desk.accept(&change.task, position).await?;
+    }
+    let below = "UPDATE lines SET title='The data' WHERE number=2;
+        CREATE TEMP TABLE second AS SELECT * FROM sendings;
+        UPDATE second SET id='s-2', number=8, branch='orchard/y', commit_id='below', line=task||'-2',
+            result=(SELECT t.result FROM task_results t WHERE t.line=task||'-2');
+        INSERT INTO sendings SELECT * FROM second; DROP TABLE second;";
+    change.sql(below).await?;
+    // Copying the sending also copied the first pull request's link. That would give
+    // the same entry two different changes and commits.
+    change
+        .rests_as(Merging::Unreviewed, "both linked to one entry")
+        .await?;
+    change.sql("UPDATE sendings SET artifact=NULL").await?;
+    Ok(change)
+}
+
+async fn says_merged(change: &Change, result: &str, reached: bool) -> Result<()> {
+    let newest = change.desk.plan(&change.task).await?.words;
+    let says = orchard_store::Says {
+        result: Some(result),
+        flag: None,
+        newest: newest.iter().map(|word| word.at).max().unwrap_or(0),
+        point: orchard_core::point::Point::Merged,
+        reached,
+        note: "",
+    };
+    done(
+        change
+            .desk
+            .store
+            .say(tap(), &change.task, says)
+            .await?
+            .expect("theirs"),
+    );
+    Ok(())
+}
+
+async fn on_top() -> Result<Change> {
+    let change = stack().await?;
+    change
+        .sql(
+            "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
+        UPDATE sendings SET stands_on='below' WHERE id='s-1'",
+        )
+        .await?;
+    change.rests_as(Merging::OnOpen, "open").await?;
+    Ok(change)
+}
+
+/// A look at the branch can come between two looks at the pull request. Even the owner's
+/// word that it is merged says nothing about which commit was there.
+#[tokio::test]
+async fn a_right_waits_to_hear_which_head_was_merged() -> Result<()> {
+    for owner in [false, true] {
+        let change = on_top().await?;
+        let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE id='s-2'")
+            .fetch_one(&change.desk.raw)
+            .await?;
+        if owner {
+            says_merged(&change, &result, true).await?;
+            change
+                .rests_as(Merging::OnAnother, "only the owner's word")
+                .await?;
+        } else {
+            change
+                .desk
+                .store
+                .report(repository(&change.task, &result, true))
+                .await?;
+            let view = change.desk.store.task("home", &change.task).await?.unwrap();
+            assert!(view.lines[1].is_merged, "the work is in the branch");
+            assert!(view.lines[1].merge_settled, "the work counts for order");
+            change
+                .rests_as(Merging::OnAnother, "only the branch")
+                .await?;
+        }
+        change
+            .sql("UPDATE sendings SET stood='merged' WHERE id='s-2'")
+            .await?;
+        change.tries_merge(By::Rule, Merging::Free).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_design_counts_even_if_the_upper_change_was_sent_alone() -> Result<()> {
+    let change = stack().await?;
+    change
+        .sql("UPDATE lines SET stands_on=task||'-2' WHERE number=1")
+        .await?;
+    change
+        .rests_as(Merging::OnOpen, "the new dependency")
+        .await?;
+    change
+        .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='s-2'")
+        .await?;
+    change.rests_as(Merging::OnAnother, "another head").await?;
+    change
+        .sql("UPDATE sendings SET joined='the new base' WHERE id='s-1'")
+        .await?;
+    change
+        .rests_as(
+            Merging::OnAnother,
+            "bringing in main grants no right over a foreign head",
+        )
+        .await?;
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn opening_the_work_again_does_not_undo_the_merge_below() -> Result<()> {
+    let change = on_top().await?;
+    change
+        .sql("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='s-2'")
+        .await?;
+    for reopened in [false, true] {
+        if reopened {
+            change
+                .sql(
+                    "UPDATE results SET decision='sent_back',note='Again'
+                WHERE id=(SELECT result FROM sendings WHERE id='s-2')",
+                )
+                .await?;
+        }
+        let view = change.desk.store.task("home", &change.task).await?.unwrap();
+        let below = &view.lines[1];
+        assert!(below.merge_settled);
+        assert_eq!(below.is_merged, !reopened);
+        assert_eq!(below.result.is_none(), reopened);
+        assert_eq!(view.summary.plan.changes[1].needs_settling, !reopened);
+        change.rests_as(Merging::OnAnother, "another head").await?;
+    }
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+async fn three() -> Result<Change> {
+    let change = on_top().await?;
+    change.sql("INSERT INTO lines(space,id,task,number) SELECT space,task||'-3',task,3 FROM lines WHERE number=1;
+        INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,review,part_of,line)
+        SELECT space,id||'-3',project,task,position+6,name,purpose,proof,read_only,skills,review,part_of,task||'-3'
+            FROM phases WHERE line=task||'-1'").await?;
+    for position in 6..9 {
+        change.desk.accept(&change.task, position).await?;
+    }
+    change.sql("CREATE TEMP TABLE third AS SELECT * FROM sendings WHERE id='s-2';
+        UPDATE third SET id='s-3', number=9, branch='orchard/z', commit_id='lowest', line=task||'-3', artifact=NULL,
+            result=(SELECT t.result FROM task_results t WHERE t.line=task||'-3');
+        INSERT INTO sendings SELECT * FROM third; DROP TABLE third;
+        UPDATE lines SET stands_on=task||'-3' WHERE number=2;
+        UPDATE sendings SET stands_on='lowest' WHERE id='s-2';
+        UPDATE sendings SET stood='merged', as_sent=0 WHERE id='s-3'").await?;
+    change
+        .rests_as(Merging::OnOpen, "the middle one is open")
+        .await?;
+    Ok(change)
+}
+
+#[tokio::test]
+async fn only_the_change_being_merged_can_be_out_of_the_design() -> Result<()> {
+    let change = on_top().await?;
+    change
+        .sql(
+            "UPDATE lines SET out_by=1 WHERE number=2;
+        UPDATE sendings SET stood='merged' WHERE id='s-2'",
+        )
+        .await?;
+    change.tries_merge(By::Rule, Merging::Free).await
+}
+
+#[tokio::test]
+async fn a_merge_in_the_middle_settles_the_order_but_gives_no_right() -> Result<()> {
+    let change = three().await?;
+    change
+        .sql(
+            "UPDATE sendings SET stood='open',as_sent=1 WHERE id='s-3';
+        UPDATE sendings SET stood='merged' WHERE id='s-2'",
+        )
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "only the middle one was merged")
+        .await?;
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+/// The page and the action see the same lower change before, during and after the work.
+#[tokio::test]
+async fn what_the_change_above_can_do_at_each_step() -> Result<()> {
+    use orchard_core::phase::{Blocker, Status};
+
+    let open = Merging::OnOpen;
+    let another = Merging::OnAnother;
+    let free = Merging::Free;
+    for (lower, waits_for, right) in [
+        ("open", None, open),
+        ("as sent", Some(Blocker::MergeUnconfirmed), free),
+        ("by hand without a pull request", None, another),
+        ("another head", None, another),
+        ("reopened", Some(Blocker::ChangeBelow), another),
+        ("left out", None, free),
+    ] {
+        for upper in ["not begun", "working", "accepted before the merge"] {
+            let change = Change::open().await?;
+            let result = change.sent("below").await?;
+            let (desk, task) = (&change.desk, &change.task);
+            desk.another_change(task).await?;
+            change
+                .sql(
+                    "UPDATE sendings SET number=8,artifact=NULL,branch='below';
+                UPDATE lines SET title='The data' WHERE number=1;
+                UPDATE lines SET stands_on=task||'-1' WHERE number=2",
+                )
+                .await?;
+            let by_hand = lower == "by hand without a pull request";
+            if by_hand {
+                change.sql("UPDATE sendings SET commit_id=files").await?;
+            }
+            let working = if upper == "not begun" {
+                None
+            } else {
+                let base = if by_hand { "base" } else { "below" };
+                let started = done(desk.start_from(task, 3, base).await?);
+                if upper == "working" {
+                    Some(started)
+                } else {
+                    desk.finish(&started).await?;
+                    desk.accept(task, 4).await?;
+                    desk.accept(task, 5).await?;
+                    change.sql("CREATE TEMP TABLE top AS SELECT * FROM sendings;
+                        UPDATE top SET id='s-2',number=7,branch='page',commit_id='one',stands_on='below',
+                            line=task||'-2',result=(SELECT result FROM task_results WHERE line=task||'-2');
+                        INSERT INTO sendings SELECT * FROM top; DROP TABLE top").await?;
+                    None
+                }
+            };
+            if lower != "open" {
+                change
+                    .sql("UPDATE sendings SET stood='merged' WHERE number=8")
+                    .await?;
+            }
+            match lower {
+                "by hand without a pull request" => {
+                    change
+                        .sql(
+                            "DELETE FROM sendings WHERE number=8;
+                         UPDATE sendings SET stands_on=NULL WHERE number=7",
+                        )
+                        .await?;
+                    desk.store.report(repository(task, &result, true)).await?;
+                }
+                "another head" => {
+                    change
+                        .sql("UPDATE sendings SET as_sent=0 WHERE number=8")
+                        .await?;
+                    desk.store.report(repository(task, &result, false)).await?;
+                }
+                "reopened" => {
+                    change
+                        .sql(
+                            "UPDATE results SET decision='sent_back',note='Again'
+                    WHERE id=(SELECT result FROM sendings WHERE number=8)",
+                        )
+                        .await?
+                }
+                "left out" => {
+                    change
+                        .sql(
+                            "UPDATE lines SET out_by=1 WHERE number=1;
+                    UPDATE lines SET stands_on=NULL WHERE number=2",
+                        )
+                        .await?
+                }
+                _ => {}
+            }
+            let view = desk.store.task("home", task).await?.unwrap();
+            let below = &view.lines[0];
+            assert_eq!(below.merge_settled, lower != "open", "{lower}, {upper}");
+            assert_eq!(
+                below.is_merged,
+                !matches!(lower, "open" | "reopened"),
+                "{lower}, {upper}"
+            );
+            let first = if lower == "left out" { 0 } else { 3 };
+            let page = view.summary.phases[first].status;
+            if upper == "not begun" {
+                let base = if lower == "open" { "below" } else { "base" };
+                let tap = desk.start_from(task, first, base).await?;
+                if let Some(reason) = waits_for {
+                    assert_eq!(page, Status::Blocked(reason), "{lower}");
+                    refused(tap, Refusal::PhaseBlocked(reason));
+                } else {
+                    assert_eq!(page, Status::Ready, "{lower}");
+                    assert_eq!(done(tap).files, base, "{lower}");
+                }
+            } else if let Some(started) = working {
+                assert_eq!(page, Status::Working, "{lower}");
+                desk.finish(&started).await?;
+                assert_eq!(
+                    desk.phases(task).await?[first + 1].1,
+                    Status::Ready,
+                    "{lower}"
+                );
+            } else {
+                assert_eq!(page, Status::Done, "{lower}");
+                if right == free {
+                    assert!(change.plan().await?.is_some(), "{lower}");
+                } else {
+                    change.rests_as(right, lower).await?;
+                }
+                change.tries_merge(By::Owner, right).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_branch_merge_counts_for_one_change_and_allows_a_tap_above_it() -> Result<()> {
+    let single = Change::open().await?;
+    let result = single.sent("one").await?;
+    single
+        .desk
+        .store
+        .report(repository(&single.task, &result, true))
+        .await?;
+    let view = single.desk.store.task("home", &single.task).await?.unwrap();
+    assert!(view.lines[0].is_merged && view.summary.plan.changes[0].is_merged);
+
+    let change = on_top().await?;
+    let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE number=8")
+        .fetch_one(&change.desk.raw)
+        .await?;
+    change
+        .desk
+        .store
+        .report(repository(&change.task, &result, true))
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "GitHub has not confirmed the head")
+        .await?;
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+async fn tap_below(change: &mut Change, number: i64, commit: &str) -> Result<String> {
+    let link = &format!("https://github.com/tide/timer/pull/{number}");
+    let id = change.letter(commit, link).await?;
+    let top = std::mem::replace(&mut change.id, id);
+    let mut look = good(commit);
+    look.link = Some(link.into());
+    change.reads(&look).await?;
+    let action = done(change.taps(MERGE).await?);
+    change.recorded_merge(&action).await?;
+    change.id = top;
+    Ok(action)
+}
+
+async fn finish_tap(change: &Change, action: &str) -> Result<()> {
+    change
+        .desk
+        .store
+        .end_action(
+            "home",
+            action,
+            ActionEnd {
+                state: ActionState::Did,
+                says: "Merged.",
+                version: None,
+                entry: None,
+                made: None,
+            },
+            9,
+        )
+        .await?;
+    Ok(())
+}
+
+/// A merge outside Orchard, an unfinished tap and a right all leave the lower changes to check.
+#[tokio::test]
+async fn only_the_owners_own_merge_settles_everything_below_it() -> Result<()> {
+    let mut change = three().await?;
+    let middle = "UPDATE sendings SET stood='merged' WHERE id='s-2'";
+    change.sql(middle).await?;
+    change
+        .rests_as(Merging::OnAnother, "another head two below")
+        .await?;
+    change
+        .sql("UPDATE sendings SET stood='open' WHERE id='s-2'")
+        .await?;
+
+    let action = tap_below(&mut change, 8, "below").await?;
+    change.sql(middle).await?;
+    change
+        .rests_as(Merging::OnAnother, "the tap has not finished")
+        .await?;
+    finish_tap(&change, &action).await?;
+    assert!(
+        change.plan().await?.is_some(),
+        "the owner merged the middle one"
+    );
+    change
+        .sql("UPDATE artifact_actions SET rule='By itself' WHERE state='did'")
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "the right was used")
+        .await?;
+
+    // The same three changes, this time with the owner's tap below the foreign merge.
+    let mut change = three().await?;
+    change
+        .sql("UPDATE sendings SET stood='open',as_sent=1 WHERE id='s-3'")
+        .await?;
+    let action = tap_below(&mut change, 9, "lowest").await?;
+    finish_tap(&change, &action).await?;
+    change
+        .sql("UPDATE sendings SET stood='merged',as_sent=id='s-3' WHERE id IN ('s-2','s-3')")
+        .await?;
+    change
+        .rests_as(Merging::OnAnother, "another head above the tap")
+        .await?;
+    change.sql("UPDATE sendings SET as_sent=1").await?;
+    change.tries_merge(By::Rule, Merging::Free).await
+}
+
+/// Both the pull request and what it was built on must be what was accepted. A squash
+/// can put a different commit in the base without changing what was merged.
+#[tokio::test]
+async fn only_the_lower_commit_that_was_accepted_frees_a_rule_or_a_bot() -> Result<()> {
+    for (as_sent, contained, word, expected) in [
+        (true, true, None, Merging::Free),
+        (true, false, None, Merging::Free),
+        (false, true, None, Merging::OnAnother),
+        (false, false, None, Merging::OnAnother),
+        (false, false, Some(true), Merging::OnAnother),
+        (false, false, Some(false), Merging::OnOpen),
+    ] {
+        for by in [By::Rule, By::Bot, By::Owner] {
+            let change = on_top().await?;
+            let result: String = sqlx::query_scalar(
+                "UPDATE sendings SET stood='merged',as_sent=?,merged_as=? WHERE id='s-2' RETURNING result"
+            ).bind(as_sent).bind(contained.then_some("merge")).fetch_one(&change.desk.raw).await?;
+            change
+                .desk
+                .store
+                .report(repository(&change.task, &result, contained))
+                .await?;
+            if let Some(reached) = word {
+                says_merged(&change, &result, reached).await?;
+            }
+            change.tries_merge(by, expected).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_dependency_stops_a_prepared_merge_and_one_waiting_to_go_out() -> Result<()> {
+    for at in ["prepared", "reserved", "tapped"] {
+        let change = stack().await?;
+        let store = &change.desk.store;
+        let plan = change.plan().await?.unwrap();
+        let id = match at {
+            "reserved" => Some(store.send_prepared("home", &plan, 9).await?.unwrap()),
+            "tapped" => Some(done(change.taps_as(MERGE, &outside::request()).await?)),
+            _ => None,
+        };
+        change
+            .sql("UPDATE lines SET stands_on=task||'-2' WHERE number=1")
+            .await?;
+        let why = if let Some(id) = id {
+            let op = store.action("home", &id).await?.unwrap().operation.unwrap();
+            let prepared = (at == "reserved").then_some(&plan);
+            store
+                .may_still_merge("home", &id, &op, &change.kind, prepared)
+                .await?
+                .unwrap_err()
+        } else {
+            store.send_prepared("home", &plan, 9).await?.unwrap_err()
+        };
+        assert_eq!(why, Merging::ON_OPEN, "{at}");
+        assert!(change.plan().await?.is_none());
+        change
+            .sql("UPDATE lines SET stands_on=NULL WHERE number=1")
+            .await?;
+        assert!(change.plan().await?.is_some(), "{at}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn releasing_a_hold_promises_no_merge_that_the_change_cannot_make() -> Result<()> {
+    use orchard_core::merging::Place;
+    for (state, unanswered, expected) in [
+        ("open", false, Place::OnOpen),
+        ("open", true, Place::OnOpen),
+        ("another", false, Place::OnAnother),
+        ("another", true, Place::OnAnother),
+        ("out", false, Place::Out),
+        ("out", true, Place::Out),
+        ("accepted", false, Place::Free),
+        ("accepted", true, Place::Free),
+    ] {
+        let change = on_top().await?;
+        if state != "open" {
+            change
+                .sql("UPDATE sendings SET stood='merged' WHERE id='s-2'")
+                .await?;
+        }
+        if state == "another" {
+            change
+                .sql("UPDATE sendings SET as_sent=0 WHERE id='s-2'")
+                .await?;
+        }
+        if state == "out" {
+            change
+                .sql("UPDATE lines SET out_by=1 WHERE number=1")
+                .await?;
+        }
+        let case = format!("{state}, unanswered push {unanswered}");
+        let store = &change.desk.store;
+        if unanswered {
+            change
+                .sql(
+                    "UPDATE sendings SET state='half', onto=number, number=NULL, stood=NULL,
+                    request_there='maybe', unsure_since=1, let_be=1 WHERE id='s-1'",
+                )
+                .await?;
+            let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+            let result: String = sqlx::query_scalar("SELECT result FROM sendings WHERE id='s-1'")
+                .fetch_one(&change.desk.raw)
+                .await?;
+            for accepting in [None, Some(result.as_str())] {
+                let after = store
+                    .merge_after_lower("home", &there, &change.kind, accepting)
+                    .await?;
+                assert_eq!(
+                    after,
+                    (expected == Place::OnOpen).then(|| (Merging::Sending, "The data".into())),
+                    "{case}, accepting {accepting:?}"
+                );
+            }
+        }
+        change.hold().await?;
+        let view = store
+            .merge_view("home", &change.id, ("orchard/pull-request", &change.kind))
+            .await?;
+        assert_eq!(view.place, expected, "{case}");
+        assert_eq!(view.place.stops_tap(), state == "open", "{case}");
+        let rules = store
+            .rules_here("home", &change.id, &change.kind, 10)
+            .await?;
+        assert_eq!(
+            rules.iter().any(|one| one.merges_by_itself),
+            expected == Place::Free,
+            "{case}"
+        );
+        assert_eq!(
+            rules.iter().any(|one| one.merges_after_lower),
+            expected == Place::OnOpen,
+            "{case}"
+        );
+    }
+    Ok(())
+}
+
+/// Its work would bring that of the other one along. And once that is merged as something else than this one
+/// was built on, nobody checked or reviewed both together.
+#[tokio::test]
+async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> Result<()> {
+    let change = stack().await?;
+    assert!(change.plan().await?.is_some(), "it stands on none");
+    let on_it = "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
+        UPDATE sendings SET stands_on='below' WHERE id='s-1'";
+    change.sql(on_it).await?;
+
+    // Neither a rule nor the owner's own tap, as long as the one below is open.
+    let open = || Refusal::BelowNotMerged("The data".into());
+    change.rests_as(Merging::OnOpen, "open").await?;
+    refused(change.taps(MERGE).await?, open());
+    let linked = format!(
+        "UPDATE sendings SET artifact='{}' WHERE id='s-1'",
+        change.id
+    );
+    change.sql(&linked).await?;
+    change.rests_as(Merging::OnOpen, "linked").await?;
+    refused(change.taps(MERGE).await?, open());
+    // A later design can take out the dependency. Its work still went into this commit.
+    change
+        .sql("UPDATE lines SET stands_on=NULL WHERE number=1")
+        .await?;
+    change
+        .rests_as(Merging::OnOpen, "the same work is still there")
+        .await?;
+    refused(change.taps(MERGE).await?, open());
+    change.sql(on_it).await?;
+    // Also not with a commit that somebody else put on top.
+    change.reads(&good("two")).await?;
+    change.rests_as(Merging::OnOpen, "another commit").await?;
+    refused(change.taps(MERGE).await?, open());
+    change.reads(&good("one")).await?;
+
+    let merged = "UPDATE sendings SET stood='merged' WHERE id='s-2'";
+    change.sql(merged).await?;
+    assert!(change.plan().await?.is_some(), "merged as it was built on");
+    // What went in is not what this one was built on, or was sent once more since.
+    let files = async |files: &str| {
+        let sql = format!(
+            "UPDATE results SET files={files} WHERE id=(SELECT result FROM sendings WHERE id='s-2')"
+        );
+        change.sql(&sql).await
+    };
+    files("'other'").await?;
+    change.rests_as(Merging::OnAnother, "other files").await?;
+    files("(SELECT files FROM sendings WHERE id='s-2')").await?;
+    let on = async |commit: &str| {
+        let sql = format!("UPDATE sendings SET stands_on={commit} WHERE id='s-1'");
+        change.sql(&sql).await
+    };
+    on("'an earlier one'").await?;
+    change
+        .rests_as(Merging::OnAnother, "another commit")
+        .await?;
+    // It could have been sent before the design put it on the other one.
+    on("NULL").await?;
+    change
+        .rests_as(
+            Merging::OnAnother,
+            "no evidence that both were seen together",
+        )
+        .await?;
+    // A fresh base that contains the merge records its head too.
+    change
+        .sql("UPDATE sendings SET parent='main',stands_on='below' WHERE id='s-1'")
+        .await?;
+    assert!(change.plan().await?.is_some(), "built on the project");
+
+    // Of a change that the design does not name any more only the owner can merge something.
+    change
+        .sql("UPDATE lines SET out_by=1 WHERE number=1")
+        .await?;
+    assert_eq!(change.by_rule().await?, Allowed::No(NotNow::TaskIsOver));
+    // Even before the link is known, the commit identifies the removed change.
+    change
+        .sql("UPDATE sendings SET artifact=NULL, number=9 WHERE id='s-1'")
+        .await?;
+    change.rests_as(Merging::Out, "taken out").await?;
+    done(change.taps(MERGE).await?);
     Ok(())
 }
 
@@ -1470,6 +2464,18 @@ async fn what_a_kind_proposes_waits_as_long_as_the_hold() -> Result<()> {
 }
 
 /// The data of the version before had no hold. Everything in it stays as it was, and a hold works there.
+fn before_merge_holds() -> String {
+    let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
+        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps;
+        DROP VIEW changes_of_artifacts; DROP VIEW artifacts_of_tasks;
+        CREATE VIEW artifacts_of_tasks AS SELECT space, task, artifact FROM linked_or_sent
+            UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+            JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
+            JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
+        ";
+    format!("{before} {}", before_holds::BEFORE_HOLDS.join("; "))
+}
+
 #[tokio::test]
 async fn data_from_before_takes_a_hold() -> Result<()> {
     let mut change = Change::open().await?;
@@ -1484,10 +2490,17 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&change.desk.raw)
         .await?;
-    let before = before_holds::BEFORE_HOLDS.join("; ");
-    let before = format!("{before}; PRAGMA user_version = {};", version - 1);
-    change.sql(&before).await?;
+    let made = "SELECT name, sql FROM sqlite_master WHERE type IN ('view','trigger','index') ORDER BY name";
+    let new: Vec<(String, Option<String>)> =
+        sqlx::query_as(made).fetch_all(&change.desk.raw).await?;
+    let before = before_merge_holds();
+    change
+        .sql(&format!("{before}; PRAGMA user_version = {}", version - 1))
+        .await?;
     change.desk.restart().await?;
+    let now: Vec<(String, Option<String>)> =
+        sqlx::query_as(made).fetch_all(&change.desk.raw).await?;
+    assert_eq!(now, new, "they are made like new ones");
     // The setting of the space is in no way of a hold, and the other way round.
     let number = change.hold().await?;
     assert_ne!(number, kept);
@@ -1591,7 +2604,7 @@ async fn a_hold_after_an_update_counts_only_the_current_address() -> Result<()> 
         .fetch_one(&change.desk.raw)
         .await?;
     assert!(old.contains(ADDRESS), "{old}");
-    change.sql(&before_holds::BEFORE_HOLDS.join("; ")).await?;
+    change.sql(&before_merge_holds()).await?;
     change.desk.restart().await?;
     done(change.desk.store.hold_merge(tap(), &card).await?);
     assert_eq!(change.held_at(&change.id).await?, None);
@@ -1885,6 +2898,7 @@ mod orders {
 
     async fn play(start: &Start, events: &[Event]) -> Result<(State, Answer)> {
         let change = Change {
+            action: start.change.action,
             desk: start.change.desk.copy().await?,
             kind: kind(),
             task: start.change.task.clone(),
@@ -2257,7 +3271,22 @@ async fn a_new_result_does_not_clear_the_commit_the_owner_took_back() -> Result<
             .store
             .cut_off_actions("home", "Stop", 11)
             .await?;
+        change.reads(&good("unknown")).await?;
+        assert_eq!(withdrawal(&change).await?, None);
+        change.rests_as(Merging::Unreviewed, "not sent").await?;
+        done(change.taps(MERGE).await?);
+        change
+            .desk
+            .store
+            .cut_off_actions("home", "Stop", 12)
+            .await?;
+        change.sql("UPDATE sendings SET later='s-2'").await?;
+        let second = change.sent_as("s-2", "two").await?;
+        assert_ne!(second, result);
+        change.sql("UPDATE results SET files='changed' WHERE id=(SELECT result FROM sendings WHERE id='s-2');
+                    UPDATE sendings SET files='changed' WHERE id='s-2'").await?;
         change.reads(&good("two")).await?;
+        assert_eq!(withdrawal(&change).await?, None);
         assert!(change.plan().await?.is_some());
     }
     Ok(())
@@ -2338,6 +3367,39 @@ async fn what_passes_at_the_last_permission_leaves_the_rule_free() -> Result<()>
             }
         }
         change.reads(&good("one")).await?;
+        goes(change.by_rule().await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_sending_of_the_same_commit_needs_a_fresh_reservation() -> Result<()> {
+    for reserved in [false, true] {
+        let change = Change::open().await?;
+        let result = change.sent("one").await?;
+        let store = &change.desk.store;
+        let old = change.plan().await?.unwrap();
+        let id = if reserved {
+            Some(store.send_prepared("home", &old, 9).await?.unwrap())
+        } else {
+            None
+        };
+        change.sql("UPDATE sendings SET later='s-2'").await?;
+        assert_eq!(change.sent_as("s-2", "one").await?, result);
+        if let Some(id) = id {
+            let op = store.action("home", &id).await?.unwrap().operation.unwrap();
+            assert_eq!(
+                store
+                    .may_still_merge("home", &id, &op, &change.kind, Some(&old))
+                    .await?,
+                Err(Merging::REPLACED)
+            );
+        } else {
+            assert_eq!(
+                store.send_prepared("home", &old, 9).await?,
+                Err(Merging::REPLACED)
+            );
+        }
         goes(change.by_rule().await?);
     }
     Ok(())
@@ -2451,10 +3513,10 @@ async fn the_result_of_a_draft_can_change_twice_without_losing_the_first_commit(
             "UPDATE sendings SET later='s-2';
         INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
             parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
-            branch_there,request_there,artifact,by_design)
+            branch_there,request_there,artifact,by_design,line)
         SELECT space,'s-2',task,result,kind,host,repository,public,base,branch,
             parent,files,author,title,text,credit,at,sent_by,'two',state,number,stood,
-            branch_there,request_there,artifact,by_design FROM sendings WHERE id='s-1'",
+            branch_there,request_there,artifact,by_design,line FROM sendings WHERE id='s-1'",
         )
         .await?;
     assert_eq!(
@@ -2499,6 +3561,56 @@ async fn leaving_out_a_step_keeps_the_previous_result_of_the_draft() -> Result<(
 }
 
 #[tokio::test]
+async fn accepting_the_same_files_of_another_change_leaves_the_withdrawal() -> Result<()> {
+    let change = Change::open().await?;
+    let result = change.sent("one").await?;
+    let (desk, task) = (&change.desk, &change.task);
+    desk.take_back(task).await?;
+    desk.another_change(task).await?;
+    for position in 3..5 {
+        desk.accept(task, position).await?;
+    }
+    let hand = done(desk.start(task, 5).await?);
+    desk.store.lease(&hand.worker, order().policy).await?;
+    let other = desk.propose(&hand).await?;
+    let there = desk
+        .store
+        .artifact("home", &change.id)
+        .await?
+        .unwrap()
+        .artifact;
+    let preview = desk
+        .store
+        .merge_after_acceptance("home", &there, &change.kind, &other)
+        .await?;
+    assert_eq!(preview, Merging::TakenBack);
+    done(desk.decide(&desk.store, tap(), &other).await?);
+    let history: Vec<String> = sqlx::query_scalar("SELECT result FROM sending_results")
+        .fetch_all(&desk.raw)
+        .await?;
+    assert_eq!(history, [result]);
+    assert_eq!(
+        withdrawal(&change).await?,
+        Some(orchard_store::TakenBack::Commit)
+    );
+
+    // On older data a draft may have no history. A withdrawal of the other
+    // change with those files is still no withdrawal here.
+    let change = Change::open().await?;
+    change.sent("one").await?;
+    let (desk, task) = (&change.desk, &change.task);
+    desk.another_change(task).await?;
+    for position in 3..6 {
+        desk.accept(task, position).await?;
+    }
+    change.sql("UPDATE sendings SET by_design=1;
+        DELETE FROM sending_results;
+        UPDATE results SET superseded=1 WHERE phase IN (SELECT id FROM phases WHERE line LIKE '%-2')").await?;
+    assert_eq!(withdrawal(&change).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Result<()> {
     let mut change = Change::open().await?;
     change.sent("one").await?;
@@ -2506,7 +3618,7 @@ async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Res
     change.desk.take_back(&change.task).await?;
     let second = change.desk.accept_all(&change.task).await?;
     accepted_by(&change, &second, "checks").await?;
-    let before = before_holds::BEFORE_HOLDS.join("; ");
+    let before = before_merge_holds();
     change
         .sql(&format!(
             "{before}; PRAGMA user_version = {};",
@@ -2575,6 +3687,39 @@ async fn the_inbox_only_offers_a_merge_while_the_same_change_can_be_merged() -> 
         sqlx::query("DELETE FROM artifact_actions WHERE id='last'")
             .execute(db)
             .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_outside_review_never_hides_the_owners_turn_for_work_without_acceptance() -> Result<()> {
+    for reason in [Merging::Unaccepted, Merging::Replaced, Merging::Unreviewed] {
+        let change = Change::open().await?;
+        change.sent("one").await?;
+        match reason {
+            Merging::Unaccepted => {
+                change
+                    .sql("UPDATE results SET decision=NULL,decided_at=NULL,decided_by=NULL")
+                    .await?
+            }
+            Merging::Replaced => change.sql("UPDATE sendings SET later='s-2'").await?,
+            _ => change.reads(&good("other")).await?,
+        }
+        let store = &change.desk.store;
+        let there = store.artifact("home", &change.id).await?.unwrap().artifact;
+        let rules = store
+            .rules_here("home", &change.id, &change.kind, 10)
+            .await?;
+        let rule = rules.iter().find(|r| r.rule.action == MERGE).unwrap();
+        assert_eq!(rule.standing.merging, reason);
+        assert!(!rule.merges_by_itself);
+        assert_eq!(rule.merge_when(&change.kind), None);
+        assert!(
+            store
+                .needs_owner_merge("home", &there, &change.kind, &Values::new(), 10)
+                .await?
+        );
+        done(change.taps(MERGE).await?);
     }
     Ok(())
 }
@@ -2707,8 +3852,17 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
 #[tokio::test]
 async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Result<()> {
     let change = Change::open().await?;
-    let result = change.desk.accept(&change.task, 0).await?;
-    change.sent_result("one", &result).await?;
+    let first = change.desk.accept(&change.task, 0).await?;
+    change.sent_result("s-1", "one", &first).await?;
+    accepted_by(&change, &first, "checks").await?;
+    change
+        .rests_as(Merging::Unaccepted, "only the first step was accepted")
+        .await?;
+    let result = change.desk.accept_all(&change.task).await?;
+    sqlx::query("UPDATE sendings SET result=? WHERE id='s-1'")
+        .bind(&result)
+        .execute(&change.desk.raw)
+        .await?;
     let store = &change.desk.store;
     let asks = async || {
         let there = store.artifact("home", &change.id).await?.unwrap().artifact;
@@ -2737,7 +3891,9 @@ async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Resu
     assert!(!asks().await?, "the project checked exactly what was sent");
     let unreviewed = but(none.clone(), "approvals", Some(Value::Number(0.)));
     change.reads(&unreviewed).await?;
-    accepted_by(&change, &result, "checks").await?;
+    change
+        .sql("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1")
+        .await?;
     change
         .rests_as(Merging::Unreviewed, "the checks alone")
         .await?;
@@ -2785,7 +3941,10 @@ async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() ->
         change
             .sql(
                 "UPDATE phases SET review=0;
-            UPDATE results SET decision=NULL, decided_at=NULL, decided_by=NULL",
+            UPDATE result_decisions SET role='checks', permission='beforehand', beforehand=1
+                WHERE result NOT IN (SELECT result FROM sendings);
+            UPDATE results SET decision=NULL, decided_at=NULL, decided_by=NULL
+                WHERE id IN (SELECT result FROM sendings)",
             )
             .await?;
         if findings {
@@ -2800,11 +3959,8 @@ async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() ->
                 .merge_after_acceptance("home", &there, &change.kind, id)
                 .await
         };
-        let reason = if findings {
-            Merging::Opposed
-        } else {
-            Merging::Unreviewed
-        };
+        // Unaccepted takes precedence over a review on this exact sending.
+        let reason = Merging::Unaccepted;
         assert_eq!(preview("another result").await?, reason);
         assert_eq!(preview(&result).await?, Merging::Free);
         change.rests_as(reason, "before the tap").await?;
@@ -2824,6 +3980,45 @@ async fn previewing_acceptance_changes_no_right_and_matches_the_later_merge() ->
         .execute(&change.desk.raw)
         .await?;
         goes(change.by_rule().await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn previewing_acceptance_after_withdrawal_frees_only_the_same_work() -> Result<()> {
+    for files in ["base", "different"] {
+        let change = Change::open().await?;
+        let (desk, task) = (&change.desk, &change.task);
+        change.sent("one").await?;
+        desk.take_back(task).await?;
+        let last = desk.phases(task).await?.len() - 1;
+        let hand = done(desk.start(task, last).await?);
+        desk.store.lease(&hand.worker, order().policy).await?;
+        let next = desk.propose_files(&hand, files).await?;
+        desk.another_change(task).await?;
+        let there = desk
+            .store
+            .artifact("home", &change.id)
+            .await?
+            .unwrap()
+            .artifact;
+        let preview = desk
+            .store
+            .merge_after_acceptance("home", &there, &change.kind, &next)
+            .await?;
+        change
+            .rests_as(Merging::TakenBack, "a preview grants no right")
+            .await?;
+        done(desk.decide(&desk.store, tap(), &next).await?);
+        if files == "base" {
+            assert_eq!(preview, Merging::Free);
+            goes(change.by_rule().await?);
+        } else {
+            assert_eq!(preview, Merging::TakenBack);
+            change
+                .rests_as(preview, "these files were never sent")
+                .await?;
+        }
     }
     Ok(())
 }
@@ -2873,6 +4068,7 @@ async fn the_preview_of_both_ways_to_finish_matches_the_rule_after_the_tap() -> 
                 store.lease(&handed.worker, order().policy).await?;
                 desk.propose(&handed).await?
             };
+            desk.another_change(task).await?;
             if held {
                 change.hold().await?;
             }
@@ -2882,7 +4078,14 @@ async fn the_preview_of_both_ways_to_finish_matches_the_rule_after_the_tap() -> 
                 .await?;
             assert!(withdrawal(&change).await?.is_some());
             if leave_out {
-                let rest = store.task("home", task).await?.unwrap().rest.unwrap();
+                let rest = store
+                    .task("home", task)
+                    .await?
+                    .unwrap()
+                    .lines
+                    .remove(0)
+                    .rest
+                    .unwrap();
                 done(store.leave_out(tap(), task, &rest).await?);
             } else {
                 done(desk.decide_files(tap(), &result, "base").await?);

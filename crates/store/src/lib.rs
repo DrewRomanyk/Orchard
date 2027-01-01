@@ -22,6 +22,7 @@ mod drops;
 mod events;
 mod favorites;
 mod findings;
+mod first_lines;
 mod flag_ends;
 mod holds;
 mod home;
@@ -35,6 +36,7 @@ mod lead_marks;
 mod leads;
 mod left_out;
 mod limits;
+mod lines;
 mod log_readers;
 mod needs_person;
 mod optional;
@@ -91,7 +93,7 @@ pub use artifacts::{
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
-pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
@@ -135,6 +137,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
+pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
@@ -249,7 +252,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 99; // count the checks on the pull request
+pub const VERSION: i64 = 102; // what a sent change stands on
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -561,6 +564,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
     let mut never_said_where_undone = false;
+    let mut had_no_lines = false;
     let mut never_said_what_was_found = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
@@ -601,6 +605,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("result_decisions", "not_run", "TEXT"),
         ("beforehand", "request_stop", "TEXT"),
+        ("beforehand_phases", "request_stop", "TEXT"),
         ("news_waits", "through", "INTEGER"),
         ("runs", "signed_in", "TEXT"),
         ("plan_limits", "signed_in", "TEXT"),
@@ -873,6 +878,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        ("phases", "line", "TEXT"),
+        ("sendings", "line", "TEXT"),
+        ("create_wishes", "line", "TEXT"),
+        // A task from before has one line, which no design named.
+        ("phases", "place", "INTEGER CHECK (place > 0)"),
+        ("lines", "name", "TEXT"),
+        ("lines", "title", "TEXT"),
+        ("lines", "stands_on", "TEXT"),
+        ("lines", "out_by", "INTEGER"),
+        ("sendings", "stands_on", "TEXT"),
         // Nobody looks at one again that ended, so what counted for it goes on counting.
         (
             "rollouts",
@@ -894,7 +909,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
     let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
-    tables.extend(["finding_answers", "requests", "artifact_addresses"]);
+    tables.extend(["lines", "finding_answers", "requests", "artifact_addresses"]);
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -948,6 +963,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     tx.execute(old).await?;
                 }
             }
+            had_no_lines |= column == "line";
+            if column == "place" {
+                // Its words said nothing about a change that the design left out.
+                tx.execute("DROP TRIGGER IF EXISTS nobody_works_on_what_is_off")
+                    .await?;
+            }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
@@ -969,6 +990,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 .await?;
             }
         }
+    }
+    // All of it at once, because data of another build can have some of this already.
+    had_no_lines |= !known.contains_key("lines");
+    if had_no_lines {
+        first_lines::of_each_task(&mut tx, |table| known.contains_key(table)).await?;
+    }
+    let one_opening = known
+        .get("still_resting")
+        .is_some_and(|columns| !columns.contains("line"));
+    if one_opening {
+        tx.execute("ALTER TABLE still_resting RENAME TO waits_by_task")
+            .await?;
     }
     if version < CREATING {
         // An action of a kind can have the name of the right to open something.
@@ -1047,15 +1080,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
     // of the one of now, so its end has to be the same too.
-    let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner','open_actions','action_attempts','same_changes')",
+    let made: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, substr(sql,length('CREATE '||type)+2)||';' FROM sqlite_master
+        WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
+            'task_results','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
+            'artifacts_of_tasks')
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (view, made) in made {
+    for (what, name, made) in made {
         if !include_str!("schema.sql").contains(&made) {
-            tx.execute(&*format!("DROP VIEW {view}")).await?;
+            tx.execute(&*format!("DROP {what} {name}")).await?;
         }
     }
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drafts_insert'
@@ -1117,6 +1153,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     limits::expire(&mut tx).await?;
     identities::fill(&mut tx).await?;
+    if had_no_lines {
+        rebuild::lines(&mut tx).await?;
+    }
+    if one_opening {
+        tx.execute(
+            "INSERT INTO still_resting(space,task,artifact,at,initiative,stands,result,sending,
+                opened,rules,uncertain_through,seen,asked,line)
+            SELECT space,task,artifact,at,initiative,stands,result,sending,opened,rules,
+                uncertain_through,seen,asked,iif(artifact='', task||'-1', '') FROM waits_by_task",
+        )
+        .await?;
+        tx.execute("DROP TABLE waits_by_task").await?;
+    }
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded
         // a pause, so a surviving wait in a project with a pause needs a fresh tap.

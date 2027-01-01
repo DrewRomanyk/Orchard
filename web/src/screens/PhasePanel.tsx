@@ -1,10 +1,12 @@
 import { Fragment } from "react";
 import * as paths from "../api/paths.ts";
-import type { Project, Task } from "../api/types.ts";
+import type { Project } from "../api/types.ts";
 import { Outside } from "../components/icons.tsx";
 import { DockBeside, DockPlace } from "../frame/Bar.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
+import { ofStep, wholeOf, type OneChange } from "../ui/changes.ts";
 import { Wait } from "../ui/parts.tsx";
+import { Inert } from "../text/Text.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
@@ -27,13 +29,13 @@ export function PhasePanel({ of }: { of: string }) {
   return (
     <DockBeside>
       <Wait of={loaded} what="the task">
-        {(task) => <Beside task={task} project={projects?.find(({ id }) => id === task.projectId)} projectUnread={refusal !== undefined && !projects} named={{ phase, question }} />}
+        {(task) => <Beside task={ofStep(task, phase)} project={projects?.find(({ id }) => id === task.projectId)} projectUnread={refusal !== undefined && !projects} named={{ phase, question }} />}
       </Wait>
     </DockBeside>
   );
 }
 
-function Beside({ task, project, projectUnread, named }: { task: Task; project: Project | undefined; projectUnread: boolean; named: { phase: string | undefined; question: string | undefined } }) {
+function Beside({ task, project, projectUnread, named }: { task: OneChange; project: Project | undefined; projectUnread: boolean; named: { phase: string | undefined; question: string | undefined } }) {
   const accounts = useAccounts().value;
   const phase = task.phaseDetails.find(({ id }) => id === named.phase);
   const question = useNamed(task, named.question, false);
@@ -50,7 +52,8 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
     <div className="@container flex min-h-full flex-col [--gutter:1rem]">
       <PanelTitle name={task.title} end={<a href={address()} aria-label="Open task" title="Open task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{project ? <ProjectName of={project} /> : "Your decision"}</PanelTitle>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 px-(--gutter) pt-4 pb-10">
-        <Head beside task={task} accounts={accounts} />
+        <Head beside task={wholeOf(task)} accounts={accounts} />
+        {task.change && <p className="text-muted-foreground">This is about “<Inert text={task.change.title} />”.</p>}
         {!phase ? <p>This step is not here any more.</p> : (
           <>
             {question && <Questions key={question.request.id} request={question.request} phase={question.phase} view={view} focus correcting={question.correcting} correct={question.correct} />}

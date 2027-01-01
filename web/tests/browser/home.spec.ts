@@ -1,4 +1,5 @@
 // Guards tap: a yes in a row is for what the row said
+import { several } from "../../mock/changes.ts";
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";
@@ -469,6 +470,24 @@ test("Open stands at the end of every row, also beside its own buttons, and is n
 });
 
 const LATE = "Refuse late saves";
+
+test("accepting from Home shows and sends only the consequences of that change", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const task = several(orchard.mock);
+  for (const [index, change] of task.changes!.entries()) {
+    const merge = { fact: { kind: "merge" as const, target: `tide/timer#${41 + index}`, later: false, then: [] }, says: `Merge number ${41 + index}.` };
+    change.afterAcceptance = { accept: [merge], onlyAccept: [merge], sendDraft: [], send: [], hasWork: false, nothing: "Accepting sends nothing." };
+  }
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result).toContainText("Merge number 42.");
+  await expect(result).not.toContainText("Merge number 41.");
+  await expect(result).not.toContainText("Merge number 43.");
+  await result.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(result.getByRole("status")).toHaveText("Accepted");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", effects: [task.changes![1]!.afterAcceptance!.accept[0]!.fact] });
+});
+
 test("the Home row accepts exactly the effects it shows", async ({ page, orchard }) => {
   plain(orchard.mock);
   const task = orchard.mock.task("t-late");

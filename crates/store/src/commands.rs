@@ -94,6 +94,8 @@ pub enum Refusal {
     Held,
     /// Nobody can tell whether somebody holds it.
     HoldUnknown,
+    /// The change that this one stands on is not merged. This is its title.
+    BelowNotMerged(String),
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),
@@ -107,6 +109,8 @@ pub enum Refusal {
     WaitedFor(String),
     /// The design names a flag, and this is what is wrong with its schedule.
     Schedule(String),
+    /// The design names several changes, and this is what is wrong with their list.
+    Changes(String),
     /// Some people get this flag, and nobody would watch it any more. This is its title.
     FlagIsOpen(String),
     /// Another project has this key or had it.

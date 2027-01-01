@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     AccountKind, RoutePolicy,
+    line::named as changes,
     point::{Point, Reading},
     priority::Priority,
     rollout::named as schedules,
@@ -674,6 +675,21 @@ impl Store {
                  but only on the page of its task."
             );
             return Ok(Ok(Refusal::Schedule(why).into()));
+        }
+
+        // The same for several changes: the owner reads there what becomes of each.
+        let several = list
+            .tasks
+            .iter()
+            .filter(|line| line.accept && !line.is_brief);
+        let mut several = several.filter(|line| changes(&line.design) != Ok(vec![]));
+        if let Some(line) = several.next() {
+            let title = &line.title;
+            let why = format!(
+                "The brief of “{title}” names its changes. So it cannot be approved with a list, but \
+                 only on the page of its task."
+            );
+            return Ok(Ok(Refusal::Changes(why).into()));
         }
 
         decide(&mut tx, tap, number, true, &json(starts)).await?;

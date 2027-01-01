@@ -560,7 +560,12 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        if only_accept {
+        if only_accept
+            && crate::lines::of_task(&mut tx, space, found.task())
+                .await?
+                .len()
+                < 2
+        {
             draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
         }
         if !accepted {
@@ -688,15 +693,7 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !back_to_earlier(
-                &mut tx,
-                space,
-                found.task(),
-                (undoes.left_out, Some(OPENED)),
-            )
-            .await?
-        {
+        if !open_for(&mut tx, space, found.task(), undoes.opens).await? {
             return Ok(Refusal::Outdated.into());
         }
         if !found.is_accepted || found.facts.publication != undoes.publication {
@@ -725,6 +722,15 @@ impl Store {
             seen => seen.is_none() && !designs,
         };
         if !same {
+            return Ok(Refusal::Outdated.into());
+        }
+        if designs {
+            // Before building, the design belongs to the whole task and no change can have steps left out.
+            if undoes.left_out.is_some() {
+                return Ok(Refusal::Outdated.into());
+            }
+            crate::artifact_links::ends_waits(&mut tx, space, found.task(), None, OPENED).await?;
+        } else if !back_to_earlier(&mut tx, space, found.task(), result, undoes.left_out).await? {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {
@@ -1031,7 +1037,7 @@ pub(crate) async fn later(
         "SELECT l.phase, l.active, l.save, (SELECT id FROM results r WHERE r.space=l.space
             AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
         FROM phase_facts l JOIN phase_facts p
-        ON p.space=l.space AND p.task=l.task AND l.position>p.position
+        ON p.space=l.space AND p.task=l.task AND p.line IS l.line AND l.position>p.position
         WHERE p.space=? AND p.phase=?",
     )
     .bind(space)
@@ -1048,7 +1054,7 @@ pub(crate) async fn open_later(
 ) -> Result<Vec<(String, i64)>> {
     sqlx::query_as(
         "SELECT q.id, q.version FROM requests q JOIN phases l ON l.space=q.space
-            AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task
+            AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task AND p.line IS l.line
         WHERE p.space=? AND p.id=? AND l.position>p.position AND q.state='open'",
     )
     .bind(space)
@@ -1071,7 +1077,7 @@ impl Proposal {
         // One that is off counts for nothing now. What it had is as old, should it be on again.
         let off: Vec<String> = sqlx::query_scalar(
             "SELECT l.id FROM phases p JOIN steps_off o ON o.space=p.space AND o.task=p.task
-            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.position>p.position
+            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.line IS p.line AND l.position>p.position
             WHERE p.space=? AND p.id=?",
         )
         .bind(space)
@@ -1127,7 +1133,7 @@ impl Proposal {
             SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
-                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
+                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND q.line IS p.line AND o.files=r.files
                     AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.id=?",
@@ -1147,10 +1153,10 @@ impl Proposal {
         .execute(&mut *tx)
         .await?;
         if decided.verdict == "accepted" {
-            // sent_once allows just one current sending for this task.
+            // sent_once allows just one current sending for this change.
             let current: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM sendings WHERE space=? AND task=? AND state='opened' AND later IS NULL",
-            ).bind(space).bind(self.task()).fetch_optional(&mut *tx).await?;
+                "SELECT id FROM sendings WHERE space=? AND line=(SELECT line FROM phases WHERE space=?1 AND id=?2) AND state='opened' AND later IS NULL",
+            ).bind(space).bind(&self.phase).fetch_optional(&mut *tx).await?;
             if let Some(sending) = current {
                 crate::holds::record_acceptance(tx, space, &sending, result).await?;
             }

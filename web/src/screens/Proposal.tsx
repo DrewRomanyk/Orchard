@@ -1,3 +1,4 @@
+import { decisions } from "../ui/changes.ts";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -41,7 +42,7 @@ import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 import { WholeWay, type Doer } from "./WholeWay.tsx";
-import { CHECKS_ACCEPT, ChecksAccept, decisions, RequestChecks } from "./ChecksAccept.tsx";
+import { CHECKS_ACCEPT, ChecksAccept, RequestChecks } from "./ChecksAccept.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -571,7 +572,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           </div>
         );
       })}
-      {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
+      {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1 ? "task" : undefined} />}
       <ChecksAccept steps={steps} on={accepts} set={setAccepts} busy={change.busy} />
       {briefs.length > 0 && <p>Agents only design <Titles of={briefs} />. You approve each design before anything is built.</p>}
       <p>

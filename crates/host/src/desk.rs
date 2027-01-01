@@ -150,8 +150,9 @@ desk! {
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
-        /// is a result that the owner did not accept yet, and then it is as if they had.
-        pull_request(task: &str, accepting: Option<&str>) -> PullRequest;
+        /// is a result that the owner did not accept yet, and then it is as if they had. `change` is the
+        /// ID of one of several.
+        pull_request(task: &str, accepting: Option<&str>, change: Option<&str>) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_step(project: &str, n: i64) -> AgentStep;
         lead_notes(project: &str) -> Changes;
@@ -548,6 +549,9 @@ told! {
         /// Absent for a Lead, which works for the whole project, and in a thread.
         #[serde(skip_serializing_if = "Option::is_none")]
         task: Option<BriefTask>,
+        /// Which change this step is about, if the design names several.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        change: Option<YourChange>,
         phase: String,
         purpose: String,
         /// What must be shown before the phase can finish.
@@ -897,6 +901,23 @@ told! {
         /// Says that a connected tool wrote the first text of this task.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
+    }
+
+    struct YourChange {
+        name: String,
+        title: String,
+        /// Orchard's own words about what belongs to this step and what does not.
+        says: String,
+        others: Vec<OtherChange>,
+    }
+
+    struct OtherChange {
+        name: String,
+        title: String,
+        merged: bool,
+        /// This one stands on it.
+        #[serde(skip_serializing_if = "is_false")]
+        below: bool,
     }
 
     /// The approved revision only. A newer edit that nobody approved is never shown.
@@ -1552,7 +1573,13 @@ taken! {
         why: String,
     }
 
-    struct CreateArtifact { task: Option<Id>, input: Vec<InputAsText>, why: String, }
+    struct CreateArtifact {
+        task: Option<Id>,
+        /// The name of a change, if a Lead asks for one of several.
+        change: Option<String>,
+        input: Vec<InputAsText>,
+        why: String,
+    }
 
     /// Model providers refuse a field that can have several types.
     struct InputAsText { name: String, value: String, }

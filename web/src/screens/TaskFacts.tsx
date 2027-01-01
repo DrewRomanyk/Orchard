@@ -64,7 +64,7 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
           return <li key={on}><RowLink of={other} href={href(["tasks", on])}><Inert text={other?.title ?? "Another task"} /></RowLink></li>;
         })}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
-        ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
+        ["Workflow", <Inert text={list([...new Set(task.phaseDetails.map((one) => one.name))])} />],
         ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),
         ...row(task.cameFrom, "Thread", () => <FromThread from={task.cameFrom!} />),
         ...row(task.draftedBy, "First written by", () => <><Inert text={task.draftedBy!} />, a connected tool</>),
@@ -97,7 +97,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),
-        ...row(task.leftOut, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
+        ...row(task.leftOut && leftOut(task)!.phases.length > 0, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
         ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],
         ["Done when", <Inert text={phase.proof} />],
       ]} />

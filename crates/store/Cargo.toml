@@ -144,6 +144,10 @@ name = "hold-a-merge"
 path = "../../journeys/hold-a-merge.rs"
 
 [[test]]
+name = "several-changes"
+path = "../../journeys/several-changes.rs"
+
+[[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"
 

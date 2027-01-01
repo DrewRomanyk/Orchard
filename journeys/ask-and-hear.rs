@@ -23,7 +23,7 @@ use orchard_core::{
         Of, Reading, Test, Type, Value, Values, Who,
     },
     effective::{Again, Later, Part, PartState},
-    merging::MergeOf,
+    merging::{MergeOf, Merging},
     needs_person::Action,
     request::{State, Unmet, Why, in_the_way},
 };
@@ -2105,6 +2105,7 @@ async fn a_later_commit_and_a_merge_that_was_asked_for_wait_for_each_other() -> 
         commit: "sent".into(),
         onto: None,
         joined: None,
+        stands_on: None,
         draft: false,
         chose: None,
         opens: None,
@@ -2520,9 +2521,9 @@ async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
                     .await?;
                 sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                     parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
-                    branch_there,request_there,artifact)
+                    branch_there,request_there,artifact,line)
                     SELECT space,id,?2,id,'github','github.com','acme/site',0,'main','orchard/x','base',
-                    files,'Kim','Menu','','',1,'Kim',?3,'opened',12,'open','yes','yes',?4
+                    files,'Kim','Menu','','',1,'Kim',?3,'opened',12,'open','yes','yes',?4,?2||'-1'
                     FROM results WHERE id=?1")
                     .bind(result).bind(&world.task).bind(commit).bind(id).execute(&desk.raw).await?;
                 Ok::<_, sqlx::Error>(())
@@ -2571,7 +2572,15 @@ async fn a_merge_order_only_counts_the_result_of_its_commit() -> Result<()> {
             let answer = store
                 .may_still_merge("home", &op, &operation, &world.kind, None)
                 .await?;
-            assert_eq!(answer.is_ok(), same, "{how} {case}: {answer:?}");
+            if case == "same by owner" {
+                assert_eq!(answer, Err(Merging::REPLACED), "{how}");
+                let Allowed::Now { id, .. } = world.begins(MERGE).await? else {
+                    panic!("new acceptance: {how}")
+                };
+                world.permit_merge(&id).await?;
+            } else {
+                assert_eq!(answer.is_ok(), same, "{how} {case}: {answer:?}");
+            }
             if case == "different" {
                 world.version.set(2);
                 world.look().await?;
@@ -2768,14 +2777,28 @@ async fn check_replacement(
             .await?;
         sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
-                                branch_there,request_there,artifact)
+                                branch_there,request_there,artifact,line)
                                 SELECT space,id,?2,id,'github','github.com','acme/site',0,'main','orchard/x','base',
-                                files,'Kim','Menu','','',1,'Kim',?3,'opened',12,'open','yes','yes',?4
+                                files,'Kim','Menu','','',1,'Kim',?3,'opened',12,'open','yes','yes',?4,?2||'-1'
                                 FROM results WHERE id=?1")
                                 .bind(result).bind(task).bind(head).bind(artifact).execute(&desk.raw).await?;
         Ok::<_, sqlx::Error>(())
     };
-    send(&first, "c1").await?;
+    // An earlier version could reserve the merge before it knew the
+    // sending. Reproduce that race by linking it after the reservation.
+    if withdrawn {
+        send(&first, "c1").await?;
+    } else if how != "queued" {
+        send(&first, "c1").await?;
+        assert_eq!(
+            world.holds(MERGE).await?,
+            NotNow::Rule(No::Merging(Merging::Unaccepted)),
+            "{case}"
+        );
+        sqlx::query("UPDATE sendings SET artifact=NULL,number=13")
+            .execute(&desk.raw)
+            .await?;
+    }
     if how == "retry" {
         world.asks(MERGE).await?.unwrap();
         world.job("1", PartState::Failed, Some("timed_out")).await?;
@@ -2791,6 +2814,14 @@ async fn check_replacement(
     if withdrawn {
         desk.take_back(task).await?;
     } else {
+        if how == "queued" {
+            send(&first, "c1").await?;
+        } else {
+            sqlx::query("UPDATE sendings SET artifact=?,number=12")
+                .bind(artifact)
+                .execute(&desk.raw)
+                .await?;
+        }
         let receiver = orchard_store::Receiver {
             generation: handed.worker.generation,
             working: false,
@@ -2858,15 +2889,28 @@ async fn check_replacement(
             store.action("home", &op).await?.unwrap().state,
             ActionState::Asked
         );
+        world.state.set("merged");
+        world.look().await?;
+        assert_eq!(world.is(&op).await?, State::Happened, "{case}");
     } else {
         let operation = store.action("home", &op).await?.unwrap().operation.unwrap();
         let allowed = store
             .may_still_merge("home", &op, &operation, &world.kind, None)
             .await?;
+        let why = if back {
+            "You took this work back."
+        } else if view.sending {
+            "Orchard is still checking what reached GitHub."
+        } else if change == "same" && state == "merged" {
+            Merging::UNACCEPTED
+        } else {
+            Merging::REPLACED
+        };
+        assert_eq!(allowed, Err(why), "{case}");
         assert_eq!(
-            allowed.is_ok(),
-            !back && !view.sending,
-            "{case} {allowed:?}"
+            store.action("home", &op).await?.unwrap().state,
+            ActionState::Refused,
+            "{case}"
         );
     }
     if change != "same" {
@@ -2877,6 +2921,13 @@ async fn check_replacement(
             .await?;
         assert_eq!(new.taken_back, None, "{case}");
         assert_eq!(new.sending, waiting, "{case}");
+    }
+    if how != "queued" && state == "opened" && (change != "same" || !back) {
+        let allowed = world.begins(MERGE).await?;
+        let Allowed::Now { id, .. } = allowed else {
+            panic!("new acceptance {case}: {allowed:?}")
+        };
+        world.permit_merge(&id).await?;
     }
     Ok(())
 }

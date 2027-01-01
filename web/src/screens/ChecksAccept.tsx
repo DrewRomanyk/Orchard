@@ -1,3 +1,4 @@
+import type { decisions } from "../ui/changes.ts";
 import type { RefObject } from "react";
 import type { CheckCommand, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
@@ -7,18 +8,6 @@ import { Tick } from "../components/choice.tsx";
 
 /** Whether the line is ticked before the owner touches it. This is the only place that says so. */
 export const CHECKS_ACCEPT = true;
-
-/** Each column comes from the Host. Choose the column for the starts on screen, up to the last one. */
-export function decisions({ leadByHand, checksTogether }: Pick<Task, "leadByHand" | "checksTogether">, steps: string[], starts: string[], checks: CheckCommand[] | undefined) {
-  const last = steps.findLastIndex((name) => starts.includes(name));
-  return steps.slice(0, last + 1).map((name, index) => {
-    const next = steps[index + 1];
-    const together = starts.includes(name) && next !== undefined && starts.includes(next);
-    const byChecks = !!checks?.length && together && !!checksTogether?.includes(name);
-    const byLead = !starts.includes(name) && !!leadByHand?.includes(name);
-    return { name, byChecks, byLead };
-  });
-}
 
 /**
  * What a yes that lets the checks of the pull request count says. Only a tap beside these words sends it. A pull request
@@ -58,7 +47,7 @@ export function ChecksAccept({ choice, on, set, steps, commands, busy = false }:
         {lead.length > 0 && <>The Lead may accept {names(lead)}. </>}
         {other && (checked.length || lead.length ? "You accept the other steps." : "You accept each step before the next one starts.")}
       </p>
-      {checked.length > 0 && <p>If a review step finds nothing, a merge rule can act before you accept a step.</p>}
+      {checked.length > 0 && <p>A merge rule still waits for acceptance and review.</p>}
     </div>
   );
 }

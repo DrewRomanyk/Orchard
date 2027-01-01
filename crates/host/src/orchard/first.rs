@@ -19,6 +19,11 @@ pub(super) enum StartedBy {
     Itself,
 }
 
+pub(super) struct Checked {
+    head: Head,
+    foreign: Option<String>,
+}
+
 /// What a first worker starts with, as it is under the owner's turn.
 pub(super) struct Ready {
     pub view: TaskView,
@@ -37,7 +42,7 @@ impl Orchard {
         phase: &str,
         account: &str,
         by: StartedBy,
-    ) -> Reply<Option<Head>> {
+    ) -> Reply<Option<Checked>> {
         let (view, position) = self.phase_in_task(phase).await?;
         // What is known already comes first, so that no tool is asked for nothing.
         told(&view, position)?;
@@ -57,7 +62,9 @@ impl Orchard {
                 let head = self.look_and_read(&view, position, by).await?;
                 // Before the tool, so that it is not asked for nothing again and again.
                 let (view, position) = self.phase_in_task(phase).await?;
-                let start = head.as_ref().and_then(|head| head.commit.as_ref().ok());
+                let start = head
+                    .as_ref()
+                    .and_then(|checked| checked.head.commit.as_ref().ok());
                 if let Some(base) = view.phases[position].base.as_ref().or(start) {
                     self.has_its_merges(&view, position, base, None).await?;
                 }
@@ -89,14 +96,24 @@ impl Orchard {
         view: &TaskView,
         position: usize,
         by: StartedBy,
-    ) -> Reply<Option<Head>> {
+    ) -> Reply<Option<Checked>> {
         let attempt = self.attempt(view, by);
         self.look_before_start(view, &attempt).await?;
         if view.phases[position].base.is_some() {
             return Ok(None);
         }
         let project = self.project_view(&view.summary.project).await?;
-        self.newest_base(&project, &attempt).await.map(Some)
+        let head = self.newest_base(&project, &attempt).await?;
+        let mut foreign = None;
+        if view.begins(position)
+            && let Some(one) =
+                super::newer::below(view, position).and_then(|line| line.foreign_merge())
+            && let Ok(start) = &head.commit
+        {
+            self.contains_merge(&project, one, start).await?;
+            foreign = Some(one.0.id.clone());
+        }
+        Ok(Some(Checked { head, foreign }))
     }
 
     /// Everything again under the owner's turn, without waiting for anybody. `head` is from
@@ -105,7 +122,7 @@ impl Orchard {
         &self,
         phase: &str,
         account: &str,
-        head: Option<Head>,
+        head: Option<Checked>,
     ) -> Reply<Ready> {
         let (view, position) = self.phase_in_task(phase).await?;
         if view.summary.phases[position].status == Status::LeftOut {
@@ -115,14 +132,23 @@ impl Orchard {
         let base = view.phases[position].base.clone();
         // Only a first phase starts at the base branch, and the first one after the design does too.
         let base = match head.filter(|_| base.is_none() && view.begins(position)) {
-            Some(head) => {
+            Some(Checked { head, foreign }) => {
+                let commit = head.commit?;
+                let now =
+                    super::newer::below(&view, position).and_then(|line| line.foreign_merge());
+                if now.map(|(sent, _)| &sent.id) != foreign.as_ref() {
+                    return Err(Refusal::new(
+                        Problem::Outdated,
+                        "What this builds on has changed. Look again.",
+                    ));
+                }
                 let project = self.project_view(&view.summary.project).await?;
                 if (&head.base, &head.upstream) != (&project.base, &project.upstream) {
                     let why = "Where this project's work starts was changed a moment ago. Look \
                                again and then start.";
                     return Err(Refusal::new(Problem::Outdated, why));
                 }
-                Some(head.commit?)
+                Some(commit)
             }
             None => base,
         };

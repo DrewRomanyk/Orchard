@@ -30,7 +30,7 @@ use orchard_store::{
     ChosenOver, ComesLater, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt,
     NewAction, NewRule, NewWish, NotNow, OfKind, Refusal, RestsAt, RulePlace, Running, Saving,
     Seen, Store, Tapped, ToActFor, ToContinue, Undoes, Waiting, WaitsFor, Wanted, WantedAction,
-    Worker, Would,
+    Wished, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -1031,6 +1031,8 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
+    /// Another change of the task is still open.
+    OneChangeAccepted,
     Accepted,
     Merged,
     Complete,
@@ -1044,14 +1046,15 @@ enum End {
 async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
     let over = NotNow::TaskIsOver;
     for (end, by_itself, by_agents) in [
-        (End::Accepted, None, over.clone()),
-        (End::Merged, None, over.clone()),
-        (End::Complete, Some(over.clone()), over.clone()),
-        (End::Dropped, Some(over.clone()), over),
+        (End::OneChangeAccepted, None, None),
+        (End::Accepted, None, Some(over.clone())),
+        (End::Merged, None, Some(over.clone())),
+        (End::Complete, Some(over.clone()), Some(over.clone())),
+        (End::Dropped, Some(over.clone()), Some(over)),
         (
             End::Unlinked,
             Some(NotNow::Rule(No::NotConfirmed)),
-            NotNow::Outdated,
+            Some(NotNow::Outdated),
         ),
     ] {
         for who in [Who::ByItself, Who::Lead, Who::Worker] {
@@ -1084,6 +1087,13 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 }
                 End::Unlinked => {
                     done(desk.store.unlink(tap(), &post.ids.link, 1, 1).await?);
+                }
+                End::OneChangeAccepted => {
+                    desk.finish(&handed).await?;
+                    desk.another_change(task).await?;
+                    for position in 1..3 {
+                        desk.accept(task, position).await?;
+                    }
                 }
                 _ => {
                     desk.finish(&handed).await?;
@@ -1120,9 +1130,10 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 Who::ByItself => by_itself.clone(),
                 // Each of these ends its run before, and its right with it.
                 Who::Worker if end != End::Unlinked => Some(NotNow::Fenced),
-                _ => Some(by_agents.clone()),
+                _ => by_agents.clone(),
             };
-            let is_there = no.is_none();
+            // The rule is still there for this one, whichever run asks.
+            let is_there = no.is_none() || end == End::OneChangeAccepted;
             assert_eq!(here.contains(task), is_there, "{end:?} {who:?}");
             match (post.by_rule(ask, 1).await?, no) {
                 (Allowed::Now { .. }, None) => {}
@@ -1998,11 +2009,14 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     let new = NewWish {
         call: "one",
         task: &task,
+        change: None,
         input: &Values::new(),
         why: "It is done.",
         how: "gh",
     };
-    post.desk.store.wish_to_create(&worker, new, 3).await?;
+    let Wished::There(asked) = post.desk.store.wish_to_create(&worker, new, 3).await? else {
+        panic!("the worker asks for its own change")
+    };
     let third = link(&post.desk.store, "home", outside::letter("three", &task)).await?;
     see(&post.desk.store, "home", &third.artifact, 1, &signed(1)).await?;
     let here = (RulePlace::Artifact(&third.artifact), 0);
@@ -2015,7 +2029,13 @@ async fn a_later_tap_for_one_artifact_holds_nothing_newer() -> Result<()> {
     assert_eq!(post.by_rule(None, 4).await?, rests, "nobody saw this one");
     post.desk.lets_rules_act_as_listed(&task).await?;
     began(post.by_rule(None, 5).await?);
-    let wish = post.desk.store.wish("home", &task).await?.expect("asked");
+    let wish = post
+        .desk
+        .store
+        .wish("home", &asked.line)
+        .await?
+        .expect("asked");
+    assert_eq!(wish.id, asked.id);
     assert!(!wish.is_left, "{wish:?}");
     post.ids.artifact = third.artifact;
     began(post.by_rule(Some(of(&draft, &worker)), 6).await?);
@@ -3062,34 +3082,49 @@ async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
 /// it. So the page does not name its news, and ending the setting changes nothing about that.
 #[tokio::test]
 async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
-    for (dropped, ends_before) in [(true, true), (true, false), (false, true), (false, false)] {
-        let how = format!("dropped {dropped}, the setting ends first {ends_before}");
-        let post = Post::open().await?;
-        let (desk, store) = (&post.desk, &post.desk.store);
-        let rests = NewsRests::begin(&post, true).await?;
-        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
-        reads.bind(&rests.task).execute(&desk.raw).await?;
-        if dropped {
-            desk.drop(&rests.task).await?;
-        } else {
-            let task = store.task("home", &rests.task).await?.unwrap();
-            let rest = task.rest.expect("the rest only reads");
-            done(store.leave_out(tap(), &rests.task, &rest).await?);
+    for (dropped, of_phase) in [(true, true), (false, true), (false, false)] {
+        for ends_before in [true, false] {
+            let how = format!(
+                "dropped {dropped}, of phase {of_phase}, the setting ends first {ends_before}"
+            );
+            let post = Post::open().await?;
+            let (desk, store) = (&post.desk, &post.desk.store);
+            let rests = NewsRests::begin(&post, of_phase).await?;
+            let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+            reads.bind(&rests.task).execute(&desk.raw).await?;
+            if dropped {
+                desk.drop(&rests.task).await?;
+            } else {
+                let task = store.task("home", &rests.task).await?.unwrap();
+                let rest = task.lines[0].rest.clone().expect("the rest only reads");
+                done(store.leave_out(tap(), &rests.task, &rest).await?);
+            }
+            if ends_before {
+                assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+            }
+            if dropped {
+                desk.take_up(&rests.task).await?;
+            } else {
+                let task = store.task("home", &rests.task).await?.unwrap();
+                let left_out = task.lines[0].left_out.clone().unwrap().id;
+                done(store.bring_back(tap(), &rests.task, &left_out).await?);
+            }
+            if !ends_before {
+                assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+            }
+            assert_eq!(store.to_continue("home").await?, [], "{how}");
+            if !dropped {
+                let all = store.news_of_task("home", &rests.task).await?;
+                let link = all
+                    .iter()
+                    .find(|one| one.link.id == rests.link.link)
+                    .unwrap();
+                assert!(
+                    link.waiting.iter().any(|one| one.event == "signed"),
+                    "{how}: {link:?}"
+                );
+            }
         }
-        if ends_before {
-            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
-        }
-        if dropped {
-            desk.take_up(&rests.task).await?;
-        } else {
-            let task = store.task("home", &rests.task).await?.unwrap();
-            let left_out = task.left_out.unwrap().id;
-            done(store.bring_back(tap(), &rests.task, &left_out).await?);
-        }
-        if !ends_before {
-            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
-        }
-        assert_eq!(store.to_continue("home").await?, [], "{how}");
     }
     Ok(())
 }

@@ -568,6 +568,11 @@ export type Approval = {
   rollouts?: Array<ReadPlan>,
   /** With the same tap: Orchard may open the work of this task as a draft. */
   drafts?: YesToDrafts,
+  /**
+   * `Task.namesChanges` as it was on screen, or what the owner went on without in a task that has
+   * several changes.
+   */
+  changes?: ReadChanges,
 };
 
 export type ArchiveBlocked = {
@@ -1218,6 +1223,22 @@ export type ChangeAnswer = {
   commit: string,
 };
 
+/** What was sent of one change of a task, and what the owner said about its end. */
+export type ChangeFacts = {
+  pullRequest?: SentPullRequest,
+  afterAcceptance?: AfterAcceptance,
+  afterEnding?: AfterAcceptance,
+  merging?: string,
+  /** What the owner went on without. */
+  leftOut?: LeftOut,
+  /** What the owner can go on without now. */
+  rest?: Rest,
+  /** What somebody else wants to open for this work. Absent once it was sent, declined or put away. */
+  wish?: Wish,
+  /** Absent once the owner sent something themselves, or let their right count here again. */
+  saidNo?: SaidNo,
+};
+
 export type ChangeFinding = {
   found: Finding,
   /** What the owner sent last. */
@@ -1257,6 +1278,17 @@ export type ChangeNote = {
   was: string,
   text?: string,
   publication: number,
+};
+
+export type ChangeOut = {
+  id: string,
+  title: string,
+  /** What becomes of it and of its pull request. Orchard closes nothing by itself. */
+  says: string,
+  /** The number of the one that is open, and stays so. */
+  pullRequest?: number,
+  /** Sending it has not finished, so nobody knows what of it is there. */
+  unfinished?: boolean,
 };
 
 export type ChangeProject = {
@@ -1299,6 +1331,16 @@ export type ChangeReview = {
    */
   madeBy?: string,
 };
+
+/**
+ * Where one of several changes of a task stands.
+ * - `waits`: for the change that it stands on, or for its turn.
+ * - `working`: the agent of the task works on this one now.
+ * - `yours`: one of its steps waits for the owner.
+ * - `accepted`: all of its steps are, and nobody said that it is merged.
+ * - `out`: the design does not have it any more, so nobody works on it. What is open stays open.
+ */
+export type ChangeState = "waits" | "working" | "yours" | "accepted" | "merged" | "out";
 
 /** An answer about one change. It counts for the last look only. */
 export type ChangeThere = {
@@ -1351,6 +1393,11 @@ export type Changes = {
   files: Array<FileChange>,
   /** All others that changed, without what changed in them. */
   more: Array<ChangedName>,
+};
+
+export type ChangesMerged = {
+  merged: number,
+  of: number,
 };
 
 /** How to draw a table. Each of these is the name of a column. */
@@ -2447,6 +2494,8 @@ export type InboxItem = {
   requestId?: string,
   artifactId?: string,
   actionId?: string,
+  /** The change that it is about, if its task has several. */
+  changeId?: string,
   /**
    * How many open questions of one run this stands for, if there is more than one. `requestId`
    * is the first of them. Those that the Lead has are not counted while others wait for the owner.
@@ -3074,7 +3123,7 @@ export type LeftOf = {
 };
 
 /**
- * These phases have no result, and nobody reviewed the work in them. The task counts as accepted
+ * These phases have no result, and nobody reviewed the work in them. The change counts as accepted
  * all the same. It ends if that result is reopened or a design is approved again.
  */
 export type LeftOut = {
@@ -3505,6 +3554,32 @@ export type MoveTask = {
   initiativeId?: string,
 };
 
+export type NamedChange = {
+  name: string,
+  title: string,
+  /** What becomes of it, in a word or two of Orchard's. */
+  says: string,
+  /** The change that is there already. Absent for a new one. */
+  id?: string,
+  /** The title of the one that has to be merged before it. */
+  standsOn?: string,
+  /** Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too. */
+  anew?: boolean,
+  /** It was merged already, so nothing more is built for it. */
+  merged?: boolean,
+};
+
+export type NamedChanges = {
+  /** In the order of the design. */
+  changes: Array<NamedChange>,
+  /** Those that are there and that this version does not have. */
+  out: Array<ChangeOut>,
+  /** What else starts if the owner gives permission with this approval. */
+  ifStarts?: string,
+  /** Why Orchard cannot read the list. The design cannot be approved like this. */
+  wrong?: string,
+};
+
 /** Such as `Test`, `“passed”` and `failed`. */
 export type NeededHere = {
   title: string,
@@ -3678,6 +3753,8 @@ export type OffStep = {
   generation: number,
   readOnly: boolean,
   partOf?: string,
+  /** Only if the task has several changes, see `TaskChange.id`. */
+  changeId?: string,
 };
 
 export type OfferedModel = {
@@ -4014,6 +4091,8 @@ export type PhaseLine = {
   id: string,
   name: string,
   status: PhaseStatus,
+  /** `TaskChange.id` of the one that it builds, if its task has several. */
+  changeId?: string,
   /**
    * Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
    * with the numbers. It begins by itself, and Stop ends the wait.
@@ -4521,6 +4600,28 @@ export type ReadAt = {
   commit: string,
 };
 
+export type ReadChange = {
+  name: string,
+  id?: string,
+  merged?: boolean,
+};
+
+export type ReadChangeOut = {
+  id: string,
+  pullRequest?: number,
+  unfinished?: boolean,
+};
+
+export type ReadChanges = {
+  named: Array<ReadChange>,
+  out: Array<ReadChangeOut>,
+  /**
+   * The `leftOut.id` of each of `Task.changes` that this design names and that is not merged. This ends
+   * them.
+   */
+  leftOut: Array<string>,
+};
+
 /**
  * One flag of a design, as the owner read it before the yes: `RolloutPlan.says`, `.shown` and
  * `.before`.
@@ -4678,16 +4779,16 @@ export type RequestChecks = {
 };
 
 /**
- * The last phases of a task, if each of them only reads and nobody works on one or waits for an
+ * The last phases of a change, if each of them only reads and nobody works on one or waits for an
  * answer about it. Send it back as it is to go on without them.
  */
 export type Rest = {
   /** The approval it is for. */
   publication: number,
-  /** The accepted result that is then the one of the whole task. */
+  /** The accepted result that is then the one of the whole change. */
   resultId: string,
   phaseIds: Array<string>,
-  /** The newest `LeftOut.id` of the task, also if the owner took it back. */
+  /** The newest `LeftOut.id` of the change, also if the owner took it back. */
   last?: string,
 };
 
@@ -5316,6 +5417,11 @@ export type Sends = {
    */
   joined?: string,
   /**
+   * The commit that was sent of the change that this one stands on, as long as this one shows its work
+   * too.
+   */
+  standsOn?: string,
+  /**
    * The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
    * this opens nothing new.
    */
@@ -5810,8 +5916,8 @@ export type StartsItself = {
   /** False once it ended. `says` then has the reason. */
   holds: boolean,
   /**
-   * How often Orchard may send work back by itself, for all the phases together, and how many
-   * of them were used. It can still hold for them when every phase has begun.
+   * How often Orchard may send each change back by itself, across its phases.
+   * The count used is for the next change with a try left, or the first pending one if none has any.
    */
   tries: number,
   triesUsed: number,
@@ -6019,7 +6125,10 @@ export type Task = {
   checksTogether?: Array<string>,
   /** Only the initial choice beside “Use the new checks”. Absent where it cannot apply. */
   checksChoice?: boolean,
-  /** The steps of the existing approval to which this choice applies. */
+  /**
+   * The steps of the existing approval to which this choice applies.
+   * Like lead_by_hand, step IDs for several changes and workflow names for one.
+   */
   checksUnder?: Array<string>,
   /** What the owner approved to start by itself. Absent once all of it has started. */
   startsItself?: StartsItself,
@@ -6028,25 +6137,22 @@ export type Task = {
    * the owner approves another one. Absent if there never was one.
    */
   startsBefore?: StartsShown,
-  pullRequest?: SentPullRequest,
-  afterAcceptance?: AfterAcceptance,
-  afterEnding?: AfterAcceptance,
-  /** What is merging a confirmed pull request, or what the rule waits for. */
-  merging?: string,
-  /** What the owner went on without. */
-  leftOut?: LeftOut,
-  /** What the owner can go on without now. */
-  rest?: Rest,
+  /**
+   * Its changes, if it has more than one or ever had: each with steps and a pull request of its own,
+   * in the order in which one agent builds them. Those that the design left out come last.
+   */
+  changes?: Array<TaskChange>,
+  /**
+   * What approving the newest version of the design makes of its changes, also if it is approved
+   * already. Absent if that names none.
+   */
+  namesChanges?: NamedChanges,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
   /** The thread that the owner made it of. */
   cameFrom?: CameFrom,
   /** Set if the task reviews what somebody else wrote. */
   review?: Review,
-  /** What somebody else wants to open for this work. Absent once it was sent, declined or put away. */
-  wish?: Wish,
-  /** Absent once the owner sent something themselves, or let their right count here again. */
-  saidNo?: SaidNo,
   /** The task came back, and a rule of the owner would do something for it now. Absent while none would. */
   rulesRest?: RulesRest,
   /** Set if an agent designs in it before anything is built. */
@@ -6085,9 +6191,23 @@ export type Task = {
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   priority: Ranked,
+  /** If it has several changes, how many of them are merged. */
+  changesMerged?: ChangesMerged,
   initiativeId?: string,
   /** The account of the agent that worked on it last. Absent if none ever did. */
   agent?: string,
+  pullRequest?: SentPullRequest,
+  afterAcceptance?: AfterAcceptance,
+  afterEnding?: AfterAcceptance,
+  merging?: string,
+  /** What the owner went on without. */
+  leftOut?: LeftOut,
+  /** What the owner can go on without now. */
+  rest?: Rest,
+  /** What somebody else wants to open for this work. Absent once it was sent, declined or put away. */
+  wish?: Wish,
+  /** Absent once the owner sent something themselves, or let their right count here again. */
+  saidNo?: SaidNo,
 };
 
 /** The same, for the page of the task. */
@@ -6105,6 +6225,34 @@ export type TaskArtifact = {
 export type TaskAtOnce = {
   taskId: string,
   title: string,
+};
+
+export type TaskChange = {
+  id: string,
+  title: string,
+  state: ChangeState,
+  /** The stage of this change on its own. */
+  stage: TaskStage,
+  /** What it waits for or how it stands. One sentence of Orchard's. */
+  says: string,
+  /** Its steps, of those in `Task.phases`. None if the design left it out. */
+  phaseIds: Array<string>,
+  /** The `id` of the change that has to be merged before it. */
+  standsOn?: string,
+  /** The design left it out, whatever became of it since. It can be merged all the same. */
+  out?: boolean,
+  pullRequest?: SentPullRequest,
+  afterAcceptance?: AfterAcceptance,
+  afterEnding?: AfterAcceptance,
+  merging?: string,
+  /** What the owner went on without. */
+  leftOut?: LeftOut,
+  /** What the owner can go on without now. */
+  rest?: Rest,
+  /** What somebody else wants to open for this work. Absent once it was sent, declined or put away. */
+  wish?: Wish,
+  /** Absent once the owner sent something themselves, or let their right count here again. */
+  saidNo?: SaidNo,
 };
 
 /** What the plan says beside the design, and what is known about the task's own points. */
@@ -6160,6 +6308,8 @@ export type TaskSummary = {
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   priority: Ranked,
+  /** If it has several changes, how many of them are merged. */
+  changesMerged?: ChangesMerged,
   initiativeId?: string,
   /** The account of the agent that worked on it last. Absent if none ever did. */
   agent?: string,
@@ -6911,7 +7061,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
+  Approval: { effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
@@ -6939,10 +7089,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
+  ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangeReview: { word: "ReviewWord", scope: "ReviewScope", findings: "ChangeFinding" },
+  ChangeState: ["waits", "working", "yours", "accepted", "merged", "out"],
   ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -7063,6 +7215,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   MoveRollout: { does: "RolloutDoes" },
+  NamedChanges: { changes: "NamedChange", out: "ChangeOut" },
   NeedsNoPerson: { shown: "ThenShown", lets: "ThenShown" },
   NeedsPerson: { action: "KeptAction", here: "KeptHere", above: "KeptForPerson" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
@@ -7111,6 +7264,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
+  ReadChanges: { named: "ReadChange", out: "ReadChangeOut" },
   ReadPlan: { reader: "Agent" },
   Refusal: { error: "Problem", archiveBlocked: "ArchiveBlocked" },
   Refused: { what: "FolderKind" },
@@ -7186,11 +7340,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
+  TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
-  TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
   ThenAtLimit: { step: "LimitStep", asks: "Asks" },
   Thread: { status: "LeadStatus", place: "ThreadPlace", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },

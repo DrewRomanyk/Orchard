@@ -35,6 +35,11 @@ fn until<T>(what: &str, mut is: impl FnMut() -> Result<T, Value>) -> T {
     }
 }
 
+#[test]
+fn the_demo_fills_on_the_normal_worker_stack() {
+    assert!(Doors::demo().host.stop().success());
+}
+
 struct Doors {
     host: Orchard,
     task: String,

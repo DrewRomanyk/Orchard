@@ -53,7 +53,7 @@ async fn waits_for_checks(
     type Row = (String, bool, bool, Option<String>);
     let found: Option<Row> = sqlx::query_as(
         "SELECT r.id, p.review, p.designs, (SELECT l.phase FROM phase_facts l WHERE l.space=f.space
-            AND l.task=f.task AND l.position>f.position ORDER BY l.position LIMIT 1)
+            AND l.task=f.task AND l.line=f.line AND l.position>f.position ORDER BY l.position LIMIT 1)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
             AND r.files=f.files AND r.publication=f.publication
@@ -121,10 +121,12 @@ pub(crate) async fn choice(
     if one.ended.is_some() || one.phases.is_empty() || one.answers {
         return Ok(vec![]);
     }
-    let steps: Vec<(String, bool, bool, bool)> = sqlx::query_as(
+    type Row = (String, bool, bool, bool, Option<String>);
+    let steps: Vec<Row> = sqlx::query_as(
         "SELECT f.phase, p.review, p.designs, f.accepted OR f.left_out OR EXISTS (
             SELECT 1 FROM results r JOIN check_looks k ON k.space=r.space AND k.result=r.id
-            WHERE r.space=f.space AND r.phase=f.phase AND r.generation=f.generation)
+            WHERE r.space=f.space AND r.phase=f.phase AND r.generation=f.generation),
+            lead(f.phase) OVER (PARTITION BY f.line ORDER BY f.position)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         WHERE f.space=? AND f.task=? ORDER BY f.position",
     )
@@ -134,18 +136,17 @@ pub(crate) async fn choice(
     .await?;
     let covers = |phase: &str| one.phases.iter().any(|next| next.id == phase);
     let names = steps
-        .windows(2)
-        .filter(|pair| {
-            let (id, is_review, designs, over) = &pair[0];
+        .iter()
+        .filter(|(id, is_review, designs, over, next)| {
             !over
                 && (covers(id) || one.begun.iter().any(|p| p.id == *id))
                 && checks_may_accept(Step {
                     is_review: *is_review,
                     designs: *designs,
-                    next_follows: covers(&pair[1].0),
+                    next_follows: next.as_deref().is_some_and(covers),
                 })
         })
-        .map(|pair| pair[0].0.clone());
+        .map(|step| step.0.clone());
     Ok(names.collect())
 }
 
@@ -310,7 +311,9 @@ impl Store {
             };
             found.decide(&mut tx, space, result, &decided).await?;
             let (phase, title): (String, String) = sqlx::query_as(
-                "SELECT p.name, t.title FROM phases p JOIN tasks t ON t.space=p.space AND t.id=p.task
+                "SELECT p.name, coalesce(l.title, t.title) FROM phases p
+                JOIN tasks t ON t.space=p.space AND t.id=p.task
+                LEFT JOIN lines l ON l.space=p.space AND l.id=p.line
                 WHERE p.space=? AND p.id=?",
             )
             .bind(space)

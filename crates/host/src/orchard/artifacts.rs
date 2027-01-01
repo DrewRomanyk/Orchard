@@ -1119,15 +1119,28 @@ impl Orchard {
 
     pub(super) async fn linked_merges(
         &self,
-        id: &str,
+        view: &store::OneChange,
         result: &str,
     ) -> Reply<Vec<AcceptanceEffect>> {
-        let linked = self
+        let id = &view.summary.id;
+        let mut linked = self
             .store
             .news_on_page_except(SPACE, id, false, super::show::QUIET)
             .await?;
         if linked.is_empty() {
             return Ok(vec![]);
+        }
+        if view.line.name.is_some() || view.of > 1 {
+            let ids: Vec<_> = linked
+                .iter()
+                .map(|one| one.link.artifact.as_str())
+                .collect();
+            let lines = self.store.linked_changes(SPACE, &ids).await?;
+            linked.retain(|one| {
+                lines
+                    .get(&one.link.artifact)
+                    .is_some_and(|set| set.contains(&view.line.id))
+            });
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
@@ -1145,12 +1158,15 @@ impl Orchard {
 
     /// What is linked to a task, and what its phases wait for.
     pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
-        if let Some(sent) = &mut task.pull_request
-            && sent.stands == Some(Stands::Open)
-            && sent.artifact_id.is_none()
-            && let Some(address) = &sent.address
-        {
-            sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
+        let changes = task.changes.iter_mut().flatten().map(|one| &mut one.facts);
+        for facts in changes.chain([&mut task.change]) {
+            if let Some(sent) = &mut facts.pull_request
+                && sent.stands == Some(Stands::Open)
+                && sent.artifact_id.is_none()
+                && let Some(address) = &sent.address
+            {
+                sent.not_linked = !self.all_kinds().await?.that_know(address).is_empty();
+            }
         }
         let id = &task.summary.id;
         let over = matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped);
@@ -1175,15 +1191,28 @@ impl Orchard {
                 all.map(|one| news(known, artifact, one)).collect()
             };
             if !over
-                && (task.merging.is_none()
+                && (task.changes.is_some()
+                    || task.change.merging.is_none()
                     || task
+                        .change
                         .pull_request
                         .as_ref()
                         .and_then(|sent| sent.artifact_id.as_ref())
                         == Some(&artifact.id))
                 && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await?
             {
-                task.merging = Some(says);
+                if let Some(all) = &mut task.changes {
+                    let linked = self.store.linked_changes(SPACE, &[&artifact.id]).await?;
+                    for one in all.iter_mut().filter(|one| {
+                        linked
+                            .get(&artifact.id)
+                            .is_some_and(|lines| lines.contains(&one.id))
+                    }) {
+                        one.facts.merging = Some(says.clone());
+                    }
+                } else {
+                    task.change.merging = Some(says);
+                }
             }
             task.artifacts.push(TaskArtifact {
                 link_id: one.link.id.clone(),

@@ -228,7 +228,7 @@ export async function toApprove(page: Page, orchard: Orchard, runs: string[], ch
 }
 
 /** The same with any workflow, where its owner has not said yes to anything. */
-export async function toTask(page: Page, orchard: Orchard, workflow: string, check = CHECK) {
+export async function toTask(page: Page, orchard: Orchard, workflow: string, check = CHECK, design?: string) {
   writeFileSync(join(orchard.repo, "check.sh"), check);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: orchard.repo });
   git("add", ".");
@@ -247,5 +247,5 @@ export async function toTask(page: Page, orchard: Orchard, workflow: string, che
   await page.getByLabel("Command of check 1").fill("sh check.sh");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Bells" })).toBeVisible();
-  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow, ...(workflow === "Small change" && { design: QUIET_PLAN }) });
+  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow, ...(design !== undefined ? { design } : workflow === "Small change" && { design: QUIET_PLAN }) });
 }

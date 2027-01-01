@@ -35,7 +35,7 @@ pub struct TriesView {
 pub struct TryView {
     /// The run that Orchard started for it.
     pub generation: i64,
-    /// Which one of how many, counted over all phases of its yes.
+    /// Which one of how many, counted over the phases of this change under the same approval.
     pub n: i64,
     pub of: i64,
     pub at: String,
@@ -144,14 +144,14 @@ async fn next_of(
     phase: &str,
     status: Status,
 ) -> Result<Next> {
-    let covers = one.begun.iter().any(|named| named.id == phase);
-    if one.ended.is_some() || one.tries == 0 || !covers {
+    let named = one.begun.iter().find(|named| named.id == phase);
+    let Some(named) = named.filter(|_| one.ended.is_none() && one.tries > 0) else {
         return Ok(Next::Nothing);
-    }
+    };
     let row = sqlx::query(
         "SELECT f.files, n.reason, n.signed_in, p.read_only, f.generation<=f.redo_after AS undone,
         p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
-            AND l.task=p.task AND l.position>p.position AND l.read_only=0
+            AND l.task=p.task AND l.line=p.line AND l.position>p.position AND l.read_only=0
             AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
             AS last_to_change,
         (SELECT r.files FROM results r WHERE r.space=f.space AND r.phase=f.phase
@@ -207,7 +207,7 @@ async fn next_of(
     let before = rows.iter().map(no).collect::<Result<Vec<_>>>()?;
     let next = next(Standing {
         allowed: one.tries,
-        used: one.used,
+        used: named.used,
         ended: &ended,
         last_to_change: row.try_get("last_to_change")?,
         before: &before,
@@ -294,7 +294,9 @@ pub(crate) async fn all(
         ended AS (SELECT h.*, (SELECT min(r.generation) FROM results r WHERE r.space=h.space
                 AND r.phase=h.phase AND r.generation>=h.generation
                 AND (h.last IS NULL OR r.generation<=h.last)) AS result FROM bound h)
-        SELECT e.phase, e.generation, e.n, b.tries, n.started_at, n.base, e.because, e.failed,
+        SELECT e.phase, e.generation, (SELECT count(*) FROM went_on o JOIN phases q ON q.space=o.space
+            AND q.id=o.phase JOIN phases p ON p.space=e.space AND p.id=e.phase
+            WHERE o.number=e.number AND o.n<=e.n AND q.line IS p.line) AS n, b.tries, n.started_at, n.base, e.because, e.failed,
         e.last IS NULL AND e.result IS NULL AS is_open,
         (SELECT r.summary FROM results r WHERE r.space=e.space AND r.phase=e.phase
             AND r.generation=e.result) AS summary,
@@ -335,14 +337,17 @@ pub(crate) async fn view(
     status: Status,
     all: Vec<TryView>,
 ) -> Result<TriesView> {
-    let holds = one.filter(|one| {
+    let holds = one.and_then(|one| {
         let mut named = one.phases.iter().chain(&one.begun);
-        one.ended.is_none() && named.any(|named| named.id == phase)
+        let named = named.find(|named| named.id == phase);
+        named
+            .filter(|_| one.ended.is_none())
+            .map(|named| (one, named.used))
     });
     Ok(match holds {
-        Some(one) => TriesView {
+        Some((one, used)) => TriesView {
             allowed: one.tries,
-            used: one.used,
+            used,
             next: next_of(tx, space, one, phase, status).await?,
             all,
         },

@@ -51,8 +51,8 @@ pub use git::{
     Found, Got, Half, Held, Joined, Kept, Known, LeftOut, Leftover, Looked, Misplaced, Name, Named,
     Newer, NotRead, OneCommit, Onto, Opened, Place, Programs, Project, Reason, Repository, Request,
     SAVES_LEAVE, Said, Sent, SignIn, Size, Special, Stood, TakenBack, Tally, Upstream, Words,
-    WouldJoin, Written, author, begin_repository, halves, has_room, incoming, move_away, park,
-    read_file, remove, remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
+    WorkSoFar, WouldJoin, Written, author, begin_repository, halves, has_room, incoming, move_away,
+    park, read_file, remove, remove_what_moved, sweep_copy, sweep_locks, take_back_repository,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded};
 pub use guard::stop_guarded;

@@ -35,6 +35,14 @@ fn elsewhere(kinds: &AllKinds, merge: &store::MergeView) -> Option<Elsewhere> {
     Some(Elsewhere { view, by })
 }
 
+pub(super) fn merge_below(title: &str) -> String {
+    if title.is_empty() {
+        orchard_core::merging::Merging::ON_OPEN.into()
+    } else {
+        format!("Merge “{title}” first.")
+    }
+}
+
 /// Why nothing merges it now, also not by a tap.
 fn stops(
     (own, other): (Option<&HoldView>, Option<&Elsewhere>),
@@ -59,6 +67,7 @@ fn stops(
         });
     }
     match latest(known, view) {
+        HeldThere::NoSuch | HeldThere::No if other.is_none() && view.place.stops_tap() => Some(merge_below(&view.below)),
         HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.view.held {
             true => format!(
                 "It is on hold: {}. {TAKE_AWAY} If nobody needs that other one any more, unlink it.",
@@ -168,20 +177,27 @@ impl Orchard {
             store::TakenBack::Commit => "You took this work back. Orchard will not start a merge by itself.".to_owned(),
             store::TakenBack::OlderDraft => "You took back these files. Orchard cannot tell which commit it was. Accept this result yourself before it can merge by itself.".to_owned(),
         });
+        use orchard_core::merging::Place;
+        let below = match view.place {
+            Place::Free => String::new(),
+            Place::OnOpen => format!("“{}” is merged and ", view.below),
+            Place::Out | Place::OnAnother => {
+                auto_merge.clear();
+                String::new()
+            }
+        };
         if taken_back.is_some() {
             auto_merge.clear();
         }
         auto_merge.sort();
         auto_merge.dedup();
         let after_hold = auto_merge.first().map(|first| {
-            if first.is_empty() {
-                "Without the hold it merges by itself once checks and reviews are good.".to_owned()
+            let more = if first.is_empty() {
+                String::new()
             } else {
-                format!(
-                    "Without the hold it merges by itself once checks and reviews are good and {}.",
-                    auto_merge.join(" or ")
-                )
-            }
+                format!(" and {}", auto_merge.join(" or "))
+            };
+            format!("Without the hold it merges by itself once {below}checks and reviews are good{more}.")
         });
         let Some(known) = known else {
             let Some(own) = shown else {

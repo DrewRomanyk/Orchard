@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { BringBack, LeaveOut, Task, WaitLine } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
+import type { OneChange } from "../ui/changes.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
@@ -29,7 +30,7 @@ const wasMerged = (task: Task) => task.plan.merged.includes(delivered(task) ?? "
 /** The names of the phases that the owner can go on without now. */
 export const restOf = (task: Task): string | undefined => task.rest && list(task.phaseDetails.filter((p) => task.rest!.phaseIds.includes(p.id)).map((p) => p.name));
 
-export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
+export function GoOn({ task, rest }: { task: OneChange; rest: NonNullable<Task["rest"]> }) {
   const change = useChange();
   const waiting = useWaiting(task);
   const last = task.phaseDetails.find((p) => p.result?.id === rest.resultId);
@@ -43,8 +44,8 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
   const title = <>Go on without <Inert text={names} /></>;
   return (
       <>
-        <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <Commit task={task} phase={last} commit={last.result.commit} /></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
-        <p>You can bring {phases.length === 1 ? "it" : "them"} back until something of the task was sent or merged.</p>
+        <p>No agent does <Inert text={names} />. {task.change ? "This change" : "The task"} then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <Commit task={task} phase={last} commit={last.result.commit} /></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
+        <p>You can bring {phases.length === 1 ? "it" : "them"} back until something of {task.change ? "the change" : "the task"} was sent or merged.</p>
         {waiting && waiting.length > 0 && (
           <div className="note">
             {frees
@@ -63,8 +64,8 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
 }
 
 /** The names of the phases that the owner went on without and can bring back. Not once something was sent or merged like this. */
-export const comesBack = (task: Task): string | undefined =>
-  (task.leftOut && !task.leftOut.sent && !wasMerged(task) && task.stage !== "dropped" ? list(leftOut(task)!.phases) : undefined);
+export const comesBack = (task: OneChange): string | undefined =>
+  (task.leftOut && !task.change?.out && !task.leftOut.sent && !wasMerged(task) && task.stage !== "dropped" ? list(leftOut(task)!.phases) : undefined);
 
 export function BringItBack({ task, left }: { task: Task; left: NonNullable<Task["leftOut"]> }) {
   const change = useChange();

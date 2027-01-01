@@ -2,7 +2,7 @@
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, made, more, startLater, step, test, type Orchard } from "./orchard.ts";
 
-const MERGE = "If a review step finds nothing, a merge rule can act before you accept a step.";
+const MERGE = "A merge rule still waits for acceptance and review.";
 const TICK = "Accept a step by itself if every check passes";
 const tick = (page: Page) => page.getByRole("checkbox", { name: TICK });
 const usual = ({ mock }: Orchard) => { mock.project("prj-orchard").agent = { accountId: "acc-codex" }; };
@@ -30,6 +30,20 @@ test("the dock names the right before the tap and brings its tick into view", as
   await approve(page).click();
   await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
   expect(starts(orchard)).not.toHaveProperty("checksAccept");
+});
+
+test("the checks may accept the first step of each new change, never its last one", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = orchard.mock.task("t-guide");
+  task.namesChanges = { changes: [
+    { name: "data", title: "Keep the time", says: "Goes on with the work so far", id: "t-guide-1" },
+    { name: "page", title: "Show the time", says: "New", anew: true },
+  ], out: [] };
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(tick(page)).toBeChecked();
+  await expect(page.getByRole("main")).toContainText("The checks may accept Build of “Keep the time” and Build of “Show the time”. You accept the other steps.");
+  await tick(page).uncheck();
+  await expect(page.getByRole("main")).not.toContainText("The checks may accept Build");
 });
 
 test("the yes to start lets the checks accept, and says what still waits for the owner", async ({ page, orchard }) => {

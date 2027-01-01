@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { CheckCommand, OlderChecks as Older, Project, RenewChecks, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Act } from "../ui/parts.tsx";
+import { stepIn, wholeOf } from "../ui/changes.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHandsOver, useHost, useLook } from "../ui/use.ts";
 import { olderOf } from "./facts.ts";
@@ -53,8 +54,9 @@ function Renew({ task, older, project, focus, taken }: Taking & { task: Task; ol
   const change = useChange();
   const [choice, choose] = useState<{ number: number; on: boolean }>();
   const approval = present.length && task.checksChoice !== undefined && task.startsItself?.holds ? task.startsItself.number : undefined;
-  const steps = approval === undefined ? [] : task.phaseDetails.filter((step) => step.status !== "done" && step.status !== "left_out")
-    .map(({ name }) => ({ name, byChecks: !!task.checksUnder?.includes(name), byLead: false }));
+  const whole = wholeOf(task);
+  const steps = approval === undefined ? [] : whole.phaseDetails.filter((step) => step.status !== "done" && step.status !== "left_out")
+    .map((step) => ({ name: stepIn(whole, step), byChecks: !!whole.checksUnder?.includes(whole.changes ? step.id : step.name), byLead: false }));
   const on = choice && choice.number === approval ? choice.on : task.checksChoice ?? false;
   const set = (next: boolean) => { if (approval !== undefined) choose({ number: approval, on: next }); };
   const shown = useShown({ checks: present, was: older.checks, approval, steps }, { steps: "who accepts each step", approval: "what you let start by itself", checks: "the checks of the project", was: "the checks of this task" });

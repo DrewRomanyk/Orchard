@@ -606,7 +606,7 @@ pub(crate) async fn at_approval(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    phases: &[crate::PhaseSummary],
+    summary: &crate::TaskSummary,
 ) -> Result<Option<Vec<String>>> {
     if held(tx, space, Action::Accept, About::Task(task))
         .await?
@@ -625,14 +625,14 @@ pub(crate) async fn at_approval(
         return Ok(None);
     }
     let mut names = vec![];
-    for phase in phases {
+    for phase in &summary.phases {
         if !matches!(phase.status, Status::Done | Status::LeftOut)
             && for_lead(tx, space, &phase.id).await?.is_some()
             && held(tx, space, Action::Accept, About::Phase(&phase.id))
                 .await?
                 .is_none()
         {
-            names.push(phase.name.clone());
+            names.push(summary.acceptance_key(phase).clone());
         }
     }
     Ok(Some(names))
@@ -814,13 +814,15 @@ impl Facts {
         let reviews: Vec<(String, String, bool, Option<String>)> = sqlx::query_as(
             "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back', r.outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
+        WHERE r.space=?1 AND p.task=?2 AND p.designs=0 AND r.files=?3 AND r.publication=?4
+        AND p.line=(SELECT o.line FROM phases o WHERE o.space=?1 AND o.id=?5)
         AND r.review IS NOT NULL ORDER BY r.rowid",
         )
         .bind(space)
         .bind(found.task())
         .bind(&found.files)
         .bind(found.publication)
+        .bind(&found.phase)
         .fetch_all(&mut *tx)
         .await?;
         let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);

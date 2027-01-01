@@ -19,11 +19,12 @@ use orchard_core::{
     same_agent::{Agent, Why},
 };
 use orchard_store::{
-    Aim, Approve, Asks, Away, Chosen, Dropping, EditsTo, Ending, FateState, Finds, Handed,
-    InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NeedsAt, NewDraft,
-    NewLimitChoice, NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part,
-    PauseShown, Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside,
-    StartsShown, Store, TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word, Worker,
+    Aim, Approve, Asks, Away, ChangesShown, Chosen, Dropping, EditsTo, Ending, FateState, Finds,
+    Handed, InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NeedsAt,
+    NewDraft, NewLimitChoice, NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords,
+    Part, PauseShown, Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving,
+    SetAside, StartsShown, Store, TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word,
+    Worker,
 };
 use sqlx::Result;
 
@@ -469,6 +470,7 @@ impl Between {
                     optional: &[],
                     rollouts: &[],
                     starts: None,
+                    changes: ChangesShown::default(),
                 };
                 done(store.approve(tap(), &scene.of, shown).await?);
             }
@@ -702,6 +704,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
             drafts: None,
             optional: &optional,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(desk.store.approve(tap(), &task, shown).await?);
         Ok(())
@@ -1458,7 +1461,7 @@ async fn no_longer_wanted(undone: bool) -> Result<()> {
     } else {
         let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
         reads.bind(&scene.of).execute(&desk.raw).await?;
-        let rest = store.task("home", &scene.of).await?.unwrap().rest;
+        let rest = only_line(store, &scene.of).await?.rest;
         done((store.leave_out(tap(), &scene.of, &rest.unwrap())).await?);
     }
     store.end_run(&agent, Ending::Stopped, "", None).await?;

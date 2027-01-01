@@ -153,16 +153,16 @@ pub(crate) async fn read_on(
         .as_ref()
         .and_then(|checks| checks.after_acceptance(&look.reading.fields))
     {
-        let tasks: Vec<String> = sqlx::query_scalar(
-            "SELECT task FROM sendings WHERE space=? AND artifact=? AND commit_id=? AND later IS NULL"
+        let tasks: Vec<(String,String)> = sqlx::query_as(
+            "SELECT task,line FROM sendings WHERE space=? AND artifact=? AND commit_id=? AND later IS NULL AND line IS NOT NULL"
         ).bind(space).bind(artifact).bind(&look.reading.version).fetch_all(&mut *tx).await?;
-        for task in tasks {
+        for (task, line) in tasks {
             if let Some(one) = read(tx, space, Some(&task)).await?.remove(&task)
-                && let Some((phase, name)) = previous(tx, space, &one).await?
+                && let Some((phase, name)) = previous(tx, space, &one, &line).await?
             {
                 let of = of_step(tx, space, &one, &phase).await?;
                 if of.there.as_ref() == Some(&look.reading.version) {
-                    stop(tx, space, &task, &one, &name, &ended).await?;
+                    stop(tx, space, &task, &one, (&line, &name), &ended).await?;
                 }
             }
         }
@@ -176,13 +176,15 @@ async fn previous(
     tx: &mut SqliteConnection,
     space: &str,
     one: &Beforehand,
+    line: &str,
 ) -> Result<Option<(String, String)>> {
-    if !one.request_checks || one.ended.is_some() || one.phases.is_empty() {
+    let here = |p: &crate::beforehand::Named| p.line.as_deref() == Some(line);
+    if !one.request_checks || one.ended.is_some() || !one.phases.iter().any(here) {
         return Ok(None);
     }
     // A Lead decides under a project setting, so that decision has no beforehand
     // number. The last worker must still have begun under this very approval.
-    let Some(last) = one.begun.last() else {
+    let Some(last) = one.begun.iter().rfind(|p| here(p)) else {
         return Ok(None);
     };
     sqlx::query_as(
@@ -204,8 +206,9 @@ pub(crate) async fn holds_next(
     tx: &mut SqliteConnection,
     space: &str,
     one: &Beforehand,
+    line: &str,
 ) -> Result<bool> {
-    let Some((phase, _)) = previous(tx, space, one).await? else {
+    let Some((phase, _)) = previous(tx, space, one, line).await? else {
         return Ok(false);
     };
     let of = of_step(tx, space, one, &phase).await?;
@@ -220,7 +223,7 @@ async fn stop(
     space: &str,
     task: &str,
     one: &Beforehand,
-    step: &str,
+    (line, step): (&str, &str),
     stands: &Stands,
 ) -> Result<bool> {
     let reason = match stands {
@@ -229,13 +232,29 @@ async fn stop(
         Stands::Asks(why) => why.words(),
         _ => return Ok(false),
     };
-    let changed = sqlx::query(
-        "UPDATE beforehand SET ended='taken_back', request_stop=? WHERE number=? AND ended IS NULL",
-    )
-    .bind(&reason)
-    .bind(one.number)
-    .execute(&mut *tx)
-    .await?;
+    let title: Option<String> =
+        sqlx::query_scalar("SELECT title FROM lines WHERE space=? AND id=?")
+            .bind(space)
+            .bind(line)
+            .fetch_one(&mut *tx)
+            .await?;
+    let reason = match title {
+        Some(title) => format!("“{title}” · {reason}"),
+        None => reason,
+    };
+    let others = one
+        .phases
+        .iter()
+        .chain(&one.begun)
+        .any(|p| p.line.as_deref() != Some(line));
+    let changed = if others {
+        sqlx::query("UPDATE beforehand_phases SET request_stop=?1, rested=0 WHERE number=?2
+            AND request_stop IS NULL AND phase IN (SELECT id FROM phases WHERE space=?3 AND line=?4)")
+            .bind(&reason).bind(one.number).bind(space).bind(line).execute(&mut *tx).await?
+    } else {
+        sqlx::query("UPDATE beforehand SET ended='taken_back', request_stop=? WHERE number=? AND ended IS NULL")
+            .bind(&reason).bind(one.number).execute(&mut *tx).await?
+    };
     if changed.rows_affected() > 0 {
         let at = tick(tx).await?;
         tell(tx, space, &reason, at, &[task.into()]).await?;
@@ -266,25 +285,35 @@ async fn now(
     phase: &str,
 ) -> Result<OfStep> {
     let nothing = OfStep::only(Stands::NotThere);
-    let Some((change, _)) = one.change.as_ref().filter(|_| one.request_checks) else {
+    if !one.request_checks {
         return Ok(nothing);
-    };
-    type Waited = (String, String, i64, i64, bool, Option<String>, Option<i64>);
+    }
+    type Waited = (
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        bool,
+        Option<String>,
+        Option<i64>,
+    );
     let found: Option<Waited> = sqlx::query_as(
-        "SELECT p.task, r.files, coalesce(w.waited,0), coalesce(w.at,0),
+        "SELECT p.task, p.line, r.files, coalesce(w.waited,0), coalesce(w.at,0),
             coalesce(w.open,1), w.sent, w.arrived
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
         LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
         WHERE f.space=?1 AND f.phase=?2
-        AND p.position>=(SELECT position FROM phases WHERE space=?1 AND id=?3)",
+        AND p.position>=(SELECT max(l.position) FROM phases l WHERE l.space=p.space
+            AND l.line=p.line AND l.read_only=0 AND NOT EXISTS (
+                SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))",
     )
     .bind(space)
     .bind(phase)
-    .bind(change)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((task, files, waited, counted, still, arrived_as, arrived)) = found else {
+    let Some((task, line, files, waited, counted, still, arrived_as, arrived)) = found else {
         return Ok(nothing);
     };
     // How long it waited since this commit is there, or since it should go there.
@@ -292,7 +321,7 @@ async fn now(
         true => waited,
         false => 0,
     };
-    let sent = sending(tx, space, &task).await?;
+    let sent = sending(tx, space, &line).await?;
     let is_there = sent.is_some();
     // It is at its place soon, or Orchard looks whether it is there already.
     let on_its_way = |sent: &SendingView| match &sent.state {
@@ -308,11 +337,13 @@ async fn now(
             true => draft_rights::due_then(tx, space, &task).await?,
             false => draft_rights::due(tx, space, Some(&task), false).await?,
         };
-        let follows = due.into_iter().find(|(_, of)| *of == files);
+        let follows = due
+            .into_iter()
+            .find(|(draft, of)| draft.line == line && *of == files);
         return Ok(OfStep::only(match follows {
             Some(_) => {
                 let kept = needs(tx, space, &task).await?.is_some()
-                    || kept_for_owner(tx, space, (&task, &files), None)
+                    || kept_for_owner(tx, space, (&task, &line, &files), None)
                         .await?
                         .is_some();
                 stands_unsent(kept, waited_for(None))
@@ -493,6 +524,7 @@ impl Store {
             String,
             String,
             String,
+            String,
             i64,
             i64,
             bool,
@@ -502,7 +534,7 @@ impl Store {
             bool,
         );
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT r.id, r.phase, f.task, f.project, coalesce(w.waited,0), coalesce(w.at,0),
+            "SELECT r.id, r.phase, f.task, f.project, f.line, coalesce(w.waited,0), coalesce(w.at,0),
                 coalesce(w.open,0), w.sent, w.left_by,
                 r.decision IS NOT NULL,
                 NOT EXISTS (SELECT 1 FROM check_states c WHERE c.space=f.space AND c.phase=f.phase
@@ -513,7 +545,7 @@ impl Store {
                     SELECT 1 FROM result_decisions d WHERE d.space=r.space AND d.result=r.id
                         AND (d.role='lead' OR d.role='checks' AND d.beforehand=b.number)))
             LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
-            WHERE b.space=? AND b.request_checks=1 AND b.ended IS NULL
+            WHERE b.space=? AND b.request_checks=1 AND b.ended IS NULL AND f.line IS NOT NULL
             AND b.number=(SELECT max(o.number) FROM beforehand o WHERE o.space=b.space
                 AND o.task=b.task AND o.answers IS NULL)
             AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space=b.space AND x.task=b.task
@@ -528,6 +560,7 @@ impl Store {
             phase,
             task,
             project,
+            line,
             waited,
             at,
             was_open,
@@ -542,13 +575,13 @@ impl Store {
             };
             let mut of = of_step(&mut tx, space, &one, &phase).await?;
             if accepted {
-                let Some((last, name)) = previous(&mut tx, space, &one).await? else {
+                let Some((last, name)) = previous(&mut tx, space, &one, &line).await? else {
                     continue;
                 };
                 if phase != last {
                     continue;
                 }
-                if stop(&mut tx, space, &task, &one, &name, &of.stands).await? {
+                if stop(&mut tx, space, &task, &one, (&line, &name), &of.stands).await? {
                     over.push(WaitOver { task, project });
                     continue;
                 }
@@ -603,7 +636,9 @@ impl Store {
             JOIN beforehand b ON b.space=s.space AND b.task=s.task AND b.request_checks=1 AND b.tries>0
                 AND b.ended IS NULL AND b.number=(SELECT max(o.number) FROM beforehand o
                     WHERE o.space=b.space AND o.task=b.task AND o.answers IS NULL)
-            WHERE c.space=? AND c.artifact=? AND c.said='failed' AND c.why IS NULL)",
+            WHERE c.space=? AND c.artifact=? AND c.said='failed' AND c.why IS NULL
+            AND EXISTS (SELECT 1 FROM beforehand_phases h JOIN phases p ON p.space=h.space AND p.id=h.phase
+                WHERE h.number=b.number AND p.line=s.line AND h.request_stop IS NULL))",
         )
         .bind(space)
         .bind(artifact)

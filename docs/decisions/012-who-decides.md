@@ -41,10 +41,10 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 The project lead chose the default on 2026-12-30.
 
-“Approve and start” has one more line: “Accept a step by itself if every check passes”. It is ticked, and only [one place](../../web/src/screens/ChecksAccept.tsx) says so. With it, a step whose checks all passed on exactly the commit of its result is accepted, and the next one starts by the same yes. So the owner is asked once, at the end.
+“Approve and start” has one more line: “Accept a step by itself if every check passes”. It is ticked, and only [one place](../../web/src/screens/ChecksAccept.tsx) says so. With it, a step whose checks all passed on exactly the commit of its result is accepted, and the next one starts by the same yes. So the owner is asked at the end of each change.
 
 - **It belongs to the yes to one task,** and ends with whatever [ends that yes](003-dispatch.md#what-the-owner-approved-beforehand). A yes from before says nothing about it, and neither does an older page. Then the owner accepts each step.
-- **Never a review, a design, or the last step.** The last one is also each after which nothing starts by the same yes.
+- **Never a review, a design, or the last step of a change.** The same goes for a step unless the same yes starts the next step of that change.
 - **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first, also in a task with another text of that workflow. If that setting ends later, however it does, the results of those tasks are the owner's. Only a yes from after that can have the line again.
 - **Where the owner stepped in, the step is theirs:** once they opened it again, asked for changes or wrote about its result, no check knows what they wanted. The same goes for a step that had begun when they opened one before it. One that had not begun starts from what they accepted then.
 - **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.

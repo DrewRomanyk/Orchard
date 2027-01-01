@@ -284,7 +284,14 @@ impl Trial {
         let store = self.store();
         let mut due = store.to_create("home").await?.into_iter();
         let of = due.find(|one| one.task == task).expect("it is due");
-        let earlier = store.task("home", task).await?.unwrap().sending;
+        let earlier = store
+            .task("home", task)
+            .await?
+            .unwrap()
+            .line(&of.line)
+            .unwrap()
+            .sending
+            .clone();
         let onto = earlier.as_ref().map(|_| 7);
         let new = NewSending {
             result: of.result.clone(),
@@ -305,6 +312,7 @@ impl Trial {
             commit: format!("sent {files}"),
             onto,
             joined: None,
+            stands_on: None,
             draft: true,
             chose: None,
             shown: None,
@@ -666,6 +674,32 @@ async fn a_late_failure_between_the_queue_and_the_handoff_asks_once() -> Result<
                 .await?,
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_check_holds_only_the_next_step_of_its_change() -> Result<()> {
+    let (mut trial, task) = sent(0).await?;
+    trial.desk.another_change(&task).await?;
+    sqlx::query("INSERT INTO beforehand_phases(number,space,phase)
+        SELECT b.number,p.space,p.id FROM phases p JOIN beforehand b ON b.space=p.space AND b.task=p.task
+        WHERE p.task=?1 AND p.line=?1||'-2'")
+        .bind(&task).execute(&trial.desk.raw).await?;
+    trial.sees("sent one", NOT_RUN, 0).await?;
+    trial.sees("sent one", NOT_RUN, QUIET).await?;
+    assert_eq!(trial.looks(&task, 0).await?, None);
+    let phases = trial.desk.phases(&task).await?;
+    assert_eq!(trial.store().to_start("home").await?[0].phase, phases[1].0);
+    trial.sees("sent one", RUNNING, MINUTE).await?;
+    assert_eq!(trial.store().to_start("home").await?[0].phase, phases[3].0);
+    trial
+        .sees("sent one", (0., ["Build", "", ""]), MINUTE)
+        .await?;
+    trial.sees("sent one", PASSED, SETTLES).await?;
+    trial.desk.restart().await?;
+    let ready = trial.store().to_start("home").await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].phase, phases[3].0);
     Ok(())
 }
 

@@ -1,0 +1,182 @@
+{
+  "read": [
+    {
+      "why": "a design with one change",
+      "design": [
+        "# Alarms",
+        "",
+        "Each change is a matter of its own."
+      ],
+      "changes": []
+    },
+    {
+      "why": "two changes on top of each other",
+      "design": [
+        "# Alarms",
+        "",
+        "```change",
+        "name: in-the-data",
+        "title: Keep the alarms in the data",
+        "stands on: nothing",
+        "```",
+        "",
+        "Some text.",
+        "",
+        "```change",
+        "name: on-the-page",
+        "title: Show them: all of them",
+        "stands on: in-the-data",
+        "```"
+      ],
+      "changes": [
+        [
+          "in-the-data",
+          "Keep the alarms in the data",
+          null
+        ],
+        [
+          "on-the-page",
+          "Show them: all of them",
+          "in-the-data"
+        ]
+      ]
+    }
+  ],
+  "refused": [
+    {
+      "why": "a line that is missing",
+      "design": [
+        "```change",
+        "name: a",
+        "title: A",
+        "```"
+      ],
+      "says": "The change “a” does not say “stands on”."
+    },
+    {
+      "why": "one without a name",
+      "design": [
+        "```change",
+        "title: A",
+        "stands on: nothing",
+        "```"
+      ],
+      "says": "A change does not say “name”."
+    },
+    {
+      "why": "a line that nobody knows",
+      "design": [
+        "```change",
+        "name: a",
+        "size: small",
+        "```"
+      ],
+      "says": "A change has no line “size”."
+    },
+    {
+      "why": "a line that is there twice, so nobody knows which one counts",
+      "design": [
+        "```change",
+        "name: a",
+        "title: A",
+        "title: B",
+        "```"
+      ],
+      "says": "“title” is there twice in one change."
+    },
+    {
+      "why": "a text that is no line",
+      "design": [
+        "```change",
+        "name: a",
+        "Show them",
+        "```"
+      ],
+      "says": "“Show them” is no line of a change."
+    },
+    {
+      "why": "a name that cannot be part of a branch",
+      "design": [
+        "```change",
+        "name: On the page",
+        "title: A",
+        "stands on: nothing",
+        "```"
+      ],
+      "says": "“On the page” is no name of a change. It is such as “alarms-in-the-data”: small letters, digits and single hyphens, 40 at most."
+    },
+    {
+      "why": "a name that says something else in the last line",
+      "design": [
+        "```change",
+        "name: nothing",
+        "title: A",
+        "stands on: nothing",
+        "```"
+      ],
+      "says": "“nothing” is no name of a change. It is such as “alarms-in-the-data”: small letters, digits and single hyphens, 40 at most."
+    },
+    {
+      "why": "the same name twice",
+      "design": [
+        "```change",
+        "name: in-the-data",
+        "title: Keep the alarms in the data",
+        "stands on: nothing",
+        "```",
+        "```change",
+        "name: in-the-data",
+        "title: Keep the alarms in the data",
+        "stands on: nothing",
+        "```"
+      ],
+      "says": "There are two changes “in-the-data”."
+    },
+    {
+      "why": "one that stands on a change below it",
+      "design": [
+        "```change",
+        "name: on-the-page",
+        "title: Show them: all of them",
+        "stands on: in-the-data",
+        "```",
+        "```change",
+        "name: in-the-data",
+        "title: Keep the alarms in the data",
+        "stands on: nothing",
+        "```"
+      ],
+      "says": "The change “on-the-page” stands on “in-the-data”, and no change above it has that name."
+    },
+    {
+      "why": "one that stands on itself",
+      "design": [
+        "```change",
+        "name: a",
+        "title: A",
+        "stands on: a",
+        "```"
+      ],
+      "says": "The change “a” stands on “a”, and no change above it has that name."
+    },
+    {
+      "why": "one that a reader sees as a change and Orchard would not",
+      "design": [
+        "- ```change",
+        "  name: a",
+        "  ```"
+      ],
+      "says": "A change begins with a line that is only “```change”, and this has “- ```change”."
+    },
+    {
+      "why": "one that does not end",
+      "design": [
+        "```change",
+        "name: in-the-data",
+        "title: Keep the alarms in the data",
+        "stands on: nothing"
+      ],
+      "says": "The block of a change does not end."
+    }
+  ]
+}

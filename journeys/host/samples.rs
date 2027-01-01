@@ -507,6 +507,7 @@ pub fn summary() -> TaskSummary {
                 s("The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there \
                    is room.")
             }),
+            change_id: (status == PhaseStatus::Working).then(|| s("t-1-2")),
         }
         }),
         stage: TaskStage::Open,
@@ -521,6 +522,7 @@ pub fn summary() -> TaskSummary {
         priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
         agent: None,
+        changes_merged: None,
     }
 }
 
@@ -537,6 +539,7 @@ pub fn summaries() -> Vec<TaskSummary> {
         stage,
         initiative_id: Some(s("i-1")),
         agent: Some(s("codex")),
+        changes_merged: Some(ChangesMerged { merged: 1, of: 3 }),
         ..summary()
     })
 }
@@ -836,16 +839,11 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pace: 2,
         starts_itself: None,
         starts_before: None,
-        pull_request: None,
-        wish: None,
-        after_acceptance: None,
-        after_ending: None,
-        merging: None,
-        said_no: None,
+        change: ChangeFacts::default(),
+        changes: None,
+        names_changes: None,
         rules_rest: None,
         drafts: None,
-        left_out: None,
-        rest: None,
         drafted_by: None,
         came_from: None,
         review: None,
@@ -1004,6 +1002,7 @@ pub fn off_step() -> OffStep {
         generation: 0,
         read_only: true,
         part_of: Some(s("Rollout")),
+        change_id: Some(s("t-1-2")),
     }
 }
 
@@ -1554,6 +1553,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
+        change_id: full.then(|| s("t-1-2")),
         unreviewed: full.then_some(Unreviewed::Changed),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
@@ -2246,6 +2246,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Approval",
             json!({"requestId": "1", "effects":[acceptance_effect().fact], "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "withoutReview": true, "leftOut": "l",
+            "changes": {"named": [{"name": "settings", "id": "t-1"}, {"name": "phone", "id": null, "merged": true}],
+                "out": [{"id": "t-3", "pullRequest": 8}], "leftOut": ["l"]},
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
             "drafts": {"says": "s", "shown": "mark"},
@@ -2835,6 +2837,7 @@ pub fn pull_request() -> PullRequest {
             }],
             onto: None,
             joined: None,
+            stands_on: Some(s("c0")),
             becomes: Some(Becomes {
                 kind_id: s("orchard/pull-request"),
                 title: s("Pull request"),
@@ -2931,6 +2934,104 @@ pub fn an_account() -> Account {
     account(AccountKind::Codex, Budget::Left, Starts::Ask, true)
 }
 
+pub fn change_facts() -> ChangeFacts {
+    ChangeFacts {
+        after_ending: Some(Box::new(AfterAcceptance {
+            ends_with: Some(s("r")),
+            accept: vec![acceptance_effect()],
+            only_accept: vec![],
+            send: vec![],
+            send_draft: vec![],
+            nothing: s("Accepting sends nothing."),
+            has_work: false,
+        })),
+        after_acceptance: Some(Box::new(AfterAcceptance {
+            ends_with: None,
+            accept: vec![acceptance_effect()],
+            only_accept: vec![],
+            send: vec![],
+            send_draft: vec![],
+            nothing: s("Accepting sends nothing."),
+            has_work: false,
+        })),
+        merging: Some(s("The merge is in progress.")),
+        pull_request: Some(sent(SendingState::Half)),
+        wish: Some(Wish {
+            id: s("w1"),
+            by: WishBy::Lead,
+            state: WishState::Asks,
+            at: s(AT),
+            why: Some(s("The team reads it there.")),
+            problem: Some(s("No check ran on it.")),
+            allowed: Some(true),
+        }),
+        said_no: Some(SaidNo {
+            id: s("w0"),
+            by: s("Drew"),
+            at: s(AT),
+            rule: Some(1),
+            says: Some(s("Orchard opens a pull request by itself.")),
+        }),
+        left_out: Some(LeftOut {
+            id: s("l-1"),
+            phase_ids: vec![s("p-2")],
+            by: s("Drew"),
+            at: s(AT),
+            sent: true,
+        }),
+        rest: Some(Rest {
+            publication: 1,
+            result_id: s("r-1"),
+            phase_ids: vec![s("p-2")],
+            last: Some(s("l-1")),
+        }),
+    }
+}
+
+/// A second change of a task, on top of the first one.
+pub fn task_change(state: ChangeState) -> TaskChange {
+    TaskChange {
+        id: s("t-1-2"),
+        title: s("Quiet hours on the phone"),
+        stage: TaskStage::Open,
+        state,
+        says: s("Its result waits for you"),
+        phase_ids: vec![s("p-4"), s("p-5")],
+        facts: change_facts(),
+        stands_on: Some(s("t-1-1")),
+        out: Some(true),
+    }
+}
+
+pub fn named_changes() -> NamedChanges {
+    NamedChanges {
+        changes: vec![named_change()],
+        out: vec![ChangeOut {
+            id: s("t-1-3"),
+            title: s("Quiet hours on the watch"),
+            says: s("Its pull request stays open, and nobody works on it."),
+            pull_request: Some(8),
+            unfinished: Some(true),
+        }],
+        if_starts: Some(s(
+            "What you let start by itself counts for the new change too.",
+        )),
+        wrong: Some(s("Two changes are called “phone”.")),
+    }
+}
+
+pub fn named_change() -> NamedChange {
+    NamedChange {
+        name: s("phone"),
+        title: s("Quiet hours on the phone"),
+        says: s("goes on"),
+        id: Some(s("t-1-2")),
+        stands_on: Some(s("Quiet hours in the settings")),
+        anew: Some(true),
+        merged: Some(true),
+    }
+}
+
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
@@ -2956,61 +3057,15 @@ pub fn full_task() -> Task {
             number: 3,
             holds: true,
         }),
-        pull_request: Some(sent(SendingState::Half)),
-        wish: Some(Wish {
-            id: s("w1"),
-            by: WishBy::Lead,
-            state: WishState::Asks,
-            at: s(AT),
-            why: Some(s("The team reads it there.")),
-            problem: Some(s("No check ran on it.")),
-            allowed: Some(true),
-        }),
+        change: change_facts(),
+        changes: Some(vec![task_change(ChangeState::Yours)]),
+        names_changes: Some(named_changes()),
         rules_rest: Some(rules_rest()),
-        after_ending: Some(Box::new(AfterAcceptance {
-            ends_with: Some(s("r")),
-            accept: vec![acceptance_effect()],
-            only_accept: vec![],
-            send: vec![],
-            send_draft: vec![],
-            nothing: s("Accepting sends nothing."),
-            has_work: false,
-        })),
-        after_acceptance: Some(Box::new(AfterAcceptance {
-            ends_with: None,
-            accept: vec![acceptance_effect()],
-            only_accept: vec![],
-            send: vec![],
-            send_draft: vec![],
-            nothing: s("Accepting sends nothing."),
-            has_work: false,
-        })),
-        merging: Some(s("The merge is in progress.")),
-        said_no: Some(SaidNo {
-            id: s("w0"),
-            by: s("Drew"),
-            at: s(AT),
-            rule: Some(1),
-            says: Some(s("Orchard opens a pull request by itself.")),
-        }),
         drafts: Some(AllowsDrafts {
             number: 1,
             says: s("As soon as the work of this task is handed in, Orchard opens it."),
             by: s("Drew"),
             at: s(AT),
-        }),
-        left_out: Some(LeftOut {
-            id: s("l-1"),
-            phase_ids: vec![s("p-2")],
-            by: s("Drew"),
-            at: s(AT),
-            sent: true,
-        }),
-        rest: Some(Rest {
-            publication: 1,
-            result_id: s("r-1"),
-            phase_ids: vec![s("p-2")],
-            last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
         designing: Some(designing()),

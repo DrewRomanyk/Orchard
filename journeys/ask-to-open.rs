@@ -1972,8 +1972,15 @@ fn a_wish_for_a_draft_counts_only_if_the_sentence_says_so() {
         let now = allow(&orchard, &project, ("worker", false, words));
         let says = text(&now["now"]["says"]);
         assert_eq!(says.contains("unless the agent wants one"), words, "{says}");
-        let task = orchard.add_task(&project, "Alarms");
-        accept_all(&orchard, &task);
+        let (task, path, _) = last_of(&orchard, &project);
+        let page = orchard.task(&task);
+        let (_, body) = decide(&page, "Review", "accept");
+        assert_eq!(
+            body["effects"][0]["kind"],
+            if words { "draft" } else { "open" },
+            "{says}"
+        );
+        orchard.tap(&path, &body);
         let sent = desk.is_there_once(&orchard, &task);
         assert_eq!(sent["draft"], words, "{says}");
     }
@@ -3026,4 +3033,60 @@ fn switching_off_the_last_steps_checks_what_follows_the_approval() {
     orchard.tap(&path, &again);
     assert_eq!(desk.asked("create").len(), 1);
     orchard.stop();
+}
+
+#[test]
+fn a_link_by_hand_leaves_the_other_change_waiting_to_open() {
+    let desk = Desk::new();
+    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let mut definition: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
+    definition["icon"] = "pull_request".into();
+    fs::write(&kind, definition.to_string()).unwrap();
+    works(&desk, "", None);
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let design = TWO_CHANGES.replace("stands on: data", "stands on: nothing");
+    let task = orchard.draft_task(&project, "Two", SMALL_CHANGE, &design);
+    let before = orchard.task(&task);
+    let mut yes = approval(&before);
+    yes["changes"] = read_changes(&before);
+    let approved = orchard.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    for index in 0..2 {
+        let mine = || of(&orchard.task(&task), index);
+        for name in ["Implement", "Verify", "Review"] {
+            let (path, body) = start(&mine(), name);
+            orchard.tap(&path, &body);
+            until("the result and its checks", || {
+                let task = mine();
+                let step = phase(&task, name);
+                step["status"] == "result"
+                    && step.get("handoffBlocked").is_none()
+                    && checks_ended(step)
+            });
+            let (path, body) = decide(&mine(), name, "accept");
+            orchard.tap(&path, &body);
+        }
+    }
+    let waiting = || {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        items
+            .filter(|one| one["taskId"] == task && one["kind"] == "to_open")
+            .map(|one| one["changeId"].clone())
+            .collect::<Vec<_>>()
+    };
+    until("both accepted changes need pull requests", || {
+        waiting().len() == 2
+    });
+    let repo = json!({ "full_name": "tide/timer" });
+    let theirs = json!([{ "number": 7, "title": "By hand", "body": "", "draft": false,
+        "state": "open", "merged_at": null, "user": { "login": "kim" },
+        "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
+    fs::write(desk.github.join("all"), theirs.to_string()).unwrap();
+    let new = json!({ "kindId": KIND, "theirs": "node-7", "taskId": task, "wants": [],
+        "phaseId": approved["changes"][0]["phaseIds"][0],
+        "role": "Opened by hand", "place": "github.com/tide/timer" });
+    orchard.tap("/api/artifacts", &new);
+    assert_eq!(waiting(), [approved["changes"][1]["id"].clone()]);
 }

@@ -1,3 +1,4 @@
+import { ofStep } from "../ui/changes.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -282,7 +283,8 @@ function Reasons({ task, phase, result, speaks }: { task: Task; phase: Phase; re
 
 /** A question or a result. Until all that it rests on is here, or if the answer needs more words, the row only opens it. */
 function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
-  const task = useRead(paths.read.task(item.taskId)).value;
+  const whole = useRead(paths.read.task(item.taskId)).value;
+  const task = whole && ofStep(whole, item.phaseId);
   const phase = task?.phaseDetails.find(({ id }) => id === item.phaseId);
   const request = task?.requests.find(({ id }) => id === item.requestId);
   const asks = task && phase && request && inRow(request, task) ? request : undefined;
