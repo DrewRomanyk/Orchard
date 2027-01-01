@@ -292,15 +292,9 @@ pub enum Remains {
 #[derive(Default)]
 pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 
-enum Reports {
-    // A Host cleaning up an earlier generation has no reader and cannot take a result.
-    NoReader,
-    NotNeeded,
-    Listening(CommandReports),
-}
-
 pub(super) struct Watched {
-    reports: Reports,
+    /// Attached before Claude Code can start, including when the run cannot be steered.
+    reports: Option<CommandReports>,
     /// Only a tap for this generation. A later worker or a restarted Host cannot inherit it.
     command_warning: Option<String>,
     /// The way to end it.
@@ -366,7 +360,7 @@ impl Live {
     ) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
         let run = Watched {
-            reports: Reports::NoReader,
+            reports: None,
             command_warning,
             tell,
             knows_tools: false,
@@ -453,12 +447,9 @@ impl Live {
 
     /// From here on it cannot go back to wait for room: something of it may run, or it is decided whether
     /// the same agent goes on, which happens once.
-    pub fn begins(&self, worker: &Worker, kind: Kind) {
+    pub fn begins(&self, worker: &Worker) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.began = true;
-            if kind != Kind::Claude {
-                one.reports = Reports::NotNeeded;
-            }
         }
     }
 
@@ -988,7 +979,7 @@ impl Orchard {
             )
             .await?;
         }
-        self.live.begins(worker, adapter.kind());
+        self.live.begins(worker);
         let talk = self.who_goes_on(worker, account, who.as_ref(), &adapter, told);
         let Some(mut talk) = talk.await? else {
             return Ok(None);
@@ -1209,7 +1200,7 @@ impl Orchard {
         if kind == Kind::Claude
             && let Some(run) = lock(&self.live.0).get_mut(&key(worker))
         {
-            run.reports = Reports::Listening(waiting.command_reports());
+            run.reports = Some(waiting.command_reports());
         }
         self.live.can_hear_soon(worker);
         let last = told.clone();
@@ -1453,11 +1444,16 @@ impl Orchard {
         let reports = {
             let live = lock(&self.live.0);
             let run = live.get(&key(worker)).ok_or_else(super::worker::over)?;
-            match &run.reports {
-                Reports::NoReader => return Err(super::worker::over()),
-                Reports::NotNeeded => return Ok(()),
-                Reports::Listening(reports) => reports.clone(),
+            // Repair registers an old generation but never begins it here. Its history is gone.
+            if !run.began {
+                return Err(super::worker::over());
             }
+            run.reports.clone()
+        };
+        // A fresh token can already be in use before the guard is released. At that point
+        // Claude Code cannot have run a command yet. Other tools have no such reports.
+        let Some(reports) = reports else {
+            return Ok(());
         };
         match blocking(move || reports.check(Duration::from_secs(10))).await? {
             CommandState::Clear => Ok(()),
