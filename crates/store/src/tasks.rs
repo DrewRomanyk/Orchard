@@ -646,11 +646,7 @@ impl Store {
             bindings,
             access,
         };
-        let tap = Tap {
-            space,
-            owner: "preview",
-            request: "preview",
-        };
+        let tap = Tap::new(space, "preview", "preview");
         if Box::pin(change.apply(&mut tx, tap, task)).await?.is_err() {
             return Ok(None);
         }
