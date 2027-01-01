@@ -51,6 +51,7 @@ const SENT_FOR: &str = "s.space=a.space AND s.task=a.task AND s.line=a.line AND
     (s.result=a.result OR (s.files=a.files AND s.commit_id<>'' AND EXISTS (
         SELECT 1 FROM sending_results h WHERE h.space=s.space AND h.sending=s.id
             AND h.commit_id=s.commit_id AND h.result=a.result)))";
+const MERGED_AS_SENT: &str = "as_sent AND stood='merged' AND merged_as IS NOT NULL";
 
 fn commits(results: &str) -> String {
     format!("WITH accepted AS ({results}), sent AS (
@@ -60,8 +61,26 @@ fn commits(results: &str) -> String {
             SELECT task, result, files, is_out, NULL AS number, turn FROM accepted
             UNION SELECT task, result, commit_id, is_out, NULL, turn FROM sent
             UNION SELECT task, result, merged_as, is_out, number, turn FROM sent
-                WHERE as_sent AND stood='merged' AND merged_as IS NOT NULL)
+                WHERE {MERGED_AS_SENT})
         ORDER BY turn")
+}
+
+/// The exact commit to ask a place about after a repeated review. The caller
+/// must have confirmation that the new result itself is merged.
+pub(crate) async fn reviewed_merge(
+    tx: &mut SqliteConnection,
+    space: &str,
+    result: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(&format!(
+        "SELECT s.merged_as FROM task_results a JOIN sendings s ON {SENT_FOR}
+        WHERE a.space=? AND a.result=? AND s.result<>a.result AND {MERGED_AS_SENT}
+        ORDER BY s.merge DESC, s.rowid DESC LIMIT 1"
+    ))
+    .bind(space)
+    .bind(result)
+    .fetch_optional(tx)
+    .await
 }
 
 fn accepted_commit(row: (String, String, String, bool, Option<i64>)) -> AcceptedCommit {

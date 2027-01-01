@@ -4167,12 +4167,10 @@ async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<
     assert_ne!(current, first);
     // The pull request merged something else on the branch.
     change
-        .sql("UPDATE sendings SET stood='merged', as_sent=0")
+        .sql("UPDATE sendings SET stood='merged', as_sent=0, merged_as='squash'")
         .await?;
     commits(Some(&current), true, false).await?;
-    change
-        .sql("UPDATE sendings SET as_sent=1, merged_as='squash'")
-        .await?;
+    change.sql("UPDATE sendings SET as_sent=1").await?;
     commits(Some(&current), true, true).await?;
 
     // The other change even has the same files.
@@ -4188,9 +4186,18 @@ async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<
     change
         .sql(
             "UPDATE sending_results SET commit_id='one' WHERE first=0;
-        UPDATE sendings SET files='other'",
+             UPDATE sendings SET files='other'",
         )
         .await?;
     commits(Some(&current), false, false).await?;
+    // Another sending of the very same head never got this second acceptance.
+    change
+        .sql("UPDATE sendings SET files='base', later='s-2', stood='closed', merged_as=NULL")
+        .await?;
+    change.sent_result("s-2", "one", &first).await?;
+    change
+        .sql("UPDATE sendings SET number=8, stood='merged', merged_as='squash' WHERE id='s-2'")
+        .await?;
+    commits(Some(&current), true, false).await?;
     Ok(())
 }

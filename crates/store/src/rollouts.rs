@@ -1346,10 +1346,13 @@ pub(crate) async fn merged_on(
     let Some(result) = task.result else {
         return Ok(No(()));
     };
-    Ok(confirmation(
-        task.reads(Point::Merged),
-        Merged::Elsewhere(result.to_owned()),
-    ))
+    let reading = task.reads(Point::Merged);
+    if reading == Reading::Reached
+        && let Some(commit) = crate::words::reviewed_merge(tx, space, result).await?
+    {
+        return Ok(Yes(Merged::As(commit, result.to_owned())));
+    }
+    Ok(confirmation(reading, Merged::Elsewhere(result.to_owned())))
 }
 
 /// Both the approval and a move ask about the accepted work on this line. A review that

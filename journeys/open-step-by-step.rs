@@ -4697,7 +4697,10 @@ async fn a_named_flag_waits_for_the_squash_of_the_repeated_review_to_run() -> Re
         .await?;
     menu.runs = Contains::No;
     menu.look_at_place().await?;
-    assert!(matches!(menu.tick().await?, Next::Stands(Why::NotLive(_))));
+    assert_eq!(
+        menu.tick().await?,
+        Next::Stands(Why::NotLive("data is not running there.".into()))
+    );
     assert!(menu.wrote.is_empty());
     menu.runs = Contains::Yes;
     menu.look_at_place().await?;
