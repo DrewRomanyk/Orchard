@@ -805,6 +805,7 @@ pub fn needs_person(action: KeptAction) -> NeedsPerson {
 
 pub fn would_go_on() -> WouldGoOn {
     WouldGoOn {
+        asks_again: None,
         id: s("p-2"),
         about: s("yes 4"),
         task_id: s("t-1"),

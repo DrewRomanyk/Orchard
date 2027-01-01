@@ -53,7 +53,7 @@ export function WorkflowCopy({ flow, project, copy, shared, close }: { shared: s
     <section aria-label="Edit a copy" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <header>
         <h2 className="text-lg font-semibold">Edit a copy</h2>
-        <p className="text-sm text-muted-foreground">{project ? <ProjectName of={project} /> : <Inert text={shared} />} · Current tasks stay as they are.</p>
+        <p className="text-sm text-muted-foreground">{project ? <ProjectName of={project} /> : <Inert text={shared} />} · Approved tasks keep their workflow.</p>
       </header>
       <Place id={save.place} />
       {stale && <p role="alert">This workflow changed. Your edits are here. Compare them with the latest version before saving.</p>}
@@ -99,7 +99,7 @@ export function WorkflowCopy({ flow, project, copy, shared, close }: { shared: s
         ))}
           {stale ? <Button onClick={() => { shown.read(shown.round); keep({ base: flow.fingerprint, draft: latest }); }}>Use the latest version as the base</Button> :
             <Act look="go" change={save} shown={shown} onAct={({ scope, applies: _, ...body }) => void save.send<Copy[], SaveWorkflow>(paths.saveWorkflow(scope), body, {
-              shows: paths.read.workflowCopies, say: "Workflow saved. Current tasks stay as they are.", sent: key, refused: ({ message }) => tell(message), next: close,
+              shows: paths.read.workflowCopies, say: "Workflow saved. Approved tasks keep their workflow.", sent: key, refused: ({ message }) => tell(message), next: close,
             })}>Save new version</Act>}
         </div>}</More>
       )}

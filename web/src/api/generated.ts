@@ -7276,6 +7276,7 @@ export type WouldGoOn = {
   /** Of the task. */
   title: string,
   says: string,
+  asksAgain?: boolean,
 };
 
 /** Starts the agent with the same tap, unless one is at work. Then the message waits for it. */

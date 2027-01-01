@@ -1178,7 +1178,14 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         let Some(flow) = workflows.get(&line.workflow) else {
             continue;
         };
-        let identity = json(&(number, line, &flow.snapshot));
+        let shared: Option<i64> = sqlx::query_scalar(
+            "SELECT max(revision) FROM workflow_versions WHERE space=? AND workflow=? AND scope=''",
+        )
+        .bind(space)
+        .bind(&line.workflow)
+        .fetch_one(&mut *tx)
+        .await?;
+        let identity = json(&(number, line, &flow.snapshot, shared));
         let rules = crate::TaskLimits {
             workflow: crate::task_limits::workflow_limits(tx, space, &flow.snapshot).await?,
             asks: line.ask_me.clone(),

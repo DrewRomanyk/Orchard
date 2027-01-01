@@ -4643,19 +4643,24 @@ WHEN new.changed IS NOT NULL BEGIN
         (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task);
 END;
 
+-- Until the first yes, even a draft with no limits must show the new terms.
+-- A yes to the brief already fixes the workflow for the task.
 CREATE TRIGGER IF NOT EXISTS limits_workflow AFTER INSERT ON workflow_versions BEGIN
-    UPDATE task_limits SET changed='The workflow changed.', revision=lower(hex(randomblob(16))),
-        current_limits=(
+    INSERT INTO task_limits(space,task,workflow,changed,current_limits)
+    SELECT t.space,t.id,'[]','The workflow changed.',(
             SELECT json_group_array(DISTINCT a.value||':'||json_extract(p.value,'$.name'))
             FROM workflow_versions v, json_each(v.snapshot,'$.workflow.phases') p, json_each(p.value,'$.askMe') a
             WHERE v.space=new.space AND v.workflow=new.workflow
-                AND v.scope IN ('',(SELECT project FROM tasks WHERE space=new.space AND id=task_limits.task))
+                AND v.scope IN ('',t.project)
                 AND v.revision=(SELECT max(revision) FROM workflow_versions
                     WHERE space=v.space AND workflow=v.workflow AND scope=v.scope)
         )
-    WHERE space=new.space AND task IN (SELECT id FROM tasks t WHERE t.space=new.space
-        AND json_extract(t.snapshot,'$.workflow.id')=new.workflow
-        AND (t.project=new.scope OR new.scope=''));
+    FROM tasks t WHERE t.space=new.space AND json_extract(t.snapshot,'$.workflow.id')=new.workflow
+        AND (t.project=new.scope OR new.scope='')
+        AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.space=t.space AND p.task=t.id)
+        AND NOT EXISTS (SELECT 1 FROM brief_yes b WHERE b.space=t.space AND b.task=t.id)
+    ON CONFLICT(space,task) DO UPDATE SET changed=excluded.changed,
+        revision=lower(hex(randomblob(16))),current_limits=excluded.current_limits;
 END;
 
 CREATE TRIGGER IF NOT EXISTS limits_person AFTER INSERT ON needs_person

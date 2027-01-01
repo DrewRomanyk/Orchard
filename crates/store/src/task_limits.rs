@@ -103,14 +103,6 @@ pub(crate) async fn comparison(
     .fetch_all(&mut *tx)
     .await?;
     if !limits.workflow.is_empty() || !limits.asks.is_empty() || limits.changed.is_some() {
-        let revisions: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT scope,max(revision) FROM workflow_versions WHERE space=? AND scope IN ('',?)
-            GROUP BY scope ORDER BY scope",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_all(&mut *tx)
-        .await?;
         // The owner can select any offered account before sending this page.
         // Its choice number also changes when its original settings return.
         let accounts: Vec<(String, String, i64, bool)> = sqlx::query_as(
@@ -126,7 +118,6 @@ pub(crate) async fn comparison(
                 project,
                 initiative,
                 identity,
-                &revisions,
                 &accounts,
                 &rows,
                 &limits.workflow,
@@ -338,6 +329,19 @@ INSERT INTO task_limits(space,task,workflow,asks) VALUES ('s','t','["merge:Build
             read(&mut db, "s", "t").await?.at("Build", Action::Open),
             None
         );
+        db.execute(sqlx::raw_sql(r#"
+INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
+VALUES ('s','approved','p','Approved','','w','{"workflow":{"id":"w"}}'),
+       ('s','brief','p','Brief','','w','{"workflow":{"id":"w"}}');
+INSERT INTO task_limits(space,task,workflow,asks) VALUES ('s','approved','[]','["answer:Build"]');
+INSERT INTO publications(space,task,number,revision,by) VALUES ('s','approved',1,1,'owner');
+INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,designs,part_of)
+VALUES ('s','d','p','brief',1,'Design','','',1,'[]',1,'Design');
+INSERT INTO brief_yes(space,task,number,revision,by) VALUES ('s','brief',1,1,'owner');
+"#)).await?;
+        let approved = read(&mut db, "s", "approved").await?;
+        let brief = read(&mut db, "s", "brief").await?;
+        let mut prior = None;
         for (revision, source) in [(1, "A"), (2, "B"), (3, "A")] {
             let snapshot = if source == "B" {
                 r#"{"workflow":{"phases":[{"name":"Review","askMe":["start"]}]}}"#
@@ -350,6 +354,12 @@ INSERT INTO task_limits(space,task,workflow,asks) VALUES ('s','t','["merge:Build
                 .bind(snapshot)
                 .execute(&mut db)
                 .await?;
+            assert_eq!(read(&mut db, "s", "approved").await?, approved);
+            assert_eq!(read(&mut db, "s", "brief").await?, brief);
+            let draft = read(&mut db, "s", "sibling").await?;
+            assert!(draft.changed.is_some());
+            assert!(!confirm(&mut db, "s", "sibling", prior.as_deref()).await?);
+            prior = draft.shown;
             let now = read(&mut db, "s", "t").await?;
             assert_ne!(newer.shown, now.shown);
             let reason = if source == "B" {

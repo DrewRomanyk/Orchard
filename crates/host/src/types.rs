@@ -511,6 +511,8 @@ sent! {
         /// Of the task.
         title: String,
         says: String,
+        ;
+        asks_again: bool,
     }
 
     /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.

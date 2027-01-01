@@ -105,14 +105,18 @@ interface Was { number: number; then: WouldGoOn[] }
 
 function Choose({ then, shown, title, change, close, send }: { then: WouldGoOn[]; shown: Shown<Was>; title: string; change: ReturnType<typeof useChange>; close: () => void; send: (was: Was, lets: WouldGoOn[]) => void }) {
   const [lets, choose] = useState<ReadonlySet<string>>(new Set());
-  const all = lets.size === then.length;
+  const free = then.filter((one) => !one.asksAgain);
+  const all = lets.size === free.length;
   return (
     <>
-      {then.length > 0 && (
+      {then.filter((one) => one.asksAgain).map((one) => (
+        <p key={one.taskId}><a className="text-primary" href={href(["tasks", one.taskId])}><Inert text={one.title} /></a> · <Inert text={one.says} /></p>
+      ))}
+      {free.length > 0 && (
         <fieldset className="w-full">
-          <legend className="text-sm font-semibold">{then.length === 1 ? "This waits only for that. Shall it go on?" : "These wait only for that. Which of them go on?"}</legend>
+          <legend className="text-sm font-semibold">{free.length === 1 ? "This waits only for that. Shall it go on?" : "These wait only for that. Which of them go on?"}</legend>
           <ul className="list-none">
-            {then.map((one) => (
+            {free.map((one) => (
               <li key={`${one.id} ${one.about}`} className="flex flex-wrap items-center gap-x-2">
                 <Tick checked={lets.has(one.id)} disabled={shown.changed.length > 0} onTick={(yes) => choose((was) => { const now = new Set(was); if (yes) now.add(one.id); else now.delete(one.id); return now; })}>
                   <Inert text={one.says} />
@@ -125,7 +129,7 @@ function Choose({ then, shown, title, change, close, send }: { then: WouldGoOn[]
         </fieldset>
       )}
       <div className="flex flex-wrap items-start gap-2">
-        <Act size="sm" change={change} shown={shown} second={false} onAct={(was) => send(was, was.then.filter((one) => lets.has(one.id)))}>
+        <Act size="sm" change={change} shown={shown} second={false} onAct={(was) => send(was, was.then.filter((one) => !one.asksAgain && lets.has(one.id)))}>
           {lets.size === 0 ? "Turn it off" : `Turn it off and let ${lets.size === 1 ? "one" : lets.size} go on`}<span className="sr-only">: {title}</span>
         </Act>
         <Button variant="ghost" size="sm" className="touch:min-h-touch" onClick={close}>Keep it on</Button>

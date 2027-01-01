@@ -110,6 +110,7 @@ impl Orchard {
         let mut one = |task: &str, says: String| {
             let (id, about) = shown.next().unwrap_or_default();
             WouldGoOn {
+                asks_again: then.asks_again.contains(task).then_some(true),
                 id,
                 about,
                 title: title_of(&tasks, task),
@@ -200,6 +201,9 @@ impl Orchard {
         for flag in &then.flags {
             let says = format!("“{}” goes to {}.", flag.title, percent(flag.to));
             all.push(one(&flag.task, says));
+        }
+        for task in &then.asks_again {
+            all.push(one(task, "Needs your approval again.".into()));
         }
         Ok(all)
     }

@@ -4210,3 +4210,38 @@ async fn permission_tracks_the_identity_but_not_the_time_of_a_reading() -> Resul
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_saved_workflow_keeps_an_approved_link_but_a_live_limit_ends_it() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&post.task).execute(&post.desk.raw).await?;
+    let access = || store.link_access("home", &post.ids.artifact, &post.task, &post.kind);
+    let first = access().await?.unwrap();
+    assert_eq!(first.change, Some(true));
+    sqlx::query("UPDATE tasks SET snapshot=json_set(snapshot,'$.workflow.id','w') WHERE id=?")
+        .bind(&post.task)
+        .execute(&post.desk.raw)
+        .await?;
+    sqlx::query("INSERT INTO workflow_versions VALUES('home','w','',1,'A','{}')")
+        .execute(&post.desk.raw)
+        .await?;
+    assert_eq!(access().await?.unwrap().shown, first.shown);
+    done(
+        store
+            .always_needs_person(
+                tap(),
+                orchard_store::NeedsAt::Project(&post.desk.project),
+                Action::Start,
+            )
+            .await?,
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM link_access WHERE link=?")
+        .bind(&post.ids.link)
+        .fetch_one(&post.desk.raw)
+        .await?;
+    assert_eq!(count, 0);
+    assert!(access().await?.is_none());
+    Ok(())
+}

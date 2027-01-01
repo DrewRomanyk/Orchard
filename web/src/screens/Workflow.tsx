@@ -121,7 +121,7 @@ function FlowDetail({ flow: supplied, pack, bundles, words, copy, copies, scope 
         const shared = sharedScope(projects, copies);
         return <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <Scope projects={projects} scope={scope} copies={copies} />
-          <p>{copy ? <><Inert text={copy.scope === "all" ? shared : "Project copy"} /> · Version {copy.revision}</> : "Supplied version"} · Current tasks stay as they are.</p>
+          <p>{copy ? <><Inert text={copy.scope === "all" ? shared : "Project copy"} /> · Version {copy.revision}</> : "Supplied version"} · Approved tasks keep their workflow.</p>
           {scope !== "all" && !project ? <p>Choose an available project.</p> : editing ?
             <WorkflowCopy {...{ flow, project, copy, shared }} close={() => edit(false)} /> :
             <div><Button onClick={() => edit(true)}>Edit a copy</Button></div>}

@@ -3713,3 +3713,32 @@ async fn a_failed_place_during_a_step_does_not_call_the_flag_back() -> Result<()
     assert_eq!(menu.started().await?, 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn ending_a_limit_leaves_a_flag_that_needs_another_yes_with_the_owner() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let project = menu.desk.project.clone();
+    let here = NeedsAt::Project(&project);
+    let number = done(
+        menu.desk
+            .store
+            .always_needs_person(tap(), here, Action::Flag)
+            .await?,
+    );
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&menu.task).execute(&menu.desk.raw).await?;
+    let first = Next::Asks(Ask::NextStep(10.0));
+    assert_eq!(menu.tick().await?, first);
+    let store = &menu.desk.store;
+    let then = store.goes_on_then("home", number).await?.unwrap();
+    assert!(then.flags.is_empty());
+    assert!(then.asks_again.contains(&menu.task));
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&then.shown(), &[]))
+            .await?,
+    );
+    assert_eq!(menu.tick().await?, first);
+    assert!(menu.wrote.is_empty());
+    Ok(())
+}
