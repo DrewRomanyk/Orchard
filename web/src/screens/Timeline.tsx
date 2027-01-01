@@ -61,7 +61,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: OneChange; p
         // Something in the inbox can be about a flag or a pull request itself, and not about one of these steps.
         const pull = steps.some((step) => step.key === "ok") && !steps.some((step) => step.key === "pull-request") ? asks.get("pull-request") : undefined;
         const own = part === "rollout" ? asks.get("rollout") ?? pull : pull;
-        const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
+        const says = task.followEnded ? "Ended" : wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
           <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} />)} head={<>
             <h2 className="min-w-0 text-base font-semibold">

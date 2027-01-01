@@ -55,6 +55,7 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
   const { project } = view;
   const task: OneChange = view.task;
   const whole = wholeOf(task);
+  if (whole.followEnded) return [[], [], []];
   const all = { ...view, task: whole };
   const goes = whole.stage === "open" || whole.stage === "on_its_way";
   const stays = whole.stage !== "dropped";

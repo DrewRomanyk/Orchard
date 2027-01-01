@@ -97,6 +97,7 @@ for (const end of ["merge", "manual", "closed before acceptance"]) {
       unlinkSync(unknown);
       await expect(page.getByText("Closed", { exact: true })).toBeVisible();
       await expect(page.getByText(/Unfinished review/)).toBeVisible();
+      await expect(page.getByRole("link", { name: "Decide about this result" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Accept review", exact: true })).toHaveCount(0);
     } else {
       await page.getByRole("button", { name: "Accept review", exact: true }).first().click();
@@ -115,6 +116,13 @@ for (const end of ["merge", "manual", "closed before acceptance"]) {
     }
     await expect(page.getByText("The bell works.").first()).toBeVisible();
     await audit(page);
+    const timeline = page.getByLabel("The way of this task");
+    await expect(timeline.getByText("Ended", { exact: true })).toBeVisible();
+    await expect(timeline.locator("[aria-current=step]")).toHaveCount(0);
+    await page.getByRole("button", { name: "More about this task" }).click();
+    await expect(page.getByRole("menuitem", { name: "Pause its project" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /Reopen Review|Say what you tested yourself|Leave a note for the worker|Add an artifact|Put it into an initiative/ })).toHaveCount(0);
+    await expect(page.getByRole("menuitemradio")).toHaveCount(0);
     expect(orchard.sent().filter(({ path }) => path.endsWith("/reviews"))).toMatchObject([{ body: { follow: { endOn: states } } }]);
   });
 }

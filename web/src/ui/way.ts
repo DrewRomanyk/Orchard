@@ -77,6 +77,7 @@ export function wayOf(task: Task, project: Project | undefined): WayStep[] {
   const over = open(task).length === 0 && (now === "ok" || (now === "merged" && (isMerged(task) || task.stage === "done")));
   return steps.map(({ at, word }, i) => {
     const phase = typeof at === "string" ? undefined : task.phaseDetails.find(({ id }) => id === at.phase);
+    if (task.followEnded && i >= place && !over) return { at, word, key: keyOf(at), is: "left" };
     // The owner wrote the design themselves, so no agent did this step.
     const byHand = phase?.designs === true && !phase.run && i < place;
     // Nobody said yet that the design does without its review.

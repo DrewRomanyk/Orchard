@@ -83,7 +83,7 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
   const shut = (own: typeof chooses) => choose((now) => (now === own ? undefined : now));
   const [opened, setOpened] = useState(false);
   const change = useChange("task");
-  usePriorityKey(() => setOpened(true));
+  usePriorityKey(() => { if (!task.followEnded) setOpened(true); });
   const merge = useMerge(task);
   const [listed] = useDraft(`waits ${task.id}`);
   const { stage } = wholeOf(task);
@@ -102,7 +102,7 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
     ],
     [
       waits && <DropdownMenuItem key="wait" onClick={then(() => choose("wait"))}>Let it wait for another task…</DropdownMenuItem>,
-      stage !== "dropped" && <DropdownMenuItem key="move" onClick={then(() => choose("initiative"))}>{task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…"}</DropdownMenuItem>,
+      !task.followEnded && stage !== "dropped" && <DropdownMenuItem key="move" onClick={then(() => choose("initiative"))}>{task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…"}</DropdownMenuItem>,
       ...about!.filter(({ key }) => key !== "initiative" && !(key === "waits" && waits)).map(item),
     ],
     [
@@ -114,11 +114,11 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
   return (
     <>
       <DropdownMenu open={opened} onOpenChange={setOpened}>
-        <DropdownMenuTrigger ref={button} render={<Button variant="ghost" size="icon" id="more" aria-label="More about this task" title="More about this task (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
+        <DropdownMenuTrigger ref={button} render={<Button variant="ghost" size="icon" id="more" aria-label="More about this task" title={task.followEnded ? "More about this task" : "More about this task (P sets the priority)"} aria-keyshortcuts={task.followEnded ? undefined : "P"} />}><Dots /></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <PriorityChoices of="task" id={task.id} priority={task.priority} above={task.initiativeId === undefined ? "project" : "initiative"} change={change} />
-          {groups.map((group, i) => <div key={i} role="none"><DropdownMenuSeparator />{group}</div>)}
-          <DropdownMenuSeparator />
+          {!task.followEnded && <PriorityChoices of="task" id={task.id} priority={task.priority} above={task.initiativeId === undefined ? "project" : "initiative"} change={change} />}
+          {groups.map((group, i) => <div key={i} role="none">{(!task.followEnded || i > 0) && <DropdownMenuSeparator />}{group}</div>)}
+          {(!task.followEnded || groups.length > 0) && <DropdownMenuSeparator />}
           {/* A phone has no room for the button. */}
           {view.project?.lead && <PanelItem className="hidden max-sm:flex" panel={leadPanel(task.projectId, { kind: "task", taskId: task.id })}>Ask the Lead</PanelItem>}
           <PanelItem className="hidden max-[17rem]:flex" panel={`task.${task.id}`}>About this task</PanelItem>
