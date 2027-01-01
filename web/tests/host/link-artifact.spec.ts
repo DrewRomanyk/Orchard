@@ -222,7 +222,7 @@ test("an older decision stays in reach but a retried attempt stands only in hist
   await expect(question).toHaveCount(0);
 });
 
-test("the same review sections show a proposal outside Git without granting any action", async ({ page, start }) => {
+test("the same review sections show a proposal outside Git without granting any action", async ({ page, start, wrong }) => {
   const { url, dir, link } = await start();
   const folder = join(dir, "data/kinds/proposal");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -254,9 +254,13 @@ test("the same review sections show a proposal outside Git without granting any 
   await more(page, "Add an artifact…");
   const box = doing(page);
   let comparisons = 0;
+  let outdated = "";
   await page.route(/\/api\/artifacts\/[^/]+\/diff\?/, async (route) => {
     comparisons++;
-    if (comparisons === 1) return route.fulfill({ status: 409, json: { error: "outdated", message: "The comparison changed." } });
+    if (comparisons === 1) {
+      outdated = route.request().url();
+      return route.fulfill({ status: 409, json: { error: "outdated", message: "The comparison changed." } });
+    }
     if (comparisons === 2) return route.fulfill({ json: { part: JSON.stringify({ status: "unknown" }) } });
     return route.continue();
   });
@@ -283,6 +287,7 @@ test("the same review sections show a proposal outside Git without granting any 
   await expect(section("Diff")).toContainText("<button>Apply</button>");
   expect(looks()).toBe(before + 1);
   expect(comparisons).toBe(3);
+  expect(wrong.shift()).toBe(`409 ${outdated}`);
   await expect(section("Diff").getByRole("heading")).not.toContainText("+");
   await expect(section("Targets")).toContainText(/env4\/menu\s*applied.*metadata · cfg4/s);
   await expect(section("Targets")).toContainText(/env4\/tea\s*failed.*metadata · cfg4/s);
