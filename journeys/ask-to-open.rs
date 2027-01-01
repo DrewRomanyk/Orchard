@@ -12,6 +12,8 @@ mod opening;
 mod places;
 mod program;
 mod returned;
+#[allow(dead_code)]
+mod reviewed;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
 mod shop;
@@ -4012,4 +4014,97 @@ fn an_open_draft_is_the_only_request_when_every_change_has_its_own() {
     }
     actions_on(&desk, 7, &[]);
     host.stop();
+}
+
+fn opened_for_review(by_rule: bool) -> (Desk, Orchard, String, Value) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let orchard = reviewed::reviewing(&desk).0;
+    let project = project(&orchard, &desk, PASSES);
+    if by_rule {
+        allow(&orchard, &project, ("by_itself", false, false));
+    }
+    let task = orchard.add_task(&project, "Louder");
+    accept_all(&orchard, &task);
+    if !by_rule {
+        let path = pull_request(&task);
+        orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
+    }
+    let sent = desk.is_there_once(&orchard, &task);
+    orchard.tap(
+        &format!("/api/artifacts/{}/look", text(&sent["artifactId"])),
+        &json!({}),
+    );
+    assert_eq!(says(&orchard, &task), ["needs_you to_merge"]);
+    assert_eq!(sent["holdsAccepted"], true);
+    (desk, orchard, task, sent)
+}
+
+fn review_again(by_rule: bool) {
+    let (desk, orchard, task, sent) = opened_for_review(by_rule);
+    let was = orchard.task(&task);
+    let review = phase(&was, "Review");
+    let body = json!({ "resultId": review["result"]["id"], "publication": 1, "undoes": [],
+        "closes": [], "saves": [], "note": "Look again." });
+    orchard.tap(
+        &format!("/api/phases/{}/reopen", text(&review["id"])),
+        &body,
+    );
+    assert_eq!(orchard.task(&task)["pullRequest"]["holdsAccepted"], false);
+    orchard.resume(&task, "Review");
+    orchard.until_status(&task, "Review", "result");
+    orchard.accept(&task, "Review", true);
+    assert_eq!(says(&orchard, &task), ["needs_you to_merge"]);
+    let now = orchard.task(&task);
+    assert_ne!(phase(&now, "Review")["result"]["id"], sent["resultId"]);
+    assert_eq!(now["pullRequest"]["holdsAccepted"], true);
+    assert_eq!(now["pullRequest"]["commit"], sent["commit"]);
+    let (status, why) = orchard.try_get(&pull_request(&task)).unwrap();
+    assert_eq!(status, 422);
+    assert_eq!(
+        why["message"],
+        "Pull request #7 was opened for this result already."
+    );
+    assert_eq!(desk.merges(), 0);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    let review = orchard.get(&format!("{at}/review-merge"));
+    orchard.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":review["shown"]}),
+    );
+    until("the owner merged the same commit", || desk.merges() == 1);
+    orchard.stop();
+}
+
+#[test]
+fn after_another_review_the_owner_can_merge_the_request_they_opened() {
+    review_again(false);
+}
+
+#[test]
+fn after_another_review_the_owner_can_merge_the_request_a_rule_opened() {
+    review_again(true);
+}
+
+#[test]
+fn after_another_implementation_the_pull_request_still_needs_the_new_files() {
+    let (desk, orchard, task, sent) = opened_for_review(false);
+    better(&orchard, &task, "Change it again.");
+    let now = orchard.task(&task);
+    assert_ne!(phase(&now, "Review")["result"]["commit"], sent["work"]);
+    assert_eq!(now["pullRequest"]["holdsAccepted"], false);
+    let home = orchard.get("/api/inbox");
+    assert_eq!(lines(&home, &task), ["needs_you to_open"]);
+    assert!(
+        home["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["taskId"] == task
+                && one["detail"] == "What you accepted last is not in its pull request yet.")
+    );
+    assert_eq!(orchard.get(&pull_request(&task))["sends"]["onto"], 7);
+    assert_eq!(desk.merges(), 0);
+    orchard.stop();
 }

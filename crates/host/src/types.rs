@@ -1495,8 +1495,10 @@ sent! {
         /// Send it back with Finish, or with one that comes after it.
         shown: SendingShown,
         state: SendingState,
-        /// The accepted result that it has. The task can have a later one.
+        /// The result it was sent for.
         result_id: Id,
+        /// It holds the current accepted result, even after a second review of the same work.
+        holds_accepted: bool,
         host: String,
         repository: String,
         base: String,

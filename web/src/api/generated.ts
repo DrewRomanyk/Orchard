@@ -5783,8 +5783,10 @@ export type SentPullRequest = {
   /** Send it back with Finish, or with one that comes after it. */
   shown: SendingShown,
   state: SendingState,
-  /** The accepted result that it has. The task can have a later one. */
+  /** The result it was sent for. */
   resultId: string,
+  /** It holds the current accepted result, even after a second review of the same work. */
+  holdsAccepted: boolean,
   host: string,
   repository: string,
   base: string,

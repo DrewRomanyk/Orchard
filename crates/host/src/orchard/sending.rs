@@ -775,6 +775,7 @@ struct Earlier<'a> {
     id: &'a str,
     number: i64,
     what: &'a NewSending,
+    accepted: Option<&'a str>,
     named: Option<&'a String>,
     artifact: Option<&'a String>,
     as_sent: bool,
@@ -832,7 +833,8 @@ impl Earlier<'_> {
     fn speaks_against(&self, result: &str, to: &UpstreamView) -> Option<String> {
         let Self { number, what, .. } = self;
         let (branch, repository) = (&what.branch, &what.repository);
-        let same = what.result == result;
+        // A draft can be sent before there is an accepted result.
+        let same = self.accepted == Some(result) || what.result == result;
         let same_place =
             (&what.host, repository, &what.base) == (&to.host, &to.repository, &to.branch);
         Some(match self.stood {
@@ -1830,11 +1832,23 @@ impl Orchard {
     /// The one that was opened for the task last, with how it stands now. An old answer is not
     /// enough, because a pull request can be merged at any moment.
     async fn opened_before<'a>(&self, one: &'a SendingView) -> Reply<Option<Earlier<'a>>> {
-        let (id, number, what, named, artifact) = match (&one.state, &one.before) {
-            (SendingState::Opened { number, .. }, _) => {
-                (&one.id, *number, &one.what, &one.named, &one.artifact)
-            }
-            (_, Some(it)) => (&it.id, it.number, &it.what, &it.named, &it.artifact),
+        let (id, number, what, accepted, named, artifact) = match (&one.state, &one.before) {
+            (SendingState::Opened { number, .. }, _) => (
+                &one.id,
+                *number,
+                &one.what,
+                &one.accepted,
+                &one.named,
+                &one.artifact,
+            ),
+            (_, Some(it)) => (
+                &it.id,
+                it.number,
+                &it.what,
+                &it.accepted,
+                &it.named,
+                &it.artifact,
+            ),
             (_, None) => return Ok(None),
         };
         let request = self.request(what)?;
@@ -1854,6 +1868,7 @@ impl Orchard {
             return Ok(None);
         };
         Ok(Some(Earlier {
+            accepted: accepted.as_deref(),
             id,
             number,
             what,
@@ -2097,7 +2112,7 @@ impl Orchard {
                     Some(project) if is_base(project, &one.what.base) => &one.what.base,
                     _ => "the project's base branch",
                 },
-                newest: one.what.result == result,
+                newest: one.accepted.as_deref() == Some(result),
                 let_be: one.let_be,
             });
             all.insert(change.clone(), show::after_yes(last, way));

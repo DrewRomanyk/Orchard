@@ -4178,6 +4178,13 @@ async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<
     let change = Change::open().await?;
     let (desk, task) = (&change.desk, &change.task);
     let commits = async |result: Option<&str>, sent: bool, merged: bool| -> Result<()> {
+        let all = desk.store.sendings_of("home", &[task]).await?;
+        let sending = &all[task][0];
+        let holds = sending
+            .accepted
+            .as_deref()
+            .or_else(|| sending.before.as_ref()?.accepted.as_deref());
+        assert_eq!(holds, result.filter(|_| sent));
         let accepted = desk.store.accepted_commits("home", &desk.project).await?;
         let waited = desk.store.waited_commits("home", &desk.project).await?;
         for rows in [accepted, waited] {
@@ -4248,6 +4255,36 @@ async fn only_the_accepted_review_of_that_head_can_count_its_squash() -> Result<
     change
         .sql("UPDATE sendings SET number=8, stood='merged', merged_as='squash' WHERE id='s-2'")
         .await?;
+    let all = desk.store.sendings_of("home", &[task]).await?;
+    let last = &all[task][0];
+    assert_eq!(last.accepted, None);
+    assert_eq!(
+        last.before.as_ref().unwrap().accepted.as_ref(),
+        Some(&current)
+    );
     commits(Some(&current), true, false).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_sending_without_history_holds_only_its_own_result() -> Result<()> {
+    let change = stack().await?;
+    let (desk, task) = (&change.desk, &change.task);
+    change.sql("DELETE FROM sending_results").await?;
+    let all = desk.store.sendings_of("home", &[task]).await?;
+    let both = &all[task];
+    assert_eq!(both.len(), 2);
+    for one in both {
+        assert_eq!(one.accepted.as_ref(), Some(&one.what.result));
+    }
+    assert_eq!(both[0].what.files, both[1].what.files);
+    desk.take_back(task).await?;
+    let next = desk.accept_all(task).await?;
+    change.sql("DELETE FROM sending_results").await?;
+    let all = desk.store.sendings_of("home", &[task]).await?;
+    for one in &all[task] {
+        assert_ne!(one.what.result, next);
+        assert_eq!(one.accepted.is_some(), one.id == "s-1");
+    }
     Ok(())
 }

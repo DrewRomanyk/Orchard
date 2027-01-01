@@ -1101,6 +1101,7 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         shown: sending(one),
         state,
         result_id: what.result.clone(),
+        holds_accepted: one.accepted.is_some(),
         changed: matches!(
             &one.state,
             store::SendingState::Opened { as_sent: false, .. }

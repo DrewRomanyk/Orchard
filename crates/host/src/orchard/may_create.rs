@@ -295,7 +295,7 @@ fn can_still_open(line: &store::LineView) -> bool {
         SendingState::Opened {
             stood: store::Stood::Merged,
             ..
-        } => line.result.as_ref() != Some(&sent.what.result),
+        } => sent.accepted.is_none(),
         SendingState::Opened {
             stood: store::Stood::Closed,
             ..
