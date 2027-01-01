@@ -1,0 +1,27 @@
+{
+  "manifest": {
+    "format": 1,
+    "name": "sample/ticket",
+    "version": "1.0.0",
+    "title": "Apache Jira issue",
+    "description": "Recorded reading for Apache Jira issue.",
+    "command": ["./sample"],
+    "finds": [{"says":"Enter the reference.","example":"ticket:17","starts":["ticket:"]}],
+    "fields": [
+      {"name":"state","type":"choice","title":"State","values":["new","indeterminate","done"]},
+      {"name":"status","type":"text","title":"Status"}
+    ],
+    "reaches": ["Reads the selected artifact."],
+    "supports": {"family":"work_item","form":"ticket","state":{"field":"state","final":["done"]}}
+  },
+  "answers": [
+    {
+      "id": "12328344",
+      "reading": {
+        "title": "HADOOP-1 · initial import of code from Nutch",
+        "version": "fd863d7c0b633dc754a1eca8f26084fff1766aa7b4d23f251ea3aec31d93a11c",
+        "fields": {"state":"done","status":"Closed"}
+      }
+    }
+  ]
+}

@@ -108,6 +108,7 @@ enum Question {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
+    diff: Option<String>,
     id: String,
     settings: Option<Json>,
     #[serde(default)]
@@ -549,6 +550,12 @@ impl<'a> Play<'a> {
             Question::Look { artifacts } => {
                 for one in artifacts {
                     self.has_settings(one.settings.as_ref())?;
+                    if let Some(version) = &one.diff {
+                        crate::check_line("diff", version, 200)?;
+                        ensure(self.kind.supports_part("diff"), || {
+                            "diff needs a declaration".into()
+                        })?;
+                    }
                 }
                 let mut ids = BTreeSet::new();
                 let fits = (1..=MOST_ASKED).contains(&artifacts.len())
@@ -769,6 +776,7 @@ impl<'a> Play<'a> {
                 contains: one.contains.clone(),
                 measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
                 logs: one.logs.as_ref().and_then(|one| one.moments().ok()),
+                diff: one.diff.clone(),
                 why_failed: one.why_failed,
             })
             .collect();

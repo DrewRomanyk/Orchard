@@ -148,6 +148,7 @@ impl Parts {
             contains: self.contains.clone(),
             measure: self.over.number,
             logs: self.over.logs,
+            diff: None,
             why_failed: self.why_failed,
         }
     }
@@ -1601,6 +1602,7 @@ mod tests {
             contains: None,
             measured: None,
             logs: None,
+            details: None,
             why_failed: None,
         }))
     }

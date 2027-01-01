@@ -99,6 +99,7 @@ impl Letter {
             place: self.place.map(Into::into),
             measured: None,
             logs: None,
+            details: None,
             why_failed: None,
         }
     }

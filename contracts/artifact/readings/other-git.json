@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "format": 1,
+    "name": "sample/gitlab",
+    "version": "1.0.0",
+    "title": "GitLab merge request",
+    "description": "Recorded reading for GitLab merge request.",
+    "command": ["./sample"],
+    "finds": [{"says":"Enter the reference.","example":"gitlab:17","starts":["gitlab:"]}],
+    "fields": [{"name":"state","type":"choice","title":"State","values":["opened","locked","merged","closed"]}],
+    "reaches": ["Reads the selected artifact."],
+    "supports": {
+      "family": "change_request",
+      "form": "pull_request",
+      "state": {"field":"state","final":["merged","closed"]},
+      "parts": ["reviewers","votes"]
+    }
+  },
+  "answers": [
+    {
+      "id": "599210308",
+      "reading": {
+        "title": "Limit query growth in group, project and event list API specs",
+        "version": "f5a738634e5cd35e2563f3f92df992b2175eb959",
+        "fields": {"state":"merged"},
+        "details": {
+          "parts": {
+            "reviewers": {
+              "status": "complete",
+              "items": [
+                {"subject":{"type":"person","id":"reader-3"},"requested":false},
+                {"subject":{"type":"person","id":"reader-4"},"requested":false}
+              ]
+            },
+            "votes": {"status":"complete","items":[{"voter":"reader-3","vote":"approved"},{"voter":"reader-4","vote":"approved"}]}
+          }
+        },
+        "changedAt": "2026-12-31T17:41:49.801Z",
+        "link": "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/287652"
+      }
+    }
+  ]
+}

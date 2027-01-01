@@ -34,6 +34,9 @@ use crate::{
     program::{Call, Log, Problem, Why, inert},
 };
 
+mod review;
+pub use review::{State, Supports};
+
 const FILE: &str = "kind.json";
 const PANEL: &str = "panel.html";
 const FILES: usize = 500;
@@ -117,6 +120,8 @@ impl Moment {
 
 #[derive(Clone, Debug)]
 pub struct Kind {
+    pub service: Option<String>,
+    pub supports: Option<Supports>,
     pub name: String,
     pub version: String,
     pub title: String,
@@ -222,6 +227,7 @@ pub struct Follow {
 /// One artifact of a look.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToLook {
+    pub diff: Option<String>,
     pub id: String,
     /// Only for a kind with settings, and then all of them.
     pub settings: Values,
@@ -247,6 +253,7 @@ pub struct PlaceOfKind {
 
 #[derive(Clone, Debug)]
 pub struct KindEvent {
+    pub role: Option<String>,
     pub event: Event,
     pub says: String,
     pub suggests: How,
@@ -378,6 +385,8 @@ pub struct Proposed {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KindFile {
+    service: Option<String>,
+    supports: Option<Supports>,
     format: u32,
     name: String,
     version: String,
@@ -506,6 +515,7 @@ struct EntryFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EventFile {
+    role: Option<String>,
     name: String,
     says: String,
     when: WhenFile,
@@ -582,6 +592,7 @@ struct ShareFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetFile {
+    stage: Option<String>,
     action: String,
     input: String,
 }
@@ -784,6 +795,15 @@ impl Kind {
                 value_titles: one.value_titles,
             });
         }
+        if let Some(service) = &file.service {
+            check_line("service", service, 30)?;
+            ensure(!service.to_ascii_lowercase().contains("orchard"), || {
+                "service cannot contain Orchard".into()
+            })?;
+        }
+        if let Some(supports) = &file.supports {
+            supports.check(&fields)?;
+        }
         count("entries", file.entries.len(), 0, 16)?;
         check_names("entries", file.entries.iter().map(|one| &one.name))?;
         for one in &file.entries {
@@ -843,6 +863,12 @@ impl Kind {
              the last moment"
                 .into()
         })?;
+        ensure(
+            file.share
+                .as_ref()
+                .is_none_or(|share| share.set.stage.is_none()),
+            || "share.set.stage is reserved".into(),
+        )?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
         let none = Values::new();
@@ -894,6 +920,8 @@ impl Kind {
             "moments has one twice".into()
         })?;
         Ok(Self {
+            service: file.service,
+            supports: file.supports,
             name: file.name,
             version: file.version,
             title: file.title,
@@ -1051,6 +1079,9 @@ impl Kind {
             if let Some((from, until)) = one.logs {
                 let (from, until) = (moment(from), moment(until));
                 asked["logs"] = json!({"from": from, "until": until, "most": MOST_LOGS});
+            }
+            if let Some(version) = &one.diff {
+                asked["diff"] = json!(version);
             }
             if one.why_failed {
                 asked["whyFailed"] = json!(true);
@@ -1432,7 +1463,8 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 15] = [
+        const KNOWN: [&str; 16] = [
+            "details",
             "title",
             "link",
             "version",
@@ -1449,6 +1481,12 @@ impl Kind {
             "logs",
             "whyFailed",
         ];
+        if self.supports.is_some() {
+            ensure(
+                json!({"id":asked.id,"reading":body}).to_string().len() <= LARGEST_DATA,
+                || "answer exceeds 256 KiB".into(),
+            )?;
+        }
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
         let given = body
@@ -1465,6 +1503,13 @@ impl Kind {
                 )
             })?;
             if !value.is_null() {
+                if self.state_field() == Some(name)
+                    && value
+                        .as_str()
+                        .is_some_and(|v| !known.values.iter().any(|x| x == v))
+                {
+                    continue;
+                }
                 fields.insert(name.clone(), field_value(known, value)?);
             }
         }
@@ -1504,6 +1549,7 @@ impl Kind {
             .map(|parts| self.parts(&asked.follow, parts))
             .transpose()?;
         let look = Look {
+            details: self.details(asked, &version, &fields, &ids, body.get("details"))?,
             title: one_line(&prose(
                 body.get("title").unwrap_or(&Json::Null),
                 "title",
@@ -1820,7 +1866,7 @@ impl Kind {
         let one = fields_of(
             one,
             &[
-                "id", "type", "by", "text", "at", "link", "about", "where", "replyTo",
+                "id", "type", "by", "text", "at", "link", "about", "where", "replyTo", "for",
             ],
         )?;
         let sort = text_of(one.get("type"), "type")?;
@@ -1845,6 +1891,20 @@ impl Kind {
                 .transpose()?,
         };
         let signed = Signed {
+            recipient: one
+                .get("for")
+                .map(|value| {
+                    ensure(
+                        self.events.iter().any(|event| {
+                            event.role.is_some()
+                                && matches!(&event.event.when,When::Entry(name) if name == sort)
+                        }),
+                        || "for needs a review request".into(),
+                    )?;
+                    review::subject(value)?;
+                    Ok::<_, String>(value.to_string())
+                })
+                .transpose()?,
             by_id: by_id.map(|_| line_of(by_id, "by", 200)).transpose()?,
             by: name.map(|name| one_line(&name)),
             at: one.get("at").map(time_of).transpose()?,
@@ -2165,7 +2225,14 @@ fn event(
         }
         _ => return Err("when needs a field or an entry".into()),
     };
+    if let Some(role) = &file.role {
+        ensure(
+            role == "review_requested" && matches!(when, When::Entry(_)),
+            || "review_requested needs an entry event".into(),
+        )?;
+    }
     Ok(KindEvent {
+        role: file.role,
         event: Event {
             name: file.name,
             when,

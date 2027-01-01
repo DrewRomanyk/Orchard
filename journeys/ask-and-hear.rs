@@ -300,6 +300,7 @@ impl World {
             contains: None,
             measured: None,
             logs: None,
+            details: None,
             why_failed: None,
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),

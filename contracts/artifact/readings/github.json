@@ -1,0 +1,130 @@
+{
+  "manifest": {
+    "format": 1,
+    "name": "sample/github",
+    "version": "1.0.0",
+    "title": "GitHub pull request",
+    "description": "Recorded reading for GitHub pull request.",
+    "command": ["./sample"],
+    "finds": [{"says":"Enter the reference.","example":"github:17","starts":["github:"]}],
+    "fields": [
+      {"name":"state","type":"choice","title":"State","values":["open","merged","closed"]},
+      {"name":"reopens","title":"Reopenings","type":"number"}
+    ],
+    "reaches": ["Reads the selected artifact."],
+    "supports": {
+      "family": "change_request",
+      "form": "pull_request",
+      "state": {"field":"state","final":["merged","closed"],"again":"reopens"},
+      "parts": ["reviewers","votes","checks"]
+    },
+    "entries": [{"name":"request","title":"Review request"}],
+    "events": [
+      {
+        "name": "requested",
+        "says": "Someone asked for a review.",
+        "when": {"entry":"request"},
+        "role": "review_requested",
+        "suggests": "observe"
+      }
+    ]
+  },
+  "answers": [
+    {
+      "id": "github.com/PR_kwDODKw3uc8AAAABb7sTsw",
+      "reading": {
+        "title": "Display immutable status in release list and view",
+        "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+        "fields": {"state":"closed","reopens":0},
+        "details": {
+          "parts": {
+            "reviewers": {"status":"complete","items":[{"subject":{"type":"person","id":"github.com/reader-1"},"requested":true}]},
+            "votes": {
+              "status": "complete",
+              "items": [{"voter":"github.com/reader-2","vote":"commented","version":"cfdbd1581bfbe3c110e110ce4a11f2f540f4a479"}]
+            },
+            "checks": {
+              "status": "partial",
+              "items": [
+                {
+                  "title": "record-outcomes",
+                  "id": "164210958134",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "skipped"
+                },
+                {
+                  "title": "close-from-default-branch / close-from-default-branch",
+                  "id": "164209524039",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "skipped"
+                },
+                {
+                  "title": "close-no-help-wanted",
+                  "id": "164209523629",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "skipped"
+                },
+                {
+                  "title": "ready-for-review",
+                  "id": "164209523542",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "skipped"
+                },
+                {
+                  "title": "check-requirements / close-unmet-requirements",
+                  "id": "164209523454",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "skipped"
+                },
+                {
+                  "title": "close-unmet-requirements",
+                  "id": "164209523190",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "skipped"
+                },
+                {
+                  "title": "check-requirements / check-requirements",
+                  "id": "164209521565",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "passed"
+                },
+                {
+                  "title": "label-external / label_issues",
+                  "id": "164209521355",
+                  "version": "cfdbd1581bfbe3c110e110ce4a11f2f540f4a479",
+                  "result": "passed"
+                }
+              ]
+            }
+          }
+        },
+        "link": "https://github.com/cli/cli/pull/15501",
+        "changedAt": "2026-12-31T20:20:49Z",
+        "entries": [
+          {
+            "id": "41402343284",
+            "type": "request",
+            "text": "Review requested",
+            "at": "2026-12-31T20:15:33Z",
+            "by": {"id":"github.com/author-1","name":"author-1"}
+          },
+          {
+            "id": "41402343397",
+            "type": "request",
+            "text": "Review requested",
+            "at": "2026-12-31T20:15:33Z",
+            "by": {"id":"github.com/author-1","name":"author-1"}
+          },
+          {
+            "id": "41402343610",
+            "type": "request",
+            "text": "Review requested",
+            "at": "2026-12-31T20:15:33Z",
+            "by": {"id":"github.com/author-1","name":"author-1"},
+            "for": {"type":"person","id":"github.com/reader-1"}
+          }
+        ]
+      }
+    }
+  ]
+}
