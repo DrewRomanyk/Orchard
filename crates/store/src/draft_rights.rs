@@ -87,6 +87,22 @@ pub(crate) async fn give(
     Ok(())
 }
 
+// Retire unstarted reviews with the owner's stop. A trigger on review_rights
+// would run on restore too, including in copies without beforehand_phases.
+async fn stop_rechecks(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE beforehand_phases AS p SET retired=1
+        WHERE p.space=?1 AND EXISTS (
+            SELECT 1 FROM repair_rechecks c JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
+            JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+            JOIN review_rights a ON a.space=b.space AND a.number=b.allowed_by
+            WHERE c.space=p.space AND c.phase=p.phase AND c.follows=p.follows
+              AND a.task=?2 AND a.starts_with=p.number AND a.ended IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.space=c.space AND w.phase=c.phase AND w.generation>c.follows))")
+        .bind(space).bind(task).execute(tx).await?;
+    Ok(())
+}
+
 /// The owner takes it back, or said no to a pull request of this task.
 pub(crate) async fn end(
     tx: &mut SqliteConnection,
@@ -100,9 +116,9 @@ pub(crate) async fn end(
     .bind(by)
     .bind(space)
     .bind(task)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    stop_rechecks(tx, space, task).await
 }
 
 pub(crate) async fn disconnect(
@@ -349,6 +365,7 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
+        stop_rechecks(&mut tx, tap.space, task).await?;
         let project = project_of(&mut tx, tap.space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;

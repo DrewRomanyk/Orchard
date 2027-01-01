@@ -3510,15 +3510,6 @@ CREATE TABLE IF NOT EXISTS repair_rechecks (
     FOREIGN KEY (space,phase,follows) REFERENCES workers(space,phase,generation)
 ) STRICT;
 
-CREATE TRIGGER IF NOT EXISTS stop_rechecks AFTER UPDATE OF ended ON review_rights
-WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
-    UPDATE beforehand_phases SET retired=1 WHERE space=new.space AND number=new.starts_with
-        AND EXISTS (SELECT 1 FROM repair_rechecks c JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
-          JOIN review_batches b ON b.space=q.space AND b.id=q.batch AND b.allowed_by=new.number
-          WHERE c.space=new.space AND c.phase=beforehand_phases.phase AND c.follows=beforehand_phases.follows
-            AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.space=c.space AND w.phase=c.phase AND w.generation>c.follows));
-END;
-
 -- A conversation passed to the owner can no longer cause a start under this approval.
 -- The allowance can run out before there is a batch.
 CREATE TABLE IF NOT EXISTS review_referrals (
