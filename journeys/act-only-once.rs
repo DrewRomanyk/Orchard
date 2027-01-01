@@ -2,7 +2,7 @@
 // Runs with: outside
 // In Orchard: yes
 //! What is done outside is done once for what somebody saw, and rules stop where the owner has to look
-//! again. The kind, its program and the workers are stand-ins.
+//! again. The artifact type, its program and the workers are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod cuts;
@@ -1312,7 +1312,7 @@ async fn a_question_belongs_to_the_rule_that_asked_it() -> Result<()> {
     Ok(())
 }
 
-/// The owner takes back their yes to the kind, or wants something else of it.
+/// The owner takes back their yes to the artifact type, or wants something else of it.
 #[tokio::test]
 async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()> {
     let mut post = Post::open().await?;
@@ -2723,7 +2723,7 @@ async fn a_yes_from_before_a_change_of_the_owner_does_nothing() -> Result<()> {
     post.let_act(Who::ByItself).await?;
     let screen = post.reading().await?;
     done(post.set(Some(&allows("owner")), 0).await?);
-    // Whoever read the kind before that still has the old number.
+    // Whoever read the artifact type before that still has the old number.
     let new = std::mem::replace(&mut post.kind.over, 0);
     let outdated = Tapped::Refused(Refusal::Outdated);
     assert_eq!(post.taps(screen, None).await?, outdated);

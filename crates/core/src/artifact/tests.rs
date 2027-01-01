@@ -359,7 +359,7 @@ fn nobody_acts_without_a_tap_at_a_draft_or_before_the_yes_after_it() {
             assert_eq!(drafted, Drafted::Unknown, "{name} is {instead:?}");
         }
     }
-    // This kind cannot tell. Then only what is no pull request can act.
+    // This artifact type cannot tell. Then only what is no pull request can act.
     assert_eq!(Drafted::of(None, &of([]), nothing), Drafted::No);
     assert_eq!(Drafted::of(None, &of([]), known), Drafted::Unapproved);
     assert_eq!(Drafted::of(None, &of([]), yes), Drafted::No);
@@ -424,7 +424,7 @@ fn the_address_of_a_pull_request_is_known_in_every_form() {
     }
 }
 
-/// What it means to leave one out is up to the kind, so it can be more than the owner allowed.
+/// What it means to leave one out is up to the artifact type, so it can be more than the owner allowed.
 #[test]
 fn an_input_with_a_limit_has_to_be_there() {
     let optional = Input {

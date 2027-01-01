@@ -2,7 +2,7 @@
 
 use crate::artifact::{Condition, Value, Values};
 
-/// How a kind says what stands at its source about a merge of one of its artifacts.
+/// How an artifact type says what stands at its source about a merge of one of its artifacts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MergeOf {
     /// It is `true` while somebody holds it there, such as with a label.
@@ -91,11 +91,11 @@ impl Place {
 /// Whether somebody holds it at its source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldThere {
-    /// The kind knows no hold.
+    /// The artifact type knows no hold.
     NoSuch,
     No,
     Yes,
-    /// The kind can tell, and did not. **That is no "no".**
+    /// The artifact type can tell, and did not. **That is no "no".**
     Unknown,
 }
 
@@ -139,7 +139,7 @@ impl MergeOf {
     }
 }
 
-/// The same for a kind that may not have said anything about merges.
+/// The same for an artifact type that may not have said anything about merges.
 pub fn held_there(kind: Option<&MergeOf>, now: &Values) -> HeldThere {
     kind.map_or(HeldThere::NoSuch, |kind| kind.held(now))
 }
@@ -434,7 +434,7 @@ mod tests {
         for kind in [Some(&kind()), None] {
             assert_eq!(Merging::of(kind, &good(), other), Merging::HoldUnknown);
         }
-        // A kind that cannot say whether anybody is against it.
+        // An artifact type that cannot say whether anybody is against it.
         let silent = MergeOf {
             unopposed: vec![],
             ..kind()

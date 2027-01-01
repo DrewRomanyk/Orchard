@@ -221,7 +221,7 @@ const COUNTED: &str = "acceptUnder accepted added after approval asks attempt ch
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
 
-/// The program of a kind can say any number here. A reading with a larger one is refused, as
+/// The program of an artifact type can say any number here. A reading with a larger one is refused, as
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "again atLeast atMost is step value was";
 

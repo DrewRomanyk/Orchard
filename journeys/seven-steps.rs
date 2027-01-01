@@ -583,7 +583,7 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
     assert!(!kept.exists());
 }
 
-/// A pull request and a flag, with the real programs of both kinds. Only GitHub is a stand-in.
+/// A pull request and a flag, with the real programs of both artifact types. Only GitHub is a stand-in.
 #[test]
 fn the_demo_has_things_outside_that_really_change() {
     let orchard = Orchard::demo();

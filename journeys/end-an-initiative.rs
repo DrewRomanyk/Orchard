@@ -1225,13 +1225,13 @@ const STILL: &[(&str, &str)] = &[
     ("start_check", "refused, see change-checks.rs"),
     ("end_check", "a check that began before"),
     ("record_given", "a branch that was on its way"),
-    ("agree_to_kind", "about a kind of artifact"),
-    ("take_back_kind", "about a kind of artifact"),
+    ("agree_to_kind", "about an artifact type"),
+    ("take_back_kind", "about an artifact type"),
     ("set_priority", "only says how important it is"),
     ("sort_home", "about the first page"),
     ("look_at_answers", "only says that the owner looked"),
     ("next_try_waits", "only says that a rule waits"),
-    ("set_override", "about a kind of artifact"),
+    ("set_override", "about an artifact type"),
     ("confirm_place", "about a thing outside, which has no task"),
     (
         "say_yes_after_draft",
@@ -1264,10 +1264,13 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
-    ("forget_moments", "about what a kind wants to hear"),
+    (
+        "forget_moments",
+        "about what an artifact type wants to hear",
+    ),
     (
         "begin_moment",
-        "a kind hears that its task was dropped, and nothing older, see below",
+        "an artifact type hears that its task was dropped, and nothing older, see below",
     ),
     ("moment_failed", "about a program outside"),
     ("moment_was_not_told", "about the Host"),
@@ -1396,7 +1399,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let (of_undecided, of_asks) = (phase(&undecided, 0).await?, phase(&asks, 0).await?);
     let of_half = phase(&half, 1).await?;
-    // What was sent of it is open, and no kind found that yet.
+    // What was sent of it is open, and no artifact type found that yet.
     let open = "INSERT INTO sendings (space,id,task,result,kind,host,repository,public,base,branch,
         parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,
         line)
@@ -1786,7 +1789,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     )
     .await?;
 
-    // What a kind did not hear before the drop is over.
+    // What an artifact type did not hear before the drop is over.
     for one in moments {
         let begun = store.begin_moment("home", one.number, i64::MAX / 2).await?;
         check("begin_moment", !begun).await?;
@@ -1806,7 +1809,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let back = sqlx::query(back).bind(deadline).bind(&question);
     back.execute(&desk.raw).await?;
 
-    // A kind still hears of the drop.
+    // An artifact type still hears of the drop.
     let moments = store.moments("home", i64::MAX).await?;
     let names: Vec<_> = moments.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names, ["task_dropped"]);

@@ -186,7 +186,7 @@ pub struct CreateRule {
     pub kind: String,
     pub right: Right,
     pub says: String,
-    /// Stands for how this kind opened one there on screen.
+    /// Stands for how this artifact type opened one there on screen.
     pub digest: String,
     pub by: String,
     pub at: i64,
@@ -1445,7 +1445,7 @@ impl Store {
     }
 
     /// The owner says who may open something new in a project. Only for its one place, so there is no
-    /// exception for a task. `new` is the right, its sentence, the kind and its digest, and `None` leaves
+    /// exception for a task. `new` is the right, its sentence, the artifact type and its digest, and `None` leaves
     /// it to the owner's tap. `was` is the number on screen, and 0 if there was none.
     pub async fn set_create_rule(
         &self,

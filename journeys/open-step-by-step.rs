@@ -130,7 +130,7 @@ struct Menu {
     /// The same for the merge `c2` of a second change.
     second_runs: Option<Contains>,
     digest: &'static str,
-    /// Whether the kind of the flag can do anything.
+    /// Whether the artifact type of the flag can do anything.
     is_usable: bool,
     /// Each write to the flag outside, as its share.
     wrote: Vec<f64>,
@@ -1201,7 +1201,7 @@ async fn a_flag_waits_until_each_change_of_its_task_runs() -> Result<()> {
     Ok(())
 }
 
-/// Its kind got a new version, or the owner took back the yes to it.
+/// Its artifact type got a new version, or the owner took back the yes to it.
 #[tokio::test]
 async fn only_what_the_owner_agreed_to_turns_it_off() -> Result<()> {
     let bad = Some(Crossed {
@@ -1648,7 +1648,7 @@ async fn off_goes_on_after_another_approval_until_the_flag_shows_it() -> Result<
         assert_eq!(menu.wrote, [10.0, 0.0], "{by_owner}");
     }
 
-    // The kind does something else for it since, which only the owner's own "off" agrees to.
+    // The artifact type does something else for it since, which only the owner's own "off" agrees to.
     let mut menu = Menu::at_ten().await?;
     done(menu.taps(RolloutTap::Off).await?);
     menu.approves_other_steps().await?;
@@ -2968,7 +2968,7 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     Ok(())
 }
 
-/// No kind has both `share` and `draft`, and nobody adds one that has. If its files change afterwards, its
+/// No artifact type has both `share` and `draft`, and nobody adds one that has. If its files change afterwards, its
 /// steps still do nothing to a draft.
 #[tokio::test]
 async fn a_schedule_moves_nothing_that_is_a_draft() -> Result<()> {
@@ -3384,7 +3384,7 @@ async fn deleting_the_project_that_kept_a_flag_opens_it_for_nobody() -> Result<(
     Ok(())
 }
 
-/// No kind can have such a step, but what the owner changed about its action can make it one. Nobody would
+/// No artifact type can have such a step, but what the owner changed about its action can make it one. Nobody would
 /// ask for a hold, or whether anybody checked it.
 #[tokio::test]
 async fn a_schedule_merges_nothing() -> Result<()> {
@@ -3483,7 +3483,7 @@ async fn a_look_before_the_end_of_a_right_counts_and_moves_nothing() -> Result<(
     Ok(())
 }
 
-/// Orchard asked about the 30%, and then its kind cannot be used any more.
+/// Orchard asked about the 30%, and then its artifact type cannot be used any more.
 #[tokio::test]
 async fn a_flag_that_somebody_opened_stays_open_when_its_kind_is_gone() -> Result<()> {
     let mut menu = Menu::designed(&design(&block(STEPS))).await?;

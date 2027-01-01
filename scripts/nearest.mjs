@@ -75,8 +75,8 @@ export function nearest(root, packages, files, namesIn = () => []) {
     } else if (/^web\/(src|components|mock|tests|scripts)\/|^web\/[^/]+\.ts$/.test(file)) {
       add("Types: the page", node("web/scripts/typecheck.mjs"));
       if (/^web\/(src|mock|scripts)\//.test(file)) add("Tests: the page's unit tests", node("--test", "--test-reporter", "dot", "web/tests/unit/*.test.ts"));
-    } else if (/^kinds\/([^/]+)\//.test(file) && EVERY_KIND.includes(file.split("/")[1])) {
-      add(`Tests: the kind ${file.split("/")[1]}`, node(`kinds/${file.split("/")[1]}/check.mjs`));
+    } else if (/^artifact-types\/([^/]+)\//.test(file) && EVERY_KIND.includes(file.split("/")[1])) {
+      add(`Tests: the artifact type ${file.split("/")[1]}`, node(`artifact-types/${file.split("/")[1]}/check.mjs`));
     } else if (/^scripts\/[\w-]+?(\.test)?\.mjs$/.test(file) && text(file.replace(/(\.test)?\.mjs$/, ".test.mjs"))) {
       const test = file.replace(/(\.test)?\.mjs$/, ".test.mjs");
       add(`Tests: ${test}`, node("--test", test));

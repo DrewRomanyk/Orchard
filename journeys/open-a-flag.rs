@@ -2,7 +2,7 @@
 // Runs with: any
 // In Orchard: no, A local port, and to start a sandbox for a project's checks, with Node and Python
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
-//! another one has its number, and a small kind says what runs. The test turns the clock.
+//! another one has its number, and a small artifact type says what runs. The test turns the clock.
 
 mod logs_are_read;
 mod places;
@@ -174,7 +174,7 @@ fn another_choice_of_phases_leaves_the_flag_alone() {
 /// Wherever Orchard dies, the flag is written once for each step.
 #[test]
 fn a_stop_at_any_point_writes_a_step_once() {
-    for point in ["read for a flag", "a flag moves", "a kind did it"] {
+    for point in ["read for a flag", "a flag moves", "an artifact type did it"] {
         let shop = Shop::new();
         let host = shop.host();
         let task = shop.task(&host);
@@ -187,7 +187,7 @@ fn a_stop_at_any_point_writes_a_step_once() {
 
         Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", point)]);
         let wrote = shop.flag() == (true, 10);
-        assert_eq!(wrote, point == "a kind did it", "{point}");
+        assert_eq!(wrote, point == "an artifact type did it", "{point}");
         // What did not happen is tried again after a pause.
         shop.passes(5 * MINUTE, 0.01);
         let host = shop.host();
@@ -212,7 +212,10 @@ fn a_limit_that_was_crossed_while_orchard_was_away_turns_the_flag_off() {
     host.stop();
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
-    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    Orchard::dies(
+        &shop.place,
+        &[OFTEN, ("ORCHARD_DIE_AT", "an artifact type did it")],
+    );
     assert_eq!(shop.flag(), (true, 10));
 
     shop.passes(HOUR, 0.4);
@@ -268,11 +271,11 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     let says = text(&body["rollouts"][0]["says"]).to_owned();
     assert!(says.contains("is merged already"), "{says}");
     let mut other = body.clone();
-    other["rollouts"][0]["shown"] = "what its kind did before".into();
+    other["rollouts"][0]["shown"] = "what its artifact type did before".into();
     assert_eq!(
         host.refused(&to, &other).0,
         409,
-        "its kind does something else"
+        "its artifact type does something else"
     );
     host.tap(&to, &body);
     until_share(&shop, &host, &task, 10);
@@ -618,8 +621,8 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
     }
 }
 
-/// Orchard asked about a flag that somebody else opened, and then its kind must not run any more. The owner
-/// takes the yes back while Orchard is about to look, so the look fails with the kinds that it read before.
+/// Orchard asked about a flag that somebody else opened, and then its artifact type must not run any more. The owner
+/// takes the yes back while Orchard is about to look, so the look fails with the artifact types that it read before.
 #[test]
 fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     let shop = Shop::new();
@@ -756,7 +759,7 @@ fn until_told(host: &Orchard, questions: usize) -> Vec<String> {
     }
 }
 
-/// Going back ended the yes to each kind as well, so before this nobody can read the flag.
+/// Going back ended the yes to each artifact type as well, so before this nobody can read the flag.
 fn agrees_to_kinds_again(shop: &Shop, host: &Orchard) {
     let told = until_told(host, 1);
     assert!(told[0].contains("Nobody can say who has it"), "{told:?}");
@@ -975,7 +978,7 @@ fn a_flag_left_behind_is_allowed_again_alone() {
 
 fn links_a_flag_that_can_hang(shop: &Shop, host: &Orchard, task: &str) -> &'static str {
     let kind = agrees_to_a_flag_that_can_hang(shop, host);
-    // Two kinds know such a file, so this names the one.
+    // Two artifact types know such a file, so this names the one.
     let link = json!({ "kindId": kind, "theirs": shop.path("flags.json#menu").display().to_string(),
         "taskId": task, "role": "What it needs", "wants": [] });
     host.tap("/api/artifacts", &link);
@@ -1012,17 +1015,17 @@ fn a_flag_left_behind_is_read_also_from_a_slow_source() {
 /// Its program answers only once the file `hangs` is gone, and a second later if there is `slow`.
 fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     const KIND: &str = "cafe/slow-flag";
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/flag-file");
-    let folder = shop.place.data().join("kinds/slow-flag");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../artifact-types/flag-file");
+    let folder = shop.place.data().join("artifact-types/slow-flag");
     fs::create_dir_all(&folder).unwrap();
     for name in ["main.py", "file.py", "panel.html"] {
         fs::copy(from.join(name), folder.join(name)).unwrap();
     }
-    let kind = fs::read(from.join("kind.json")).unwrap();
+    let kind = fs::read(from.join("artifact-type.json")).unwrap();
     let mut kind: Value = serde_json::from_slice(&kind).unwrap();
     kind["name"] = KIND.into();
     kind["command"] = json!(["python3", "-B", "./slow.py"]);
-    fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
+    fs::write(folder.join("artifact-type.json"), kind.to_string()).unwrap();
     let program = format!(
         "import os, runpy, sys, time\nwhile os.path.exists({:?}):\n    time.sleep(0.05)\n\
          time.sleep(os.path.exists({:?}))\nsys.path.insert(0, '.')\nrunpy.run_path('./main.py', run_name='__main__')\n",
@@ -1037,16 +1040,16 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
 /// A number or log whose source changed at the time of its last line, or when the file `changed` says.
 fn add_dated_source(shop: &Shop, source: &str, kind_id: &str) {
     let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../kinds")
+        .join("../../artifact-types")
         .join(source);
-    let folder = shop.place.data().join("kinds/dated");
+    let folder = shop.place.data().join("artifact-types/dated");
     fs::create_dir_all(&folder).unwrap();
     fs::copy(from.join("main.mjs"), folder.join("main.mjs")).unwrap();
-    let kind = fs::read(from.join("kind.json")).unwrap();
+    let kind = fs::read(from.join("artifact-type.json")).unwrap();
     let mut kind: Value = serde_json::from_slice(&kind).unwrap();
     kind["name"] = kind_id.into();
     kind["command"] = json!(["node", "./dated.mjs"]);
-    fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
+    fs::write(folder.join("artifact-type.json"), kind.to_string()).unwrap();
     let program = r#"
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -1103,7 +1106,7 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
 }
 
 /// The owner puts things away while the source of a flag gives no answer. The test itself waits for 30
-/// seconds, and the program of a kind has 60.
+/// seconds, and the program of an artifact type has 60.
 #[test]
 fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
     let shop = Shop::new();
@@ -1359,7 +1362,7 @@ fn ends(shop: &Shop) -> Vec<String> {
     )
 }
 
-/// From a flag that everyone has to none, with the real kind and a shop that gets each change later.
+/// From a flag that everyone has to none, with the real artifact type and a shop that gets each change later.
 #[test]
 fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     let shop = Shop::new();
@@ -1491,7 +1494,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     assert_eq!(waits_for_owner(&host).len(), 1);
     host.stop();
 
-    dies("a kind did it");
+    dies("an artifact type did it");
     assert!(!has_flag(&shop));
     let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
     look_at_both(&host, &task);
@@ -1517,7 +1520,10 @@ fn a_restored_flag_waits_for_the_owner_after_an_interrupted_increase() {
     shop.passes(HOUR, 0.01);
     let file = shop.path("flags.json");
     let original = fs::read(&file).unwrap();
-    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    Orchard::dies(
+        &shop.place,
+        &[OFTEN, ("ORCHARD_DIE_AT", "an artifact type did it")],
+    );
     assert_eq!(shop.flag(), (true, 10));
     fs::write(file, original).unwrap();
 
@@ -1546,7 +1552,10 @@ fn an_interrupted_turn_off_is_retried_if_the_flag_is_on_again() {
     let file = shop.path("flags.json");
     let open = fs::read(&file).unwrap();
     shop.passes(HOUR, 0.4);
-    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    Orchard::dies(
+        &shop.place,
+        &[OFTEN, ("ORCHARD_DIE_AT", "an artifact type did it")],
+    );
     assert!(!shop.flag().0);
     fs::write(file, open).unwrap();
     shop.passes(5 * MINUTE, 0.01);
@@ -1759,7 +1768,7 @@ fn two_silent_sources_never_call_each_other_back() {
     look(&place);
     fs::write(shop.path("flags.json"), "?").unwrap();
     look(&flag);
-    // The Host looks around every 200 ms. Neither kind is due for a minute.
+    // The Host looks around every 200 ms. Neither artifact type is due for a minute.
     sleep(Duration::from_secs(1));
     let silent = looks();
     sleep(Duration::from_secs(3));

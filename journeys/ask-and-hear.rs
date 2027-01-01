@@ -2,7 +2,7 @@
 // Runs with: none
 // In Orchard: yes
 //! Some actions only ask for something, and what comes of it is known later: a comment asks a bot to
-//! merge, and its job does that or fails. The kind, its bot and the clock are stand-ins, and the clock
+//! merge, and its job does that or fails. The artifact type, its bot and the clock are stand-ins, and the clock
 //! moves only when a case says so.
 
 #[allow(dead_code)] // Each journey uses its own part of it.

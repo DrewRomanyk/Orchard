@@ -1422,7 +1422,7 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
         .fetch_one(&desk.raw)
         .await?;
     assert_eq!(whose, None, "the owner hears it");
-    // Somebody links it once more, under another kind and to a step of the other change.
+    // Somebody links it once more, under another artifact type and to a step of the other change.
     let phases = desk
         .store
         .task("home", &task)

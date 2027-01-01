@@ -252,7 +252,7 @@ export type ActOnArtifact = {
   retryOf?: string,
 };
 
-/** Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result. */
+/** Who wanted an action. `kind` is a proposal of the artifact type in a moment, such as an accepted result. */
 export type ActionBy = "owner" | "agent" | "lead" | "kind" | "rule";
 
 export type ActionRule = {
@@ -281,7 +281,7 @@ export type ActionRule = {
   when?: string,
   again?: Again,
   /**
-   * Why it does nothing now, such as that the files of its kind changed. Saving it again is the
+   * Why it does nothing now, such as that the files of its artifact type changed. Saving it again is the
    * yes that it needs.
    */
   rests?: string,
@@ -293,7 +293,7 @@ export type ActionRule = {
  * - `asks`: the owner has to answer.
  * - `declined`: the owner said no.
  * - `outdated`: it was not answered in time. `why` says what changed.
- * - `running`: the kind's program was asked. Nobody can take that back.
+ * - `running`: the artifact type's program was asked. Nobody can take that back.
  * - `did`, `refused`: what the program said.
  * - `asked`: the program did its part, and what was asked for comes later or not at all.
  * - `unsure`: nobody knows whether it happened. The owner has to settle it.
@@ -438,7 +438,7 @@ export type AgentTodo = {
 
 export type AgreeToKind = {
   requestId: string,
-  /** `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`. */
+  /** `Artifact type.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`. */
   shown: string,
   /** `KindOverride.number` beside them. The yes is for both. */
   override?: number,
@@ -640,20 +640,20 @@ export type Artifact = {
   more: boolean,
   /** The newest 100, the newest one first. */
   news: Array<ArtifactNews>,
-  /** What can be done here. For this artifact it counts instead of `Kind.actions`. */
+  /** What can be done here. For this artifact it counts instead of `Artifact type.actions`. */
   can: Array<KindAction>,
   /** The newest 50 and any older decisions waiting for the owner, newest first. */
   actions: Array<ArtifactAction>,
   /** What counts on each linked task, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
-  /** The fields of its kind with the owner's words for this place. */
+  /** The fields of its artifact type with the owner's words for this place. */
   kindFields: Array<KindField>,
   /**
    * Whether it contains each change that a linked task merged, those of open tasks first. Empty if
-   * its kind cannot tell, or if nothing was merged yet.
+   * its artifact type cannot tell, or if nothing was merged yet.
    */
   contains: Array<ChangeThere>,
-  /** What the kind's own panel gets besides the rest, as JSON. */
+  /** What the artifact type's own panel gets besides the rest, as JSON. */
   data: string,
   /** Its tasks that came back and for which a rule would do something now. */
   rulesRest: Array<RulesRest>,
@@ -661,10 +661,10 @@ export type Artifact = {
   kept: Array<KeptForPerson>,
   /** Only these whole values of `data` may open outside. The rest stays text. */
   dataLinks?: Array<string>,
-  /** Absent if the kind has none, or if its files changed. */
+  /** Absent if the artifact type has none, or if its files changed. */
   panel?: PanelAt,
   /**
-   * Since when Orchard compares anew, because the files of its kind changed. What happened right
+   * Since when Orchard compares anew, because the files of its artifact type changed. What happened right
    * before is not in the news.
    */
   beganAgainAt?: string,
@@ -687,9 +687,9 @@ export type Artifact = {
   hold?: MergeHold,
   id: string,
   kindId: string,
-  /** The kind's own ID of it. */
+  /** The artifact type's own ID of it. */
   theirs: string,
-  /** The title of its kind. */
+  /** The title of its artifact type. */
   kind: string,
   title: string,
   state: ArtifactState,
@@ -700,7 +700,7 @@ export type Artifact = {
   reading: number,
   fields: Array<ArtifactField>,
   /**
-   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * Its way from the beginning to the end, as its artifact type says it. Empty for an artifact type that names none,
    * and before the first reading.
    */
   steps: Array<ArtifactStep>,
@@ -711,7 +711,7 @@ export type Artifact = {
   unseen: number,
   icon?: string,
   link?: string,
-  /** Where it is, as its kind says it. */
+  /** Where it is, as its artifact type says it. */
   place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
@@ -795,7 +795,7 @@ export type ArtifactField = {
   title: string,
   type: FieldType,
   value?: string | number | boolean,
-  /** What to show for the value, if the kind has its own words for it. */
+  /** What to show for the value, if the artifact type has its own words for it. */
   valueTitle?: string,
   tone?: Tone,
 };
@@ -831,15 +831,15 @@ export type ArtifactLink = {
 export type ArtifactNews = {
   /** Goes up. `HandleNews` sends it back. */
   id: number,
-  /** Its name in `Kind.events`. `gone`, `gap` and those with a dot are Orchard's own. */
+  /** Its name in `Artifact type.events`. `gone`, `gap` and those with a dot are Orchard's own. */
   event: string,
-  /** The kind's words, such as "A check failed". */
+  /** The artifact type's words, such as "A check failed". */
   says: string,
   at: string,
   /** The reading that it came with. */
   reading: number,
   version?: string,
-  /** The values of the field in the words of the kind, if it is about one. */
+  /** The values of the field in the words of the artifact type, if it is about one. */
   was?: string | number | boolean,
   is?: string | number | boolean,
   /** As it was in that reading. */
@@ -868,9 +868,9 @@ export type ArtifactStep = {
 export type ArtifactSummary = {
   id: string,
   kindId: string,
-  /** The kind's own ID of it. */
+  /** The artifact type's own ID of it. */
   theirs: string,
-  /** The title of its kind. */
+  /** The title of its artifact type. */
   kind: string,
   title: string,
   state: ArtifactState,
@@ -881,7 +881,7 @@ export type ArtifactSummary = {
   reading: number,
   fields: Array<ArtifactField>,
   /**
-   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * Its way from the beginning to the end, as its artifact type says it. Empty for an artifact type that names none,
    * and before the first reading.
    */
   steps: Array<ArtifactStep>,
@@ -892,7 +892,7 @@ export type ArtifactSummary = {
   unseen: number,
   icon?: string,
   link?: string,
-  /** Where it is, as its kind says it. */
+  /** Where it is, as its artifact type says it. */
   place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
@@ -1007,7 +1007,7 @@ export type AskedState = "sending" | "asked" | "running" | "happened" | "failed"
  * Why Orchard does not ask again by itself: another version is there, another try would fail as
  * well, a condition of the rule does not hold, no rule let it happen, it was the last try, the
  * action, the place or the rule is another one, or the owner said how it went. `kind` is for the
- * action: other files of its kind, or something else that is different for the owner.
+ * action: other files of its artifact type, or something else that is different for the owner.
  */
 export type AskedStop = "new_version" | "real" | "condition" | "no_rule" | "last_try" | "kind" | "place" | "rule" | "settled";
 
@@ -1041,15 +1041,15 @@ export type Became = {
 };
 
 /**
- * Once it is open, the task has it as an artifact of this kind, and whatever the owner chose for that
- * kind counts for it.
+ * Once it is open, the task has it as an artifact of this artifact type, and whatever the owner chose for that
+ * artifact type counts for it.
  */
 export type Becomes = {
   kindId: string,
   title: string,
-  /** The program of the kind opens it. Otherwise GitHub's program `gh` does, or it is open already. */
+  /** The program of the artifact type opens it. Otherwise GitHub's program `gh` does, or it is open already. */
   opens: boolean,
-  /** Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`. */
+  /** Stands for how that artifact type opens it there, so a yes is one to exactly that. Only with `opens`. */
   shown?: string,
   /** What a rule of the owner lets happen there without another tap. */
   byItself: Array<ActsThen>,
@@ -1105,7 +1105,7 @@ export type BringBack = {
   leftOut: string,
 };
 
-/** Orchard copies this folder. The same kind again is an update. */
+/** Orchard copies this folder. The same artifact type again is an update. */
 export type BringKind = {
   requestId: string,
   /** The full path on the computer where Orchard runs. */
@@ -1670,7 +1670,7 @@ export type CouldWait = {
 };
 
 export type CreateChoice = {
-  /** The account, the kind and exactly what the actions in the sentence do. */
+  /** The account, the artifact type and exactly what the actions in the sentence do. */
   shown: string,
   who: WhoMay,
   draft: boolean,
@@ -1727,7 +1727,7 @@ export type DeclineWish = {
   wish: string,
 };
 
-/** What deleting does, in the words of its kind. */
+/** What deleting does, in the words of its artifact type. */
 export type DeleteFlag = {
   title: string,
   changes: string,
@@ -2147,7 +2147,7 @@ export type FixedInput = {
   title: string,
   /** `{version}` in it stands for the version on screen. */
   value: string | number | boolean,
-  /** What the kind calls this value. */
+  /** What the artifact type calls this value. */
   valueTitle?: string,
 };
 
@@ -2209,25 +2209,25 @@ export type Folders = {
   up?: string,
 };
 
-/** What the kinds say about a text that the owner pasted. */
+/** What the artifact types say about a text that the owner pasted. */
 export type Found = {
   found: Array<FoundArtifact>,
   /**
-   * What a kind said that is about this text and could not find it, one sentence each. Also if a
-   * kind waits for the owner's yes.
+   * What an artifact type said that is about this text and could not find it, one sentence each. Also if a
+   * artifact type waits for the owner's yes.
    */
   problems: Array<string>,
-  /** If nothing was found, why the kinds that were asked do not know this text. */
+  /** If nothing was found, why the artifact types that were asked do not know this text. */
   hints: Array<string>,
 };
 
 export type FoundArtifact = {
   kindId: string,
-  /** The kind's own ID of it. */
+  /** The artifact type's own ID of it. */
   theirs: string,
   title: string,
   link?: string,
-  /** Where it is, if the kind knows that. As in `ArtifactSummary.place`. */
+  /** Where it is, if the artifact type knows that. As in `ArtifactSummary.place`. */
   place?: string,
   /** If Orchard has it already. */
   artifactId?: string,
@@ -2252,8 +2252,8 @@ export type FreshProject = {
 };
 
 /**
- * Where something that the owner changed about a kind stands: for everywhere, or for this place.
- * What is in neither is the kind's.
+ * Where something that the owner changed about an artifact type stands: for everywhere, or for this place.
+ * What is in neither is the artifact type's.
  */
 export type FromYou = "everywhere" | "place";
 
@@ -2453,7 +2453,7 @@ export type Inbox = {
    */
   leftRuns: number,
   /**
-   * The kinds of artifacts whose files changed since the owner agreed, while something of them is
+   * The artifact types whose files changed since the owner agreed, while something of them is
    * linked. `GET /api/kinds` has them.
    */
   kinds: Array<string>,
@@ -2503,7 +2503,7 @@ export type InboxItem = {
   questions?: number,
   /** Of `approve_design`, if nobody reviewed the newest version. */
   unreviewed?: Unreviewed,
-  /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
+  /** Why somebody proposed the action, in the words of an agent or an artifact type. Show it as a quote. */
   why?: string,
   /** What the worker said or did last, while it is at work. */
   step?: LatestStep,
@@ -2772,7 +2772,7 @@ export type Kind = {
   /** The same for everybody. */
   everyone: boolean,
   /**
-   * What stands still without it. Only for a kind that can be taken out, which is one with
+   * What stands still without it. Only for an artifact type that can be taken out, which is one with
    * `copiedFrom`.
    */
   uses: Array<KindUse>,
@@ -2780,7 +2780,8 @@ export type Kind = {
   settings: Array<KindSetting>,
   /** What is different for the owner. It is already in `fields`, `actions` and `settings`. */
   override?: KindOverride,
-  /** The kind says of each artifact where it is, and something can be different there. */
+  rename?: string,
+  /** The artifact type says of each artifact where it is, and something can be different there. */
   place?: KindPlace,
   /** It can follow named parts, such as automatic checks. */
   parts?: KindParts,
@@ -2826,7 +2827,7 @@ export type KindAction = {
   /** Whole conditions under one name, for a rule by itself. `SetRule.when` names one. */
   choices: Array<KindChoice>,
   /**
-   * Stands for this action as it is here: the files of its kind, and what the owner changed about
+   * Stands for this action as it is here: the files of its artifact type, and what the owner changed about
    * it. `ActOnArtifact` and `SetRule` send it back, so a yes is one to these words.
    */
   shown: string,
@@ -2848,7 +2849,7 @@ export type KindAction = {
    * with each question and each rule. Until that is known, only the owner's own tap does it.
    */
   unsure?: string,
-  /** Why nobody can do it, such as that the kind lost what it needs. */
+  /** Why nobody can do it, such as that the artifact type lost what it needs. */
   rests?: string,
   /** It ends a draft, so it is always the owner's own tap. Offer no rule for it. */
   onlyYou?: boolean,
@@ -2930,7 +2931,7 @@ export type KindOverride = {
   /** What it changes, a sentence for each. */
   changes: Array<string>,
   /**
-   * What does not fit the kind any more. Only that counts for nothing, and nothing else takes its
+   * What does not fit the artifact type any more. Only that counts for nothing, and nothing else takes its
    * place.
    */
   rests: Array<OverrideProblem>,
@@ -2943,7 +2944,7 @@ export type KindOverride = {
 export type KindParts = {
   /** What it calls one of them. */
   title: string,
-  /** The kind's words for `AskedOutside.outcome`. */
+  /** The artifact type's words for `AskedOutside.outcome`. */
   outcomes: {
   [key in string]: string },
 };
@@ -2971,13 +2972,13 @@ export type Kinds = {
   /** These come first, because something is to be done about them. */
   refused: Array<Refused>,
   /**
-   * Kinds that are not there any more, while artifacts of them are linked. They stay as they
+   * Artifact types that are not there any more, while artifacts of them are linked. They stay as they
    * were read last.
    */
   missing: Array<string>,
   attached: Array<Kind>,
   /**
-   * A folder with a `kind.json` in here is attached as well when the page asks again. Its program
+   * A folder with a `artifact-type.json` in here is attached as well when the page asks again. Its program
    * does not run before the owner agrees.
    */
   folder: string,
@@ -3289,7 +3290,7 @@ export type LinkArtifact = {
   place?: string,
   taskId: string,
   role: string,
-  /** The events that are not here come as the kind suggests. */
+  /** The events that are not here come as the artifact type suggests. */
   wants: Array<Wanted>,
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
@@ -3476,7 +3477,7 @@ export type MergeHold = {
   own?: OwnHold,
   /**
    * What holds it where it is and who set that, in words of others, or which other artifact in
-   * Orchard knows of a hold on the same change. Empty if its kind does not say.
+   * Orchard knows of a hold on the same change. Empty if its artifact type does not say.
    */
   there?: string,
 };
@@ -3510,7 +3511,7 @@ export type Message = {
   hasIt?: boolean,
 };
 
-/** `artifact` is news of a linked artifact, in the words of its kind and of others. */
+/** `artifact` is news of a linked artifact, in the words of its artifact type and of others. */
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question" | "artifact";
 
 export type Model = {
@@ -4513,7 +4514,7 @@ export type PullRequest = {
    */
   stays?: StaysThere,
   /**
-   * How the kind in `sends.becomes` opens it, with everything that the owner changed about that
+   * How the artifact type in `sends.becomes` opens it, with everything that the owner changed about that
    * for this place. What is `fixed` there is so in `title`, `text` and `draft`, and nobody can
    * change it. Absent if GitHub's program `gh` opens it, or if it is open already.
    */
@@ -4694,12 +4695,12 @@ export type Refused = {
   why: string,
 };
 
-/** The kind is as its maker made it again. */
+/** The artifact type is as its maker made it again. */
 export type RemoveOverride = {
   requestId: string,
   /** `KindOverride.number` on screen. */
   after: number,
-  /** `Kind.shown` on screen. */
+  /** `Artifact type.shown` on screen. */
   files: string,
 };
 
@@ -5009,7 +5010,7 @@ export type RolloutPlan = {
   missing: Array<string>,
   cleanUp: string,
   /**
-   * Stands for what the kind of the flag does for it. It is there once nothing is missing, and
+   * Stands for what the artifact type of the flag does for it. It is there once nothing is missing, and
    * `ReadPlan` sends it back.
    */
   shown?: string,
@@ -5088,7 +5089,7 @@ export type RuleHere = {
 export type RuleWould = {
   id: string,
   title: string,
-  /** What is different after it, in the words of its kind. */
+  /** What is different after it, in the words of its artifact type. */
   changes?: string,
   artifactId?: string,
   /** The title of that. */
@@ -5098,7 +5099,7 @@ export type RuleWould = {
 };
 
 /**
- * Who may trigger the actions of a kind in a project. Where there is no rule, only the owner may.
+ * Who may trigger the actions of an artifact type in a project. Where there is no rule, only the owner may.
  * It holds for what goes through Orchard. Say so beside it: an agent with a sign-in of its own can
  * act past it.
  */
@@ -5106,7 +5107,7 @@ export type Rules = {
   rules: Array<ActionRule>,
   /**
    * What the owner lets somebody do everywhere or at a place, where the project has no choice of
-   * its own. It stands in `Kind.override`.
+   * its own. It stands in `Artifact type.override`.
    */
   everywhere: Array<RuleEverywhere>,
 };
@@ -5422,7 +5423,7 @@ export type Sends = {
    */
   standsOn?: string,
   /**
-   * The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
+   * The artifact type whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
    * this opens nothing new.
    */
   becomes?: Becomes,
@@ -5482,7 +5483,7 @@ export type SentPullRequest = {
   beforeYes: boolean,
   /** The save whose files it has, as in `PhaseResult.commit`. */
   work: string,
-  /** It is open, and a kind that the owner allowed did not find it yet. Orchard tries again. */
+  /** It is open, and an artifact type that the owner allowed did not find it yet. Orchard tries again. */
   notLinked: boolean,
   /** The right of the owner that sent it without a tap, in the words that they said yes to. */
   allowedBy?: string,
@@ -5657,7 +5658,7 @@ export type SetOverride = {
   text: string,
   /** `KindOverride.number` on screen, and 0 if there was none. */
   after: number,
-  /** `Kind.shown` on screen. */
+  /** `Artifact type.shown` on screen. */
   files: string,
 };
 
@@ -6057,7 +6058,7 @@ export type TakeBackAccepts = {
 
 export type TakeBackKind = {
   requestId: string,
-  /** `Kind.yes_at` on screen. */
+  /** `Artifact type.yes_at` on screen. */
   at: string,
 };
 
@@ -6068,9 +6069,9 @@ export type TakeBackReader = {
 /** It also takes back the yes. */
 export type TakeOutKind = {
   requestId: string,
-  /** `Kind.shown` on screen. If it is the one of `newer`, only that copy goes, and the yes stays. */
+  /** `Artifact type.shown` on screen. If it is the one of `newer`, only that copy goes, and the yes stays. */
   shown: string,
-  /** The `id` of each of `Kind.uses` on screen. Nothing else of it is compared. */
+  /** The `id` of each of `Artifact type.uses` on screen. Nothing else of it is compared. */
   uses: Array<string>,
 };
 
@@ -6575,8 +6576,8 @@ export type UpstreamAt = {
   repository: string,
   branch: string,
   /**
-   * Who opens its pull requests: the ID of a kind that can, or `gh`. Absent lets Orchard take
-   * the only kind that can, and otherwise `gh`.
+   * Who opens its pull requests: the ID of an artifact type that can, or `gh`. Absent lets Orchard take
+   * the only artifact type that can, and otherwise `gh`.
    */
   opens?: string,
 };
@@ -6648,7 +6649,7 @@ export type WaitsThere = {
   others: number,
 };
 
-/** How a task wants one event. `event` is one of `Kind.events`. */
+/** How a task wants one event. `event` is one of `Artifact type.events`. */
 export type Wanted = {
   event: string,
   how: How,
