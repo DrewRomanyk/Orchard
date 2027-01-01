@@ -1125,6 +1125,14 @@ async fn review_task(desk: &Desk) -> Result<(String, Vec<String>)> {
 }
 
 async fn review_design(desk: &Desk, design: &str) -> Result<(String, Vec<String>)> {
+    review_with_report(desk, design, Some(false)).await
+}
+
+async fn review_with_report(
+    desk: &Desk,
+    design: &str,
+    report: Option<bool>,
+) -> Result<(String, Vec<String>)> {
     let reviewers = ["Code", "Tests", "Docs"];
     let steps = ["Build", "Code", "Tests", "Docs", "Report"].map(|name| {
         let parallel = reviewers.contains(&name);
@@ -1141,11 +1149,20 @@ async fn review_design(desk: &Desk, design: &str) -> Result<(String, Vec<String>
             skills: &[],
         }
     });
-    let optional = reviewers.map(|name| Optional {
-        part: Part::Step,
-        name: name.into(),
-        worth: name.into(),
-    });
+    let optional: Vec<_> = reviewers
+        .into_iter()
+        .chain((report == Some(true)).then_some("Report"))
+        .map(|name| Optional {
+            part: Part::Step,
+            name: name.into(),
+            worth: name.into(),
+        })
+        .collect();
+    let steps = if report.is_none() {
+        &steps[..4]
+    } else {
+        &steps[..]
+    };
     let new = NewTask {
         project: &desk.project,
         title: "Three reviews",
@@ -1153,7 +1170,7 @@ async fn review_design(desk: &Desk, design: &str) -> Result<(String, Vec<String>
         design,
         workflow: "feature",
         snapshot: "{}",
-        phases: &steps,
+        phases: steps,
         initiative: None,
         optional: &optional,
         advice: &[],
@@ -2182,5 +2199,100 @@ async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice(
         )
         .await?;
     assert!(matches!(replay, Tapped::Repeat(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_review_that_finishes_the_group_survives_leaving_out_a_later_step() -> Result<()> {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Report {
+        None,
+        Accepted,
+        Off,
+        SwitchedOff,
+        Skipped,
+    }
+    for [first, last] in [[2, 1], [1, 2]] {
+        for report in [
+            Report::Skipped,
+            Report::None,
+            Report::Accepted,
+            Report::Off,
+            Report::SwitchedOff,
+        ] {
+            let desk = Desk::open().await?;
+            let store = &desk.store;
+            let (task, ids) =
+                review_with_report(&desk, "", (report != Report::None).then_some(true)).await?;
+            let mut choices = selected(true).to_vec();
+            choices[2].on = false;
+            if report != Report::None {
+                choices.push(Chosen {
+                    part: Part::Step,
+                    name: "Report".into(),
+                    on: report != Report::Off,
+                });
+            }
+            done(approves(&desk, &task, &choices, None).await?);
+            let run = |i| desk.start_from(&task, i, "built");
+            let build = done(desk.start_from(&task, 0, "main").await?);
+            store.lease(&build.worker, order_policy()).await?;
+            ends(&desk, &build, "built", true).await?;
+            let mut final_id = String::new();
+            for i in [first, last] {
+                let review = done(run(i).await?);
+                store.lease(&review.worker, order_policy()).await?;
+                final_id = accept_review(&desk, &review, false).await?;
+            }
+            let line = || async {
+                store
+                    .task("home", &task)
+                    .await
+                    .map(|view| view.unwrap().lines.remove(0))
+            };
+            match report {
+                Report::Accepted => {
+                    let later = done(run(3).await?);
+                    store.lease(&later.worker, order_policy()).await?;
+                    final_id = ends(&desk, &later, "built", true).await?;
+                }
+                Report::SwitchedOff => {
+                    choices.last_mut().unwrap().on = false;
+                    done(approves(&desk, &task, &choices, None).await?);
+                }
+                Report::Skipped => {
+                    let rest = line().await?.rest.unwrap();
+                    assert_eq!(rest.result, final_id);
+                    assert_eq!(rest.phases, [ids[4].clone()]);
+                    done(store.leave_out(tap(), &task, &rest).await?);
+                }
+                Report::Off | Report::None => {}
+            }
+            let now = line().await?;
+            assert_eq!(now.result.as_ref(), Some(&final_id), "{last} {report:?}");
+            if let Some(left) = now.left_out {
+                assert_eq!(left.rest.phases, [ids[4].clone()]);
+                done(store.bring_back(tap(), &task, &left.id).await?);
+                assert_eq!(line().await?.rest.unwrap().result, final_id);
+            } else {
+                let phases = desk.phases(&task).await?;
+                let at = phases
+                    .iter()
+                    .position(|p| p.3.as_ref() == Some(&final_id))
+                    .unwrap();
+                let later = &phases[at + 1..];
+                let results: Vec<_> = later.iter().filter_map(|p| p.3.clone()).collect();
+                let saves: Vec<_> = later.iter().map(|p| (p.0.clone(), p.2)).collect();
+                let undo = Undoes {
+                    publication: if report == Report::SwitchedOff { 2 } else { 1 },
+                    results: &results,
+                    saves: &saves,
+                    ..Undoes::default()
+                };
+                done(store.reopen(tap(), &final_id, undo, "Again").await?);
+            }
+            assert!(line().await?.result.is_none(), "{last} {report:?}");
+        }
+    }
     Ok(())
 }

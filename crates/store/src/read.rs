@@ -641,6 +641,8 @@ pub struct LineView {
     pub is_merged: bool,
     /// The merge counts for order. The work itself can be open again.
     pub merge_settled: bool,
+    /// The accepted result that would count if the owner leaves out the remaining steps.
+    pub ending: Option<String>,
     /// Its accepted result. `None` if the design left it out.
     pub result: Option<String>,
     /// What was sent to the place of the project.
@@ -2677,7 +2679,9 @@ impl ResultView {
 /// The changes of a task, each with what became of it.
 async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
     let rows = sqlx::query(
-        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out
+        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out,
+            (SELECT e.result FROM step_results e WHERE e.space=l.space AND e.line=l.id
+                ORDER BY e.position DESC LIMIT 1) AS ending
         FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
     )
     .bind(space)
@@ -2701,6 +2705,7 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
             is_out,
             is_merged: merge.current(),
             merge_settled: merge.settled(),
+            ending: row.try_get("ending")?,
             result: result.filter(|_| !is_out).map(str::to_owned),
             sending: sending(tx, space, &id).await?,
             left_out: left_out(tx, space, &id).await?,

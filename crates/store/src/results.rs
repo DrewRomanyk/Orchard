@@ -1106,33 +1106,18 @@ impl Proposal {
     ) -> Result<()> {
         // The acceptance triggers read task_results during this update, before result_decisions exists.
         let turn = tick(tx).await?;
-        let mut finished_review = 0;
-        if decided.verdict == "accepted" {
-            let steps: Vec<(String, bool)> = sqlx::query_as(
-                "SELECT f.phase, f.accepted OR f.left_out FROM phases p
-                JOIN phase_facts f ON f.space=p.space AND f.line=p.line
-                WHERE p.space=? AND p.id=? AND p.parallel=1",
-            )
-            .bind(space)
-            .bind(&self.phase)
-            .fetch_all(&mut *tx)
-            .await?;
-            if orchard_core::accept::finishes(
-                &self.phase,
-                steps.iter().map(|(id, over)| (id.as_str(), *over)),
-            ) {
-                finished_review = turn;
-            }
-        }
         sqlx::query(
-            "UPDATE results SET decision=?, decided_by=?, note=?, despite_checks=?, finished_review=?,
+            "UPDATE results SET decision=?, decided_by=?, note=?, despite_checks=?,
+            finished_review=CASE WHEN EXISTS (
+                SELECT 1 FROM phases p WHERE p.space=results.space AND p.id=results.phase AND p.parallel=1
+            ) THEN ? ELSE 0 END,
             decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE space=? AND id=?",
         )
         .bind(decided.verdict)
         .bind(decided.by)
         .bind(decided.note)
         .bind(decided.despite_checks)
-        .bind(finished_review)
+        .bind(if decided.verdict == "accepted" { turn } else { 0 })
         .bind(space)
         .bind(result)
         .execute(&mut *tx)

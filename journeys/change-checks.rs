@@ -1105,7 +1105,7 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
         DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
         DROP TRIGGER access_accepted; DROP TRIGGER access_skipped; DROP TRIGGER access_done;
         DROP VIEW accepted_tasks; DROP VIEW link_phases; DROP VIEW check_states; DROP VIEW task_results; DROP VIEW phase_facts;
-        DROP VIEW unfinished_reviews; ALTER TABLE phases DROP COLUMN parallel;
+        DROP VIEW left_out_now; DROP VIEW step_results; DROP VIEW unfinished_reviews; ALTER TABLE phases DROP COLUMN parallel;
         ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
         PRAGMA user_version = 22;";

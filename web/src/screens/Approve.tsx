@@ -133,13 +133,16 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
   const lines = task.changes?.map(({ id }) => ofChange(task, id)) ?? [ofChange(task, undefined)];
-  const endings = lines.flatMap((one) => {
-    const last = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id)).at(-1);
-    return last && "result" in last && last.result && last.result.id === one.afterEnding?.endsWith && one.afterEnding ? [{ after: one.afterEnding, change: one.change }] : [];
-  });
   const preview = useRead(paths.read.approvalPlan(task.id, steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
   const plan = preview.value;
   const open = plan?.open ?? [];
+  const endings = lines.flatMap((one) => {
+    const after = one.afterEnding;
+    if (!plan || !after) return [];
+    const here = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id));
+    if (here.some(({ id }) => open.includes(id))) return [];
+    return here.some((p) => "result" in p && p.result?.id === after.endsWith) ? [{ after, change: one.change }] : [];
+  });
   const copies = (plan?.copies ?? []).map(({ title, steps: ids }) => ({
     title, steps: ids.flatMap((id) => steps.find((step) => step.id === id) ?? []),
   }));

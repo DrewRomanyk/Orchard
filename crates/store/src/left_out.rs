@@ -204,15 +204,23 @@ pub(crate) async fn rest(
         .iter()
         .take_while(|(_, _, result, _)| result.is_some());
     let (done, left) = phases.split_at(done.count());
-    let Some((_, publication, Some(result), _)) = done.last() else {
+    let Some((phase, publication, _, _)) = done.last() else {
         return Ok(None);
     };
     if left.is_empty() || !left.iter().all(|(.., can)| *can) {
         return Ok(None);
     }
+    let result = sqlx::query_scalar("SELECT result FROM step_results WHERE space=? AND phase=?")
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(result) = result else {
+        return Ok(None);
+    };
     Ok(Some(Rest {
         publication: *publication,
-        result: result.clone(),
+        result,
         phases: left.iter().map(|(phase, ..)| phase.clone()).collect(),
         last: sqlx::query_scalar(
             "SELECT o.id FROM left_out o JOIN results r ON r.space=o.space AND r.id=o.result

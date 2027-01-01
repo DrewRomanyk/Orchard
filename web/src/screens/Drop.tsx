@@ -8,11 +8,12 @@ import { Act, Field, OldWords, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead, useWords } from "../ui/use.ts";
+import { lastOf } from "../ui/way.ts";
 import { isFinished, isRunning, list } from "../ui/words.ts";
 import { approved, designChanged, undecided } from "./facts.ts";
 
 /** The accepted result of the whole task, if every phase has one or was left out. */
-export const delivered = ({ phaseDetails, acceptedResult }: Task) => (phaseDetails.every(isFinished) ? acceptedResult ?? phaseDetails.findLast((p) => p.status === "done")?.result?.id : undefined);
+export const delivered = (task: Task) => (task.phaseDetails.every(isFinished) ? task.acceptedResult ?? lastOf(task)?.result?.id : undefined);
 
 /** The phase whose accepted result is in the open pull request. More work there begins with opening it again. */
 export function inPull(task: Task) {

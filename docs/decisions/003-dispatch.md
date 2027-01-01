@@ -116,6 +116,7 @@ A workflow may put two to four read-only reviews in a phase marked `parallel`. E
 - The same tap names every start and the most runs. With *n* reviewers and *t* shared tries there can be at most *n × (1 + t)* review runs from that approval. A retry of just one failed run spends a try too.
 - Every reviewer starts from the same accepted commit in its own conversation and folder. Each start consumes its permission in the transaction that records the worker. A limit holds that account. A stopped, missing or interrupted reviewer leaves the group incomplete.
 - No reviewer gets another member's result. No later step starts until every enabled reviewer has an accepted result.
+- The last acceptance in the group supplies its result. If the owner leaves out later steps, all reviewers still count as accepted, including those listed after the reviewer who finished last.
 - The owner sends findings from the group back together. One repair spends one shared try, including one new review by each member of that group. They read the difference and their own earlier findings. No tap authorizes a different group or another plan.
 
 ### A failed check goes back

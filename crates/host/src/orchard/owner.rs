@@ -70,19 +70,16 @@ fn earlier_result(view: &store::OneChange) -> Option<&store::ResultView> {
     if view.summary.line().only_reads {
         return None;
     }
-    let last = view
-        .summary
+    let id = view
+        .line
+        .ending
+        .as_ref()
+        .filter(|id| Some(*id) != view.line.result.as_ref())?;
+    view.summary
         .phases
         .iter()
-        .rev()
-        .filter(|phase| !phase.designs)
-        .find_map(|phase| {
-            phase
-                .result
-                .as_ref()
-                .filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted))
-        })?;
-    (view.line.result.as_ref() != Some(&last.id)).then_some(last)
+        .filter_map(|p| p.result.as_ref())
+        .find(|r| r.id == *id)
 }
 
 fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {

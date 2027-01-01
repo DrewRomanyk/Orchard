@@ -1045,6 +1045,8 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
             "VIEW accepted_tasks",
             "VIEW task_results",
             "VIEW phase_facts",
+            "VIEW left_out_now",
+            "VIEW step_results",
             "VIEW unfinished_reviews",
         ] {
             place.rows(&format!("DROP {old}"));
