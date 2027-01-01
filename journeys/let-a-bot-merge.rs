@@ -530,13 +530,73 @@ fn a_rule_without_checks_or_a_reviewer_still_needs_the_owner() {
             "{}",
             now["fields"]
         );
-        assert!(host.task(&doors.task)["merging"].is_null());
+        let merging = &host.task(&doors.task)["merging"];
+        if missing == "unreviewed" {
+            assert_eq!(merging, "It merges by itself once a reviewer approves.");
+        } else {
+            assert!(merging.is_null());
+        }
         assert!(asks(), "{missing} without a hold");
         assert!(doors.orders(42).is_empty());
         host.tap(&format!("{at}/act"), &doors.yes(&at));
         assert_eq!(doors.orders(42), ["/merge"]);
         assert!(doors.host.stop().success());
     }
+}
+
+#[test]
+fn home_still_asks_when_the_owner_left_a_push_without_an_answer() {
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+    let mut doors = Doors::demo();
+    let host = &doors.host;
+    let project = format!(
+        "/api/projects/{}",
+        text(&host.get("/api/projects")[0]["id"])
+    );
+    doors.task = accepted_task(host, &project);
+    doors.change_at(42, |one| {
+        one["labels"] = json!(["Do-Not-Merge"]);
+        one["unreviewed"] = true.into();
+    });
+    let at = doors.add(42);
+    let look = || host.tap(&format!("{at}/look"), &json!({}));
+    let now = look();
+    host.tap(
+        &format!("{project}/rules"),
+        &json!({
+            "kindId":"orchard/pull-request","action":"merge","artifactId":now["id"],
+            "who":"by_itself","conditions":[{"field":"approvals","atLeast":1}],"input":[],
+            "shown":doors.yes(&at)["shown"],"number":rule(&now,"merge")["number"]
+        }),
+    );
+    doors.labels(42, &[]);
+    let open = look();
+    let asks = || asks_for_merge(host, &doors.task, 42);
+    assert!(asks());
+    let database = doors.file("data").join("private/orchard.db");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut db = SqliteConnectOptions::new().filename(database).connect().await.unwrap();
+        let changed = sqlx::query("INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
+                parent,files,author,title,text,credit,at,sent_by,commit_id,state,onto,branch_there,request_there,unsure_since,let_be,line)
+            SELECT space,'left',task,result,'github','github.com','ridgeline/doors',0,'main','orchard/x',
+                'base',files,'Owner','Doors','','',1,'owner',?,'half',42,'yes','maybe',1,1,line
+            FROM task_results WHERE task=? AND NOT is_out")
+            .bind(text(&open["version"])).bind(&doors.task).execute(&mut db).await.unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    });
+    for approved in [false, true] {
+        doors.change_at(42, |one| one["unreviewed"] = (!approved).into());
+        look();
+        assert_eq!(
+            host.task(&doors.task)["merging"],
+            "Orchard is still checking what reached GitHub."
+        );
+        assert!(asks(), "after leaving the push, approved={approved}");
+        assert!(doors.orders(42).is_empty());
+    }
+    host.tap(&format!("{at}/act"), &doors.yes(&at));
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert!(doors.host.stop().success());
 }
 
 #[test]

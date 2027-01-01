@@ -222,7 +222,7 @@ fn merge_by_rule(
         {
             "Orchard is waiting for a review before it can merge.".into()
         }
-        MergeWhen::Review | MergeWhen::Conditions | MergeWhen::Unrequested => {
+        MergeWhen::Review | MergeWhen::Conditions => {
             let mut why = vec![];
             for condition in one
                 .rule
@@ -230,6 +230,7 @@ fn merge_by_rule(
                 .conditions
                 .iter()
                 .filter(|c| c.holds(&one.fields) != Some(true))
+                .chain(one.unrequested_approval(kind, after))
             {
                 let words = condition_words(condition, fields);
                 if !why.contains(&words) {
@@ -1619,7 +1620,7 @@ mod tests {
     #[test]
     fn a_rule_can_merge_even_if_nobody_requested_the_approval() {
         let kind = store::OfKind::default();
-        for merging in [Merging::Free, Merging::Unreviewed] {
+        for merging in [Merging::Free, Merging::Unreviewed, Merging::Sending] {
             for (asked, owner) in [(0., true), (1., false)] {
                 let mut one = merge_rule();
                 one.standing.merging = merging;
@@ -1630,10 +1631,14 @@ mod tests {
                 assert!(preview.rule.is_some());
                 assert_eq!(
                     preview.says,
-                    "It merges by itself once a reviewer approves."
+                    if merging == Merging::Sending {
+                        "Orchard is still checking what reached GitHub."
+                    } else {
+                        "It merges by itself once a reviewer approves."
+                    }
                 );
                 assert_eq!(
-                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, None),
+                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, None, false),
                     owner
                 );
             }
@@ -1685,7 +1690,7 @@ mod tests {
                     ("draft".into(), Value::YesNo(draft)),
                 ]);
                 let owner =
-                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, progress);
+                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, progress, false);
                 assert_eq!(owner, state.is_none(), "{rule} draft={draft}");
                 let manual = super::super::sending::needs_merge(&fields) && owner;
                 for by_hand in [false, true] {
@@ -1732,7 +1737,8 @@ mod tests {
         assert!(store::RuleHere::owner_next(
             std::slice::from_ref(&one),
             &kind,
-            None
+            None,
+            false
         ));
         one.fields
             .insert("checks".into(), Value::Text("none".into()));
@@ -1744,7 +1750,7 @@ mod tests {
             merge_by_rule(&one, &kind, &[], one.standing.merging, None),
             None
         );
-        assert!(store::RuleHere::owner_next(&[one], &kind, None));
+        assert!(store::RuleHere::owner_next(&[one], &kind, None, false));
     }
 
     #[test]

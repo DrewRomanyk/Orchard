@@ -115,8 +115,6 @@ pub enum MergeWhen {
     Now,
     Retry,
     Conditions,
-    /// The rule can merge on approvals, but nobody has asked for them. Home still asks the owner.
-    Unrequested,
     Checks,
     Review,
     Push,
@@ -127,11 +125,45 @@ impl RuleHere {
         rules: &[Self],
         kind: &OfKind,
         progress: Option<crate::ActionProgress>,
+        left_push: bool,
     ) -> bool {
+        // What Home needs from the owner is independent of the first wait named on the page.
         progress.is_none()
-            && rules
-                .iter()
-                .all(|one| matches!(one.merge_when(kind), None | Some(MergeWhen::Unrequested)))
+            && rules.iter().all(|one| {
+                let at = one.standing.merging;
+                one.merge_when(kind).is_none()
+                    || one.unrequested_approval(kind, at).is_some()
+                    || at == Merging::Sending && left_push
+            })
+    }
+
+    fn requested(&self) -> bool {
+        ["reviews_awaited", "asked_without_approval"]
+            .iter()
+            .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.))
+    }
+
+    /// A review in Orchard can already satisfy the kind, but never replaces
+    /// a condition on approvals that the owner put on the rule itself.
+    pub fn unrequested_approval<'a>(
+        &'a self,
+        kind: &'a OfKind,
+        after: Merging,
+    ) -> Option<&'a Condition> {
+        if self.requested() {
+            return None;
+        }
+        let of_kind = kind
+            .merge
+            .iter()
+            .filter(|_| after == Merging::Unreviewed)
+            .flat_map(|merge| &merge.reviewed);
+        self.rule
+            .choice
+            .conditions
+            .iter()
+            .chain(of_kind)
+            .find(|one| &*one.of.key() == "approvals" && one.holds(&self.fields) != Some(true))
     }
 
     pub fn merge_when(&self, kind: &OfKind) -> Option<MergeWhen> {
@@ -164,29 +196,19 @@ impl RuleHere {
             part,
         );
         let checks = self.fields.get("checks");
-        let requested = ["reviews_awaited", "asked_without_approval"]
-            .iter()
-            .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.));
         let by_rule = match may {
             Ok(_) => MergeWhen::Now,
             Err(No::Pause | No::TooSoon) => MergeWhen::Retry,
             Err(No::Condition(_)) => {
-                let mut wait = MergeWhen::Conditions;
-                for condition in choice
-                    .conditions
-                    .iter()
-                    .filter(|c| c.holds(&self.fields) != Some(true))
+                if matches!(checks, Some(Value::Text(value)) if value == "none")
+                    && choice.conditions.iter().any(|condition| {
+                        matches!(&*condition.of.key(), "checks" | "checks_ended_well")
+                            && condition.holds(&self.fields) != Some(true)
+                    })
                 {
-                    match &*condition.of.key() {
-                        "checks" | "checks_ended_well" if matches!(checks,Some(Value::Text(value)) if value == "none") =>
-                        {
-                            return None;
-                        }
-                        "approvals" if !requested => wait = MergeWhen::Unrequested,
-                        _ => {}
-                    }
+                    return None;
                 }
-                wait
+                MergeWhen::Conditions
             }
             _ => return None,
         };
@@ -195,8 +217,10 @@ impl RuleHere {
             Merging::Sending => Some(MergeWhen::Push),
             Merging::Unchecked => matches!(checks, Some(Value::Text(value)) if value == "waiting")
                 .then_some(MergeWhen::Checks),
-            Merging::Unreviewed if by_rule == MergeWhen::Unrequested => Some(by_rule),
-            Merging::Unreviewed => requested.then_some(MergeWhen::Review),
+            Merging::Unreviewed if self.unrequested_approval(kind, after).is_some() => {
+                Some(MergeWhen::Conditions)
+            }
+            Merging::Unreviewed => self.requested().then_some(MergeWhen::Review),
             Merging::OnOpen
             | Merging::Out
             | Merging::OnAnother
