@@ -952,6 +952,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- The artifacts of its numbers, in the order of the schedule.
     numbers TEXT NOT NULL CHECK (json_valid(numbers)),
     schedule TEXT NOT NULL,
+    -- NULL keeps the whole task, including every approval from before a flag could name changes.
+    required_lines TEXT CHECK (json_valid(required_lines) OR required_lines IS NULL),
     says TEXT NOT NULL,
     digest TEXT NOT NULL,
     set_by TEXT NOT NULL,

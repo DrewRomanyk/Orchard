@@ -5140,6 +5140,10 @@ export type Rollout = {
   was?: string,
   /** Since when `now` is so. */
   since?: string,
+  /** A deployment could not be confirmed, also after the last step. */
+  placeWarning?: string,
+  /** When the place last answered, if it ever did. */
+  placeReadAt?: string,
   /** When Orchard does what `now` ends with. */
   nextAt?: string,
   asks?: RolloutAsks,

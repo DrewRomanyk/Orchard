@@ -29,6 +29,9 @@ clean up: 14 days after everyone has it
 
 ## The right
 
+- **A flag can open before the task is done.** In a design with several changes, `needs` names the ones the flag uses. The sentence names them and everything they stand on. The right keeps their lines from this approval, so another change with the same title cannot take their place. An earlier approval that said `this change` still waits for the whole task.
+- **An increase needs a current answer for every one of those changes.** Orchard checks the accepted work, its merge and what runs in the named place again just before it moves. An unknown answer holds the increase. Turning off needs none of this. Finishing the schedule still waits for every change, so opening early never starts cleanup or permits deletion early.
+
 - **It is a right of its own,** kept as one row with the block that was approved. It is for this version of the design, this flag, these steps and the actions of the kind as they were then.
 - **It can come after the approval,** because a flag is often made only by the change itself. Until then the page says what is missing. It is the same sentence and the same tap, and it counts only for the approval of the newest version.
 - **Only Orchard uses it.** As long as it counts, no rule of the owner, no Lead and no worker moves this flag.
