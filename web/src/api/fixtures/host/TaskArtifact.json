@@ -80,6 +80,193 @@
       "whySince": "2026-12-21T22:20:00Z"
     },
     "asksAgain": true,
+    "conversations": [
+      {
+        "comments": [
+          {
+            "at": "2026-12-21T22:20:00Z",
+            "by": "Kim",
+            "byId": "kim",
+            "edited": false,
+            "id": "r1",
+            "link": "https://shop.test/new-menu#r1",
+            "olderVersion": "8b0c",
+            "ours": false,
+            "place": "src/menu.ts:12",
+            "replyTo": "r0",
+            "sort": "Remark",
+            "text": "Why so slow?"
+          }
+        ],
+        "id": "thread-1",
+        "outdated": false,
+        "partial": false,
+        "resolved": false
+      }
+    ],
+    "held": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "entry": {
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Kim",
+          "byId": "kim",
+          "edited": false,
+          "id": "r1",
+          "link": "https://shop.test/new-menu#r1",
+          "olderVersion": "8b0c",
+          "ours": false,
+          "place": "src/menu.ts:12",
+          "replyTo": "r0",
+          "sort": "Remark",
+          "text": "Why so slow?"
+        },
+        "event": "test_failed",
+        "id": 7,
+        "is": "failed",
+        "reading": 3,
+        "request": {
+          "actionId": "action-1",
+          "also": [
+            "smoke"
+          ],
+          "askedFor": "8b0c",
+          "link": "https://shop.test/jobs/2",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "state": "failed",
+          "title": "Change how many people get it",
+          "why": "last_try"
+        },
+        "says": "The test failed",
+        "version": "9c1d",
+        "was": "went well"
+      }
+    ],
+    "linkId": "link-1",
+    "waiting": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "entry": {
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Kim",
+          "byId": "kim",
+          "edited": false,
+          "id": "r1",
+          "link": "https://shop.test/new-menu#r1",
+          "olderVersion": "8b0c",
+          "ours": false,
+          "place": "src/menu.ts:12",
+          "replyTo": "r0",
+          "sort": "Remark",
+          "text": "Why so slow?"
+        },
+        "event": "test_failed",
+        "id": 7,
+        "is": "failed",
+        "reading": 3,
+        "request": {
+          "actionId": "action-1",
+          "also": [
+            "smoke"
+          ],
+          "askedFor": "8b0c",
+          "link": "https://shop.test/jobs/2",
+          "outcome": "timed_out",
+          "part": "roll-out",
+          "state": "failed",
+          "title": "Change how many people get it",
+          "why": "last_try"
+        },
+        "says": "The test failed",
+        "version": "9c1d",
+        "was": "went well"
+      }
+    ]
+  },
+  {
+    "artifact": {
+      "actsAs": "kim",
+      "asks": 1,
+      "fields": [
+        {
+          "name": "test",
+          "title": "Test",
+          "tone": "good",
+          "type": "choice",
+          "value": "passed",
+          "valueTitle": "went well"
+        }
+      ],
+      "icon": "switch",
+      "id": "artifact-1",
+      "kind": "Switch in a file",
+      "kindId": "example/switch-file",
+      "link": "https://shop.test/new-menu",
+      "links": [
+        {
+          "by": "agent",
+          "byItself": [
+            {
+              "action": "set_percent",
+              "shown": "3f9a",
+              "title": "Change the switch"
+            }
+          ],
+          "confirmed": false,
+          "id": "link-1",
+          "lead": [
+            {
+              "action": "set_percent",
+              "shown": "3f9a",
+              "title": "Change the switch"
+            }
+          ],
+          "madeBy": {
+            "action": "Try it again",
+            "artifact": "Old menu",
+            "artifactId": "artifact-2"
+          },
+          "number": 1,
+          "phaseId": "p-1",
+          "role": "The switch of the new menu",
+          "taskId": "t-1",
+          "wants": [
+            {
+              "event": "test_failed",
+              "how": "wake"
+            }
+          ],
+          "worker": [
+            {
+              "action": "set_percent",
+              "shown": "3f9a",
+              "title": "Change the switch"
+            }
+          ]
+        }
+      ],
+      "place": "shop/new",
+      "readAt": "2026-12-21T22:20:00Z",
+      "reading": 3,
+      "state": "known",
+      "steps": [
+        {
+          "reached": true,
+          "shows": "test",
+          "title": "Tested"
+        }
+      ],
+      "theirs": "/home/kim/shop/new-menu.switch.json",
+      "title": "New menu",
+      "unseen": 2,
+      "version": "9c1d",
+      "why": "The file cannot be read as JSON.",
+      "whySince": "2026-12-21T22:20:00Z"
+    },
+    "asksAgain": true,
     "held": [
       {
         "actionId": "x-1",
