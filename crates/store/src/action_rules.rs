@@ -21,7 +21,7 @@ use crate::{
     artifact_access::decide,
     artifact_actions::{ActionWords, done_since},
     artifacts::{OfKind, to_json, value_of, values, values_json},
-    came_back::{ByItself, CameBack, asked_there, came_back, still_asks},
+    came_back::{ByItself, CameBack, asked_there, came_back, rest_for, still_asks},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{HAS_YES, kept_of},
     holds::{MergeBy, Start, merge_gate, merging, says_now},
@@ -101,6 +101,7 @@ pub struct RuleHere {
     pub next_try: Option<String>,
     /// The task came back, so the rule asks the owner first.
     pub came_back: Option<CameBack>,
+    pub rests_until_change: bool,
     /// See [`NotNow::AskedOwner`].
     pub asked_owner: bool,
     /// But something new was read since, so it can want something else by now.
@@ -127,16 +128,27 @@ pub enum MergeWhen {
 
 impl RuleHere {
     fn rights(&self, decision: &mut Decision) {
-        decision.add(self.came_back.is_some(), Reason::AsksFirst);
+        decision.add(
+            self.came_back.is_some(),
+            if self.rests_until_change {
+                Reason::Unlisted
+            } else {
+                Reason::AsksFirst
+            },
+        );
         decision.add(self.needs.is_some(), Reason::ProjectLimit);
         decision.add(self.asked_owner && !self.asks_anew, Reason::Question);
-        decision.add(self.access != RuleAccess::Allowed, Reason::Access);
+        if self.standing.unplaced && self.access == RuleAccess::Owner {
+            decision.add(true, Reason::Unplaced);
+        } else {
+            decision.add(self.access != RuleAccess::Allowed, Reason::Access);
+        }
     }
 
     pub fn without_owner(&self) -> bool {
         let mut decision = Decision::default();
         self.rights(&mut decision);
-        decision.armed()
+        decision.reasons.is_empty()
     }
 
     pub fn decision(&self, kind: &OfKind, merging: Merging) -> Decision {
@@ -212,11 +224,15 @@ impl RuleHere {
             return None;
         }
         let decision = self.decision(kind, after);
-        if !decision.armed() {
+        if !decision
+            .reasons
+            .iter()
+            .all(|why| why.waits_on_this_version())
+        {
             return (decision
                 .reasons
                 .iter()
-                .filter(|why| why.decided_by() == orchard_core::artifact::DecidedBy::Person)
+                .filter(|why| !why.waits_on_this_version())
                 .copied()
                 .eq([Reason::ReviewInOrchard]))
             .then_some(MergeWhen::Owner);
@@ -871,12 +887,12 @@ impl Store {
                     Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
                     _ => None,
                 };
-                let came_back = match rule.choice.who {
+                let (came_back, rests_until_change) = match rule.choice.who {
                     Who::ByItself => {
                         let what = (ByItself::Act(artifact, action), rule.number);
-                        still_asks(tx, space, task, what).await?
+                        rest_for(tx, space, task, what).await?
                     }
-                    _ => came_back(tx, space, task).await?,
+                    _ => (came_back(tx, space, task).await?, false),
                 };
                 let here = (space, artifact, action.as_str());
                 let of = (&**task, &*rule.says);
@@ -935,6 +951,7 @@ impl Store {
                     asked_owner: needs_answer,
                     asks_anew: needs_answer && !is_settled(&asked),
                     came_back,
+                    rests_until_change,
                     needs: questions.always,
                     asks_to_merge: questions.asks_to_merge,
                     next_try,

@@ -891,19 +891,32 @@ pub enum DecidedBy {
     Itself,
 }
 
-// The journeys use the very same inventory as the decision. A new reason
-// needs both a classification here and a case in the receipt table.
+// Home asks for the next step on this version. At design approval the
+// owner also needs to see what another reading can let loose later.
+#[derive(Clone, Copy)]
+enum Ends {
+    Owner,
+    AnotherReading,
+    Wait,
+}
+
 macro_rules! reasons {
-    ($($reason:ident => $who:ident),+ $(,)?) => {
+    ($($reason:ident => $how:ident, $when:literal);+ $(;)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Reason { $($reason),+ }
 
         impl Reason {
             pub const ALL: &[Self] = &[$(Self::$reason),+];
 
-            pub fn decided_by(self) -> DecidedBy {
+            fn ends(self) -> Ends {
                 match self {
-                    $(Self::$reason => DecidedBy::$who),+
+                    $(Self::$reason => Ends::$how),+
+                }
+            }
+
+            pub fn ends_when(self) -> &'static str {
+                match self {
+                    $(Self::$reason => $when),+
                 }
             }
         }
@@ -911,33 +924,50 @@ macro_rules! reasons {
 }
 
 reasons! {
-    AsksFirst => Person,
-    Access => Person,
-    Question => Person,
-    ProjectLimit => Person,
-    Draft => Person,
-    Changed => Person,
-    Already => Person,
-    TooOften => Person,
-    NoMoreTries => Person,
-    Held => Person,
-    Out => Person,
-    Opposed => Person,
-    DifferentWork => Person,
-    ReviewInOrchard => Person,
-    TakenBack => Person,
-    Acceptance => Person,
-    Unreadable => Itself,
-    Possible => Itself,
-    Paused => Itself,
-    Condition => Itself,
-    Time => Itself,
-    Retry => Itself,
-    AtWork => Itself,
-    Checks => Itself,
-    Review => Itself,
-    Push => Itself,
-    Lower => Itself,
+    AsksFirst => Owner, "you allow the rule to act by itself";
+    Access => Owner, "you confirm the link and grant access";
+    ProjectLimit => Owner, "you lift the limit";
+    Draft => Owner, "you confirm what may run after the draft";
+    Changed => Owner, "you confirm the changed action";
+    TooOften => Owner, "you act here or change the rule";
+    Held => Owner, "you lift your hold";
+    Out => Owner, "you approve a design that names the change";
+    Opposed => Owner, "you accept the work in Orchard";
+    TakenBack => Owner, "you accept the work again";
+    Question => AnotherReading, "there is a new version";
+    Already => AnotherReading, "the version or what the rule checks changes again";
+    NoMoreTries => AnotherReading, "there is a new version";
+    DifferentWork => AnotherReading, "the checked commit is back";
+    ReviewInOrchard => AnotherReading, "the review in Orchard is clear";
+    Acceptance => AnotherReading, "the work is accepted";
+    Unlisted => AnotherReading, "Orchard sees a change since you let the rules act";
+    Unplaced => AnotherReading, "Orchard knows where it is";
+    SourceHold => Wait, "nobody holds it at GitHub";
+    SourceObjection => Wait, "the objection at GitHub is cleared";
+    Unreadable => Wait, "Orchard can read it again";
+    Possible => Wait, "the action is possible";
+    Paused => Wait, "the project goes on";
+    Condition => Wait, "the rule’s conditions hold";
+    Time => Wait, "the rule’s interval has passed";
+    Retry => Wait, "it is time to try again";
+    AtWork => Wait, "the current run ends";
+    Checks => Wait, "the checks pass";
+    Review => Wait, "a reviewer approves";
+    Push => Wait, "Orchard knows what reached GitHub";
+    Lower => Wait, "the change below is merged";
+}
+
+impl Reason {
+    pub fn decided_by(self) -> DecidedBy {
+        match self.ends() {
+            Ends::Owner => DecidedBy::Person,
+            Ends::AnotherReading | Ends::Wait => DecidedBy::Itself,
+        }
+    }
+
+    pub fn waits_on_this_version(self) -> bool {
+        matches!(self.ends(), Ends::Wait)
+    }
 }
 
 #[derive(Default, Debug)]
@@ -966,7 +996,11 @@ impl Decision {
         unreadable: bool,
         draft: DraftKept,
     ) -> Option<&'a Condition> {
-        self.add(action.rests.is_some(), Reason::Changed);
+        self.add(
+            action.rests.is_some() && !action.may_differ,
+            Reason::Changed,
+        );
+        self.add(action.may_differ, Reason::Unplaced);
         self.add(unreadable, Reason::Unreadable);
         // Losing a reading does not undo a known draft.
         self.add(unreadable && draft.was && !draft.yes, Reason::Draft);
@@ -982,19 +1016,27 @@ impl Decision {
         here: crate::merging::InOrchard,
     ) {
         for why in Merging::reasons(Some(kind), now, here) {
-            // Missing evidence is a refusal now, but is not a reviewer's objection.
-            let unknown_head =
-                why == Merging::OnAnother && here.place == crate::merging::Place::Unread;
-            let unknown_review = why == Merging::Opposed
-                && !here.opposed
-                && !kind
-                    .unopposed
-                    .iter()
-                    .any(|test| test.holds(now) == Some(false));
-            if unknown_head || unknown_review {
-                self.add(true, Reason::Unreadable);
-            } else {
-                self.merge(why);
+            match why {
+                Merging::Held => {
+                    self.add(here.held, Reason::Held);
+                    self.add(
+                        here.held_at_source || kind.held(now) == crate::merging::HeldThere::Yes,
+                        Reason::SourceHold,
+                    );
+                }
+                Merging::Opposed => {
+                    self.add(here.opposed, Reason::Opposed);
+                    let against = kind
+                        .unopposed
+                        .iter()
+                        .any(|test| test.holds(now) == Some(false));
+                    self.add(against, Reason::SourceObjection);
+                    self.add(!here.opposed && !against, Reason::Unreadable);
+                }
+                Merging::OnAnother if here.place == crate::merging::Place::Unread => {
+                    self.add(true, Reason::Unreadable);
+                }
+                other => self.merge(other),
             }
         }
     }
@@ -1038,7 +1080,10 @@ impl Choice {
     }
 
     pub fn after_wait(&self, standing: Standing, now: &Values) -> bool {
-        self.decision(standing, now, None).armed()
+        self.decision(standing, now, None)
+            .reasons
+            .into_iter()
+            .all(Reason::waits_on_this_version)
     }
 
     pub fn decision(&self, standing: Standing, now: &Values, part: Option<&str>) -> Decision {
@@ -1060,7 +1105,8 @@ impl Choice {
                     continue;
                 }
                 No::Paused => Paused,
-                No::Rests | No::Unplaced => Changed,
+                No::Rests if !standing.unplaced => Changed,
+                No::Rests | No::Unplaced => Unplaced,
                 No::Condition(_) => Condition,
                 No::Input(ref name) if matches!(self.input.get(name), Some(Limit::Step { .. })) => {
                     Unreadable

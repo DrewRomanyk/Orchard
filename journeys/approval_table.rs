@@ -28,6 +28,8 @@ pub(super) enum Hold {
     Condition,
     Unreadable,
     Failed,
+    Label,
+    Objection,
     Possible,
     Already,
 }
@@ -72,14 +74,14 @@ impl Hold {
             fs::rename(desk.github.join("all"), desk.github.join("all.away")).unwrap();
             let _ = host.try_tap(look, &json!({}));
         }
-        if self == Self::Failed {
-            fs::write(
-                desk.github.join("kind-checks"),
-                json!([{"checked":false,"checks":"failed"}]).to_string(),
-            )
-            .unwrap();
-            host.tap(look, &json!({}));
-        }
+        let fields = match self {
+            Self::Failed => json!({"checked":false,"checks":"failed"}),
+            Self::Label => json!({"on_hold":true,"held_by":"a label"}),
+            Self::Objection => json!({"against":1,"approvals":0}),
+            _ => return,
+        };
+        fs::write(desk.github.join("kind-checks"), json!([fields]).to_string()).unwrap();
+        host.tap(look, &json!({}));
     }
 
     pub(super) fn release_pull(self, host: &Orchard, project: &str, desk: &Desk, look: &str) {
@@ -95,6 +97,9 @@ impl Hold {
                 json!([{"checked":true,"checks":"passed"}]).to_string(),
             )
             .unwrap();
+        }
+        if matches!(self, Self::Label | Self::Objection) {
+            fs::write(desk.github.join("kind-checks"), "[{}]").unwrap();
         }
         self.release(host, project);
         host.tap(look, &json!({}));
@@ -389,6 +394,12 @@ pub(super) fn compare(
             assert!(words.contains("can read it again"), "{words}");
         } else if hold == Hold::Failed {
             assert!(words.contains("checks pass"), "{words}");
+        } else if hold == Hold::Label {
+            assert!(words.contains("nobody holds it at GitHub"), "{words}");
+        } else if hold == Hold::Objection {
+            assert!(words.contains("objection at GitHub"), "{words}");
+        } else if hold == Hold::Already {
+            assert!(words.contains("changes again"), "{words}");
         } else if hold == Hold::Possible {
             assert!(
                 words.contains("Once ") && !words.contains("“0%”"),
@@ -463,15 +474,28 @@ fn comments(state: Hold) {
         host.task(&task)["changes"][0]["pullRequest"]["artifactId"].is_string()
     });
     let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
-    returned::leave_out(&host, &task);
+    let path = format!("/api/artifacts/{artifact}");
+    let look = format!("{path}/look");
+    let count = || host.get(&path)["actions"].as_array().unwrap().len();
     let mut rule = state.rule(&host, "comment");
     rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
-    host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let add = |rule: &Value| host.tap(&format!("/api/projects/{project}/rules"), rule);
+    if state == Hold::Already {
+        rule["conditions"] = json!([{"field":"checked","is":true}]);
+        add(&rule);
+        host.tap(&look, &json!({}));
+        until("the first comment", || count() == 1);
+        host.tap(&look, &json!({}));
+    }
+    returned::leave_out(&host, &task);
+    if state != Hold::Already {
+        add(&rule);
+    }
     state.pause(&host, &project);
-    let path = format!("/api/artifacts/{artifact}");
-    state.before_pull(&host, &desk, &format!("{path}/look"));
+    state.before_pull(&host, &desk, &look);
     let page = returned::back(&host, &task, TWO_CHANGES);
-    assert_eq!(host.get(&path)["actions"], json!([]));
+    let before = usize::from(state == Hold::Already);
+    assert_eq!(count(), before);
     assert_eq!(
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
         "comment"
@@ -484,10 +508,14 @@ fn comments(state: Hold) {
         &["comment"],
         state,
         || {
-            state.release_pull(&host, &project, &desk, &format!("{path}/look"));
-            until("a comment", || {
-                host.get(&path)["actions"][0]["action"] == "comment"
-            });
+            if state == Hold::Already {
+                at_github(&desk, |one| {
+                    one["head"]["sha"] = "0123456789012345678901234567890123456789".into()
+                });
+            }
+            state.release_pull(&host, &project, &desk, &look);
+            until("a comment", || count() == before + 1);
+            assert_eq!(host.get(&path)["actions"][0]["action"], "comment");
         },
     );
     host.stop();
@@ -531,7 +559,23 @@ fn a_rule_waits_for_its_kind_to_allow_the_action() {
 }
 
 #[test]
-fn an_action_already_taken_stays_at_rest() {
+fn the_source_can_lift_its_hold_but_not_the_owners() {
+    request_under("rule", Hold::Label);
+    request_under("held", Hold::Label);
+}
+
+#[test]
+fn a_reviewer_at_github_can_clear_an_objection() {
+    request_under("rule", Hold::Objection);
+}
+
+#[test]
+fn a_rule_can_comment_again_on_the_next_commit() {
+    comments(Hold::Already);
+}
+
+#[test]
+fn a_rule_can_switch_the_flag_again_only_after_its_condition_changes() {
     linked_flag(true, Hold::Already);
 }
 
@@ -628,7 +672,7 @@ fn linked_flag(bound: bool, state: Hold) {
         TWO_CHANGES.into()
     };
     let page = returned::back(&host, &task, &design);
-    if bound && state != Hold::Already {
+    if bound {
         let lines = returned::plan(&host, &task, &page);
         let exposure = lines
             .iter()
@@ -641,16 +685,11 @@ fn linked_flag(bound: bool, state: Hold) {
         assert!(!text(&exposure["says"]).contains("Off for everyone"));
     }
     assert!(!shop.flag().0);
-    let expected: &[&str] = if state == Hold::Already {
-        &[]
-    } else {
-        assert_eq!(
-            page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
-            name
-        );
-        &[name]
-    };
-    compare(&shop.place, &host, &task, &page, expected, state, || {
+    assert_eq!(
+        page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
+        name
+    );
+    compare(&shop.place, &host, &task, &page, &[name], state, || {
         if matches!(state, Hold::Condition | Hold::Already | Hold::Possible) {
             let path = shop.path("flags.json");
             let mut all: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -666,12 +705,24 @@ fn linked_flag(bound: bool, state: Hold) {
         look();
         if state == Hold::Possible {
             until("advanced", || shop.flag().1 == 50);
-        } else if state != Hold::Already {
+        } else {
+            if state == Hold::Already {
+                // Changing just the share leaves the rule’s grounds alone.
+                sleep(Duration::from_millis(1200));
+                assert_eq!(shop.flag(), (false, 5));
+                let path = shop.path("flags.json");
+                let mut all: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                for state in ["ENABLED", "DISABLED"] {
+                    all["flags"]["menu"]["state"] = state.into();
+                    fs::write(&path, all.to_string()).unwrap();
+                    look();
+                }
+            }
             until("switched", || shop.flag().0);
         }
     });
     if state == Hold::Already {
-        assert!(!shop.flag().0);
+        assert_eq!(shop.flag(), (true, 5));
     }
     host.stop();
 }

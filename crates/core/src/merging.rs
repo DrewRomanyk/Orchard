@@ -37,8 +37,10 @@ pub enum Work {
 /// What Orchard itself knows about exactly this version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InOrchard {
-    /// The owner holds it, or something else that knows the same change says that somebody does.
+    /// The owner holds it in Orchard.
     pub held: bool,
+    /// This or another linked copy last reported a hold at the source.
+    pub held_at_source: bool,
     /// Something else that knows the same change cannot tell whether somebody holds it.
     pub hold_unknown: bool,
     /// A reviewer found something, or the owner sent it back.
@@ -179,7 +181,10 @@ impl Merging {
         let held = held_there(kind, now);
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
         let stops = [
-            (here.held || held == HeldThere::Yes, Self::Held),
+            (
+                here.held || here.held_at_source || held == HeldThere::Yes,
+                Self::Held,
+            ),
             (
                 held == HeldThere::Unknown || here.hold_unknown,
                 Self::HoldUnknown,
@@ -264,6 +269,7 @@ mod tests {
 
     const NOTHING: InOrchard = InOrchard {
         held: false,
+        held_at_source: false,
         hold_unknown: false,
         opposed: false,
         taken_back: false,
@@ -276,6 +282,7 @@ mod tests {
     };
     const ALL: InOrchard = InOrchard {
         held: false,
+        held_at_source: false,
         hold_unknown: false,
         opposed: false,
         taken_back: false,

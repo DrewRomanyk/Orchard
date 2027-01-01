@@ -1227,7 +1227,7 @@ fn a_failed_look_or_check_cannot_hide_a_decision() {
                     awaited: true,
                     ..ok
                 },
-                Some(Reason::ReviewInOrchard),
+                None,
             ),
             (
                 InOrchard {
@@ -1246,6 +1246,9 @@ fn a_failed_look_or_check_cannot_hide_a_decision() {
         ] {
             let mut decision = Decision::default();
             decision.at_source(&kind, now, here);
+            if here.awaited {
+                assert!(decision.reasons.contains(&Reason::ReviewInOrchard));
+            }
             assert!(decision.reasons.contains(&Reason::Checks));
             assert_eq!(decision.armed(), person.is_none(), "{decision:?}");
             if let Some(reason) = person {

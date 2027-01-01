@@ -885,8 +885,8 @@ pub(crate) async fn in_orchard(
     version: &str,
     accepting: Option<&str>,
 ) -> Result<(InOrchard, String)> {
-    let own =
-        hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
+    let held = hold_on(tx, space, artifact).await?.is_some();
+    let held_at_source = at_source(tx, space, artifact).await?;
     let other = elsewhere(tx, space, artifact).await?;
     let waiting = waiting(tx, space, artifact).await?;
     let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(&format!(
@@ -943,7 +943,8 @@ pub(crate) async fn in_orchard(
             taken_back: back.is_some(),
             work,
             sending,
-            held: own || other.as_ref().is_some_and(|one| one.held),
+            held,
+            held_at_source: held_at_source || other.as_ref().is_some_and(|one| one.held),
             hold_unknown: waiting || other.is_some_and(|one| !one.held),
             checked,
             opposed,

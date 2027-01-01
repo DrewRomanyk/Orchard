@@ -3651,6 +3651,43 @@ async fn an_older_draft_never_invents_the_commit_of_the_work_taken_back() -> Res
 }
 
 #[tokio::test]
+async fn a_question_and_the_last_try_belong_to_one_commit() -> Result<()> {
+    use orchard_core::artifact::Reason;
+    for (state, why) in [
+        ("asks", Reason::Question),
+        ("outdated", Reason::NoMoreTries),
+    ] {
+        let change = Change::open().await?;
+        let db = &change.desk.raw;
+        sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,operation,decided_by,reading,rests)
+            SELECT 'home','last',id,'merge','{}',version,'files','{}',?,'rule',?,1,'send','rule',reading,'As soon as it can'
+            FROM artifacts WHERE id=?")
+            .bind(state).bind(&change.task).bind(&change.id).execute(db).await?;
+        if why == Reason::NoMoreTries {
+            sqlx::query("INSERT INTO merge_failures VALUES ('home',?,'merge','one','last',3,NULL)")
+                .bind(&change.id)
+                .execute(db)
+                .await?;
+        }
+        let rules = change
+            .desk
+            .store
+            .rules_here("home", &change.id, &change.kind, 9)
+            .await?;
+        let rule = &rules[0];
+        let preview = rule.decision(&change.kind, rule.standing.merging);
+        assert_eq!(preview.reasons, [why]);
+        assert!(preview.armed());
+        assert!(change.plan().await?.is_none());
+        change.reads(&good("two")).await?;
+        assert!(
+            matches!(change.by_rule().await?, Allowed::Now { version, .. } if version == "two")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_inbox_only_offers_a_merge_while_the_same_change_can_be_merged() -> Result<()> {
     let change = Change::open().await?;
     let db = &change.desk.raw;
