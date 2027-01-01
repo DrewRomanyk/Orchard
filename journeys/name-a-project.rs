@@ -200,21 +200,21 @@ async fn a_number_is_given_once() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let (one, two) = tokio::join!(desk.task("a"), desk.task("b"));
-    let last = if one? < two? { "b" } else { "a" };
+    let (one, two) = (one?, two?);
+    let (last, id) = if one < two { ("b", two) } else { ("a", one) };
     let given = names(store).await?;
     let numbers: BTreeSet<_> = given.iter().map(|(_, name)| &**name).collect();
     assert_eq!(numbers, BTreeSet::from(["ORC-1", "ORC-2"]));
     assert!(given.contains(&(last.into(), "ORC-2".into())));
     // Nothing deletes one task today. If something does, its number is not given again.
-    for table in ["phases", "plans", "revisions", "tasks"] {
-        let column = if table == "tasks" { "title" } else { "task" };
-        let of = format!(
-            "PRAGMA foreign_keys=OFF; DELETE FROM {table} WHERE {column} IN
-                (SELECT CASE '{column}' WHEN 'title' THEN title ELSE id END FROM tasks
-                WHERE title='{last}'); PRAGMA foreign_keys=ON;"
-        );
-        sqlx::raw_sql(&of).execute(&desk.raw).await?;
+    let mut tx = desk.raw.begin().await?;
+    for table in ["phases", "lines", "plans", "revisions", "tasks"] {
+        let column = if table == "tasks" { "id" } else { "task" };
+        let of = format!("DELETE FROM {table} WHERE space='home' AND {column}=?");
+        let gone = sqlx::query(&of).bind(&id).execute(&mut *tx).await?;
+        assert!(gone.rows_affected() > 0, "{table}");
     }
+    tx.commit().await?;
     desk.task("c").await?;
     assert!(names(store).await?.contains(&("c".into(), "ORC-3".into())));
     Ok(())
