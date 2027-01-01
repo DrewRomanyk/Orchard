@@ -368,7 +368,7 @@ fn the_lead_makes_it_stricter_and_the_owner_looser() {
         };
         let next = waits(&case["next"]);
         let next = (case["flag"][1].as_str(), &next[..]);
-        let may = lead_may_set(yes(&case["approved"]), (flag, &now), next);
+        let may = lead_may_set(yes(&case["approved"]), (flag, &now), next, |_| false);
         assert_eq!(may, yes(&case["leadMay"]), "{}", case["name"]);
     }
 }
@@ -394,7 +394,10 @@ fn a_circle_is_about_steps_and_points() {
         for (task, list) in lists {
             let list = waits(list);
             match check(task, 3, &list, &all, &designs, |_| {
-                Some(Other { has_flag: false })
+                Some(Other {
+                    has_flag: false,
+                    followed: false,
+                })
             }) {
                 Ok(()) => drop(all.insert(task.clone(), list)),
                 Err(Refused::Circle(path)) => {
@@ -420,7 +423,9 @@ fn what_cannot_be_chosen_is_what_would_be_refused() {
         let mut all: BTreeMap<_, _> = lists.iter().map(|(id, l)| (id.clone(), waits(l))).collect();
         all.insert(last.clone(), list);
         let others = [(wait.on.clone(), wait.until), ("free".into(), wait.until)];
-        let not = cannot_wait(last, 3, wait.step, &all, &designs, others.clone());
+        let not = cannot_wait(last, 3, wait.step, &all, &designs, others.clone(), |_| {
+            false
+        });
         let circle = not
             .iter()
             .any(|(on, why)| *on == wait.on && matches!(why, Refused::Circle(_)));
@@ -432,7 +437,7 @@ fn what_cannot_be_chosen_is_what_would_be_refused() {
             on: "free".into(),
             until: wait.until,
         });
-        let again = cannot_wait(last, 3, wait.step, &all, &designs, others);
+        let again = cannot_wait(last, 3, wait.step, &all, &designs, others, |_| false);
         let free = again.iter().find(|(on, _)| on == "free");
         assert!(
             matches!(free, Some((_, Refused::Repeated(_)))),

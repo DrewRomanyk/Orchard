@@ -1658,16 +1658,13 @@ async fn the_owner_reads_which_tasks_cannot_be_waited_for() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn the_lead_makes_it_stricter_and_only_the_owner_looser() -> Result<()> {
-    let desk = Desk::open().await?;
+async fn waiting_lead(desk: &Desk) -> Result<Worker> {
     let store = &desk.store;
     done(
         store
             .set_lead(tap(), &desk.project, Some("codex"), false, None, None)
             .await?,
     );
-    let (a, b) = (desk.ready("A").await?, desk.task("B").await?);
     // A Lead only starts for a question, so this one is put there by hand.
     sqlx::query(
         "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
@@ -1687,6 +1684,59 @@ async fn the_lead_makes_it_stricter_and_only_the_owner_looser() -> Result<()> {
         phase: phase.fetch_one(&desk.raw).await?,
         generation: 1,
     };
+    Ok(lead)
+}
+
+#[tokio::test]
+async fn the_lead_cannot_trade_acceptance_or_merge_for_review_completion() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = waiting_lead(&desk).await?;
+    let a = desk.ready("A").await?;
+    sqlx::query(
+        "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+        SELECT space,id,'github.com','tide/timer','12','a','b',1,'place' FROM tasks WHERE id=?",
+    )
+    .bind(&a)
+    .execute(&desk.raw)
+    .await?;
+    sqlx::query("INSERT INTO task_follows(space,project,task,artifact_type,subject,terms,account,endings,trusted,due)
+        SELECT space,project,id,'test/review','change','{}','reader','[]','[]',1 FROM tasks WHERE id=?")
+        .bind(&a).execute(&desk.raw).await?;
+    let completion = until(&a, Point::Done);
+    for point in [Point::Accepted, Point::Merged] {
+        let b = desk.task("B").await?;
+        let original = until(&a, point);
+        done(
+            desk.store
+                .set_plan(tap(), &b, plan(0, &[original]))
+                .await?
+                .unwrap(),
+        );
+        let choices = desk.store.could_wait("home", &b).await?.unwrap();
+        assert!(!choices.not.iter().any(|(id, _)| id == &a));
+        assert_eq!(
+            desk.store.plan(&lead, &b, plan(1, &[completion])).await?,
+            Planned::OwnerDecides
+        );
+        assert_eq!(
+            desk.store
+                .plan(&lead, &b, plan(1, &[original, completion]))
+                .await?,
+            Planned::Set(2)
+        );
+        let waits = desk.plan(&b).await?.waits;
+        assert!(waits[0].by_owner);
+        assert!(!waits[1].by_owner);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_lead_makes_it_stricter_and_only_the_owner_looser() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let lead = waiting_lead(&desk).await?;
+    let (a, b) = (desk.ready("A").await?, desk.task("B").await?);
     let (accepted, merged) = ([until(&a, Point::Accepted)], [on(&a)]);
 
     // Before the first approval it may rewrite what it set itself, and not what the owner set.

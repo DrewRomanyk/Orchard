@@ -1259,11 +1259,13 @@ async fn fits(
             return Ok(line.unfit(Unfit::Dropped(other.id.clone())));
         }
         let find = |on: &On| {
-            let has_flag = match on {
-                On::Task(id) => board.find(id)?.flag.is_some(),
-                On::New(key) => lines.get(&**key)?.flag.is_some(),
-            };
-            Some(Other { has_flag })
+            Some(match on {
+                On::Task(id) => board.find(id)?.wait_target(),
+                On::New(key) => Other {
+                    has_flag: lines.get(&**key)?.flag.is_some(),
+                    followed: false,
+                },
+            })
         };
         let own = On::New(line.key.clone());
         let phases = u32::try_from(workflow.phases.len()).expect("a workflow is short");

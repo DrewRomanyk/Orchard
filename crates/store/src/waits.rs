@@ -92,6 +92,22 @@ pub(crate) enum By {
     Lead,
 }
 
+impl Known {
+    pub(crate) fn wait_target(&self) -> Other {
+        Other {
+            has_flag: self.flag.is_some(),
+            followed: self.follow_end.is_some(),
+        }
+    }
+}
+
+impl Board {
+    fn follows(&self, id: &str) -> bool {
+        self.find(id)
+            .is_some_and(|other| other.follow_end.is_some())
+    }
+}
+
 impl Store {
     /// The owner sets what a task waits for. They may make it looser.
     pub async fn set_plan(
@@ -152,7 +168,15 @@ impl Store {
                 },
             )
         });
-        let not = cannot_wait(&known.id, steps, step, &all, |id| board.designs(id), others);
+        let not = cannot_wait(
+            &known.id,
+            steps,
+            step,
+            &all,
+            |id| board.designs(id),
+            others,
+            |id| board.follows(id),
+        );
         Ok(Some(CouldWait { step, not }))
     }
 
@@ -233,8 +257,16 @@ pub(crate) async fn set(
         let mut others = board.tasks.iter().flat_map(Known::list);
         others.any(|wait| wait.on == task && wait.until >= Point::FlagSome)
     };
-    let lead_may =
-        || !awaited && lead_may_set(known.approved(), (known.flag(), &now), (plan.flag, &next));
+    let follows = |id: &String| board.follows(id);
+    let lead_may = || {
+        !awaited
+            && lead_may_set(
+                known.approved(),
+                (known.flag(), &now),
+                (plan.flag, &next),
+                follows,
+            )
+    };
     if by == By::Lead && !lead_may() {
         return Ok(Planned::OwnerDecides);
     }
@@ -276,7 +308,7 @@ pub(crate) async fn set(
         .bind(&wait.on)
         .bind(point_name(wait.until))
         .bind(new.why)
-        .bind(set_by_owner(&now, wait, by))
+        .bind(set_by_owner(&now, wait, by, follows))
         .execute(&mut *tx)
         .await?;
     }
@@ -301,11 +333,7 @@ fn possible(
         .iter()
         .map(|known| (known.id.clone(), known.list()));
     let all: BTreeMap<_, _> = all.collect();
-    let other = |id: &String| {
-        board.find(id).map(|other| Other {
-            has_flag: other.flag.is_some(),
-        })
-    };
+    let other = |id: &String| board.find(id).map(Known::wait_target);
     check(&known.id, steps, next, &all, |id| board.designs(id), other).map_err(Impossible::Wait)?;
     let need: Vec<_> = need_flag(&all, &known.id).into_iter().cloned().collect();
     if flag.is_none() && !need.is_empty() {
@@ -317,10 +345,19 @@ fn possible(
 /// What the owner set binds the Lead. A stricter wait of the Lead that takes its place binds it
 /// too, or the Lead could replace what the owner set and then take that away. What the owner left
 /// as the Lead set it stays the Lead's.
-fn set_by_owner(now: &[Listed<String>], wait: &Wait<String>, by: By) -> bool {
+fn set_by_owner(
+    now: &[Listed<String>],
+    wait: &Wait<String>,
+    by: By,
+    follows: impl Fn(&String) -> bool,
+) -> bool {
     let same = now.iter().find(|listed| listed.wait == *wait);
     let covers = |old: &Listed<String>| {
-        !is_looser(std::slice::from_ref(&old.wait), std::slice::from_ref(wait))
+        !is_looser(
+            std::slice::from_ref(&old.wait),
+            std::slice::from_ref(wait),
+            &follows,
+        )
     };
     match (by, same) {
         (_, Some(same)) => same.by_owner,

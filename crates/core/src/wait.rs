@@ -68,8 +68,12 @@ impl<Id: PartialEq> Wait<Id> {
     }
 
     /// Whatever `other` holds back, this holds back at least as long.
-    fn covers(&self, other: &Self) -> bool {
-        self.on == other.on && self.step <= other.step && self.until >= other.until
+    fn covers(&self, other: &Self, followed: bool) -> bool {
+        // An ending of a followed review proves neither acceptance nor a merge.
+        let independent = followed
+            && self.until == Point::Done
+            && matches!(other.until, Point::Accepted | Point::Merged);
+        self.on == other.on && self.step <= other.step && self.until >= other.until && !independent
     }
 }
 
@@ -100,8 +104,15 @@ pub struct Flag<'a> {
     pub by_owner: bool,
 }
 
-pub fn is_looser<Id: PartialEq>(now: &[Wait<Id>], next: &[Wait<Id>]) -> bool {
-    let kept = |old: &Wait<Id>| next.iter().any(|new| new.covers(old));
+pub fn is_looser<Id: PartialEq>(
+    now: &[Wait<Id>],
+    next: &[Wait<Id>],
+    follows: impl Fn(&Id) -> bool,
+) -> bool {
+    let kept = |old: &Wait<Id>| {
+        let followed = follows(&old.on);
+        next.iter().any(|new| new.covers(old, followed))
+    };
     !now.iter().all(kept)
 }
 
@@ -114,17 +125,19 @@ pub fn lead_may_set<Id: PartialEq + Clone>(
     approved: bool,
     (flag, now): (Flag<'_>, &[Listed<Id>]),
     (next_flag, next): (Option<&str>, &[Wait<Id>]),
+    follows: impl Fn(&Id) -> bool,
 ) -> bool {
     let bound = now.iter().filter(|listed| approved || listed.by_owner);
     let bound: Vec<_> = bound.map(|listed| listed.wait.clone()).collect();
     let free = flag.name.is_none() || !(approved || flag.by_owner);
-    (free || flag.name == next_flag) && !is_looser(&bound, next)
+    (free || flag.name == next_flag) && !is_looser(&bound, next, follows)
 }
 
 /// What a new list needs to know about another task.
 #[derive(Clone, Copy, Debug)]
 pub struct Other {
     pub has_flag: bool,
+    pub followed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,7 +179,7 @@ pub fn check<Id: Ord + Clone>(
             return Err(Refused::NoFlag(wait.on.clone()));
         }
         let mut others = next.iter().enumerate();
-        if others.any(|(at, other)| at != place && other.covers(wait)) {
+        if others.any(|(at, candidate)| at != place && candidate.covers(wait, other.followed)) {
             return Err(Refused::Repeated(wait.clone()));
         }
     }
@@ -184,6 +197,7 @@ pub fn cannot_wait<Id: Ord + Clone>(
     all: &BTreeMap<Id, Vec<Wait<Id>>>,
     designs: impl Fn(&Id) -> u32,
     others: impl IntoIterator<Item = (Id, Point)>,
+    follows: impl Fn(&Id) -> bool,
 ) -> Vec<(Id, Refused<Id>)> {
     let now = all.get(task).cloned().unwrap_or_default();
     let refused = others.into_iter().filter_map(|(on, until)| {
@@ -194,8 +208,11 @@ pub fn cannot_wait<Id: Ord + Clone>(
             until,
         });
         // No wait of this asks for a flag, and whoever asks knows the tasks.
-        let why = check(task, phases, &next, all, &designs, |_| {
-            Some(Other { has_flag: true })
+        let why = check(task, phases, &next, all, &designs, |id| {
+            Some(Other {
+                has_flag: true,
+                followed: follows(id),
+            })
         })
         .err()?;
         Some((on, why))
@@ -607,7 +624,10 @@ mod tests {
         Step::Phase(3),
         Step::Merging,
     ];
-    const FLAGGED: Other = Other { has_flag: true };
+    const FLAGGED: Other = Other {
+        has_flag: true,
+        followed: false,
+    };
 
     fn wait(step: Step, on: usize, until: Point) -> Wait<usize> {
         Wait { step, on, until }
@@ -839,7 +859,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                is_looser(&now, &next),
+                is_looser(&now, &next, |_| false),
                 earlier,
                 "seed {seed}: {now:?} {next:?}"
             );
@@ -865,7 +885,10 @@ mod tests {
 
     #[test]
     fn a_list_that_cannot_work_is_refused() {
-        let plain = Other { has_flag: false };
+        let plain = Other {
+            has_flag: false,
+            followed: false,
+        };
         let find = |id: &usize| (*id < 3).then_some(plain);
         let ask = |next: &[Wait<usize>]| check(&0, 3, next, &BTreeMap::new(), |_| 0, find);
         assert_eq!(ask(&[Wait::on(1), Wait::on(2)]), Ok(()));
