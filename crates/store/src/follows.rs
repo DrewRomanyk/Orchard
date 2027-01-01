@@ -336,7 +336,16 @@ impl Store {
                 }
                 match decision {
                     Decision::Uncertain => "unknown",
-                    Decision::Reopened => "reopened",
+                    Decision::Reopened => {
+                        // Permission can be renewed. The original opening cannot.
+                        sqlx::query("UPDATE task_follows SET reopened=? WHERE space=? AND task=?")
+                            .bind(save(&read))
+                            .bind(space)
+                            .bind(&f.task)
+                            .execute(&mut *tx)
+                            .await?;
+                        "reopened"
+                    }
                     Decision::Wait => {
                         trusted = save(&read);
                         "waiting"
@@ -494,10 +503,15 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         sqlx::query(
-            "UPDATE task_follows SET generation=generation+1,status='waiting',due=0,terms=?,pending=NULL
-             WHERE space=? AND task=?",
+            "UPDATE task_follows SET generation=generation+1,
+             status=CASE WHEN reopened IS NULL THEN 'waiting' ELSE 'reopened' END,
+             due=0,terms=?,pending=NULL WHERE space=? AND task=?",
         )
-           .bind(json(terms)).bind(tap.space).bind(task).execute(&mut *tx).await?;
+        .bind(json(terms))
+        .bind(tap.space)
+        .bind(task)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, task, Some(&f.project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -625,6 +639,69 @@ mod tests {
                 .unwrap(),
             "old"
         );
+    }
+
+    #[tokio::test]
+    async fn renewing_access_cannot_forget_a_proven_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data");
+        older(&file).await;
+        let store = Store::open(&file).await.unwrap();
+        let mut first = start(&store).await;
+        first.trusted.opening = Some(0);
+        sqlx::query("UPDATE task_follows SET trusted=?")
+            .bind(save(&first.trusted))
+            .execute(&store.1)
+            .await
+            .unwrap();
+        let answer = |opening, state: &str, at| {
+            Answer::Read(
+                Evidence {
+                    state: state.into(),
+                    opening: Some(opening),
+                    changed: Some(at),
+                    ..first.trusted.clone()
+                },
+                look(),
+            )
+        };
+        store
+            .read_follow("s", &first, answer(1, "open", 2), first.due)
+            .await
+            .unwrap();
+        let current = async || store.follow("s", "t").await.unwrap().unwrap();
+        assert_eq!(current().await.status, "reopened");
+        sqlx::raw_sql("UPDATE kind_yes SET ended_at=4,ended_by='owner';
+            INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES('s','source','digest','{}',5,'owner');")
+            .execute(&store.1).await.unwrap();
+        let terms = Terms {
+            allowed: 5,
+            ..first.terms.clone()
+        };
+        let tap = Tap {
+            space: "s",
+            owner: "owner",
+            request: "renew",
+        };
+        assert!(matches!(
+            store
+                .retry_follow(tap, "t", Some("shown"), Some(&terms))
+                .await
+                .unwrap(),
+            Tapped::Done(())
+        ));
+        for opening in [0, 1] {
+            let renewed = current().await;
+            store
+                .read_follow("s", &renewed, answer(opening, "closed", 3), renewed.due)
+                .await
+                .unwrap();
+            assert!(
+                current().await.ended.is_none(),
+                "a closure of opening {opening} leaked through"
+            );
+        }
+        assert_eq!(current().await.status, "reopened");
     }
 
     #[tokio::test]

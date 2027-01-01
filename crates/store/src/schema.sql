@@ -4371,6 +4371,7 @@ CREATE TABLE IF NOT EXISTS task_follows (
     account TEXT NOT NULL,
     endings TEXT NOT NULL CHECK (json_valid(endings)),
     trusted TEXT NOT NULL CHECK (json_valid(trusted)),
+    reopened TEXT CHECK (json_valid(reopened)),
     pending TEXT CHECK (json_valid(pending)),
     generation INTEGER NOT NULL DEFAULT 0,
     due INTEGER NOT NULL,
