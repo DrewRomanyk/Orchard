@@ -462,6 +462,16 @@ sent! {
         artifact_id: Id,
     }
 
+    #[derive(Default)]
+    struct ReviewCounts {
+        ;
+        failed: u32,
+        running: u32,
+        passed: u32,
+        opposed: u32,
+        approved: u32,
+    }
+
     struct ArtifactSummary {
         id: Id,
         kind_id: Id,
@@ -487,7 +497,7 @@ sent! {
         /// The allowed files whose declaration gives this reading its meaning.
         review_files: String,
         /// Outcomes shown in the review and its task card. An absent count proves nothing.
-        review_counts: BTreeMap<String, i64>,
+        review_counts: ReviewCounts,
         access_denied: bool,
         icon: String,
         link: String,

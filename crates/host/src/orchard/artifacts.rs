@@ -1354,7 +1354,7 @@ fn fits_role(role: &str) -> Reply<()> {
     fits("What it is for the task", role, LONGEST_ROLE)
 }
 
-fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> {
+fn review_counts(details: &str, version: &str) -> Option<ReviewCounts> {
     use serde_json::Value as Json;
     let details = serde_json::from_str::<Json>(details).ok()?;
     let complete = |name: &str| {
@@ -1363,18 +1363,23 @@ fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> 
             .then(|| part["items"].as_array())
             .flatten()
     };
-    let mut counts = BTreeMap::new();
+    let mut counts = ReviewCounts::default();
     if let Some(checks) = complete("checks")
         && checks
             .iter()
             .all(|check| check["version"].is_string() && check["result"] != "unknown")
     {
         for check in checks {
-            if (check["version"] == version || check["testMerge"] == true)
-                && let Some(result @ ("failed" | "running" | "passed")) = check["result"].as_str()
-            {
-                *counts.entry(result.to_owned()).or_default() += 1;
+            if check["version"] != version && check["testMerge"] != true {
+                continue;
             }
+            let count = match check["result"].as_str() {
+                Some("failed") => &mut counts.failed,
+                Some("running") => &mut counts.running,
+                Some("passed") => &mut counts.passed,
+                _ => continue,
+            };
+            *count.get_or_insert(0) += 1;
         }
     }
     // History is unordered. Only the source can mark an eligible current position.
@@ -1402,17 +1407,20 @@ fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> 
     };
     if let Some(people) = positions() {
         for word in people.into_values() {
-            *counts.entry(word.to_owned()).or_default() += 1;
+            let count = if word == "approved" {
+                &mut counts.approved
+            } else {
+                &mut counts.opposed
+            };
+            *count.get_or_insert(0) += 1;
         }
     }
-    (!counts.is_empty()).then_some(counts)
+    (counts != ReviewCounts::default()).then_some(counts)
 }
 
-fn checks_passed(counts: Option<&BTreeMap<String, i64>>, overall: Option<&Value>) -> bool {
+fn checks_passed(counts: Option<&ReviewCounts>, overall: Option<&Value>) -> bool {
     counts.is_some_and(|counts| {
-        counts.contains_key("passed")
-            && !counts.contains_key("failed")
-            && !counts.contains_key("running")
+        counts.passed.is_some() && counts.failed.is_none() && counts.running.is_none()
     }) && matches!(overall, Some(Value::Text(value)) if matches!(value.as_str(), "passed" | "passed_some_skipped"))
 }
 
