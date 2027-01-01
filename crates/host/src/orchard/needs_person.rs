@@ -2,10 +2,11 @@
 //! [`orchard_core::needs_person`], and the store asks it before anything happens by itself, so nothing here
 //! decides whether something may happen. See decision 021.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Budget as Spending, RunFor,
+    artifact::Who,
     limit::counts_the_rest,
     needs_person::{Action, Level},
     rollout::percent,
@@ -28,6 +29,8 @@ pub(super) fn kept(one: &store::NeedsPerson) -> KeptForPerson {
         action: action(one.action),
         says: one.says(),
         level: match one.level {
+            Level::Workflow => KeptAt::Workflow,
+            Level::Task | Level::Changed => KeptAt::Task,
             Level::Space => KeptAt::Space,
             Level::Project => KeptAt::Project,
             Level::Initiative => KeptAt::Initiative,
@@ -45,7 +48,7 @@ fn action(is: Action) -> KeptAction {
         Action::Answer => KeptAction::Answer,
         Action::Merge => KeptAction::Merge,
         Action::Flag => KeptAction::Flag,
-        Action::Outside => KeptAction::Outside,
+        Action::Outside | Action::Ready | Action::Change | Action::Comment => KeptAction::Outside,
     }
 }
 
@@ -108,6 +111,7 @@ impl Orchard {
         let mut one = |task: &str, says: String| {
             let (id, about) = shown.next().unwrap_or_default();
             WouldGoOn {
+                asks_again: (about == "review").then_some(true),
                 id,
                 about,
                 title: title_of(&tasks, task),
@@ -199,6 +203,9 @@ impl Orchard {
             let says = format!("“{}” goes to {}.", flag.title, percent(flag.to));
             all.push(one(&flag.task, says));
         }
+        for task in &then.asks_again {
+            all.push(one(task, "Needs your approval again.".into()));
+        }
         Ok(all)
     }
 
@@ -278,5 +285,278 @@ impl Orchard {
         self.changed();
         self.maybe_free.notify_one();
         self.create_soon();
+    }
+}
+
+fn row(step: &str, effect: Action, rules: &store::TaskLimits) -> ActionRow {
+    // Sending by a rule checks both limits before either operation.
+    let effects = match effect {
+        Action::Push | Action::Open => &[Action::Push, Action::Open][..],
+        _ => std::slice::from_ref(&effect),
+    };
+    let at = effects
+        .iter()
+        .filter_map(|&action| rules.at(step, action))
+        .min();
+    // The workflow editor saves exactly the checked actions, including
+    // when only one of opening and pushing was selected.
+    let workflow = orchard_core::needs_person::restriction(
+        effect,
+        Some(step),
+        &rules.workflow,
+        &[],
+        false,
+        None,
+    )
+    .is_some();
+    let title = match effect {
+        Action::Open => "Open a draft",
+        Action::Answer => "Reply",
+        Action::Merge => "Merge",
+        _ => effect.title(),
+    };
+    ActionRow {
+        step: step.into(),
+        action: effect.name().into(),
+        title: title.into(),
+        workflow: if workflow { "Ask me" } else { "No limit" }.into(),
+        task: match (at, effect) {
+            (Some(_), _) => "Ask me",
+            (_, Action::Start | Action::Open | Action::Push | Action::Flag) => "If approved",
+            _ => "By rule",
+        }
+        .into(),
+        source: at.map(|level| {
+            match level {
+                Level::Space => "Space",
+                Level::Project => "Project",
+                Level::Initiative => "Initiative",
+                Level::Task => "This task",
+                Level::Workflow => "Workflow",
+                Level::Changed => "Review what changed",
+            }
+            .into()
+        }),
+    }
+}
+
+pub(super) fn workflow_actions(step: &orchard_packs::Step) -> Vec<ActionRow> {
+    let mut rules = store::TaskLimits::default();
+    rules.workflow = step
+        .ask_me
+        .iter()
+        .map(|a| format!("{a}:{}", step.name))
+        .collect();
+    Action::TASK
+        .into_iter()
+        .map(|a| row(&step.name, a, &rules))
+        .collect()
+}
+
+pub(super) fn comparison<'a>(
+    rules: &store::TaskLimits,
+    steps: impl Iterator<Item = &'a str>,
+) -> ActionComparison {
+    let mut rows = vec![];
+    for step in steps {
+        for action in [Action::Start, Action::Accept] {
+            rows.push(row(step, action, rules));
+        }
+    }
+    for action in Action::TASK.into_iter().skip(2) {
+        rows.push(row("This task", action, rules));
+    }
+    ActionComparison {
+        rows,
+        shown: rules.shown.clone(),
+        changed: rules.changed.clone(),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Grants {
+    sources: BTreeMap<Action, Vec<&'static str>>,
+    asks: BTreeMap<Action, BTreeSet<String>>,
+    opens_ready: bool,
+}
+
+impl Grants {
+    fn record(&mut self, action: Action, who: Who, source: &'static str) {
+        let name = match who {
+            Who::Owner => return,
+            Who::ByItself => source,
+            Who::Lead => "Lead",
+            Who::Worker => "Worker",
+        };
+        let names = self.sources.entry(action).or_default();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+
+    pub(super) fn opening(&mut self, who: Who, design: bool, draft: bool) {
+        let source = if design {
+            "Approved design"
+        } else {
+            "Project rule"
+        };
+        self.opens_ready = !draft;
+        for action in [Action::Push, Action::Open] {
+            self.record(action, who, source);
+        }
+    }
+
+    pub(super) fn artifact<'a>(
+        &mut self,
+        target: &str,
+        name: &str,
+        kind: &store::OfKind,
+        rules: impl Iterator<Item = (&'a store::RuleView, Vec<Action>)>,
+    ) {
+        let mut asks: BTreeSet<_> = kind
+            .task_actions(name)
+            .filter(|a| {
+                matches!(
+                    a,
+                    Action::Comment | Action::Change | Action::Answer | Action::Merge
+                )
+            })
+            .collect();
+        for (rule, actions) in rules {
+            let source = if rule.number == 0 {
+                "Artifact type"
+            } else if rule.artifact.is_some() {
+                "Artifact rule"
+            } else if rule.task.is_some() {
+                "Task rule"
+            } else {
+                "Project rule"
+            };
+            for action in actions {
+                asks.remove(&action);
+                self.record(action, rule.choice.who, source);
+            }
+        }
+        for action in asks {
+            self.asks.entry(action).or_default().insert(target.into());
+        }
+    }
+
+    fn source(&self, action: Action) -> Option<String> {
+        let mut source = self.sources.get(&action)?.join(", ");
+        if let Some(asks) = self.asks.get(&action) {
+            source.push_str(" · Ask me for ");
+            source.push_str(
+                &asks
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+        Some(source)
+    }
+
+    pub(super) fn schedule(&mut self, source: &'static str) {
+        self.record(Action::Flag, Who::ByItself, source);
+    }
+}
+
+pub(super) fn on_task(
+    rules: &store::TaskLimits,
+    flow: &orchard_packs::Workflow,
+    task: &Task,
+    grants: Grants,
+) -> ActionComparison {
+    let mut limits = comparison(rules, flow.steps.iter().map(|s| s.name.as_str()));
+    if task.design.publication.is_none() {
+        return limits;
+    }
+    for row in &mut limits.rows {
+        if row.source.is_some() {
+            continue;
+        }
+        let phases = || task.phase_details.iter().filter(|p| p.name == row.step);
+        let source = match Action::TASK.into_iter().find(|a| a.name() == row.action) {
+            Some(Action::Start) => task
+                .starts_itself
+                .as_ref()
+                .filter(|s| s.holds && phases().any(|p| s.phase_ids.contains(&p.id)))
+                .map(|_| "Approval".into()),
+            Some(Action::Accept) => phases().find_map(|p| {
+                let key = if task.changes.is_some() {
+                    &p.id
+                } else {
+                    &p.name
+                };
+                accepted_by(
+                    key,
+                    p.lead_accepts_if.is_some(),
+                    task.checks_choice,
+                    task.checks_under.as_deref(),
+                )
+                .map(String::from)
+            }),
+            Some(action) => {
+                if action == Action::Open && grants.opens_ready {
+                    row.title = action.title().into();
+                }
+                grants.source(action)
+            }
+            None => None,
+        };
+        row.task = if source.is_some() {
+            "By itself"
+        } else {
+            "Ask me"
+        }
+        .into();
+        row.source = source;
+    }
+    limits
+}
+
+fn accepted_by(
+    key: &str,
+    lead: bool,
+    checked: Option<bool>,
+    checks: Option<&[String]>,
+) -> Option<&'static str> {
+    let names = |steps: &[String]| steps.iter().any(|name| name == key);
+    if lead {
+        Some("Lead")
+    } else {
+        (checked == Some(true) && checks.is_some_and(names)).then_some("Checks")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn either_limit_stops_the_send_and_the_workflow_keeps_just_the_choice() {
+        for selected in [Action::Open, Action::Push] {
+            let mut rules = store::TaskLimits::default();
+            rules.workflow.push(format!("{}:Build", selected.name()));
+            for action in [Action::Open, Action::Push] {
+                let shown = row("Build", action, &rules);
+                assert_eq!(shown.task, "Ask me");
+                assert_eq!(shown.workflow == "Ask me", action == selected);
+            }
+        }
+    }
+
+    #[test]
+    fn an_available_check_alone_never_accepts_a_step() {
+        let steps = ["Build".to_owned()];
+        for checked in [None, Some(false), Some(true)] {
+            assert_eq!(
+                accepted_by(&steps[0], false, checked, Some(&steps)),
+                (checked == Some(true)).then_some("Checks")
+            );
+            assert_eq!(accepted_by("Review", false, checked, Some(&steps)), None);
+        }
+        assert_eq!(accepted_by(&steps[0], true, None, None), Some("Lead"));
     }
 }

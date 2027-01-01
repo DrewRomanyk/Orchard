@@ -208,6 +208,10 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
+        if was != to {
+            sqlx::query("UPDATE task_limits SET changed='The initiative changed.', revision=lower(hex(randomblob(16))) WHERE space=? AND task=?")
+                .bind(space).bind(task).execute(&mut *tx).await?;
+        }
         interrupts::need_person(&mut tx, space).await?;
         keep_resting(&mut tx, space, task, rests).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;

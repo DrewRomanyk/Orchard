@@ -769,7 +769,10 @@ impl Out {
             .await?
             .pop()
             .ok_or(Error::RowNotFound)?;
-        let merged = match (merged_on(tx, space, task, board, &line).await?, work.result) {
+        let merged = match (
+            merged_on(tx, space, task, board, &line).await?.confirmed(),
+            work.result,
+        ) {
             // Steps that came back brought another result, and somebody said that this one is merged too.
             (Some(Merged::As(_, sent)), Some(now)) if now != sent && work.is_merged(now) => {
                 Some(Merged::Elsewhere(now.to_owned()))

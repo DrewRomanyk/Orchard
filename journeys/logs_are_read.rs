@@ -545,25 +545,7 @@ fn each_yes_waits_for_the_same_sign_in() {
     let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
     let (task, log) = with_logs(&shop, &host);
     let project = host.task(&task)["projectId"].clone();
-    let held = |path: &str, body: &Value| {
-        let name = shop.place.scripts().join("signed-in");
-        fs::write(&name, "kim").unwrap();
-        hold.on();
-        let (status, answer) = std::thread::scope(|scope| {
-            let tap = scope.spawn(|| host.try_tap(path, body).unwrap());
-            hold.until_there();
-            // The tool is ready again but gives neither name.
-            fs::remove_file(&name).unwrap();
-            shop.place.sql(
-                "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=0,
-                observed_person=NULL, checked_name=NULL WHERE id='stand-in'",
-            );
-            hold.go_on();
-            tap.join().unwrap()
-        });
-        assert_eq!(status, 409, "{path}: {answer}");
-        assert!(text(&answer["message"]).contains("signed out"), "{answer}");
-    };
+    let held = |path: &str, body: &Value| reject_sign_out(&shop, &host, &hold, path, body);
     let lead = format!("/api/projects/{}/lead", text(&project));
     held(&lead, &json!({"accountId":"stand-in","startsItself":true}));
     assert!(host.get("/api/projects")[0]["lead"].is_null());
@@ -591,5 +573,65 @@ fn each_yes_waits_for_the_same_sign_in() {
     );
     lets_go(&host, &task, &log, true);
     assert!(rollout(&host, &task)["logs"]["signInNotice"].is_null());
+    host.stop();
+}
+
+fn reject_sign_out(shop: &Shop, host: &Orchard, hold: &Hold, path: &str, body: &Value) {
+    let name = shop.place.scripts().join("signed-in");
+    fs::write(&name, "kim").unwrap();
+    hold.on();
+    let (status, answer) = std::thread::scope(|scope| {
+        let tap = scope.spawn(|| host.try_tap(path, body).unwrap());
+        hold.until_there();
+        // The tool is ready again but gives neither name.
+        fs::remove_file(&name).unwrap();
+        shop.place.sql(
+            "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=0,
+                observed_person=NULL, checked_name=NULL WHERE id='stand-in'",
+        );
+        hold.go_on();
+        tap.join().unwrap()
+    });
+    assert_eq!(status, 409, "{path}: {answer}");
+    assert!(text(&answer["message"]).contains("signed out"), "{answer}");
+}
+
+#[test]
+fn a_flag_approval_checks_both_the_named_changes_and_the_log_reader() {
+    let shop = Shop::new();
+    let (at, hold) = Hold::at(&shop.place, "sign-in read");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+    let (task, log) = with_logs(&shop, &host);
+    let design = text(&host.task(&task)["design"]["latest"]["text"])
+        .replace("needs: this change", "needs: page");
+    host.tap(
+        &format!("/api/tasks/{task}/design"),
+        &json!({"after":2,"text":menu_changes(design)}),
+    );
+    lets_go(&host, &task, &log, true);
+    let approve = format!("/api/tasks/{task}/approve");
+    let mut yes = chosen(&host, &task);
+    yes["changes"] = read_changes(&host.task(&task));
+    let says = text(&yes["rollouts"][0]["says"]);
+    assert!(
+        says.contains("data, page") && !says.contains("help"),
+        "{says}"
+    );
+    let mut stale = yes.clone();
+    stale["rollouts"][0]["says"] = says.replace("data, page", "page").into();
+    assert_eq!(host.refused(&approve, &stale).0, 409);
+    reject_sign_out(&shop, &host, &hold, &approve, &yes);
+    for table in ["rollouts", "log_readers"] {
+        assert_eq!(
+            shop.place.number(&format!("SELECT count(*) FROM {table}")),
+            Some(0)
+        );
+    }
+    host.tap(&approve, &yes);
+    let saved =
+        "SELECT count(*) FROM rollouts r JOIN log_readers l ON l.space=r.space AND l.rollout=r.id
+        JOIN accounts a ON a.space=l.space AND a.id=l.account
+        WHERE l.sign_outs=a.sign_outs AND json_array_length(r.required_lines)=2";
+    assert_eq!(shop.place.number(saved), Some(1));
     host.stop();
 }

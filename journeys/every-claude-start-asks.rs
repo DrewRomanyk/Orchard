@@ -141,6 +141,7 @@ const WAYS: &[(&str, Way)] = &[
     ("store/workers::hand_over", Helps),
     ("store/workers::replace", Helps),
     // Asker here names the caller of an artifact action. No agent starts.
+    ("store/action_rules::actions_without_owner", Unrelated),
     ("store/action_rules::allowed", Unrelated),
     ("store/action_rules::merge_when_after", Unrelated),
     ("store/action_rules::rules_here_in", Unrelated),
@@ -1034,6 +1035,7 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
             "{way}"
         );
         for old in [
+            "TRIGGER limits_account",
             "TRIGGER drafts_accepted",
             "TRIGGER drafts_left_out",
             "TRIGGER drafts_insert",
@@ -1068,6 +1070,12 @@ fn work_under_way_at_the_upgrade_keeps_the_recorded_name_behind_opus() {
         assert_eq!(place.number("PRAGMA user_version"), Some(96));
         world.start();
         let host = world.host();
+        assert_eq!(
+            world.place().number(
+                "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='limits_account'"
+            ),
+            Some(1)
+        );
         if way == "answer" {
             let shown = host.until_status(&task, BUILD, "asks");
             let (path, mut body) = answer_and_go_on(host, &shown);

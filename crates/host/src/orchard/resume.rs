@@ -77,6 +77,7 @@ impl Orchard {
         let mut actions = vec![];
         let mut add = |id, about, task: String, says| {
             actions.push(WouldGoOn {
+                asks_again: None,
                 id,
                 about,
                 title: title_of(tasks, &task),
@@ -91,7 +92,7 @@ impl Orchard {
         }
         let find = |id: &str| artifacts.iter().find(|one| one.id == id);
         for (id, one) in then.rules {
-            if one.may.is_err() || super::who_may::waits_for_owner(&one) {
+            if one.may.is_err() || !one.without_owner() {
                 continue;
             }
             if let Some(there) = find(&id)

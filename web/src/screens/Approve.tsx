@@ -1,3 +1,4 @@
+import { TaskActions } from "./TaskActions.tsx";
 import { useApprovalLinks } from "./TaskAccess.tsx";
 import { useLayoutEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
@@ -158,6 +159,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const links = useApprovalLinks(task);
   const now = {
+    limits: task.limits,
     ...links.facts,
     revision, newest: latest.number, text: textAt(task, "design").newest?.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
@@ -190,6 +192,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(publication && { checkCommands: () => undefined }), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
+    limits: "the actions this task allows",
     ...links.names,
     effects: "what approving does", drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
@@ -206,12 +209,13 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     setTaken(undefined);
   }, [own, read, round]);
   // A step that was switched on in a phase that is off again is no news.
-  const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
+  const nothingNew = !task.limits?.changed && again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
   const missing = missingReviewer(task.optional, optional);
   const notYet = (!plan && (preview.refusal ? "Reload to see which steps can start." : "Reading which steps can start.")) || missing || (closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : names?.wrong !== undefined ? "Off until the list of its changes can be read." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.");
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
+      ...(was.limits?.shown && { limits: was.limits.shown }),
       ...(was.access.length && { access: was.access }),
       ...(endings.length > 0 && { effects: was.effects.flatMap(({ result, facts }) => endings.some(({ after }) => after.endsWith === result) ? facts : []) }),
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
@@ -242,6 +246,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   );
   return (
     <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
+      <TaskActions limits={task.limits} choices={optional} />
       {task.workflowVersion && <p><Inert text={task.workflowVersion} /></p>}
       {task.optional && <Switches word={word} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy || before !== undefined} set={setSwitched} />}
       {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer send it after this.</p>}

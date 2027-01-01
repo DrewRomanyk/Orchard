@@ -33,6 +33,7 @@ export type AboutKind = "task" | "question" | "result" | "artifact";
 
 /** The owner lets agents design from a brief. It approves nothing. */
 export type AcceptBrief = {
+  limits?: string,
   requestId: string,
   /** `Designing.brief.number` on screen. */
   revision: number,
@@ -68,6 +69,7 @@ export type AcceptNeed = "checks_passed" | "independent_review";
 
 /** All tasks of the list on screen but those that the owner leaves out, or nothing. */
 export type AcceptProposal = {
+  limits?: Array<string>,
   requestId: string,
   proposal: number,
   /**
@@ -258,6 +260,21 @@ export type ActOnArtifact = {
 
 /** Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result. */
 export type ActionBy = "owner" | "agent" | "lead" | "kind" | "rule";
+
+export type ActionComparison = {
+  rows: Array<ActionRow>,
+  shown?: string,
+  changed?: string,
+};
+
+export type ActionRow = {
+  step: string,
+  action: string,
+  title: string,
+  workflow: string,
+  task: string,
+  source?: string,
+};
 
 export type ActionRule = {
   kindId: string,
@@ -539,6 +556,7 @@ export type Answered = {
 };
 
 export type Approval = {
+  limits?: string,
   requestId: string,
   access?: Array<LinkChoice>,
   effects?: Array<AcceptanceFact>,
@@ -2027,6 +2045,7 @@ export type EarlierReview = {
 };
 
 export type EditedStep = {
+  askMe?: Array<string>,
   id?: string,
   name: string,
   lane: string,
@@ -2823,7 +2842,7 @@ export type KeptAnswer = {
   why: string,
 };
 
-export type KeptAt = "space" | "project" | "initiative";
+export type KeptAt = "workflow" | "task" | "space" | "project" | "initiative";
 
 /** Why something waits for a tap although a rule, a Lead or an approval would let it go on. */
 export type KeptForPerson = {
@@ -4579,6 +4598,7 @@ export type ProposalLine = {
   /** Accepting the list approves this design too, or accepts this brief. Otherwise it becomes a draft. */
   approves: boolean,
   waits: Array<ProposalWait>,
+  limits?: ActionComparison,
   /**
    * Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
    * steps for that.
@@ -5147,6 +5167,10 @@ export type Rollout = {
   was?: string,
   /** Since when `now` is so. */
   since?: string,
+  /** A deployment could not be confirmed, also after the last step. */
+  placeWarning?: string,
+  /** When the place last answered, if it ever did. */
+  placeReadAt?: string,
   /** When Orchard does what `now` ends with. */
   nextAt?: string,
   asks?: RolloutAsks,
@@ -6412,6 +6436,7 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
+  limits?: ActionComparison,
   workflowVersion?: string,
   /** The Lead may accept these steps if started by hand, including those already underway. */
   leadByHand?: Array<string>,
@@ -7202,6 +7227,7 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+  actions?: Array<ActionRow>,
   /**
    * The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
    * the workflow is a flat list.
@@ -7272,6 +7298,7 @@ export type WouldGoOn = {
   /** Of the task. */
   title: string,
   says: string,
+  asksAgain?: boolean,
 };
 
 /** Starts the agent with the same tap, unless one is at work. Then the message waits for it. */
@@ -7379,6 +7406,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue", byItself: "ActsThen" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
+  ActionComparison: { rows: "ActionRow" },
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again", kept: "KeptForPerson" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
   ActsThen: { who: "WhoMay" },
@@ -7511,7 +7539,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   KeptAction: ["start", "accept", "push", "open", "answer", "merge", "flag", "outside"],
-  KeptAt: ["space", "project", "initiative"],
+  KeptAt: ["workflow", "task", "space", "project", "initiative"],
   KeptForPerson: { action: "KeptAction", level: "KeptAt" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
   KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition", choices: "KindChoice", fixed: "FixedInput", starts: "InputValue", later: "KindLater" },
@@ -7600,7 +7628,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
   ProjectIdentity: { icon: "ProjectIcon" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched", optional: "Optional" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", limits: "ActionComparison", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched", optional: "Optional" },
   ProposalStarts: { suggestedModels: "SuggestedModel", agents: "PlannedAgent" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWait: { until: "Point" },
@@ -7690,7 +7718,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", limits: "ActionComparison", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess", conversations: "ReviewConversation" },
   TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
@@ -7728,7 +7756,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowCopy: { flow: "Workflow", changes: "WorkflowChange" },
-  WorkflowPhase: { accept: "SuggestedAccept" },
+  WorkflowPhase: { actions: "ActionRow", accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },

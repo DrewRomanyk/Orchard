@@ -153,6 +153,9 @@ impl WhereRule {
                 format!("Orchard can do “{title}” by itself, even right away.")
             }
             Allowed => format!("{actor} can do “{title}” without asking."),
+            Needs(_) | ApproveFirst(Some(_)) if asks => {
+                format!("For “{title}”, Orchard still asks you first.")
+            }
             Needs(which) | ApproveFirst(Some(which)) => {
                 let tick = if which == "comment" {
                     "Comment"
@@ -173,11 +176,7 @@ impl WhereRule {
             PossibleMerge { .. } => format!("“{title}” might merge work. Orchard asks you first."),
             EndsDraft => format!("“{title}” ends the draft. {ONLY_YOU}"),
         };
-        let mut sentence = format!("{} — {line}", self.name);
-        if asks && access.missing().is_some() {
-            sentence.push_str(" Orchard still asks you first.");
-        }
-        sentence
+        format!("{} — {line}", self.name)
     }
 
     fn then(
@@ -1233,7 +1232,7 @@ impl Orchard {
             {
                 wanted.push(of);
             }
-            if waits_for_owner(&one) {
+            if !one.without_owner() {
                 // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
                 let waits = Unmet::Passes;
                 if one.next_try.is_some()
@@ -1390,13 +1389,6 @@ pub(super) fn who(who: Who) -> WhoMay {
         Who::Worker => WhoMay::Worker,
         Who::ByItself => WhoMay::ByItself,
     }
-}
-
-pub(super) fn waits_for_owner(one: &store::RuleHere) -> bool {
-    one.came_back.is_some()
-        || one.needs.is_some()
-        || one.asked_owner && !one.asks_anew
-        || one.access != store::RuleAccess::Allowed
 }
 
 fn rule_words(mut says: String, asks_to_merge: bool) -> String {

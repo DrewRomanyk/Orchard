@@ -107,6 +107,11 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     let yes = yes(&orchard, &task);
     let now = orchard.tap(&approve(&task), &yes);
     assert_eq!(now["drafts"]["says"], says);
+    for action in ["push", "open"] {
+        let row = orchard.action_row(&task, action);
+        assert_eq!(row["task"], "By itself", "{row}");
+        assert_eq!(row["source"], "Approved design");
+    }
     // The same tap again, after an answer that got lost.
     orchard.tap(&approve(&task), &yes);
     assert_eq!(
@@ -411,6 +416,9 @@ fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
     orchard.tap(&format!("{at}/look"), &json!({}));
     sleep(Duration::from_millis(1500));
     assert_eq!((desk.read("readys"), desk.merges()), (String::new(), 0));
+    for action in ["ready", "merge"] {
+        assert_eq!(orchard.action_row(&task, action)["task"], "Ask me");
+    }
     let now = orchard.get(&at);
     let mut rules = now["rules"].as_array().unwrap().iter();
     let old = rules.find(|one| one["action"] == "ready").unwrap();
@@ -1947,13 +1955,21 @@ fn stopping_while_the_program_reads_spends_no_try() {
 /// A workflow without a review cannot rely on a missing review to stop the old commit.
 #[test]
 fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
-    for point in [
+    taking_back_at(&[
         "accept recorded",
         "on its way",
-        "the same files",
         "released before accepting",
         "another pull request",
-    ] {
+    ]);
+}
+
+#[test]
+fn a_squash_after_a_repeated_review_finishes_the_task() {
+    taking_back_at(&["the same files"]);
+}
+
+fn taking_back_at(points: &[&str]) {
+    for &point in points {
         let (desk, host, project, hold) = held_with("accept recorded", show_pull_request);
         fs::copy(
             desk.place.scripts().join("implement.txt"),
@@ -2098,6 +2114,32 @@ fn taking_back_the_work_stops_the_old_commit_until_the_next_one_is_read() {
             });
             host.stop();
             assert_eq!(desk.merges(), 1);
+            let host = Orchard::start(&desk.place);
+            until("the pull request was merged", || {
+                host.task(&task)["pullRequest"]["stands"] == "merged"
+            });
+            until("the repeated review counts as merged", || {
+                host.task(&task)["stage"] == "done"
+            });
+            let pull = &serde_json::from_str::<Value>(&desk.read("all")).unwrap()[0];
+            let proof = format!(
+                "has {}, which GitHub names for the merge of pull request #7",
+                text(&pull["merge_commit_sha"])
+            );
+            let page = host.task(&task);
+            assert!(
+                page["plan"]["words"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|word| {
+                        word["proof"]
+                            .as_str()
+                            .is_some_and(|why| why.ends_with(&proof))
+                    }),
+                "{page}"
+            );
+            host.stop();
             continue;
         }
         let (path, body) = sends(false);

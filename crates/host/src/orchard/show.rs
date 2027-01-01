@@ -643,6 +643,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }
     };
     Task {
+        limits: None,
         workflow_version: super::workflows::label(&view.snapshot),
         change,
         changes,
@@ -2565,6 +2566,7 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
 
 pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
     WorkflowPhase {
+        actions: Some(super::needs_person::workflow_actions(step)),
         name: step.name.clone(),
         purpose: step.purpose.clone(),
         proof: step.proof.clone(),

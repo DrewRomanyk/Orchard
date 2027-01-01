@@ -201,6 +201,28 @@ test("an initiative says for which one of its tasks your rules ask", async ({ pa
   await audit(page);
 });
 
+test("a draft offers only its missing permission and keeps sending separate", async ({ page, orchard }) => {
+  const artifacts = orchard.mock.artifacts;
+  const pull = artifacts.get("art-pull");
+  const link = pull.links[0]!;
+  link.access = { shown: "one", comment: false, change: false };
+  const shown = artifacts.shown.bind(artifacts);
+  artifacts.shown = (id) => {
+    const view = shown(id);
+    if (id === pull.id) view.rules.unshift({ taskId: link.taskId, projectId: "prj-orchard", number: 1, action: "answer", who: "worker", says: "Reply", conditions: [], waitsFor: [], missing: "comment" });
+    return view;
+  };
+  await orchard.open(PULL);
+  const draft = page.getByRole("region", { name: "The worker drafted a reply" });
+  await expect(draft.getByText("Once", { exact: true })).toBeVisible();
+  const choices = draft.getByRole("group", { name: "For this task" });
+  await expect(choices.getByRole("checkbox")).toHaveCount(1);
+  await choices.getByRole("checkbox", { name: "Comment" }).click();
+  await expect(choices).toHaveCount(0);
+  expect(orchard.sent()).toMatchObject([{ path: `/api/links/${link.id}/access`, body: { action: "comment", allow: true, shown: "one" } }]);
+  await expect(draft.getByRole("button", { name: "Send reply" })).toHaveAttribute("aria-disabled", "true");
+});
+
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
   await orchard.open(PULL);
   const draft = page.getByRole("region", { name: "The worker drafted a reply" });

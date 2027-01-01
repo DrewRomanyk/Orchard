@@ -1398,7 +1398,12 @@ told! {
         phases: Vec<String>,
     }
 
-    struct OfferedPhase { name: String, purpose: String, }
+    struct OfferedPhase {
+        name: String,
+        purpose: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        ask_me: Vec<String>,
+    }
 
     /// One on which a phase may start by itself once the owner approved that.
     struct OfferedAccount { id: Id, name: String, }
@@ -1623,6 +1628,8 @@ taken! {
     struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
+        #[serde(default)]
+        ask_me: Vec<ProposedLimit>,
         fingerprint: Option<String>,
         key: String,
         title: String,
@@ -1637,6 +1644,11 @@ taken! {
         design: Option<ProposedDesign>,
         brief: Option<ProposedBrief>,
         starts: Option<ProposedStarts>,
+    }
+
+    struct ProposedLimit {
+        step: String,
+        actions: Vec<String>,
     }
 
     /// It has either `on` or `on_new`.

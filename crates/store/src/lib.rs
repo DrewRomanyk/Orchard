@@ -63,12 +63,14 @@ mod runs;
 mod sendings;
 mod sessions;
 mod talk;
+mod task_limits;
 mod tasks;
 mod threads;
 mod tries;
 mod values;
 mod waits;
 mod who_accepts;
+pub use task_limits::TaskLimits;
 mod workflow_versions;
 pub use workflow_versions::{NewWorkflowVersion, WorkflowVersion};
 mod wishes;
@@ -269,7 +271,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 112; // the sign-in for automatic starts
+pub const VERSION: i64 = 114; // workflow and task limits
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -948,6 +950,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "seen_look", "INTEGER"),
         ("rollouts", "expects", "TEXT"),
+        ("rollouts", "required_lines", "TEXT CHECK (json_valid(required_lines) OR required_lines IS NULL)"),
         ("artifact_links", "deploy_after", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "noes", "INTEGER NOT NULL DEFAULT 0"),
         ("flag_ends", "gone_look", "INTEGER"),

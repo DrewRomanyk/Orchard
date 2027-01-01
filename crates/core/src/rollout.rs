@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     artifact::{Measured, Measurement},
-    block,
+    block, line,
 };
 
 const HOUR: i64 = 60 * 60_000;
@@ -31,7 +31,7 @@ pub const MOST_TRIES: i64 = 3;
 
 /// What stands for a source that is the owner.
 const ASK_ME: &str = "ask me";
-/// The only change that a task has so far.
+/// The unnamed change, or all changes for an approval from before schedules could name them.
 pub const THIS_CHANGE: &str = "this change";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +105,58 @@ pub enum CleanUp {
 /// Every flag that a design names. The error says in words what is missing, and such a design cannot be
 /// approved.
 pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
+    resolve(design, false)
+}
+
+/// Reads a design whose existing approval can still say "this change" for several changes.
+/// That always means the whole task, even when the design omitted a change already merged.
+pub fn approved(design: &str) -> Result<Vec<Schedule>, String> {
+    resolve(design, true)
+}
+
+fn resolve(design: &str, approved: bool) -> Result<Vec<Schedule>, String> {
+    let mut schedules = blocks_of(design)?;
+    if schedules.is_empty() {
+        return Ok(schedules);
+    }
+    let changes = line::named(design)?;
+    for schedule in &mut schedules {
+        if schedule.needs == [THIS_CHANGE] && (approved || changes.len() <= 1) {
+            continue;
+        }
+        let mut wanted: BTreeSet<_> = schedule.needs.iter().map(String::as_str).collect();
+        if let Some(name) = wanted
+            .iter()
+            .find(|name| !changes.iter().any(|one| one.name == **name))
+        {
+            let names: Vec<_> = changes.iter().map(|one| one.name.as_str()).collect();
+            let choices = if names.is_empty() {
+                THIS_CHANGE.into()
+            } else {
+                names.join(", ")
+            };
+            return Err(format!(
+                "The schedule of “{}” cannot use “{name}”. Choose from {choices}.",
+                schedule.flag
+            ));
+        }
+        // Each change stands only on one above it, so one walk back reaches every prerequisite.
+        let mut needs = Vec::new();
+        for change in changes.iter().rev() {
+            if wanted.contains(change.name.as_str()) {
+                needs.push(change.name.clone());
+                if let Some(on) = &change.stands_on {
+                    wanted.insert(on);
+                }
+            }
+        }
+        needs.reverse();
+        schedule.needs = needs;
+    }
+    Ok(schedules)
+}
+
+fn blocks_of(design: &str) -> Result<Vec<Schedule>, String> {
     let blocks = block::all(design, &SCHEDULE)?;
     let all: Vec<Schedule> = blocks
         .iter()
@@ -189,11 +241,16 @@ impl Schedule {
         if names.len() != with.len() {
             return Err(wrong(format!("“{WITH}” names the same thing twice.")));
         }
-        let needs = one(NEEDS)?;
-        if needs != THIS_CHANGE {
-            return Err(wrong(format!(
-                "“{NEEDS}” can only be “{THIS_CHANGE}” so far, because a task has one."
-            )));
+        let needs: Vec<_> = one(NEEDS)?.split(',').map(str::trim).collect();
+        if needs != [THIS_CHANGE] {
+            let mut seen = BTreeSet::new();
+            for name in &needs {
+                if !line::is_name(name) || *name == "nothing" || !seen.insert(name) {
+                    return Err(wrong(format!(
+                        "“{NEEDS}” takes each change name once, separated by commas. Check “{name}”."
+                    )));
+                }
+            }
         }
         let runs_in = Some(one(RUNS_IN)?).filter(|value| *value != ASK_ME);
         let steps = steps(one(STEPS)?).map_err(wrong)?;
@@ -236,7 +293,7 @@ impl Schedule {
             text: block.into(),
             flag: flag.into(),
             with,
-            needs: vec![needs.into()],
+            needs: needs.into_iter().map(String::from).collect(),
             runs_in: runs_in.map(Into::into),
             steps,
             watch,
@@ -537,6 +594,12 @@ impl At {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Live {
     NotMerged,
+    /// There is no deployment reading that can settle a missing merge confirmation.
+    MergeUnknown {
+        why: String,
+        /// Only a lost confirmation warrants a warning. Both cases wait.
+        lost_confirmation: bool,
+    },
     /// With what the source says.
     Not(String),
     /// Also if nobody looked.
@@ -852,7 +915,12 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         Live::Yes => None,
         Live::NotMerged => Some(Next::Stands(Why::NotMerged)),
         Live::Not(says) => Some(Next::Stands(Why::NotLive(says.clone()))),
-        Live::CannotTell(says) => Some(Next::Stands(Why::CannotTellLive(says.clone()))),
+        Live::MergeUnknown { .. } if schedule.needs == [THIS_CHANGE] => {
+            Some(Next::Stands(Why::NotMerged))
+        }
+        Live::MergeUnknown { why: says, .. } | Live::CannotTell(says) => {
+            Some(Next::Stands(Why::CannotTellLive(says.clone())))
+        }
         Live::OwnerSays(change) => Some(Next::Asks(Ask::IsLive(change.clone()))),
     });
     if let Some(ask) = ask {

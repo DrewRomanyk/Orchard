@@ -1000,6 +1000,17 @@ impl Orchard {
         text(&task["id"]).into()
     }
 
+    pub fn action_row(&self, task: &str, action: &str) -> Value {
+        let page = self.task(task);
+        let rows = &page["limits"]["rows"];
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["action"] == action)
+            .unwrap_or_else(|| panic!("{action}: {rows}"))
+            .clone()
+    }
+
     pub fn task(&self, task: &str) -> Value {
         self.get(&format!("/api/tasks/{task}"))
     }
