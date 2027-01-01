@@ -1047,7 +1047,7 @@ async fn action_of(
     }))
 }
 
-async fn views(
+pub(crate) async fn views(
     tx: &mut SqliteConnection,
     space: &str,
     id: Option<&str>,

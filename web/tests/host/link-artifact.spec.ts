@@ -27,6 +27,30 @@ async function openTask(page: Page, name: string) {
   return main;
 }
 
+test.describe("A published change", () => {
+  test.use({ prepared: false, demo: true });
+  test.describe.configure({ timeout: 180_000 });
+
+  test("a task keeps open and resolved reviews apart", async ({ page, orchard }) => {
+    await orchard.open();
+    const projects = await orchard.ask<{ id: string; name: string }[]>("/api/projects");
+    const project = projects.find(({ name }) => name === "ridgeline-web")!;
+    const tasks = await orchard.ask<{ id: string; title: string }[]>(`/api/projects/${project.id}/tasks`);
+    const task = tasks.find(({ title }) => title === "Send a reminder the evening before a class")!;
+    await page.goto(`${orchard.url}#/tasks/${task.id}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
+    const pull = page.getByRole("main").getByRole("region", { name: /#212/ });
+    await pull.locator("summary").getByText("2 review conversations", { exact: true }).click();
+    const open = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Open", exact: true }) });
+    await expect(open).toContainText("mira");
+    await expect(open).toContainText("src/reminders.js:2");
+    await expect(open).toContainText("early enough to cancel?");
+    const resolved = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Resolved", exact: true }) });
+    await expect(resolved).toContainText("It stays.");
+    await expect(pull).not.toContainText("answered through Orchard");
+  });
+});
+
 test("guided choice links an already-read flag on a real Host without asking outside, and a worker rule added while paused blocks a standing card until read", async ({ page, context, start }) => {
   // Without the proxy, because a kind's panel comes only from the Host's own port.
   const { url, repo, link } = await start();
@@ -63,7 +87,7 @@ test("guided choice links an already-read flag on a real Host without asking out
   const secondMain = await openTask(page, "Cancel a booking up to two hours before");
   findCalls.length = 0;
   await more(page, "Add an artifact…");
-  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Flag/ }).click();
+  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Flag.*1 known in this project/ }).click();
   const knownFlags = box.getByRole("list", { name: "Known Flag in this project" });
   await knownFlags.getByRole("button", { name: /menu/ }).click();
   const meaning = box.getByLabel("What linking allows");

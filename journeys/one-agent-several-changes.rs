@@ -1577,6 +1577,46 @@ fn confirming_the_upper_result_names_the_rule_after_the_lower_merge() {
         warning.contains(text(&effect["says"])) && warning.contains("Withdrawing"),
         "{now}"
     );
+    // Accepting the upper result alone frees both this rule and the third change.
+    // The lower merge gets its own confirmation. A failure to save their joint
+    // receipt must roll back both rows.
+    let lower = &task["changes"][0];
+    let first = &lower["pullRequest"]["artifactId"];
+    let lower_at = format!("/api/artifacts/{}", text(first));
+    orchard.tap(&format!("{lower_at}/hold"), &json!({}));
+    let bottom = orchard.get(&format!("{lower_at}/review-merge"));
+    let list = format!("/api/tasks/{id}/decide-changes");
+    let picks = json!([
+        {"line":task["changes"][1]["id"], "artifact":upper, "head":now["head"], "review":now["shown"], "merge":false, "withoutChecks":false},
+        {"line":lower["id"], "artifact":first, "head":bottom["head"], "review":bottom["shown"], "merge":true, "withoutChecks":bottom["withoutChecks"]},
+    ]);
+    let preview = orchard.tap(&list, &json!({"shown":"preview","picks":picks}));
+    assert!(preview["shown"].is_string(), "{preview}");
+    let effects = &preview["rows"][1]["effects"];
+    assert!(
+        effects.as_array().unwrap().contains(&effect["says"]),
+        "{effects}"
+    );
+    assert!(
+        effects.to_string().contains("Words for quiet hours"),
+        "{effects}"
+    );
+    let unchanged = || {
+        assert!(desk.place.rows("SELECT artifact FROM merge_yes").is_empty());
+        assert!(
+            desk.place
+                .rows("SELECT request FROM commands WHERE what LIKE '%yes to all%'")
+                .is_empty()
+        );
+        assert_eq!(phase(&page(), "Review")["status"], "result");
+        assert_eq!(desk.merges(), 0);
+    };
+    unchanged();
+    desk.place.rows("CREATE TRIGGER cannot_record BEFORE INSERT ON commands WHEN new.what LIKE '%yes to all%' BEGIN SELECT raise(ABORT,'could not save receipt'); END");
+    let failed = orchard.refused(&list, &json!({"shown":preview["shown"],"picks":picks}));
+    assert!(failed.0 >= 500, "{failed:?}");
+    unchanged();
+    desk.place.rows("DROP TRIGGER cannot_record");
     let page = orchard.tap(
         &format!("{at}/confirm-merge"),
         &json!({"shown":now["shown"]}),
@@ -1785,4 +1825,187 @@ fn another_head_below_needs_an_explicit_yes_even_when_the_difference_stays_the_s
     );
     host.stop();
     assert_eq!(desk.read("merges").trim(), "node-8");
+}
+
+#[test]
+fn a_changed_row_says_what_moved_and_keeps_the_other_confirmation() {
+    for changed in ["commit", "terms", "effects"] {
+        let (desk, orchard, _, id) = stack_with(2, true);
+        let page = || of(&orchard.task(&id), 1);
+        let task = page();
+        let review = phase(&task, "Review");
+        orchard.tap(
+            &format!("/api/phases/{}/reopen", text(&review["id"])),
+            &json!({"resultId":review["result"]["id"], "publication":1, "undoes":[], "closes":[], "saves":[], "note":"Check again."}),
+        );
+        until("the worker can continue", || {
+            phase(&page(), "Review").get("handoffBlocked").is_none()
+        });
+        let (path, body) = resume(&page(), "Review");
+        orchard.tap(&path, &body);
+        until("it has a result", || {
+            phase(&page(), "Review")["status"] == "result"
+        });
+        let pick = |i: usize| {
+            let change = &task["changes"][i];
+            let artifact = text(&change["pullRequest"]["artifactId"]);
+            let at = format!("/api/artifacts/{artifact}");
+            orchard.tap(&format!("{at}/look"), &json!({}));
+            if i == 0 {
+                orchard.tap(&format!("{at}/hold"), &json!({}));
+            }
+            let now = orchard.get(&format!("{at}/review-merge"));
+            assert_eq!(now["accepted"], i == 0, "{now}");
+            json!({"line":change["id"],"artifact":artifact,"head":now["head"],"review":now["shown"],
+                "merge":i==0,"withoutChecks":i==0 && now["withoutChecks"]==true})
+        };
+        let picks = json!([pick(0), pick(1)]);
+        let path = format!("/api/tasks/{id}/decide-changes");
+        let preview = orchard.tap(&path, &json!({"shown":"preview","picks":picks}));
+        assert!(preview["shown"].is_string(), "{preview}");
+        assert!(
+            preview["rows"][1]["effects"]
+                .to_string()
+                .contains("Words for quiet hours")
+        );
+        let expected = match changed {
+            "commit" | "terms" => {
+                let file = desk.github.join("all");
+                let mut all: Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert_eq!(all[1]["head"]["sha"], picks[1]["head"]);
+                let reason = if changed == "commit" {
+                    all[1]["head"]["sha"] = picks[0]["head"].clone();
+                    "The change or its commit moved."
+                } else {
+                    // It is the same commit and the same next step, now on a draft.
+                    all[1]["draft"] = true.into();
+                    "The review, checks or terms changed."
+                };
+                std::fs::write(file, all.to_string()).unwrap();
+                reason
+            }
+            _ => {
+                let next = of(&orchard.task(&id), 2);
+                let (permit, start) = by_itself(&orchard, &next, STAND_IN, &["Implement"]);
+                orchard.tap(&permit, &start);
+                "What would happen after acceptance changed."
+            }
+        };
+        let tap = json!({"requestId":new_id(), "shown":preview["shown"], "picks":picks});
+        let receipt = orchard.tap(&path, &tap);
+        assert_eq!(
+            receipt["rows"][1]["refused"], expected,
+            "{changed}: {receipt}"
+        );
+        assert!(receipt["rows"][1]["confirmation"].is_null());
+        assert!(receipt["rows"][0]["confirmation"].is_number(), "{receipt}");
+        assert_eq!(orchard.tap(&path, &tap), receipt);
+        assert_eq!(phase(&page(), "Review")["status"], "result");
+        assert_eq!(desk.merges(), 0);
+        orchard.stop();
+    }
+}
+
+#[test]
+fn yes_to_all_only_confirms_the_selected_commits_from_the_bottom() {
+    let (desk, orchard, _, id) = stack_with(3, true);
+    let task = orchard.task(&id);
+    let changes = task["changes"].as_array().unwrap();
+    let path = format!("/api/tasks/{id}/decide-changes");
+    let artifact = |i: usize| text(&changes[i]["pullRequest"]["artifactId"]);
+    let at = |i| format!("/api/artifacts/{}", artifact(i));
+    for i in 0..3 {
+        orchard.tap(&format!("{}/look", at(i)), &json!({}));
+        orchard.tap(&format!("{}/hold", at(i)), &json!({}));
+    }
+    let pick = |i| {
+        let review = orchard.get(&format!("{}/review-merge", at(i)));
+        assert_eq!(review["accepted"], true, "{review}");
+        assert!(review["shown"].is_string(), "{review}");
+        json!({"line":changes[i]["id"],"artifact":artifact(i),"head":review["head"],
+            "review":review["shown"],"merge":true,"withoutChecks":review["withoutChecks"]})
+    };
+    let active = || {
+        desk.place
+            .rows("SELECT artifact FROM merge_yes WHERE ended IS NULL ORDER BY number")
+    };
+    let recorded = || {
+        desk.place
+            .rows("SELECT request FROM commands WHERE what LIKE '%yes to all%' ORDER BY request")
+    };
+    for mask in 0..8 {
+        let selected: Vec<_> = (0..3).filter(|i| mask & (1 << i) != 0).collect();
+        let picks: Vec<_> = selected.iter().rev().copied().map(pick).collect();
+        let look = json!({"picks":picks,"shown":"preview"});
+        if selected.is_empty() {
+            assert_eq!(orchard.refused(&path, &look).0, 409);
+            continue;
+        }
+        let before = recorded();
+        let preview = orchard.tap(&path, &look);
+        assert!(preview["shown"].is_string(), "{preview}");
+        assert_eq!(recorded(), before);
+        assert!(active().is_empty());
+        let mut body = json!({"requestId":new_id(),"picks":picks,"shown":preview["shown"]});
+        let mut changed = body.clone();
+        changed["picks"][0]["merge"] = false.into();
+        assert_eq!(orchard.refused(&path, &changed).0, 409);
+        assert!(active().is_empty());
+        if mask == 7 {
+            // A separate confirmation arrived while the list was open.
+            let middle = orchard.tap(
+                &format!("{}/confirm-merge", at(1)),
+                &json!({"shown":picks[1]["review"]}),
+            );
+            assert!(middle["mergeOffer"]["withdraw"].is_number());
+        }
+        let receipt = orchard.tap(&path, &body);
+        assert_eq!(orchard.tap(&path, &body), receipt);
+        assert_eq!(recorded().len(), before.len() + 1);
+        for (position, &i) in selected.iter().enumerate() {
+            let row = &receipt["rows"][position];
+            assert_eq!(row["line"], changes[i]["id"]);
+            assert_eq!(row["head"], preview["rows"][position]["head"]);
+            assert_eq!(row["effects"], preview["rows"][position]["effects"]);
+            if mask == 7 && i == 1 {
+                assert!(
+                    row["refused"].is_string() && row["confirmation"].is_null(),
+                    "{receipt}"
+                );
+            } else {
+                assert!(
+                    row["confirmation"].is_number() && row["refused"].is_null(),
+                    "{receipt}"
+                );
+            }
+        }
+        if mask == 7 {
+            assert_eq!(active(), [artifact(1), artifact(0), artifact(2)]);
+            orchard.stop();
+            let host = Orchard::start_with(&desk.place.path("build/orchard"), &desk.place, &[]);
+            assert_eq!(host.tap(&path, &body), receipt);
+            body["picks"][0]["head"] = "another".into();
+            let (status, why) = host.refused(&path, &body);
+            assert_eq!(status, 400);
+            assert!(why.contains("already sent"), "{why}");
+            body["requestId"] = new_id().into();
+            assert_eq!(host.refused(&path, &body).0, 409);
+            host.stop();
+            assert_eq!(active().len(), 3);
+            assert_eq!(desk.merges(), 0);
+            return;
+        }
+        assert_eq!(
+            active(),
+            selected.iter().copied().map(artifact).collect::<Vec<_>>()
+        );
+        for (n, i) in selected.into_iter().enumerate() {
+            orchard.tap(
+                &format!("{}/withdraw-merge", at(i)),
+                &json!({"taskId":id,"number":receipt["rows"][n]["confirmation"]}),
+            );
+        }
+        assert!(active().is_empty());
+    }
 }

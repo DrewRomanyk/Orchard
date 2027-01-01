@@ -13,21 +13,24 @@ use orchard_core::{
 use orchard_packs::Comparison;
 use orchard_runner::Commit;
 use orchard_store as store;
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use super::{
     Orchard, Reply, SPACE,
     acting::{self, Asked, Last, account_of},
-    kinds::Known,
+    kinds::{AllKinds, Known},
     nothing_here,
-    owner::{did, outdated, tap},
+    owner::{Did, did, outdated, tap},
     runner,
     runs::now,
     sending::blocked,
 };
 use crate::types::{
-    AcceptanceEffect, Artifact, ConfirmMerge, MergeOffer, MergeReview, MergeReviewStep,
-    WithdrawMerge,
+    AcceptanceEffect, Artifact, ChangeDecision, ChangeDecisions, ConfirmMerge, DecideChanges,
+    MergeOffer, MergeReview, MergeReviewStep, WithdrawMerge,
 };
 
 pub(super) const LOWER_MERGE: &str = "Orchard will ask again if the lower merge changes this comparison or brings in a different commit.";
@@ -325,10 +328,11 @@ impl Orchard {
         } else {
             self.acceptance_merges(&read).await?
         };
-        let shown = basis
-            .can_confirm()
+        let pending = self.store.confirmation_pending(SPACE, artifact).await?;
+        let shown = (basis.can_confirm() && !pending)
             .then(|| basis.shown_with(&read.at(), &effects(&merges)));
         let mut acceptance = match (basis.queued, basis.accepted, basis.draft) {
+            _ if pending => "There is already a confirmation for this pull request.",
             (Some(true), _, _) => "A merge is already underway. Wait for its outcome.",
             (None, _, _) | (_, _, None) => {
                 "Look again to check whether it is a draft or already merging."
@@ -442,6 +446,8 @@ impl Orchard {
             changes,
             gaps: result.gaps,
             evidence,
+            accepted: basis.accepted,
+            without_checks: basis.no_checks,
             acceptance,
             checks: checks.into(),
             reviews: reviews.into(),
@@ -580,5 +586,150 @@ impl Orchard {
         };
         self.carry_out(known, asked, artifact, turn).await;
         Ok(())
+    }
+}
+
+fn decisions(done: store::ListDecision) -> ChangeDecisions {
+    ChangeDecisions {
+        shown: done.shown,
+        rows: done
+            .rows
+            .into_iter()
+            .map(|row| ChangeDecision {
+                line: row.line,
+                head: row.head,
+                effects: row.effects,
+                confirmation: row.confirmation,
+                refused: row.refused,
+            })
+            .collect(),
+    }
+}
+
+impl Orchard {
+    async fn list_read(&self, all: &AllKinds, pick: &store::Pick) -> Reply<Option<(Read, String)>> {
+        let there = self
+            .store
+            .artifact(SPACE, &pick.artifact)
+            .await?
+            .ok_or_else(|| nothing_here("artifact"))?
+            .artifact;
+        // A new head need not have a reviewable result. Keep what the look
+        // established even when a comparison on the old result is impossible.
+        if there.why.is_none() && there.version != pick.head {
+            return Ok(None);
+        }
+        let read = self.read_merge(all.usable(&there.kind)?, &there).await?;
+        let basis = self
+            .store
+            .merge_basis(SPACE, read.at())
+            .await?
+            .ok_or_else(|| outdated("the review"))?;
+        let facts = if basis.accepted {
+            "[]".to_owned()
+        } else {
+            effects(&self.acceptance_merges(&read).await?)
+        };
+        Ok(Some((read, facts)))
+    }
+
+    pub(super) async fn decide_list(
+        &self,
+        owner: &str,
+        task: &str,
+        yes: DecideChanges,
+    ) -> Reply<ChangeDecisions> {
+        let tap = tap(owner, &yes.request_id);
+        let picks: Vec<_> = yes
+            .picks
+            .into_iter()
+            .map(|pick| store::Pick {
+                line: pick.line,
+                artifact: pick.artifact,
+                head: pick.head,
+                review: pick.review,
+                merge: pick.merge,
+                without_checks: pick.without_checks,
+            })
+            .collect();
+        let list = store::ChangeList {
+            task,
+            picks: &picks,
+            shown: (yes.shown != "preview").then_some(&yes.shown),
+        };
+        if let Some(before) = self.store.list_receipt(tap, &list).await?
+            && let Did::Now(done) = did(before)?
+        {
+            return Ok(decisions(done));
+        }
+        let view = self.task_view(task).await?;
+        let ids: BTreeSet<_> = picks
+            .iter()
+            .filter(|p| {
+                view.lines.iter().any(|line| {
+                    line.id == p.line
+                        && !line.is_out
+                        && line.sending.as_ref().and_then(|s| s.artifact.as_ref())
+                            == Some(&p.artifact)
+                })
+            })
+            .map(|p| &p.artifact)
+            .collect();
+        let all = self.all_kinds().await?;
+        // Take overlapping lists in the same order. No external read can be made
+        // from the transaction that tests the combined effect.
+        let mut turns = BTreeMap::new();
+        for id in ids {
+            turns.insert(id, self.artifacts.turn(id).await);
+        }
+        let mut prepared = BTreeMap::new();
+        for pick in &picks {
+            let id = &pick.artifact;
+            let Some(turn) = turns.get(id) else { continue };
+            if list.shown.is_some() && self.look_with(turn, &all, id).await.is_err() {
+                continue;
+            }
+            if let Ok(row) = self.list_read(&all, pick).await {
+                prepared.insert(pick.line.clone(), row);
+            }
+        }
+        let readings = prepared
+            .iter()
+            .map(|(line, row)| {
+                let reading = match row {
+                    Some((read, facts)) => store::ListRow::Reviewed {
+                        at: read.at(),
+                        effects: facts,
+                    },
+                    None => store::ListRow::Moved,
+                };
+                (line.clone(), reading)
+            })
+            .collect();
+        let owner_turn = self.owner_turn.lock().await;
+        let result = did(self
+            .store
+            .decide_changes(tap, &list, &readings, &all, now())
+            .await?)?;
+        drop(owner_turn);
+        drop(turns);
+        let Did::Now(done) = result else {
+            let Some(before) = self.store.list_receipt(tap, &list).await? else {
+                return Err(outdated("the receipt"));
+            };
+            let Did::Now(done) = did(before)? else {
+                return Err(outdated("the receipt"));
+            };
+            return Ok(decisions(done));
+        };
+        if list.shown.is_some() {
+            self.changed();
+            for row in done.rows.iter().filter(|r| r.refused.is_none()) {
+                if let Some(Some((read, _))) = prepared.get(&row.line) {
+                    self.rules_soon(&read.artifact);
+                }
+            }
+        }
+        Ok(decisions(done))
     }
 }

@@ -1,6 +1,7 @@
 [
   {
     "acceptance": "Accepts this result.",
+    "accepted": false,
     "account": "owner",
     "base": "main",
     "changes": {
@@ -45,10 +46,12 @@
     "shown": "this",
     "summary": "Done",
     "taskId": "t1",
-    "tip": "tip"
+    "tip": "tip",
+    "withoutChecks": false
   },
   {
     "acceptance": "Accepts this result.",
+    "accepted": false,
     "account": "owner",
     "base": "main",
     "changes": {
@@ -91,6 +94,7 @@
     "reviews": "Clear",
     "summary": "Done",
     "taskId": "t1",
-    "tip": "tip"
+    "tip": "tip",
+    "withoutChecks": false
   }
 ]

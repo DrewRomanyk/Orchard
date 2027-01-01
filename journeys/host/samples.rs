@@ -2090,6 +2090,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "YesAfterDraft",
             json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
         ),
+        (
+            "DecideChanges",
+            json!({"requestId":"1","shown":"this","picks":[{"line":"l","artifact":"a","head":"h","review":"this","merge":true,"withoutChecks":false}]}),
+        ),
         ("ConfirmMerge", json!({"requestId":"1","shown":"this"})),
         (
             "WithdrawMerge",
@@ -2901,6 +2905,28 @@ pub fn could_wait() -> CouldWait {
     }
 }
 
+pub fn change_decisions() -> ChangeDecisions {
+    ChangeDecisions {
+        rows: vec![
+            ChangeDecision {
+                line: s("l"),
+                head: s("h"),
+                effects: vec![s("Done")],
+                confirmation: Some(1),
+                refused: None,
+            },
+            ChangeDecision {
+                line: s("other"),
+                head: s("two"),
+                effects: vec![],
+                confirmation: None,
+                refused: Some(s("Moved")),
+            },
+        ],
+        shown: None,
+    }
+}
+
 pub fn merge_review() -> MergeReview {
     MergeReview {
         number: 4,
@@ -2917,6 +2943,8 @@ pub fn merge_review() -> MergeReview {
         changes: changes(),
         evidence: vec![],
         gaps: vec![],
+        accepted: false,
+        without_checks: false,
         acceptance: s("Accepts this result."),
         checks: s("Passed"),
         reviews: s("Clear"),
@@ -4009,8 +4037,22 @@ pub fn rules() -> Rules {
     }
 }
 
+pub fn review_conversation() -> ReviewConversation {
+    ReviewConversation {
+        place: Some(s("clock.js:3")),
+        id: s("thread-1"),
+        resolved: false,
+        outdated: false,
+        partial: false,
+        comments: vec![artifact_entry()],
+    }
+}
+
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
+        conversations: Some(vec![review_conversation()]),
+        conversation_count: Some(1),
+        conversations_unread: Some(false),
         proposal: Some(TaskAccess {
             shown: s("as-shown"),
             comment: Some(false),

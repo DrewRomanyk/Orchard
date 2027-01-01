@@ -1430,6 +1430,15 @@ impl OwnerDesk for Orchard {
         self.open_merge(artifact).await
     }
 
+    async fn decide_changes(
+        &self,
+        owner: &str,
+        task: &str,
+        yes: DecideChanges,
+    ) -> Reply<ChangeDecisions> {
+        self.decide_list(owner, task, yes).await
+    }
+
     async fn confirm_merge(
         &self,
         owner: &str,

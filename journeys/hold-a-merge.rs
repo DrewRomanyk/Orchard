@@ -660,8 +660,12 @@ async fn after_the_last_hold_a_rule_merges_only_the_newest_checked_and_reviewed_
         for (field, value, why) in [
             ("green", Some(Value::YesNo(false)), Merging::Unchecked),
             ("green", None, Merging::Unchecked),
-            ("approvals", Some(Value::Number(0.0)), Merging::Unreviewed),
-            ("approvals", None, Merging::Unreviewed),
+            (
+                "approvals",
+                Some(Value::Number(0.0)),
+                Merging::NeedsApproval,
+            ),
+            ("approvals", None, Merging::NeedsApproval),
         ] {
             let change = Change::open().await?;
             let before = change.hold().await?;
@@ -1312,8 +1316,12 @@ async fn what_merges_by_itself_was_checked_and_reviewed_and_nobody_is_against_it
         ("against", None, Merging::Opposed),
         ("green", Some(no), Merging::Unchecked),
         ("green", None, Merging::Unchecked),
-        ("approvals", Some(Value::Number(0.0)), Merging::Unreviewed),
-        ("approvals", None, Merging::Unreviewed),
+        (
+            "approvals",
+            Some(Value::Number(0.0)),
+            Merging::NeedsApproval,
+        ),
+        ("approvals", None, Merging::NeedsApproval),
     ];
     for (name, value, why) in cases {
         let when = format!("{name} is {value:?}");
@@ -1703,7 +1711,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change.at(&change.id, MOVED, unread.clone()).await?;
     let own = std::mem::replace(&mut change.id, card.clone());
     change
-        .rests_as(Merging::Unreviewed, "a yes to another change, elsewhere")
+        .rests_as(Merging::NeedsApproval, "a yes to another change, elsewhere")
         .await?;
     change.id = own;
     change.at(&change.id, OTHER, unread.clone()).await?;
@@ -3808,7 +3816,7 @@ async fn the_merge_question_needs_a_free_tap_and_no_rule_to_do_it() -> Result<()
                     .standing;
                 let why = match wait {
                     "Orchard" | "GitHub" => Merging::Held,
-                    "review" | "nobody asked for a review" => Merging::Unreviewed,
+                    "review" | "nobody asked for a review" => Merging::NeedsApproval,
                     "checks" | "no checks" => Merging::Unchecked,
                     "push" => Merging::Sending,
                     _ => Merging::Free,
@@ -3897,7 +3905,7 @@ async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Resu
         .sql("UPDATE result_decisions SET role='checks',permission='beforehand',beforehand=1")
         .await?;
     change
-        .rests_as(Merging::Unreviewed, "the checks alone")
+        .rests_as(Merging::NeedsApproval, "the checks alone")
         .await?;
     assert!(asks().await?, "the checks cannot replace the owner");
     let held = change.hold().await?;
@@ -3914,7 +3922,7 @@ async fn the_checks_can_accept_a_step_but_cannot_review_it_for_a_merge() -> Resu
     );
     change.reads(&unreviewed).await?;
     change
-        .rests_as(Merging::Unreviewed, "the approval went away")
+        .rests_as(Merging::NeedsApproval, "the approval went away")
         .await?;
     assert!(asks().await?);
     accepted_by(&change, &result, "owner").await?;
