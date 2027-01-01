@@ -1,3 +1,4 @@
+// Decides: rights, start
 //! What accepting this change means for people who already have its flag.
 use super::{
     Orchard, Reply, SPACE,
@@ -54,13 +55,36 @@ impl Orchard {
         Ok(Some(behind))
     }
 
+    pub(super) async fn binding_for(
+        &self,
+        view: &OneChange,
+        revision: Option<i64>,
+    ) -> Reply<Option<(i64, Binding)>> {
+        if let Some(revision) = revision
+            && let Some(current) = &view.summary.publication
+            && revision != current.revision
+        {
+            if !view.revisions.iter().any(|v| v.number == revision) {
+                return Ok(None);
+            }
+            let kinds = self.linked().await?.for_access();
+            let proposed = self
+                .store
+                .proposed_flag(SPACE, &view.summary.id, revision, &view.line.id, &kinds)
+                .await?;
+            return Ok(proposed.map(|binding| (current.number + 1, binding)));
+        }
+        Ok(self.store.flag_of_change(SPACE, &view.line.id).await?)
+    }
+
     pub(super) async fn consequences(
         &self,
         view: &OneChange,
         result: &ResultView,
+        revision: Option<i64>,
     ) -> Reply<Vec<AcceptanceEffect>> {
         let mut effects = self.linked_merges(view, &result.id).await?;
-        let Some(approved) = self.store.flag_of_change(SPACE, &view.line.id).await? else {
+        let Some(approved) = self.binding_for(view, revision).await? else {
             return Ok(effects);
         };
         let kinds = self.linked().await?.for_access();
@@ -76,6 +100,9 @@ impl Orchard {
             Reach::Off => "Off for everyone.",
             Reach::SomePeople => "This change may reach people as soon as it goes live.",
             Reach::Unknown => "Cannot tell who would get this change.",
+            Reach::UnnamedVariant => {
+                "Orchard can't tell who gets this. The design does not name the variant."
+            }
         };
         let live = match now.live {
             Contains::Yes => "This commit is live.",

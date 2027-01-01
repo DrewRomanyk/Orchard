@@ -2058,3 +2058,161 @@ say({done:true});
     assert!(shop.moves().is_empty());
     host.stop();
 }
+
+fn before_last_step(optional: bool, flag: Option<&str>) -> (Shop, Orchard, String) {
+    let shop = Shop::new();
+    if optional {
+        with_a_rollout(&shop.place);
+        let file = shop.place.path("packs/own/workflows/ship/workflow.json");
+        let mut pack: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        pack["phases"].as_array_mut().unwrap().pop();
+        fs::write(file, pack.to_string()).unwrap();
+    }
+    shop.place.script(
+        "implement",
+        "write bells.txt Loud\ncall finish_phase {\"summary\":\"Built\",\"gaps\":[]}\nfinish\n",
+    );
+    let host = shop.host();
+    for kind in [FLAG, PLACE] {
+        agree(&host, kind);
+    }
+    let project = host.add_project_with(&shop.place, &json!([]));
+    let design = flag.map_or_else(
+        || DESIGN.to_owned(),
+        |variant| behind_menu(&shop, "flags.json", variant),
+    );
+    let task = host.draft_task(
+        &project,
+        "Menu",
+        if optional { "own/ship" } else { SMALL_CHANGE },
+        &design,
+    );
+    shop.link(&host, PLACE, "shop.json", &task);
+    shop.link(&host, FLAG, "flags.json#menu", &task);
+    let view = host.task(&task);
+    let mut yes = approval(&view);
+    if optional {
+        yes["optional"] = switched(true, false);
+    }
+    if flag.is_some() {
+        yes["behind"] = view["behind"]["shown"].clone();
+    }
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    host.start_phase(&task, "Implement");
+    host.until_status(&task, "Implement", "result");
+    host.accept(&task, "Implement", true);
+    (shop, host, task)
+}
+
+fn behind_menu(shop: &Shop, file: &str, variant: &str) -> String {
+    format!(
+        "{DESIGN}\n```behind\nflag: {}#menu\n{variant}runs in: {}\n```",
+        shop.path(file).display(),
+        shop.path("shop.json").display()
+    )
+}
+
+fn open_menu(shop: &Shop, file: &str) {
+    let mut flags: Value =
+        serde_json::from_slice(&fs::read(shop.path("flags.json")).unwrap()).unwrap();
+    let menu = &mut flags["flags"]["menu"];
+    menu["state"] = "ENABLED".into();
+    menu["targeting"]["fractional"] = json!([{"var":"targetingKey"},["classic",0],["new",100]]);
+    fs::write(shop.path(file), flags.to_string()).unwrap();
+}
+
+#[test]
+fn leaving_out_the_rest_reads_the_flag_again() {
+    finish_with_old_flag(false);
+}
+
+#[test]
+fn switching_off_the_rest_reads_the_flag_again() {
+    finish_with_old_flag(true);
+}
+
+fn finish_with_old_flag(optional: bool) {
+    let (shop, host, task) = before_last_step(optional, Some("variant: new\n"));
+    let page = host.task(&task);
+    let tap = |page: &Value| {
+        if optional {
+            let mut yes = approval(page);
+            yes["optional"] = switched(false, false);
+            yes
+        } else {
+            json!({"rest":page["rest"]})
+        }
+    };
+    let mut body = tap(&page);
+    let path = format!(
+        "/api/tasks/{task}/{}",
+        if optional { "approve" } else { "leave-out" }
+    );
+    let before = &page["afterEnding"]["accept"][0];
+    assert!(
+        text(&before["says"]).contains("Off for everyone"),
+        "{before}"
+    );
+    body["effects"] = json!([before["fact"]]);
+    open_menu(&shop, "flags.json");
+    assert_eq!(host.refused(&path, &body).0, 409);
+    let now = host.task(&task);
+    let after = &now["afterEnding"]["accept"][0];
+    assert!(text(&after["says"]).contains("“100%”"), "{after}");
+    // The fresh reading also changes the access shown beside the approval.
+    let mut fresh = tap(&now);
+    fresh["effects"] = body["effects"].clone();
+    assert_eq!(host.refused(&path, &fresh).0, 409);
+    fresh["effects"] = json!([after["fact"]]);
+    let done = host.tap(&path, &fresh);
+    assert_eq!(accepted(&done), page["afterEnding"]["endsWith"].as_str());
+    host.stop();
+}
+
+#[test]
+fn switching_off_the_rest_uses_the_flag_of_the_new_design() {
+    for old in [None, Some("variant: new\n")] {
+        let (shop, host, task) = before_last_step(true, old);
+        open_menu(&shop, "other.json");
+        shop.link(&host, FLAG, "other.json#menu", &task);
+        let design = behind_menu(&shop, "other.json", "variant: new\n");
+        let page = host.tap(
+            &format!("/api/tasks/{task}/design"),
+            &json!({"after":1,"text":design}),
+        );
+        let path = format!("/api/tasks/{task}/approve");
+        let mut yes = approval(&page);
+        yes["behind"] = page["behind"]["shown"].clone();
+        yes["optional"] = switched(false, false);
+        let previous = &page["afterEnding"]["accept"];
+        if old.is_some() {
+            yes["effects"] = json!([previous[0]["fact"]]);
+        }
+        assert_eq!(host.refused(&path, &yes).0, 409);
+        let now = &page["afterApproval"]["accept"][0];
+        assert!(text(&now["says"]).contains("“100%”"), "{now}");
+        yes["effects"] = json!([now["fact"]]);
+        let done = host.tap(&path, &yes);
+        assert_eq!(accepted(&done), page["afterApproval"]["endsWith"].as_str());
+        host.stop();
+    }
+}
+
+#[test]
+fn a_missing_variant_never_takes_the_first_percentage() {
+    let (shop, host, task) = before_last_step(true, Some(""));
+    open_menu(&shop, "flags.json");
+    let id = shop
+        .place
+        .rows("SELECT id FROM artifacts WHERE kind='orchard/flag-file'")
+        .remove(0);
+    host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let page = host.task(&task);
+    let words = text(&page["afterEnding"]["accept"][0]["says"]);
+    assert!(
+        words.contains("Orchard can't tell who gets this. The design does not name the variant."),
+        "{words}"
+    );
+    assert!(!words.contains("0%"));
+    host.stop();
+}

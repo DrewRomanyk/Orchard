@@ -1099,6 +1099,8 @@ sent! {
         pull_request: SentPullRequest,
         after_acceptance: Box<AfterAcceptance>,
         after_ending: Box<AfterAcceptance>,
+        /// When a new design would make the earlier result final, its own exposure applies.
+        after_approval: Box<AfterAcceptance>,
         merging: String,
         /// What the owner went on without.
         left_out: LeftOut,

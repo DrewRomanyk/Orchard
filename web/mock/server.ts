@@ -2790,7 +2790,8 @@ export class Mock {
     if (body.effects) {
       const endings = (task.changes?.filter((one) => !body.changes?.out.some(({ id }) => id === one.id)).map((one) => ofChange(task, one.id)) ?? [task]).flatMap((one) => {
         const last = everyStep(one).findLast((step) => isOn(body.optional ?? [], step));
-        return last && "result" in last && last.result?.id === one.afterEnding?.endsWith ? one.afterEnding?.accept.map(({ fact }) => fact) ?? [] : [];
+        const after = one.afterApproval ?? one.afterEnding;
+        return last && "result" in last && last.result?.id === after?.endsWith ? after?.accept.map(({ fact }) => fact) ?? [] : [];
       });
       if (JSON.stringify(body.effects) !== JSON.stringify(endings)) throw outdated("This changed. Look again.");
     }

@@ -1273,6 +1273,8 @@ export type ChangeFacts = {
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
+  /** When a new design would make the earlier result final, its own exposure applies. */
+  afterApproval?: AfterAcceptance,
   merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -6379,6 +6381,8 @@ export type Task = {
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
+  /** When a new design would make the earlier result final, its own exposure applies. */
+  afterApproval?: AfterAcceptance,
   merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -6434,6 +6438,8 @@ export type TaskChange = {
   pullRequest?: SentPullRequest,
   afterAcceptance?: AfterAcceptance,
   afterEnding?: AfterAcceptance,
+  /** When a new design would make the earlier result final, its own exposure applies. */
+  afterApproval?: AfterAcceptance,
   merging?: string,
   /** What the owner went on without. */
   leftOut?: LeftOut,
@@ -7284,7 +7290,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
-  ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
@@ -7541,9 +7547,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess" },
-  TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged" },

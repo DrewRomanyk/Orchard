@@ -237,17 +237,23 @@ pub struct ByShare {
 }
 
 impl ByShare {
-    /// In percent. `None` if nobody knows it.
-    pub fn now(&self, fields: &Values) -> Option<f64> {
+    pub fn is_off(&self, fields: &Values) -> Option<bool> {
         let holds: Vec<_> = self.off_if.iter().map(|one| one.holds(fields)).collect();
         if holds.contains(&Some(false)) {
-            return match fields.get(&self.field) {
-                Some(Value::Number(share)) => Some(*share),
-                _ => None,
-            };
+            return Some(false);
         }
-        // Whoever cannot tell whether it is off cannot tell its share.
-        (!holds.contains(&None)).then_some(0.0)
+        (!holds.contains(&None)).then_some(true)
+    }
+
+    /// In percent. `None` if nobody knows it.
+    pub fn now(&self, fields: &Values) -> Option<f64> {
+        if self.is_off(fields)? {
+            return Some(0.0);
+        }
+        match fields.get(&self.field) {
+            Some(Value::Number(share)) => Some(*share),
+            _ => None,
+        }
     }
 }
 

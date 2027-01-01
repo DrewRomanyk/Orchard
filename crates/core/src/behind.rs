@@ -1,3 +1,4 @@
+// Decides: rights, start
 //! A change behind an existing flag. This declaration grants no right to move it.
 
 use crate::{
@@ -79,6 +80,15 @@ pub enum Reach {
     Off,
     SomePeople,
     Unknown,
+    UnnamedVariant,
+}
+
+/// A type can report one share for the whole flag, one labelled share, or an
+/// exhaustive list of variants other than plain off. An empty list proves nothing.
+pub enum Variants<'a> {
+    Whole,
+    Labelled,
+    Shares(&'a BTreeMap<String, Option<f64>>),
 }
 
 /// Only call for a current reading. An absent or incomplete answer is never zero.
@@ -86,34 +96,49 @@ pub fn audience(
     fields: &Values,
     share: Option<&ByShare>,
     variant: Option<&str>,
+    variants: Variants<'_>,
 ) -> (Reach, Option<String>) {
-    if let Some(name) = variant
-        && !matches!(fields.get("variant"),Some(Value::Text(v)) if v==name)
-    {
-        return (Reach::Unknown, None);
+    let words = match fields.get("audience") {
+        Some(Value::Text(text)) if !text.trim().is_empty() => Some(text.clone()),
+        _ => None,
+    };
+    let off = share.and_then(|by| by.is_off(fields));
+    let labelled = |name: &str| matches!(fields.get("variant"), Some(Value::Text(v)) if v==name);
+    let portion = match variants {
+        Variants::Shares(all) => match variant {
+            Some(name) => match all.get(name) {
+                Some(share) => *share,
+                None => return (Reach::Unknown, None),
+            },
+            None if all.len() == 1 => all.values().next().copied().flatten(),
+            None => return (Reach::UnnamedVariant, None),
+        },
+        Variants::Whole | Variants::Labelled => {
+            if variant.is_none() && matches!(variants, Variants::Labelled) {
+                return (Reach::UnnamedVariant, None);
+            }
+            if off != Some(true) && variant.is_some_and(|name| !labelled(name)) {
+                return (Reach::Unknown, None);
+            }
+            if let Some(Value::YesNo(off)) = fields.get("off_for_everyone") {
+                return (if *off { Reach::Off } else { Reach::SomePeople }, words);
+            }
+            share.and_then(|by| by.now(fields))
+        }
+    };
+    if off == Some(true) {
+        return (Reach::Off, Some("0%".into()));
     }
-    if fields.contains_key("audience") || fields.contains_key("off_for_everyone") {
-        let words = match fields.get("audience") {
-            Some(Value::Text(text)) if !text.trim().is_empty() => Some(text.clone()),
-            _ => None,
-        };
-        let reach = match fields.get("off_for_everyone") {
-            Some(Value::YesNo(true)) => Reach::Off,
-            Some(Value::YesNo(false)) => Reach::SomePeople,
-            _ => Reach::Unknown,
-        };
-        return (reach, words);
-    }
-    match share.and_then(|by| by.now(fields)) {
-        Some(n) if (0.0..=100.0).contains(&n) => (
+    match portion {
+        Some(n) if off == Some(false) && (0.0..=100.0).contains(&n) => (
             if n == 0.0 {
                 Reach::Off
             } else {
                 Reach::SomePeople
             },
-            Some(format!("{n}%")),
+            words.or_else(|| Some(format!("{n}%"))),
         ),
-        _ => (Reach::Unknown, None),
+        _ => (Reach::Unknown, words),
     }
 }
 
@@ -135,21 +160,91 @@ mod tests {
         assert!(named(&block.replace("runs in:", "steps:")).is_err());
     }
     #[test]
+    fn a_share_is_only_of_the_named_or_only_variant() {
+        use crate::artifact::{Condition, Of, Test};
+        let share = ByShare {
+            field: "percent".into(),
+            off_if: vec![Condition {
+                of: Of::Field("enabled".into()),
+                test: Test::Is(Value::YesNo(false)),
+            }],
+            set: String::new(),
+            input: String::new(),
+            off: String::new(),
+            off_input: Values::new(),
+        };
+        let mut fields = Values::from([
+            ("enabled".into(), Value::YesNo(true)),
+            ("variant".into(), Value::Text("classic".into())),
+            ("percent".into(), Value::Number(0.0)),
+        ]);
+        let mut shares =
+            BTreeMap::from([("classic".into(), Some(0.0)), ("new".into(), Some(100.0))]);
+        assert_eq!(
+            audience(&fields, Some(&share), None, Variants::Shares(&shares)).0,
+            Reach::UnnamedVariant
+        );
+        assert_eq!(
+            audience(&fields, Some(&share), None, Variants::Labelled).0,
+            Reach::UnnamedVariant
+        );
+        assert_eq!(
+            audience(&fields, Some(&share), Some("new"), Variants::Labelled).0,
+            Reach::Unknown
+        );
+        assert_eq!(
+            audience(
+                &fields,
+                Some(&share),
+                Some("new"),
+                Variants::Shares(&shares)
+            ),
+            (Reach::SomePeople, Some("100%".into()))
+        );
+        fields.insert("enabled".into(), Value::YesNo(false));
+        assert_eq!(
+            audience(&fields, Some(&share), None, Variants::Shares(&shares)),
+            (Reach::UnnamedVariant, None)
+        );
+        fields.insert("enabled".into(), Value::YesNo(true));
+        shares.remove("classic");
+        assert_eq!(
+            audience(&fields, Some(&share), None, Variants::Shares(&shares)),
+            (Reach::SomePeople, Some("100%".into()))
+        );
+        fields.insert("enabled".into(), Value::YesNo(false));
+        assert_eq!(
+            audience(&fields, Some(&share), Some("new"), Variants::Labelled).0,
+            Reach::Off
+        );
+        fields.insert("enabled".into(), Value::YesNo(true));
+        fields.remove("variant");
+        fields.insert("audience".into(), Value::Text("Nobody on duty".into()));
+        assert_eq!(
+            audience(&fields, Some(&share), None, Variants::Whole),
+            (Reach::Off, Some("Nobody on duty".into()))
+        );
+    }
+
+    #[test]
     fn a_sentence_is_not_a_percentage_or_proof_that_nobody_gets_it() {
         let mut fields = Values::new();
         let words = "Staff, and 5% in Europe".to_owned();
         fields.insert("audience".into(), Value::Text(words.clone()));
         assert_eq!(
-            audience(&fields, None, None),
+            audience(&fields, None, None, Variants::Whole),
             (Reach::Unknown, Some(words.clone()))
         );
         fields.insert("off_for_everyone".into(), Value::YesNo(false));
         assert_eq!(
-            audience(&fields, None, None),
+            audience(&fields, None, None, Variants::Whole),
             (Reach::SomePeople, Some(words))
         );
         fields.insert("off_for_everyone".into(), Value::YesNo(true));
-        assert_eq!(audience(&fields, None, None).0, Reach::Off);
-        assert_eq!(audience(&fields, None, Some("other")).0, Reach::Unknown);
+        assert_eq!(audience(&fields, None, None, Variants::Whole).0, Reach::Off);
+        assert_eq!(
+            audience(&fields, None, Some("other"), Variants::Whole).0,
+            Reach::Unknown
+        );
     }
 }

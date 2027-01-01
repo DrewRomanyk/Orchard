@@ -805,6 +805,7 @@ fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
         merging: None,
         after_acceptance: None,
         after_ending: None,
+        after_approval: None,
         said_no: None,
     }
 }

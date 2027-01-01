@@ -1,3 +1,4 @@
+// Decides: rights, start, data
 //! An approved association with a flag does not give a rollout right.
 use crate::{
     OfKind, Store,
@@ -8,8 +9,8 @@ use crate::{
     values::{from_json, json},
 };
 use orchard_core::{
-    artifact::{Contains, Type},
-    behind::{self, Reach},
+    artifact::{Contains, Type, Value},
+    behind::{self, Reach, Variants},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -52,8 +53,9 @@ fn source(
             found.push(row);
         }
     }
+    let what = if flag { "the flag" } else { "the deployment" };
     let [row] = found.as_slice() else {
-        return Ok(Err(format!("Confirm one link for “{name}” on this task.")));
+        return Ok(Err(format!("Confirm one link for {what} on this task.")));
     };
     let id: String = row.try_get("id")?;
     let deployment: bool = row.try_get("deployment")?;
@@ -69,7 +71,7 @@ fn source(
         }
     });
     if !works {
-        return Ok(Err(format!("Check the artifact type for “{name}”.")));
+        return Ok(Err(format!("Check the artifact type for {what}.")));
     }
     Ok(Ok(Source {
         id,
@@ -242,16 +244,44 @@ impl Store {
         row.map(|(n, b)| Ok((n, from_json(&b)?))).transpose()
     }
 
+    /// Resolve the proposed design against the same line mapping as approval. The first
+    /// named change can inherit the work of the previously unnamed one.
+    pub async fn proposed_flag(
+        &self,
+        space: &str,
+        task: &str,
+        revision: i64,
+        line: &str,
+        kinds: &BTreeMap<String, OfKind>,
+    ) -> Result<Option<Binding>> {
+        let mut tx = self.0.begin().await?;
+        let Ok(mut all) = bindings(&mut tx, space, task, revision, kinds).await? else {
+            return Ok(None);
+        };
+        if all.is_empty() || all[0].change.is_none() {
+            return Ok(all.pop());
+        }
+        let Ok(names) = crate::lines::named(&mut tx, space, (task, revision)).await? else {
+            return Ok(None);
+        };
+        let name = names
+            .lines
+            .iter()
+            .zip(&names.changes)
+            .find(|(id, _)| id.as_deref() == Some(line))
+            .map(|(_, change)| &change.name);
+        Ok(all.into_iter().find(|one| one.change.as_ref() == name))
+    }
+
     /// A new link must not redirect even the read before a tap.
-    pub async fn flag_to_read(&self, space: &str, line: &str) -> Result<Option<String>> {
+    pub async fn flag_to_read(&self, space: &str, binding: &Binding) -> Result<Option<String>> {
         sqlx::query_scalar(
-            "SELECT l.artifact FROM change_flags b JOIN artifact_links l
-                ON l.space=b.space AND l.task=b.task AND l.id=json_extract(b.binding,'$.flag.link')
-            WHERE b.space=? AND b.line=? AND l.ended IS NULL AND l.confirmed
-            AND b.publication=(SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)",
+            "SELECT artifact FROM artifact_links WHERE space=? AND id=? AND artifact=?
+            AND ended IS NULL AND confirmed",
         )
         .bind(space)
-        .bind(line)
+        .bind(&binding.flag.link)
+        .bind(&binding.flag.id)
         .fetch_optional(&self.0)
         .await
     }
@@ -280,7 +310,25 @@ impl Store {
                 .iter()
                 .any(|field| field.name == "off_for_everyone");
             let share = kind.share.as_ref().filter(|_| !explicit);
-            (reach, audience) = behind::audience(&fields, share, binding.variant.as_deref());
+            let shares = match fields.get("variant_shares") {
+                Some(Value::Text(text)) => {
+                    serde_json::from_str::<BTreeMap<String, Option<f64>>>(text).ok()
+                }
+                _ => None,
+            };
+            let variants = if let Some(all) = &shares {
+                Variants::Shares(all)
+            } else if kind
+                .fields
+                .iter()
+                .any(|f| matches!(f.name.as_str(), "variant" | "variant_shares"))
+            {
+                Variants::Labelled
+            } else {
+                Variants::Whole
+            };
+            (reach, audience) =
+                behind::audience(&fields, share, binding.variant.as_deref(), variants);
         }
         let mut live = Contains::CannotTell;
         if let Some(row) = &place
@@ -306,6 +354,7 @@ impl Store {
                 Reach::Off => "off",
                 Reach::SomePeople => "may_reach",
                 Reach::Unknown => "unknown",
+                Reach::UnnamedVariant => "unnamed_variant",
             },
             &audience,
             live.name(),

@@ -223,6 +223,11 @@ def targeting():
            '"targeting":{"fractional":[{"var":"email"},["red"],["blue"]]}}]}'
     args = main.read(text, "k")
     assert args[2]["fields"]["percent"] == 50
+    assert json.loads(args[2]["fields"]["variant_shares"]) == {"red": 50, "blue": 50}
+    for default, expected in [("off", 0), ("new", 100)]:
+        flag = dict(state="ENABLED", variants={"new": True, "off": False}, defaultVariant=default)
+        reading = main.read(json.dumps({"flags": {"k": flag}}), "k")[2]
+        assert json.loads(reading["fields"]["variant_shares"]) == {"new": expected}
     for inputs in [dict(variant="blue", percent=55), dict(variant="red", percent=40)]:
         try:
             main.change(*args, "advance", inputs)
