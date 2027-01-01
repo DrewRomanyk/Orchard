@@ -1,13 +1,13 @@
 // Decides: rights, start
 //! Read the queues on both sides of the publication, in its own transaction.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::merging::confirmed::{Next, Step};
 use sqlx::{Connection, Result, Row, SqliteConnection};
 
 use crate::{
-    ActionProgress, ApprovalLinks, ArtifactView, ReviewAt, RuleHere, SendingView, Store, ToCreate,
-    ToStart, beforehand, confirmed_actions, wishes,
+    ActionProgress, ApprovalLinks, ArtifactView, OfKind, ReviewAt, RuleHere, SendingView, Store,
+    ToCreate, ToStart, beforehand, confirmed_actions, wishes,
 };
 
 pub struct AtApproval {
@@ -62,7 +62,7 @@ impl ApprovalRules {
         now: i64,
     ) -> Result<Self> {
         let id = &there.id;
-        let stored = stored_rules(tx, space, id).await?;
+        let stored = stored_rules(tx, space, RuleTarget::Linked(id)).await?;
         let merged = there.kind == "orchard/pull-request"
             && matches!(there.fields.get("state"), Some(orchard_core::artifact::Value::Text(s)) if s == "merged")
             || sqlx::query_scalar(
@@ -155,19 +155,71 @@ impl<T> RuleOutcome<T> {
     }
 }
 
+enum RuleTarget<'a> {
+    Linked(&'a str),
+    Opening {
+        task: &'a str,
+        kind: &'a str,
+        place: &'a str,
+    },
+}
+
+impl Store {
+    /// Saved rules that cannot be read from the current kind. Before opening,
+    /// the task and repository are known but there is no artifact to link yet.
+    pub async fn unchecked_after_opening(
+        &self,
+        space: &str,
+        task: &str,
+        kind: &str,
+        place: &str,
+        current: Option<&OfKind>,
+    ) -> Result<Vec<StoredRule>> {
+        let mut tx = self.0.begin().await?;
+        let target = RuleTarget::Opening { task, kind, place };
+        let mut stored = stored_rules(&mut tx, space, target).await?;
+        // A resolved rule is already compared by the ordinary path, including
+        // any requirement that the owner act in person.
+        if let Some(current) = current {
+            let resolved = crate::action_rules::rules_for(
+                &mut tx,
+                space,
+                crate::RulesFor::Task(task, None),
+                (kind, current),
+                &[orchard_core::artifact::Who::ByItself],
+            )
+            .await?;
+            stored.retain(|row| {
+                !resolved
+                    .iter()
+                    .any(|rule| rule.action == row.action && rule.number == row.number)
+            });
+        }
+        Ok(stored)
+    }
+}
+
 // A row with binds opens a new artifact. It cannot act on this one and is
 // compared in the opening queue. Overrides can survive the entire type folder.
 async fn stored_rules(
     tx: &mut SqliteConnection,
     space: &str,
-    artifact: &str,
+    target: RuleTarget<'_>,
 ) -> Result<Vec<StoredRule>> {
+    let (artifact, opening) = match target {
+        RuleTarget::Linked(id) => (Some(id), None),
+        RuleTarget::Opening { task, kind, place } => {
+            (None, Some((task, kind, place.to_lowercase())))
+        }
+    };
     let rows = sqlx::query(
         "WITH links AS (
             SELECT DISTINCT l.task,t.project,a.kind FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
             JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
             WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL
+            UNION ALL
+            SELECT t.id,t.project,?4 FROM tasks t WHERE t.space=?1 AND t.id=?3
         ), layers AS (
             SELECT o.kind,o.number,NULL place,json_extract(o.text,'$.defaults.actions') actions
             FROM kind_overrides o WHERE o.space=?1 AND o.ended_at IS NULL
@@ -176,22 +228,26 @@ async fn stored_rules(
             FROM kind_overrides o,json_each(o.text,'$.places') p
             WHERE o.space=?1 AND o.ended_at IS NULL
         )
-        SELECT l.task,r.number,r.action,NULL place,0 overrides,r.who='by_itself' automatic
+        SELECT l.task,r.number,r.action,NULL place,0 overrides,r.who='by_itself' automatic,
+            CASE WHEN r.task IS NULL THEN 2 ELSE 3 END priority
         FROM links l JOIN action_rules r ON r.space=?1 AND r.project=l.project AND r.kind=l.kind
         WHERE r.ended_at IS NULL AND r.binds IS NULL AND (r.task IS NULL OR r.task=l.task)
             AND (r.artifact IS NULL OR r.artifact=?2)
         UNION ALL
-        SELECT l.task,0,a.key,o.place,o.number,json_extract(a.value,'$.who.may') IS 'by_itself'
+        SELECT l.task,0,a.key,o.place,o.number,json_extract(a.value,'$.who.may') IS 'by_itself',o.place IS NOT NULL
         FROM links l JOIN layers o ON l.kind=o.kind,json_each(o.actions) a
         WHERE json_type(a.value,'$.who') IS NOT NULL
         ORDER BY 1,2,3,4",
     )
     .bind(space)
     .bind(artifact)
+    .bind(opening.as_ref().map(|o| o.0))
+    .bind(opening.as_ref().map(|o| o.1))
     .fetch_all(&mut *tx)
     .await?;
     let mut stored = Vec::with_capacity(rows.len());
-    let mut over_by_task = std::collections::BTreeMap::new();
+    let mut over_by_task = BTreeMap::new();
+    let mut following = BTreeMap::new();
     for row in rows {
         let task: String = row.try_get("task")?;
         let number: i64 = row.try_get("number")?;
@@ -199,6 +255,31 @@ async fn stored_rules(
         let place: Option<String> = row.try_get("place")?;
         let over: i64 = row.try_get("overrides")?;
         let identity = crate::values::json(&(&task, number, &action, &place, over));
+        if let Some((_, _, here)) = &opening {
+            if place
+                .as_ref()
+                .is_some_and(|name| name.to_lowercase() != *here)
+            {
+                continue;
+            }
+            let priority: i64 = row.try_get("priority")?;
+            let entry = following.entry(action.clone()).or_insert((-1, None));
+            if priority > entry.0 {
+                let automatic = row.try_get::<bool, _>("automatic")?;
+                *entry = (
+                    priority,
+                    automatic.then_some(StoredRule {
+                        task,
+                        number,
+                        action,
+                        place,
+                        identity,
+                        owner_only: false,
+                    }),
+                );
+            }
+            continue;
+        }
         // Only a new owner decision can bring back a change that stays out.
         let inactive = match over_by_task.get(&task) {
             Some(is_over) => *is_over,
@@ -206,7 +287,7 @@ async fn stored_rules(
                 let is_over = crate::action_rules::is_over(
                     tx,
                     space,
-                    (&task, artifact),
+                    (&task, artifact.expect("linked rule")),
                     orchard_core::artifact::Who::ByItself,
                 )
                 .await?;
@@ -224,6 +305,7 @@ async fn stored_rules(
             owner_only,
         });
     }
+    stored.extend(following.into_values().filter_map(|(_, row)| row));
     Ok(stored)
 }
 

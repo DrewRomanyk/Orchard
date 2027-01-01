@@ -404,6 +404,21 @@ impl Grants {
         }
     }
 
+    pub(super) fn unchecked_following(&mut self, name: &str) {
+        let mut unknown = |action| {
+            self.unchecked
+                .entry(action)
+                .or_default()
+                .insert("a new pull request".into());
+        };
+        if let Some(action) = Action::TASK.into_iter().find(|a| a.name() == name) {
+            unknown(action);
+        } else {
+            unknown(Action::Comment);
+            unknown(Action::Change);
+        }
+    }
+
     pub(super) fn opening(&mut self, who: Who, design: bool, draft: bool) {
         let source = if design {
             "Approved design"
