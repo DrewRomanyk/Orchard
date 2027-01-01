@@ -4186,3 +4186,20 @@ async fn review_terms_a_tap_cannot_follow_a_change_and_return() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn review_terms_reverting_files_does_not_revive_a_project_grant() -> Result<()> {
+    let change = Change::open().await?;
+    assert!(change.plan().await?.is_some());
+    for files in ["other", "files"] {
+        done(
+            change
+                .desk
+                .store
+                .agree_to_kind(tap(), "letter", files, &BTreeMap::new(), None)
+                .await?,
+        );
+    }
+    assert!(change.plan().await?.is_none());
+    Ok(())
+}

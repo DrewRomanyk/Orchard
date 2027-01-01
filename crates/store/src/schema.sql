@@ -608,6 +608,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_kind_yes ON kind_yes (space, kind) WHERE e
 -- at the last yes for both. One never changes besides, and its number is never used again.
 CREATE TABLE IF NOT EXISTS kind_overrides (
     space TEXT NOT NULL,
+    grants_rest INTEGER NOT NULL DEFAULT 0 CHECK (grants_rest IN (0, 1)),
     kind TEXT NOT NULL,
     number INTEGER NOT NULL CHECK (number > 0),
     text TEXT NOT NULL CHECK (json_valid(text)),
@@ -1412,6 +1413,7 @@ OR (a.gone=0 AND a.version=x.version AND coalesce(a.fields->>'state','') NOT IN 
 -- times can be the same.
 CREATE TABLE IF NOT EXISTS action_rules (
     space TEXT NOT NULL,
+    grants_rest INTEGER NOT NULL DEFAULT 0 CHECK (grants_rest IN (0, 1)),
     project TEXT NOT NULL,
     number INTEGER NOT NULL CHECK (number > 0),
     kind TEXT NOT NULL,

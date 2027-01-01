@@ -309,12 +309,16 @@ impl Known {
         let acts = here.actions.into_iter();
         let acts = acts.filter(|one| one.rests.is_none()).map(|one| {
             let who = one.who.as_ref().zip(self.different.as_ref());
-            let who = who.map(|(choice, different)| ChosenOver {
-                says: one.rule(choice, reach(&one), &titled),
-                choice: choice.clone(),
-                by: different.view.by.clone(),
-                at: different.view.at,
-            });
+            let who = who
+                .filter(|(choice, different)| {
+                    !different.view.grants_rest || choice.who == orchard_core::artifact::Who::Owner
+                })
+                .map(|(choice, different)| ChosenOver {
+                    says: one.rule(choice, reach(&one), &titled),
+                    choice: choice.clone(),
+                    by: different.view.by.clone(),
+                    at: different.view.at,
+                });
             let act = CanAct {
                 digest: self.shown(&one),
                 fixed: one.fixed_at(version),

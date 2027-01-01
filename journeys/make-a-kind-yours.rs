@@ -1859,3 +1859,44 @@ fn two_tasks_in_one_project_show_their_own_choices_until_the_ticket_is_stopped()
     assert!(desk.look(&ticket)["rules"].as_array().unwrap().is_empty());
     desk.host.stop();
 }
+
+#[test]
+fn changed_terms_hold_an_inherited_grant_until_another_save() {
+    let desk = Desk::open(Orchard::start);
+    desk.write(
+        "menu",
+        json!({"ready": true, "agreed": true, "column": "Done"}),
+    );
+    let menu = desk.link("menu");
+    let mine = over(by_bot(json!({"may": "by_itself"})), json!({}));
+    desk.set(&mine);
+    let file = desk.place.data().join("kinds/ticket/kind.json");
+    let before = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        before.replace("made-up company", "different company"),
+    )
+    .unwrap();
+    let uses = desk.kind()["uses"].clone();
+    desk.agree();
+    desk.change("menu", json!({"column": "Open", "version": 2}));
+    desk.waits(&menu);
+    assert!(desk.comments("menu").is_empty());
+    assert!(
+        uses.as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["id"].as_str().unwrap().starts_with("rule ")),
+        "{uses}"
+    );
+    fs::write(&file, before).unwrap();
+    desk.agree();
+    desk.waits(&menu);
+    assert!(desk.comments("menu").is_empty());
+    desk.set(&mine);
+    desk.look(&menu);
+    until("asked the bot", || {
+        (desk.comments("menu") == ["/finish"]).then_some(())
+    });
+    desk.host.stop();
+}

@@ -469,7 +469,7 @@ fn view(row: &SqliteRow) -> Result<RuleView> {
         artifact: row.try_get("artifact")?,
         choice: choice(row.try_get("who")?, row.try_get("choice")?)?,
         says: row.try_get("says")?,
-        digest: row.try_get("digest")?,
+        digest: crate::overrides::grant_digest(row)?,
         by: row.try_get("set_by")?,
         at: row.try_get("set_at")?,
     })
