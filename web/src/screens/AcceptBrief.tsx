@@ -103,7 +103,6 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
   );
   return (
     <section aria-label={edit ? "Start the design again" : `Send brief r${brief.number}`} id="send" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      <TaskActions limits={task.limits} />
       {closes.length > 0 && !(edit && later) && (
         <>
           <p>This closes {count(closes.length, "open question")}{accepted && ` about r${accepted.revision}`}, without an answer:</p>
@@ -122,6 +121,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       <WholeWay workflow={task.workflowVersion ? `${task.workflow} · ${task.workflowVersion}` : task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks, mixed: chosen.agents.length > 0 } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
         {begins && <HowOften tries={chosen.tries} set={itself.setTries} runs={chosen.phaseIds.length + chosen.tries} change={[]} />}
       </WholeWay>
+      <TaskActions limits={task.limits} />
       {begins && <AgentLine short alone showBill={false} does="Designs it" accounts={accounts} of={itself.agent} whyNot={whyNotItself} steps={<StepAgents inline of={itself.steps} accounts={accounts} usual={itself.agent.agent} whyNot={whyNotItself} />} />}
       {begins && <HeldBack task={task} held={isHeld(task, project)} chosen={chosen} />}
       <p className="text-muted-foreground">{edit && later ? "Saving alone starts nothing. An agent at work goes on with the brief that you sent. Whatever comes after that asks you first." : "It only designs. You approve the design before anything is built."}</p>

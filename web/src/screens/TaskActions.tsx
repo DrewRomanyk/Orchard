@@ -1,5 +1,6 @@
 import type { ActionComparison, ActionRow, ChosenOptional } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
+import { Summary } from "../ui/parts.tsx";
 
 function Pair({ rows, choices }: { rows: ActionRow[]; choices: ChosenOptional[] }) {
   return (
@@ -33,7 +34,7 @@ export function TaskActions({ limits, choices = [] }: { limits: ActionComparison
       {limits.changed && <p role="alert">{limits.changed} Review what changed.</p>}
       {(different.length > 0 || added.length > 0) && <Pair rows={different} choices={added} />}
       <details>
-        <summary className="cursor-pointer font-medium">All steps and actions</summary>
+        <Summary>All steps and actions</Summary>
         <Pair rows={limits.rows} choices={choices} />
       </details>
     </section>
