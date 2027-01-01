@@ -1228,7 +1228,7 @@ async fn named_menu(needs: &str, place: &str, schedule: &str) -> Result<Menu> {
             "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
         ));
     }
-    let menu = Menu::designed(&text).await?;
+    let mut menu = Menu::designed(&text).await?;
     done(menu.approve(1, 1, 0, true).await?);
     Ok(menu)
 }
