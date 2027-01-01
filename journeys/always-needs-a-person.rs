@@ -1234,7 +1234,7 @@ async fn ending_a_limit_lists_only_the_starts_that_can_follow() -> Result<()> {
         OLD
     );
     desk.ends(at, number, &shown[..1]).await?;
-    assert_eq!(desk.free().await?, [&free]);
+    assert_eq!(desk.free().await?, [free.as_str()]);
     assert_eq!(desk.starts(&free, 0).await?, None);
     assert_eq!(desk.starts(&held, 0).await?, Some(HELD));
     Ok(())
