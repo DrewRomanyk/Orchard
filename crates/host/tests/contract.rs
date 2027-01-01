@@ -148,6 +148,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     lines.extend(summaries());
     add("TaskSummary", lines.iter().map(json).collect());
     let full = Task {
+        workflow_version: Some("All projects · Version 1".into()),
         summary: summaries().remove(0),
         plan: full_plan(),
         ..full_task()
@@ -814,6 +815,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
+    add(
+        "WorkflowCopy",
+        vec![
+            json(&workflow_copy()),
+            json(&WorkflowCopy {
+                target: Some("p".into()),
+                blocked: None,
+                ..workflow_copy()
+            }),
+        ],
+    );
     add("WorkflowUse", vec![json(&workflow_use())]);
     add("Refused", bundles().refused.iter().map(json).collect());
     let unused = Reader {
@@ -957,6 +969,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         place_before: None,
         by_itself: None,
         after_draft: None,
+        merge_offer: None,
         hold: None,
         ..artifact()
     };
@@ -1074,6 +1087,17 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
             [summaries, vec![json(&new_one)]].concat(),
         ),
         ("Artifact", vec![json(&artifact()), json(&bare)]),
+        (
+            "MergeReview",
+            vec![
+                json(&merge_review()),
+                json(&MergeReview {
+                    hold: None,
+                    shown: None,
+                    ..merge_review()
+                }),
+            ],
+        ),
         ("ArtifactField", vec![json(&artifact_field()), json(&field)]),
         ("ArtifactStep", vec![json(&artifact_step()), json(&step)]),
         ("ArtifactEntry", vec![json(&artifact_entry()), json(&entry)]),
@@ -1190,6 +1214,8 @@ const PARTS: &[&str] = &[
     "AllowsDrafts",
     "MayCreateNow",
     "MergeHold",
+    "MergeOffer",
+    "MergeReviewStep",
     "NeededHere",
     "OverrideProblem",
     "OwnHold",
@@ -1255,6 +1281,7 @@ const PARTS: &[&str] = &[
     "Hears",
     "Steered",
     "SuggestedAccept",
+    "EditedStep",
     "WorkflowChange",
     "WorkflowPhase",
     "RunOfTask",
@@ -1339,6 +1366,7 @@ fn the_host_reads_what_the_client_sends() {
             "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
+            "SaveWorkflow" => reads::<SaveWorkflow>(name, &body, required),
             "SetAccepts" => reads::<SetAccepts>(name, &body, required),
             "TakeBackAccepts" => reads::<TakeBackAccepts>(name, &body, required),
             "TakeResult" => reads::<TakeResult>(name, &body, required),
@@ -1464,6 +1492,8 @@ fn the_host_reads_what_the_client_sends() {
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
+            "ConfirmMerge" => reads::<ConfirmMerge>(name, &body, required),
+            "WithdrawMerge" => reads::<WithdrawMerge>(name, &body, required),
             "HoldMerge" => reads::<HoldMerge>(name, &body, required),
             "EndHold" => reads::<EndHold>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),

@@ -1139,6 +1139,9 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
+            if let Err(refusal) = self.continue_merge(id).await {
+                eprintln!("A confirmed merge could not continue: {}", refusal.message);
+            }
             if let Err(refusal) = self.act_by_rules_at(id, false).await {
                 eprintln!("A rule could not act: {}", refusal.message);
             }
@@ -1425,7 +1428,7 @@ fn of_draft(drafted: Drafted) -> Option<&'static str> {
 }
 
 /// Why nobody but the owner merges it now, and if it is on hold not even they.
-fn of_merge(merging: Merging) -> Option<&'static str> {
+pub(super) fn of_merge(merging: Merging) -> Option<&'static str> {
     match merging {
         Merging::Free => None,
         Merging::Replaced => Some(Merging::REPLACED),

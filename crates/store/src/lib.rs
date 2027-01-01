@@ -13,6 +13,7 @@ mod came_back;
 mod checks;
 mod checks_accept;
 mod commands;
+mod confirmed_actions;
 mod contained;
 mod conversations;
 mod copy;
@@ -39,6 +40,7 @@ mod left_out;
 mod limits;
 mod lines;
 mod log_readers;
+mod merge_yes;
 mod needs_person;
 mod optional;
 mod overrides;
@@ -66,6 +68,8 @@ mod tries;
 mod values;
 mod waits;
 mod who_accepts;
+mod workflow_versions;
+pub use workflow_versions::{NewWorkflowVersion, WorkflowVersion};
 mod wishes;
 mod without_plugins;
 mod words;
@@ -106,6 +110,7 @@ pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use checks_accept::ToAccept;
 pub use commands::{Refusal, Tap, Tapped};
+pub use confirmed_actions::{Confirmation, ConfirmedStep};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
@@ -146,6 +151,7 @@ pub use limits::{
 };
 pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
+pub use merge_yes::{MergeBasis, MergeChoice, MergeSubject, MergeTarget, ReviewAt};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
@@ -154,8 +160,8 @@ pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
-    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
-    Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, PackOrigin,
+    ProposalView, Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
@@ -259,7 +265,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 110; // changes a flag needs
+pub const VERSION: i64 = 113; // changes a flag needs
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -1112,7 +1118,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
             'task_results','step_results','unfinished_reviews','accepted_tasks','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
             'artifacts_of_tasks')
-        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done')",
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done','merge_yes_reopened')",
     )
     .fetch_all(&mut *tx)
     .await?;

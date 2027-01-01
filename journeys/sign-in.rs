@@ -862,6 +862,8 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
     ("GET /api/left-runs", ""),
+    ("GET /api/workflow-copies", ""),
+    ("POST /api/workflow-copies/:id", "Drew save_workflow x 1"),
     ("GET /api/workflow-uses", ""),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
@@ -894,6 +896,15 @@ const DOES: &[(&str, &str)] = &[
     (
         "POST /api/artifacts/:id/after-draft",
         "Drew yes_after_draft x 1",
+    ),
+    ("GET /api/artifacts/:id/review-merge", "merge_review x"),
+    (
+        "POST /api/artifacts/:id/confirm-merge",
+        "{owner} confirm_merge x 1",
+    ),
+    (
+        "POST /api/artifacts/:id/withdraw-merge",
+        "{owner} withdraw_merge x 1",
     ),
     ("POST /api/artifacts/:id/hold", "{owner} hold_merge x 1"),
     ("POST /api/artifacts/:id/hold/end", "{owner} end_hold x 1"),
@@ -1255,6 +1266,7 @@ fn sample_of(answer: &str) -> Value {
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
         "LeftRun" => json!(samples::left_run()),
+        "WorkflowCopy" => json!(samples::workflow_copy()),
         "WorkflowUse" => json!(samples::workflow_use()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),
@@ -1265,6 +1277,7 @@ fn sample_of(answer: &str) -> Value {
             ))
         }
         "Artifact" => json!(samples::artifact()),
+        "MergeReview" => json!(samples::merge_review()),
         "ArtifactAction" => {
             json!(samples::artifact_action(
                 orchard_host::types::ActionState::Did

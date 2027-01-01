@@ -1057,6 +1057,8 @@ const STILL: &[(&str, &str)] = &[
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
+    ("agreed_before", "only reads a setting receipt"),
+    ("saved_workflow", "only reads a workflow receipt"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("let_rules_act", "refused, see the next test"),
@@ -1080,6 +1082,7 @@ const STILL: &[(&str, &str)] = &[
     ("change_project", "about a project"),
     ("rename_project", "only changes the name of the project"),
     ("set_upstream", "about a project"),
+    ("save_workflow", "a copy for future tasks only"),
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),
@@ -1459,6 +1462,59 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("interrupt_with_waiting", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
+    let merge = orchard_store::ReviewAt {
+        task: &half,
+        artifact: &letter.artifact,
+        result: &accepted,
+        sending: "of half",
+        target: &orchard_store::MergeTarget {
+            repository: "tide/timer".into(),
+            number: 7,
+            head: "sent".into(),
+            base: "main".into(),
+            tip: "base".into(),
+            from: "base".into(),
+            difference: "files".into(),
+            method: "merge".into(),
+            queue: false,
+            account: "owner".into(),
+        },
+        kind: &orchard_store::OfKind::default(),
+        places: &[],
+    };
+    {
+        let order = orchard_store::ConfirmedStep {
+            number: 1,
+            step: orchard_core::merging::confirmed::Step::Merge,
+            at: merge,
+            operation: "one",
+        };
+        let words = orchard_store::ActionWords {
+            title: "Merge".into(),
+            changes: String::new(),
+            protects: String::new(),
+            risk: None,
+            acts_as: None,
+            seen_by_others: true,
+            can_be_undone: false,
+        };
+        let begun = store
+            .begin_confirmed("home", &order, Some(&words), 1)
+            .await?;
+        check("begin_confirmed", begun.is_none()).await?;
+        let sent = store.send_confirmed("home", "one", &order).await?;
+        check("send_confirmed", !sent).await?;
+    }
+    let said = store
+        .confirm_merge(tap(), merge, "as shown", async {
+            panic!("a dropped task cannot reach the acceptance preview")
+        })
+        .await?;
+    check("confirm_merge", said == Tapped::Refused(NO)).await?;
+    let said = store
+        .withdraw_merge(tap(), &half, &letter.artifact, 1)
+        .await?;
+    check("withdraw_merge", said == Tapped::Refused(NO)).await?;
     let back = Decide {
         touched: None,
         result: &result,

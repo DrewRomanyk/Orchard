@@ -171,6 +171,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
  * POST   /api/left-runs/:id/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
+ * GET    /api/workflow-copies              WorkflowCopy[]  Current copies of Build a change
+ * POST   /api/workflow-copies/:id SaveWorkflow → WorkflowCopy[]  A project or all projects
  * GET    /api/workflow-uses                WorkflowUse[]  How many tasks that are not over use each workflow
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
  * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
@@ -191,6 +193,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/look LookAgain → Artifact   Reads it now
  * POST   /api/artifacts/:id/place ConfirmPlace → Artifact   What is different at its new place counts from now on, and rules can act there at once
  * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
+ * GET    /api/artifacts/:id/review-merge    MergeReview   Proof and comparison of one open pull request
+ * POST   /api/artifacts/:id/confirm-merge ConfirmMerge → Artifact   Accepts this work and approves one merge
+ * POST   /api/artifacts/:id/withdraw-merge WithdrawMerge → Artifact   Ends this pending confirmation
  * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap
  * POST   /api/artifacts/:id/hold/end EndHold → Artifact   Takes the owner's own hold away. This merges nothing
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended

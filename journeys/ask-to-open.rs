@@ -3127,31 +3127,7 @@ fn accept_together(first: &str, last: &str, how: Together) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    let pack = desk.place.path("packs/together");
-    let flow = pack.join("workflows/change");
-    fs::create_dir_all(&flow).unwrap();
-    fs::write(
-        pack.join("pack.json"),
-        json!({"format":1,"name":"together","version":"1.0.0","description":"Review together.",
-        "skills":[], "workflows":["change"]})
-        .to_string(),
-    )
-    .unwrap();
-    let names = ["Code", "Tests"];
-    let reviews = names.map(|name| json!({"name":name,"purpose":format!("Check {name}."),"proof":"A word.","skills":[], "readOnly":true, "review":true}));
-    let mut flow_json = json!({"version":"1.0.0","name":"Change","description":"One change.",
-        "phases":[{"name":"Build","steps":[{"name":"Implement","purpose":"Build it.","proof":"A file.","skills":[],"readOnly":false}]},
-        {"name":"Review","parallel":true,"steps":reviews}]});
-    if skip {
-        flow_json["phases"].as_array_mut().unwrap().push(json!({"name":"Later","optional":"When a report helps.","steps":[
-            {"name":"Report","purpose":"Sum up.","proof":"What changed.","skills":[],"readOnly":true}
-        ]}));
-    }
-    fs::write(flow.join("workflow.json"), flow_json.to_string()).unwrap();
-    fs::write(flow.join("design.md"), DESIGN).unwrap();
-    for name in ["code", "tests"] {
-        desk.place.script(name, "call get_brief {}\ncall finish_phase {\"summary\":\"Checked.\",\"review\":\"clear\",\"scope\":\"inside\",\"gaps\":[]}\nfinish\n");
-    }
+    let names = parallel_reviews(&desk, skip);
     if reopen {
         desk.place.script("tests", r#"call get_brief {}
 call take_messages {}

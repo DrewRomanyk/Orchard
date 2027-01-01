@@ -18,6 +18,7 @@ mod bundles;
 mod came_back;
 mod checks;
 mod checks_accept;
+mod confirmed;
 mod conversations;
 mod demo;
 mod disk_room;
@@ -76,6 +77,7 @@ mod unsaved;
 mod upstream;
 mod who_may;
 mod worker;
+mod workflows;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},

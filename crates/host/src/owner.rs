@@ -205,6 +205,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/artifacts/{id}/look", look_again),
         tap!("/api/artifacts/{id}/place", confirm_place),
         tap!("/api/artifacts/{id}/after-draft", yes_after_draft),
+        show!("/api/artifacts/{id}/review-merge", merge_review, id),
+        tap!("/api/artifacts/{id}/confirm-merge", confirm_merge),
+        tap!("/api/artifacts/{id}/withdraw-merge", withdraw_merge),
         tap!("/api/artifacts/{id}/hold", hold_merge),
         tap!("/api/artifacts/{id}/hold/end", end_hold),
         tap!("/api/artifacts/{id}/act", act),
@@ -325,6 +328,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         show!("/api/bundles", bundles),
         show!("/api/left-runs", left_runs),
+        show!("/api/workflow-copies", workflow_copies),
+        tap!("/api/workflow-copies/{id}", save_workflow),
         show!("/api/workflow-uses", workflow_uses),
         read(
             "/api/repository",

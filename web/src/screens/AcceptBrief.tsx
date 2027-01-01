@@ -114,7 +114,7 @@ export function AcceptBrief({ view, off, write, edit }: { view: TaskView; off: s
       {now.undoes.length > 0 && !(edit && later) && <p>This is another brief, so <Inert text={list(now.undoes.map(({ name }) => name))} /> {now.undoes.length === 1 ? "is" : "are"} done again.{task.designing?.versions.length ? ` ${nameOf(task, task.designing.versions.at(-1)!.revision)} of the design stays to read.` : ""}</p>}
       <Plan task={task} />
       {projectUnread && <Unread />}
-      <WholeWay workflow={task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks, mixed: chosen.agents.length > 0 } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
+      <WholeWay workflow={task.workflowVersion ? `${task.workflow} · ${task.workflowVersion}` : task.workflow} steps={stepsAhead(task)} agent={agent && begins ? { account: agent, asks: takes?.asks, mixed: chosen.agents.length > 0 } : undefined} runs={begins ? chosen.phaseIds.length + chosen.tries : undefined}>
         {begins && <HowOften tries={chosen.tries} set={itself.setTries} runs={chosen.phaseIds.length + chosen.tries} change={[]} />}
       </WholeWay>
       {begins && <AgentLine short alone showBill={false} does="Designs it" accounts={accounts} of={itself.agent} whyNot={whyNotItself} steps={<StepAgents inline of={itself.steps} accounts={accounts} usual={itself.agent.agent} whyNot={whyNotItself} />} />}

@@ -6,6 +6,7 @@ function segment(id: T.Id): string {
   return encodeURIComponent(/^\.*$/.test(id) ? "_" : id);
 }
 
+export const saveWorkflow = (scope: string) => `/api/workflow-copies/${segment(scope)}`;
 export const task = (id: T.Id) => `/api/tasks/${segment(id)}`;
 export const phase = (id: T.Id) => `/api/phases/${segment(id)}`;
 export const request = (id: T.Id) => `/api/requests/${segment(id)}`;
@@ -65,6 +66,7 @@ export const read = {
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
   /** One that no open task uses is not among them. */
+  workflowCopies: "/api/workflow-copies" as Read<T.WorkflowCopy[]>,
   workflowUses: "/api/workflow-uses" as Read<T.WorkflowUse[]>,
   tasks: (id: T.Id) => `${project(id)}/tasks` as Read<T.TaskSummary[]>,
   allTasks: "/api/tasks" as Read<T.TaskSummary[]>,
@@ -134,6 +136,7 @@ export const read = {
   find: (text: string) => `${artifacts}/find?text=${encodeURIComponent(text)}` as Read<T.Found>,
   /** What the owner's rules do by themselves at one that a kind found, once it is linked to this task. Can take a minute too. */
   would: (taskId: T.Id, { kindId, theirs, place }: Pick<T.FoundArtifact, "kindId" | "theirs" | "place">) => `${artifacts}/would?${new URLSearchParams({ task: taskId, kind: kindId, theirs, ...(place !== undefined && { place }) })}` as Read<T.WouldAct>,
+  mergeReview: (id: T.Id) => `${artifact(id)}/review-merge` as Read<T.MergeReview>,
   artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
   /** Who may trigger which action in a project. */
   mayCreate: (id: T.Id) => `${project(id)}/may-create` as Read<T.MayCreate>,

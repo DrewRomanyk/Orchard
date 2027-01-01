@@ -824,6 +824,7 @@ pub fn news() -> NewsLine {
 
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
+        workflow_version: None,
         checks_choice: None,
         checks_under: None,
         checks_together: None,
@@ -842,6 +843,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         change: ChangeFacts::default(),
         changes: None,
         names_changes: None,
+        merge_history: None,
         rules_rest: None,
         drafts: None,
         drafted_by: None,
@@ -1855,6 +1857,20 @@ pub fn refused(what: FolderKind) -> Refused {
     }
 }
 
+pub fn workflow_copy() -> WorkflowCopy {
+    WorkflowCopy {
+        scope: s("all"),
+        revision: 1,
+        source: s("f"),
+        flow: pack().workflows.remove(0),
+        step_ids: vec!["pack/f/0".into()],
+        target: None,
+        removable: vec![],
+        changes: vec![],
+        blocked: Some(s("Restore the pack.")),
+    }
+}
+
 pub fn workflow_use() -> WorkflowUse {
     WorkflowUse {
         workflow: "engineering/build-a-change".into(),
@@ -2074,6 +2090,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "YesAfterDraft",
             json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
         ),
+        ("ConfirmMerge", json!({"requestId":"1","shown":"this"})),
+        (
+            "WithdrawMerge",
+            json!({"requestId":"1","taskId":"t1","number":1}),
+        ),
         ("HoldMerge", json!({"requestId": "1"})),
         (
             "EndHold",
@@ -2260,6 +2281,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetAgent",
             json!({"requestId": "1", "agent": {"accountId": "a", "asks": asks()}, "was": {"accountId": "codex"}}),
+        ),
+        (
+            "SaveWorkflow",
+            json!({"requestId":"1","base":"f","compared":"p","restore":"p","steps":[{"id":"pack/f/0","name":"Implement","purpose":"Change it","proof":"Show it","lane":"Build"}]}),
         ),
         (
             "SetAccepts",
@@ -2658,6 +2683,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
+            stale: full.then(|| s("Ask the Lead for a new list.")),
+            version: full.then(|| s("All projects · Version 1")),
             checks_together: full.then(|| vec![s("Verify")]),
             lead_by_hand: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),
@@ -2871,6 +2898,31 @@ pub fn could_wait() -> CouldWait {
         step: StepKind::Phase,
         phase: Some(s("Build")),
         not: vec![circle],
+    }
+}
+
+pub fn merge_review() -> MergeReview {
+    MergeReview {
+        number: 4,
+        task_id: s("t1"),
+        result_id: s("r1"),
+        design: 1,
+        summary: s("Done"),
+        repository: s("a/b"),
+        account: s("owner"),
+        head: s("head"),
+        base: s("main"),
+        tip: s("tip"),
+        method: s("squash"),
+        changes: changes(),
+        evidence: vec![],
+        gaps: vec![],
+        acceptance: s("Accepts this result."),
+        checks: s("Passed"),
+        reviews: s("Clear"),
+        conditions: s("Waits for the checks."),
+        hold: Some(s("On hold.")),
+        shown: Some(s("this")),
     }
 }
 
@@ -3105,6 +3157,7 @@ pub fn named_change() -> NamedChange {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
+        merge_history: Some(vec![s("Pull request #4 merged.")]),
         checks_together: Some(vec![s("Verify")]),
         lead_by_hand: Some(vec![s("Build")]),
         checks_choice: Some(false),
@@ -3772,6 +3825,14 @@ pub fn artifact() -> Artifact {
                     ..merges()
                 },
             ],
+        }),
+        merge_offer: Some(MergeOffer {
+            reviews: None,
+            number: 4,
+            task_id: s("t1"),
+            waiting: Some(s("Waiting for checks.")),
+            notice: None,
+            withdraw: Some(1),
         }),
         hold: Some(MergeHold {
             taken_back: None,

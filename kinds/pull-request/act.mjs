@@ -73,6 +73,62 @@ function checkHold({ on, by }, commit) {
   if (on === null) no("GitHub does not show all of its labels, so nobody can tell whether it is on hold. Nothing was merged.");
 }
 
+// Only an opened change asks for this comparison. Ordinary polling needs
+// neither the extra request nor a local copy of the commit.
+const oid = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+
+async function target(host, id, account, version, settings) {
+  const { viewer, node, hidden } = await graphql(host, `query($id: ID!) {
+    viewer { id }
+    node(id: $id) { ... on PullRequest {
+      ${NOW} baseRefOid reviewDecision autoMergeRequest { enabledAt } ${LABELS}
+    } }
+  }`, { id });
+  if (settings) checkHold(heldBy(node, hidden, settings), node.headRefOid);
+  if (!account || viewer.id !== account) no("The signed-in account changed. Check again.");
+  if (hidden.size || node.id !== id || node.headRefOid !== version || !oid(version) ||
+      !oid(node.baseRefOid) || !node.baseRefName || typeof node.isMergeQueueEnabled !== "boolean" ||
+      !Number.isSafeInteger(node.number) || node.number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(node.repository?.nameWithOwner ?? "")) {
+    no("GitHub could not confirm the comparison you saw.");
+  }
+  return node;
+}
+
+export async function comparison(host, id, { account, artifact: { version } }) {
+  try {
+    const pr = await target(host, id, account, version);
+    const { nameWithOwner: repository } = pr.repository;
+    const { baseRefOid: tip, baseRefName: base, isMergeQueueEnabled: queue, number } = pr;
+    const compared = await send(host, "GET", `/repos/${repository}/compare/${tip}...${version}?per_page=1`);
+    const from = compared.merge_base_commit?.sha;
+    if (compared.base_commit?.sha !== tip || !oid(from)) no("GitHub did not show where the change began.");
+    return { comparison: { repository, number, base, tip, from, head: version, queue } };
+  } catch (error) {
+    return { unknown: error.message };
+  }
+}
+
+function sameTarget(pr, seen) {
+  return pr.repository.nameWithOwner === seen.repository && pr.number === seen.number &&
+    pr.baseRefName === seen.base && pr.isMergeQueueEnabled === seen.queue;
+}
+
+async function stillReviewed(host, id, account, version, settings, seen, action, input) {
+  const now = await target(host, id, account, version, settings ?? {});
+  // The tip only pins this reading. A new one can establish the same
+  // difference against a newer tip without asking the owner again.
+  if (!sameTarget(now, seen) || now.baseRefOid !== seen.tip ||
+      now.state !== "OPEN" || now.isInMergeQueue !== false || now.autoMergeRequest !== null) {
+    no("The pull request or its target changed. Look again.");
+  }
+  if (action === "make_ready" && now.isDraft === true) return;
+  if (action !== "merge" || now.isDraft !== false || input.base !== seen.base || input.despite ||
+      !["CLEAN", "HAS_HOOKS"].includes(now.mergeStateStatus) || ![null, "APPROVED"].includes(now.reviewDecision) ||
+      (!seen.queue && !methods(now.repository).includes(input.method))) {
+    no("GitHub could not confirm that this change is ready to merge.");
+  }
+}
+
 const actions = {
   async comment({ host, pr, path, text, operation }) {
     const { id } = await write(host, "POST", `${path}/issues/${pr.number}/comments`, { body: marked(text, operation) });
@@ -141,11 +197,12 @@ const actions = {
   },
 };
 
-export async function act(host, id, { artifact: { version }, action, input, operation, account, settings, merges }, mayI) {
+export async function act(host, id, { artifact: { version }, action, input, operation, account, settings, merges, comparison: seen }, mayI) {
   permission = mayI;
   prepareMerge = merges || action === "merge";
   // A comment can merge too, where a bot does it.
-  if (prepareMerge) stillFree = () => notHeld(host, id, version, settings);
+  if (seen) stillFree = () => stillReviewed(host, id, account, version, settings, seen, action, input);
+  else if (prepareMerge) stillFree = () => notHeld(host, id, version, settings);
   try {
     const pr = account ? await checked(host, id, account) : await ask(host, id, NOW);
     if (!pr) return { accountChanged: "The signed-in account changed. Check again." };
@@ -153,6 +210,7 @@ export async function act(host, id, { artifact: { version }, action, input, oper
       await stillFree();
       no("Somebody changed it since you looked.");
     }
+    if (seen && !sameTarget(pr, seen)) no("The pull request or its target changed. Look again.");
     const path = `/repos/${pr.repository.nameWithOwner}`;
     const did = await actions[action]({ ...input, host, pr, path, version, operation, settings });
     if (!written) await permission();

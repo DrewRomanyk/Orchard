@@ -857,6 +857,9 @@
       ],
       "sent": true
     },
+    "mergeHistory": [
+      "Pull request #4 merged."
+    ],
     "merging": "The merge is in progress.",
     "namesChanges": {
       "changes": [
@@ -1907,6 +1910,7 @@
       "state": "asks",
       "why": "The team reads it there."
     },
-    "workflow": "Build a change"
+    "workflow": "Build a change",
+    "workflowVersion": "All projects · Version 1"
   }
 ]

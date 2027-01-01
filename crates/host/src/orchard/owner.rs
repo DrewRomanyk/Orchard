@@ -11,6 +11,7 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_packs::workflow_copy::BUILD;
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -797,6 +798,17 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
+        if brief::snapshot(&view).is_ok_and(|s| s.workflow.id == BUILD)
+            && self
+                .store
+                .newer_workflow_copy(SPACE, &view.summary.project, BUILD, &view.snapshot)
+                .await?
+        {
+            shown
+                .workflow_version
+                .get_or_insert_with(|| "Supplied version".into())
+                .push_str(" (newer copy saved)");
+        }
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
             number: one.number,
@@ -1414,6 +1426,28 @@ impl OwnerDesk for Orchard {
         self.say_yes_after_draft(owner, artifact, yes).await
     }
 
+    async fn merge_review(&self, artifact: &str) -> Reply<MergeReview> {
+        self.open_merge(artifact).await
+    }
+
+    async fn confirm_merge(
+        &self,
+        owner: &str,
+        artifact: &str,
+        yes: ConfirmMerge,
+    ) -> Reply<Artifact> {
+        self.accept_and_merge(owner, artifact, yes).await
+    }
+
+    async fn withdraw_merge(
+        &self,
+        owner: &str,
+        artifact: &str,
+        end: WithdrawMerge,
+    ) -> Reply<Artifact> {
+        self.take_back_merge(owner, artifact, end).await
+    }
+
     async fn hold_merge(&self, owner: &str, artifact: &str, new: HoldMerge) -> Reply<Artifact> {
         self.hold_by_owner(owner, artifact, new).await
     }
@@ -2004,26 +2038,19 @@ impl OwnerDesk for Orchard {
     }
 
     async fn packs(&self) -> Reply<Vec<Pack>> {
-        let own = self.own_pack().await?;
-        let orchard = self.clone();
-        let (alone, bundles) = blocking(move || orchard.attached()).await?;
-        // By its place, because any pack can call itself anything.
-        let from = |pack: &orchard_packs::Pack| match pack.folder.parent() == own.folder.parent() {
-            true => PackFrom::Orchard,
-            false => PackFrom::Folder,
-        };
-        let alone = alone.ready.iter().map(|pack| (pack, from(pack)));
-        let bundled = bundles.ready.iter().flat_map(|bundle| &bundle.packs);
-        let bundled = bundled.map(|pack| (pack, PackFrom::Bundle));
-        let all = alone.chain(bundled);
-        Ok(all
-            .map(|(pack, from)| show::pack(pack, from, &own))
+        let (own, packs) = self.all_packs().await?;
+        Ok(packs
+            .iter()
+            .map(|(pack, origin)| show::pack(pack, *origin, &own))
             .collect())
     }
 
     async fn skill_text(&self, pack: &str, skill: &str) -> Reply<SkillText> {
         let (_, packs) = self.all_packs().await?;
-        let mut packs = packs.into_iter().filter(|one| one.name == pack);
+        let mut packs = packs
+            .into_iter()
+            .map(|(p, _)| p)
+            .filter(|one| one.name == pack);
         let mut skills = packs.next().into_iter().flat_map(|one| one.skills);
         let found = skills.find(|one| one.name == skill);
         let found = found.ok_or_else(|| nothing_here("skill"))?;
@@ -2040,36 +2067,44 @@ impl OwnerDesk for Orchard {
         self.show_left_runs().await
     }
 
+    async fn workflow_copies(&self) -> Reply<Vec<WorkflowCopy>> {
+        self.workflows().await?.copies()
+    }
+
+    async fn save_workflow(
+        &self,
+        owner: &str,
+        scope: &str,
+        save: SaveWorkflow,
+    ) -> Reply<Vec<WorkflowCopy>> {
+        self.save_copy(owner, scope, save).await
+    }
+
     async fn workflow_uses(&self) -> Reply<Vec<WorkflowUse>> {
         let in_use = self.store.workflows_in_use(SPACE).await?;
-        let (own, packs) = self.all_packs().await?;
-        // A new task gets one of these. One that reviews a pull request keeps its workflow a little different.
-        let now = |id: &str| {
-            let usual = packs.iter().find_map(|pack| brief::kept(pack, id, &own));
-            let for_review = reviews::kept(&own).filter(|kept| kept.workflow.id == id);
-            [usual, for_review].map(|kept| kept.map(|one| one.text))
-        };
-        let mut uses: BTreeMap<String, (WorkflowUse, [Option<String>; 2])> = BTreeMap::new();
-        for (text, tasks) in in_use {
-            // Another version of Orchard may have made it, and only the name of the workflow is needed.
+        let flows = self.workflows().await?;
+        let review = reviews::kept(&flows.own);
+        let mut uses = BTreeMap::new();
+        for (project, text, tasks) in in_use {
             let read = serde_json::from_str::<serde_json::Value>(&text).ok();
             let Some(id) = read.as_ref().and_then(|it| it["workflow"]["id"].as_str()) else {
                 continue;
             };
-            let (used, now) = uses.entry(id.into()).or_insert_with(|| {
-                let none = WorkflowUse {
-                    workflow: id.into(),
-                    tasks: 0,
-                    earlier: 0,
-                };
-                (none, now(id))
+            let used = uses.entry(id.to_owned()).or_insert_with(|| WorkflowUse {
+                workflow: id.into(),
+                tasks: 0,
+                earlier: 0,
             });
             used.tasks += tasks;
-            if !now.iter().flatten().any(|now| *now == text) {
+            if review.as_ref().is_none_or(|r| r.text != text)
+                && flows
+                    .resolve(&project, id)
+                    .is_none_or(|now| now.text != text)
+            {
                 used.earlier += tasks;
             }
         }
-        Ok(uses.into_values().map(|(used, _)| used).collect())
+        Ok(uses.into_values().collect())
     }
 
     async fn repository(&self, folder: &str) -> Reply<Repository> {
@@ -2839,9 +2874,20 @@ impl OwnerDesk for Orchard {
             return Ok(vec![]);
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
-        let packs = self.packs().await?;
         let lists = lists.into_iter();
-        Ok(lists.map(|one| lists::shown(one, &tasks, &packs)).collect())
+        let flows = self.workflows().await?;
+        Ok(lists
+            .map(|one| {
+                let mut shown = lists::shown(one.clone(), &tasks);
+                if one.decision.is_none() {
+                    for line in &mut shown.tasks {
+                        let id = &line.workflow.id;
+                        line.workflow.stale = flows.stale(project, id, &one.workflows[id].snapshot);
+                    }
+                }
+                shown
+            })
+            .collect())
     }
 
     async fn accept_proposal(
@@ -2850,7 +2896,6 @@ impl OwnerDesk for Orchard {
         project: &str,
         accept: AcceptProposal,
     ) -> Reply<Vec<Proposal>> {
-        let (own, packs) = self.all_packs().await?;
         let tap = tap(owner, &accept.request_id);
         // This can ask a tool, so it comes before the lock. What it says comes in its turn.
         let mut asks = BTreeMap::new();
@@ -2992,8 +3037,25 @@ impl OwnerDesk for Orchard {
         }
         let asks = asks.into_iter().map(|(line, (what, _))| (line, what));
         let asks = asks.filter(|(_, what)| *what != store::Asks::NOTHING);
+        let flows = self.workflows().await?;
+        if !made {
+            for line in &view.list.tasks {
+                if !leaves.contains(line.key.as_str())
+                    && let Some(why) = flows.stale(
+                        project,
+                        &line.workflow,
+                        &view.workflows[&line.workflow].snapshot,
+                    )
+                {
+                    return Err(Refusal::new(
+                        Problem::Blocked,
+                        format!("Nothing was created. {why}"),
+                    ));
+                }
+            }
+        }
         let today = view.workflows.keys().filter_map(|id| {
-            let kept = packs.iter().find_map(|pack| brief::kept(pack, id, &own))?;
+            let kept = flows.resolve(project, id)?;
             Some((id.clone(), kept.text))
         });
         let today = today.collect();
@@ -3090,8 +3152,7 @@ impl OwnerDesk for Orchard {
             let (Did::Now(id) | Did::Before(id)) = did(made)?;
             return self.full_task(&id).await;
         }
-        let (own, packs) = self.all_packs().await?;
-        let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
+        let kept = self.workflows().await?.resolve(project, &new.workflow);
         let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
         if kept.fingerprint != new.fingerprint {
             return Err(outdated("The pack of this workflow has changed."));

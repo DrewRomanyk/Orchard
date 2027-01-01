@@ -2247,6 +2247,55 @@ fn going_back_restores_the_rollouts_from_before_a_flag_named_its_changes() {
 }
 
 #[test]
+fn a_workflow_copy_never_rewrites_an_older_task() {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let task = host.draft_task(&project, "Older", BUILD_A_CHANGE, "## Outcome\n\nQuiet.");
+    let kept = || {
+        place.rows(&format!(
+            "SELECT hex(snapshot) FROM tasks WHERE id='{task}'"
+        ))
+    };
+    let before = kept();
+    assert_eq!(before.len(), 1);
+    host.stop();
+    place.rows("DROP TABLE workflow_versions");
+    let older = make_older(&place);
+    let host = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{older}")].into());
+    let supplied = host.fingerprint(BUILD_A_CHANGE);
+    let saved = host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":supplied,"compared":supplied,"restore":supplied}),
+    );
+    let make = format!("/api/projects/{project}/tasks");
+    let mut body = json!({"title":"Newer","outcome":"Quiet","workflow":BUILD_A_CHANGE,"design":"## Outcome\n\nQuiet.","fingerprint":supplied});
+    assert_eq!(host.refused(&make, &body).0, 409);
+    body["fingerprint"] = saved[0]["flow"]["fingerprint"].clone();
+    host.tap(&make, &body);
+    host.stop();
+    let host = Orchard::start(&place);
+    assert_eq!(kept(), before);
+    assert_eq!(host.get("/api/workflow-copies"), saved);
+    assert_eq!(
+        place
+            .rows("SELECT snapshot FROM tasks INTERSECT SELECT snapshot FROM workflow_versions")
+            .len(),
+        1
+    );
+    host.stop();
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(kept(), before);
+    assert_eq!(number(&place), older);
+    assert!(
+        place
+            .rows("SELECT name FROM sqlite_master WHERE name='workflow_versions'")
+            .is_empty()
+    );
+}
+
+#[test]
 fn going_back_before_flag_ends_restores_the_rollout_schema() {
     let place = Place::new();
     let orchard = Orchard::start(&place);

@@ -38,6 +38,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/identity` | `was` | `identity` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
+| `POST /api/workflow-copies/:id` | `base` `compared` `restore` | `steps` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
 | `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `when` `again` `input` `everyHours` |
@@ -118,6 +119,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
 | `POST /api/artifacts/:id/after-draft` | `version` `reading` `again` `byItself` | |
 | `POST /api/artifacts/:id/hold` | | A hold only takes away permission. |
+| `POST /api/artifacts/:id/confirm-merge` | `shown` | The accepted design, work, review, checks, comparison and terms still stand for this sending. |
+| `POST /api/artifacts/:id/withdraw-merge` | `taskId` `number` | Only this task's pending confirmation can end, and only before the merge is sent. |
 | `POST /api/artifacts/:id/hold/end` | `number` `afterHold` | A new hold has another number. |
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input`, and `byItself`, which is compared only if the action ends a draft |
 | `POST /api/actions/:id/decline` | | |

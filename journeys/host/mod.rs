@@ -296,6 +296,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show left_runs() -> Vec<LeftRun> = vec![samples::left_run()];
+        show workflow_copies() -> Vec<WorkflowCopy> = vec![samples::workflow_copy()];
         show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show needs_person_in_space() -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
@@ -316,6 +317,7 @@ impl OwnerDesk for Desk {
         read find_artifact(text: &str) -> Found = samples::found();
         read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
+        read merge_review(artifact: &str) -> MergeReview = samples::merge_review();
         read models(account: &str) -> Models = samples::models();
         read what_is_left(account: &str) -> WhatIsLeft = samples::what_is_left();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -355,6 +357,8 @@ impl OwnerDesk for Desk {
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
+        tap confirm_merge(ConfirmMerge) -> Artifact = samples::artifact();
+        tap withdraw_merge(WithdrawMerge) -> Artifact = samples::artifact();
         tap hold_merge(HoldMerge) -> Artifact = samples::artifact();
         tap end_hold(EndHold) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
@@ -399,6 +403,7 @@ impl OwnerDesk for Desk {
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
+        tap save_workflow(SaveWorkflow) -> Vec<WorkflowCopy> = vec![samples::workflow_copy()];
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap take_back_accepts(TakeBackAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         tap set_rule(SetRule) -> Rules = samples::rules();

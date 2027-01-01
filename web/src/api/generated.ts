@@ -716,6 +716,8 @@ export type Artifact = {
    * until then.
    */
   afterDraft?: AfterDraft,
+  /** The change can be opened for review. This carries no permission. */
+  mergeOffer?: MergeOffer,
   /** Absent if nothing here merges it, or if it is merged already. */
   hold?: MergeHold,
   id: string,
@@ -1622,6 +1624,11 @@ export type ConditionHere = {
   holds?: boolean,
 };
 
+export type ConfirmMerge = {
+  requestId: string,
+  shown: string,
+};
+
 export type ConfirmPlace = {
   requestId: string,
   /** `Artifact.place` on screen. */
@@ -1988,6 +1995,14 @@ export type EarlierReview = {
   title: string,
   /** The commit that it was about. */
   version: string,
+};
+
+export type EditedStep = {
+  id?: string,
+  name: string,
+  lane: string,
+  purpose: string,
+  proof: string,
 };
 
 /**
@@ -3568,6 +3583,44 @@ export type MergeHold = {
   there?: string,
 };
 
+export type MergeOffer = {
+  taskId: string,
+  number: number,
+  waiting?: string,
+  notice?: string,
+  withdraw?: number,
+  reviews?: Array<MergeReviewStep>,
+};
+
+/** Only from opening this change, never from its summary. */
+export type MergeReview = {
+  number: number,
+  taskId: string,
+  resultId: string,
+  design: number,
+  summary: string,
+  repository: string,
+  account: string,
+  head: string,
+  base: string,
+  tip: string,
+  method: string,
+  changes: Changes,
+  evidence: Array<Evidence>,
+  gaps: Array<string>,
+  acceptance: string,
+  checks: string,
+  reviews: string,
+  conditions: string,
+  hold?: string,
+  shown?: string,
+};
+
+export type MergeReviewStep = {
+  id: string,
+  name: string,
+};
+
 export type Message = {
   id: string,
   /**
@@ -4566,6 +4619,8 @@ export type ProposalWorkflow = {
   pack: string,
   /** As they were when the Lead sent the list. The tap is refused if they are others now. */
   phases: Array<WorkflowPhase>,
+  version?: string,
+  stale?: string,
   /** The Lead may accept these steps if started by hand, including those already underway. */
   leadByHand?: Array<string>,
   /** The checks may accept these steps if this approval starts both the step and its successor. */
@@ -5372,6 +5427,14 @@ export type Save = {
   commit: string,
   note: string,
   at: string,
+};
+
+export type SaveWorkflow = {
+  requestId: string,
+  base: string,
+  restore?: string,
+  compared: string,
+  steps?: Array<EditedStep>,
 };
 
 /** The owner says by hand that a point of a task is reached, or not any more. */
@@ -6293,6 +6356,7 @@ export type Task = {
    * and whenever what they approved to start by itself is saved or ends.
    */
   pace: number,
+  workflowVersion?: string,
   /** The Lead may accept these steps if started by hand, including those already underway. */
   leadByHand?: Array<string>,
   /** The checks may accept these steps if this approval starts both the step and its successor. */
@@ -6321,6 +6385,8 @@ export type Task = {
    * already. Absent if that names none.
    */
   namesChanges?: NamedChanges,
+  /** Outcomes kept after the owner took a confirmed change off this task. */
+  mergeHistory?: Array<string>,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
   /** The thread that the owner made it of. */
@@ -6990,6 +7056,12 @@ export type WithThread = {
   newest: number,
 };
 
+export type WithdrawMerge = {
+  requestId: string,
+  number: number,
+  taskId: string,
+};
+
 export type WithoutMerge = {
   says: string,
   /**
@@ -7049,6 +7121,18 @@ export type WorkflowChange = {
   was?: string,
   /** Absent if it is gone. */
   now?: string,
+};
+
+export type WorkflowCopy = {
+  scope: string,
+  revision: number,
+  source: string,
+  flow: Workflow,
+  stepIds: Array<string>,
+  removable: Array<string>,
+  changes: Array<WorkflowChange>,
+  target?: string,
+  blocked?: string,
 };
 
 export type WorkflowPhase = {
@@ -7257,7 +7341,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", mergeOffer: "MergeOffer", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy", access: "TaskAccess" },
@@ -7404,6 +7488,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayDraft: { kept: "KeptForPerson" },
   Measured: { uses: "StorageUse", clearable: "Clearable" },
   MergeHold: { own: "OwnHold" },
+  MergeOffer: { reviews: "MergeReviewStep" },
+  MergeReview: { changes: "Changes", evidence: "Evidence" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -7490,6 +7576,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", hears: "Hears", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],
+  SaveWorkflow: { steps: "EditedStep" },
   SayPoint: { point: "Point" },
   Section: ["needs_you", "working", "waiting", "settled", "paused"],
   SeenCheck: { state: "CheckState" },
@@ -7575,6 +7662,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   With: ["lead", "owner"],
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
+  WorkflowCopy: { flow: "Workflow", changes: "WorkflowChange" },
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },

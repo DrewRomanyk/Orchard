@@ -2834,7 +2834,8 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
 }
 
 /// Takes out of the data what says that something is or was a draft.
-const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
+const WITHOUT_DRAFTS: &str = "DROP TRIGGER merge_yes_new_head;
+    DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
     DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
