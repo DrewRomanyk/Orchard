@@ -1184,3 +1184,76 @@ fn looking_past_a_wait_never_gives_a_rule_a_new_right() {
     assert!(!steps(Who::Owner, None).after_wait(waiting, &fields));
     assert!(!choice.after_wait(waiting, &of([("percent", number(50.0))])));
 }
+
+#[test]
+fn a_failed_look_or_check_cannot_hide_a_decision() {
+    use crate::merging::{InOrchard, MergeOf, Place, Work};
+    let field = |name: &str| {
+        vec![Condition {
+            of: Of::Field(name.into()),
+            test: Test::Is(Value::YesNo(true)),
+        }]
+    };
+    let kind = MergeOf {
+        hold: "hold".into(),
+        unopposed: field("clear"),
+        reviewed: field("approved"),
+        checked: field("passed"),
+        ..MergeOf::default()
+    };
+    let ok = InOrchard {
+        work: Work::Accepted,
+        reviewed: true,
+        ..InOrchard::default()
+    };
+    let mut fields = of([
+        ("hold", Value::YesNo(false)),
+        ("clear", Value::YesNo(true)),
+        ("passed", Value::YesNo(false)),
+    ]);
+    for now in [&Values::new(), &fields] {
+        for (here, person) in [
+            (ok, None),
+            (InOrchard { held: true, ..ok }, Some(Reason::Held)),
+            (
+                InOrchard {
+                    opposed: true,
+                    ..ok
+                },
+                Some(Reason::Opposed),
+            ),
+            (
+                InOrchard {
+                    awaited: true,
+                    ..ok
+                },
+                Some(Reason::ReviewInOrchard),
+            ),
+            (
+                InOrchard {
+                    place: Place::Out,
+                    ..ok
+                },
+                Some(Reason::Out),
+            ),
+            (
+                InOrchard {
+                    taken_back: true,
+                    ..ok
+                },
+                Some(Reason::TakenBack),
+            ),
+        ] {
+            let mut decision = Decision::default();
+            decision.at_source(&kind, now, here);
+            assert!(decision.reasons.contains(&Reason::Checks));
+            assert_eq!(decision.armed(), person.is_none(), "{decision:?}");
+            if let Some(reason) = person {
+                assert!(decision.reasons.contains(&reason));
+            }
+            assert_ne!(Merging::of(Some(&kind), now, here), Merging::Free);
+        }
+    }
+    fields.insert("passed".into(), Value::YesNo(true));
+    assert_eq!(Merging::of(Some(&kind), &fields, ok), Merging::Free);
+}

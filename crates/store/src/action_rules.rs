@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition, DraftKept, Drafted, Field, Grounds, Limit, No, Of, Reading,
-        Standing, Test, Value, Values, Who,
+        Asker, Choice, Condition, Decision, DraftKept, Drafted, Field, Grounds, Limit, No, Of,
+        Reading, Reason, Standing, Test, Value, Values, Who,
     },
     effective::{Again, Effect},
     merging::{Merging, Place as MergePlace},
@@ -126,11 +126,33 @@ pub enum MergeWhen {
 }
 
 impl RuleHere {
+    fn rights(&self, decision: &mut Decision) {
+        decision.add(self.came_back.is_some(), Reason::AsksFirst);
+        decision.add(self.needs.is_some(), Reason::Limit);
+        decision.add(self.asked_owner && !self.asks_anew, Reason::Question);
+        decision.add(self.access != RuleAccess::Allowed, Reason::Access);
+    }
+
     pub fn without_owner(&self) -> bool {
-        self.came_back.is_none()
-            && self.needs.is_none()
-            && !(self.asked_owner && !self.asks_anew)
-            && self.access == RuleAccess::Allowed
+        let mut decision = Decision::default();
+        self.rights(&mut decision);
+        decision.armed()
+    }
+
+    pub fn decision(&self, kind: &OfKind, merging: Merging) -> Decision {
+        let part = kind
+            .later(&self.rule.action)
+            .and_then(|one| one.later.part.as_deref());
+        let mut decision = self.rule.choice.decision(
+            Standing {
+                merging,
+                ..self.standing
+            },
+            &self.fields,
+            part,
+        );
+        self.rights(&mut decision);
+        decision
     }
 
     pub fn owner_next(
@@ -184,52 +206,43 @@ impl RuleHere {
 
     /// A preview does not change the standing that permits the act.
     pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
-        if !self.without_owner()
-            || self.rule.action != "merge"
+        if self.rule.action != "merge"
             || after == self.standing.merging && after != Merging::Free && !self.merges_by_itself
         {
             return None;
         }
-        let choice = &self.rule.choice;
-        if !choice.after_wait(
-            Standing {
-                merging: Merging::Free,
-                ..self.standing
-            },
-            &self.fields,
-        ) {
-            return None;
+        let decision = self.decision(kind, after);
+        if !decision.armed() {
+            return (decision
+                .reasons
+                .iter()
+                .filter(|why| why.decided_by() == orchard_core::artifact::DecidedBy::Person)
+                .copied()
+                .eq([Reason::ReviewInOrchard]))
+            .then_some(MergeWhen::Owner);
         }
-        let part = kind
-            .later("merge")
-            .and_then(|one| one.later.part.as_deref());
-        let may = choice.allows(
-            Asker::Orchard,
-            &Values::new(),
-            &self.fields,
-            Standing {
-                merging: Merging::Free,
-                paused: false,
-                ..self.standing
-            },
-            part,
-        );
+        let choice = &self.rule.choice;
         let checks = self.fields.get("checks");
-        let by_rule = match may {
-            Ok(_) => MergeWhen::Now,
-            Err(No::Pause | No::TooSoon | No::AtWork) => MergeWhen::Retry,
-            Err(No::Condition(_)) => {
-                if matches!(checks, Some(Value::Text(value)) if value == "none")
-                    && choice.conditions.iter().any(|condition| {
-                        matches!(&*condition.of.key(), "checks" | "checks_ended_well")
-                            && condition.holds(&self.fields) != Some(true)
-                    })
-                {
-                    return None;
-                }
-                MergeWhen::Conditions
+        // Home describes the next step now. A warning at approval also covers
+        // rules that have no next step until a new reading arrives.
+        let by_rule = if decision
+            .reasons
+            .iter()
+            .any(|why| matches!(why, Reason::Retry | Reason::Time | Reason::AtWork))
+        {
+            MergeWhen::Retry
+        } else if decision.reasons.contains(&Reason::Condition) {
+            if matches!(checks, Some(Value::Text(value)) if value == "none")
+                && choice.conditions.iter().any(|condition| {
+                    matches!(&*condition.of.key(), "checks" | "checks_ended_well")
+                        && condition.holds(&self.fields) != Some(true)
+                })
+            {
+                return None;
             }
-            _ => return None,
+            MergeWhen::Conditions
+        } else {
+            MergeWhen::Now
         };
         match after {
             Merging::Free => Some(by_rule),

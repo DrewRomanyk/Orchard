@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, Drafted, IN_A_ROW, Limit, Needs, No, Of, Reach,
+        Asker, Choice, Condition as OfCore, Drafted, IN_A_ROW, Limit, Needs, No, Of, Reach, Reason,
         Standing, Test, Titled, Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
@@ -1739,42 +1739,79 @@ impl AllKinds {
             let Some(action) = known.action_at(there, &rule.action) else {
                 continue;
             };
-            if action.rests.is_some() || action.impossible(&one.fields).is_some() {
+            let merge = rule.action == "merge" && kind.merge.is_some();
+            let mut decision = one.decision(
+                &kind,
+                if merge {
+                    Merging::Free
+                } else {
+                    one.standing.merging
+                },
+            );
+            decision.add(action.rests.is_some(), Reason::Changed);
+            decision.add(there.why.is_some() || there.gone, Reason::Unreadable);
+            decision.add(
+                one.standing.drafted == Drafted::Unknown && there.draft.was && !there.draft.yes,
+                Reason::Draft,
+            );
+            let possible = action.impossible(&one.fields);
+            decision.add(possible.is_some(), Reason::Possible);
+            if merge && let (Some(of), Some((here, _))) = (&kind.merge, &at.source) {
+                decision.at_source(of, &one.fields, *here);
+                decision.add(progress.is_some(), Reason::Already);
+            }
+            if !decision.armed() {
                 continue;
             }
-            let (what, says, follows) = if rule.action == "merge" && kind.merge.is_some() {
-                if progress.is_some() {
-                    continue;
+            let follows = follows_rule(rule, &action.title, &fields);
+            let reasons = &decision.reasons;
+            let mut waits = vec![];
+            if reasons.contains(&Reason::Paused) {
+                waits.push("the project goes on".to_owned());
+            }
+            if reasons.contains(&Reason::Unreadable) {
+                waits.push("Orchard can read it again".into());
+            } else {
+                if let Some(condition) = possible {
+                    waits.push(condition_words(condition, &fields));
                 }
-                let (after, below) = if one.standing.merging == Merging::OnOpen {
-                    let Some((after, title)) = &at.lower else {
-                        continue;
-                    };
-                    (*after, Some(title.as_str()))
+                if reasons.contains(&Reason::Checks) {
+                    waits.push("the checks pass".into());
+                }
+                if reasons.contains(&Reason::Review) {
+                    waits.push("a reviewer approves".into());
+                }
+            }
+            if reasons.contains(&Reason::Lower)
+                && let Some((_, below)) = &at.source
+            {
+                waits.push(format!("“{below}” is merged"));
+            }
+            if reasons.contains(&Reason::Push) {
+                waits.push("Orchard knows what reached GitHub".into());
+            }
+            let when = if waits.is_empty() {
+                String::new()
+            } else {
+                format!("Once {}, ", waits.join(" and "))
+            };
+            let (what, says) = if merge {
+                let says = if reasons.is_empty() {
+                    "Orchard will merge it automatically.".to_owned()
+                } else if reasons == &[Reason::Lower] {
+                    format!("{when}Orchard will merge this change.")
                 } else {
-                    (one.standing.merging, None)
+                    format!("{when}Orchard may {}.", follows.title)
                 };
-                let Some(merge) = merge_by_rule(one, &kind, &fields, after, below) else {
-                    continue;
-                };
-                let Some(follows) = merge.rule else { continue };
                 (
                     AcceptanceKind::Merge,
-                    super::artifacts::merge_words(there, &merge.says),
-                    follows,
+                    super::artifacts::merge_words(there, &says),
                 )
             } else {
-                if !one.without_owner() || !rule.choice.after_wait(one.standing, &one.fields) {
-                    continue;
-                }
-                let follows = follows_rule(rule, &action.title, &fields);
-                let when = if one.standing.paused {
-                    "When the project goes on, "
-                } else {
-                    ""
-                };
-                let says = format!("“{}” · {when}Orchard may {}.", there.title, follows.title);
-                (AcceptanceKind::Action, says, follows)
+                (
+                    AcceptanceKind::Action,
+                    format!("“{}” · {when}Orchard may {}.", there.title, follows.title),
+                )
             };
             let target = format!(
                 "{target}@{}@{}@{}@{}",
@@ -1912,6 +1949,172 @@ mod tests {
             asks_anew: false,
             needs: None,
             asks_to_merge: false,
+        }
+    }
+
+    #[test]
+    fn every_reason_is_compared_before_approval_and_after_the_wait() {
+        use Reason::*;
+        use orchard_core::{artifact::DecidedBy, needs_person::Level};
+        let kind = store::OfKind::default();
+        for &why in Reason::ALL {
+            let mut one = merge_rule();
+            one.rule.choice.conditions.clear();
+            let mut possible = true;
+            let mut held = one.clone();
+            let standing = &mut held.standing;
+            let person = match why {
+                AsksFirst => {
+                    held.rule.choice.who = Who::Owner;
+                    true
+                }
+                Access => {
+                    held.access = store::RuleAccess::Owner;
+                    true
+                }
+                Question => {
+                    held.asked_owner = true;
+                    true
+                }
+                Limit => {
+                    held.needs = Some(store::NeedsPerson {
+                        action: Action::Merge,
+                        level: Level::Space,
+                        id: None,
+                        name: String::new(),
+                        number: 1,
+                        at: 1,
+                        by: "owner".into(),
+                    });
+                    true
+                }
+                Draft => {
+                    standing.drafted = Drafted::Still;
+                    true
+                }
+                Changed => {
+                    standing.rests = true;
+                    true
+                }
+                Already => {
+                    standing.acted_on_version = true;
+                    true
+                }
+                TooOften => {
+                    standing.in_a_row = IN_A_ROW;
+                    true
+                }
+                NoMoreTries => {
+                    standing.interrupted = Some(true);
+                    true
+                }
+                Held => {
+                    standing.merging = Merging::Held;
+                    true
+                }
+                Out => {
+                    standing.merging = Merging::Out;
+                    true
+                }
+                Opposed => {
+                    standing.merging = Merging::Opposed;
+                    true
+                }
+                DifferentWork => {
+                    standing.merging = Merging::Replaced;
+                    true
+                }
+                ReviewInOrchard => {
+                    standing.merging = Merging::Unreviewed;
+                    true
+                }
+                TakenBack => {
+                    standing.merging = Merging::TakenBack;
+                    true
+                }
+                Acceptance => {
+                    standing.merging = Merging::Unaccepted;
+                    true
+                }
+                Unreadable => {
+                    standing.drafted = Drafted::Unknown;
+                    false
+                }
+                Possible => {
+                    possible = false;
+                    false
+                }
+                Paused => {
+                    standing.paused = true;
+                    false
+                }
+                Condition => {
+                    held.rule.choice.conditions = merge_rule().rule.choice.conditions;
+                    one.rule.choice = held.rule.choice.clone();
+                    one.fields.insert("approvals".into(), Value::Number(1.));
+                    false
+                }
+                Time => {
+                    held.rule.choice.every_hours = Some(1);
+                    one.rule.choice.every_hours = Some(1);
+                    standing.last_ago = Some(10);
+                    one.standing.last_ago = Some(3_600_000);
+                    false
+                }
+                Retry => {
+                    standing.interrupted = Some(false);
+                    false
+                }
+                AtWork => {
+                    standing.at_work = true;
+                    false
+                }
+                Checks => {
+                    standing.merging = Merging::Unchecked;
+                    false
+                }
+                Review => {
+                    standing.merging = Merging::NeedsApproval;
+                    false
+                }
+                Push => {
+                    standing.merging = Merging::Sending;
+                    false
+                }
+                Lower => {
+                    standing.merging = Merging::OnOpen;
+                    false
+                }
+            };
+            assert_eq!(why.decided_by() == DecidedBy::Person, person, "{why:?}");
+            let acts = |rule: &store::RuleHere, possible: bool| {
+                possible
+                    && rule.without_owner()
+                    && rule
+                        .rule
+                        .choice
+                        .allows(
+                            Asker::Orchard,
+                            &Values::new(),
+                            &rule.fields,
+                            rule.standing,
+                            None,
+                        )
+                        .is_ok()
+            };
+            assert!(!acts(&held, possible), "{why:?}");
+            let mut decision = held.decision(&kind, held.standing.merging);
+            decision.add(!possible, Possible);
+            assert_eq!(decision.reasons, [why]);
+            if person {
+                one = held.clone();
+                // A second delay cannot hide the need for a person.
+                held.standing.paused = true;
+                held.standing.at_work = true;
+                let both = held.decision(&kind, held.standing.merging);
+                assert!(both.reasons.contains(&why) && !both.armed(), "{both:?}");
+            }
+            assert_eq!(decision.armed(), acts(&one, true), "{why:?}");
         }
     }
 

@@ -1150,7 +1150,7 @@ impl Orchard {
             };
             rows.insert(line.id.clone(), vec![]);
         }
-        let mut changing = BTreeSet::new();
+        let mut changing = effects.scheduled;
         if !effects.after.is_empty() {
             let kinds = self.all_kinds().await?;
             for at in &effects.after {
@@ -1163,6 +1163,9 @@ impl Orchard {
                     .unwrap_or_default();
                 let line = rows.keys().find(|line| at.lines.contains(*line)).cloned();
                 for effect in kinds.at_approval(task, at) {
+                    if effect.fact.kind == AcceptanceKind::Action {
+                        changing.insert(at.artifact.id.clone());
+                    }
                     // An existing queue entry matters to someone bringing a change back, too.
                     if before.iter().any(|old| old.fact == effect.fact)
                         && !(line.is_some()
@@ -1170,9 +1173,6 @@ impl Orchard {
                             && effect.fact.then.is_empty())
                     {
                         continue;
-                    }
-                    if effect.fact.kind == AcceptanceKind::Action {
-                        changing.insert(at.artifact.id.clone());
                     }
                     let dest = line
                         .as_ref()

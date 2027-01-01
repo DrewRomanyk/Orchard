@@ -113,10 +113,9 @@ impl Orchard {
             &now.binding,
             Some(view.line.title.as_deref().unwrap_or(&view.summary.title)),
         );
+        let may_move = changing.contains(&now.binding.flag.id);
         let reach = match now.reach {
-            _ if changing.contains(&now.binding.flag.id) => {
-                "A rule may change who gets it. Orchard cannot tell who will get it."
-            }
+            _ if may_move => "A rule may change who gets it. Orchard cannot tell who will get it.",
             Reach::Off => "Off for everyone.",
             Reach::SomePeople => "This change may reach people as soon as it goes live.",
             Reach::Unknown => "Cannot tell who would get this change.",
@@ -132,13 +131,14 @@ impl Orchard {
         let words = now
             .audience
             .as_deref()
+            .filter(|_| !may_move)
             .map(|text| format!(" “{}”.", inside_quotes(text)))
             .unwrap_or_default();
         effects.push(AcceptanceEffect {
             says: format!("{name} · {reach}{words} {live}"),
             fact: AcceptanceFact {
                 kind: AcceptanceKind::Exposure,
-                target: format!("{}@{}", result.id, now.shown),
+                target: format!("{}@{}@{may_move}", result.id, now.shown),
                 later: false,
                 then: vec![],
             },

@@ -885,6 +885,125 @@ pub enum No {
     AtWork,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecidedBy {
+    Person,
+    Itself,
+}
+
+// The journeys use the very same inventory as the decision. A new reason
+// needs both a classification here and a case in the receipt table.
+macro_rules! reasons {
+    ($($reason:ident => $who:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Reason { $($reason),+ }
+
+        impl Reason {
+            pub const ALL: &[Self] = &[$(Self::$reason),+];
+
+            pub fn decided_by(self) -> DecidedBy {
+                match self {
+                    $(Self::$reason => DecidedBy::$who),+
+                }
+            }
+        }
+    };
+}
+
+reasons! {
+    AsksFirst => Person,
+    Access => Person,
+    Question => Person,
+    Limit => Person,
+    Draft => Person,
+    Changed => Person,
+    Already => Person,
+    TooOften => Person,
+    NoMoreTries => Person,
+    Held => Person,
+    Out => Person,
+    Opposed => Person,
+    DifferentWork => Person,
+    ReviewInOrchard => Person,
+    TakenBack => Person,
+    Acceptance => Person,
+    Unreadable => Itself,
+    Possible => Itself,
+    Paused => Itself,
+    Condition => Itself,
+    Time => Itself,
+    Retry => Itself,
+    AtWork => Itself,
+    Checks => Itself,
+    Review => Itself,
+    Push => Itself,
+    Lower => Itself,
+}
+
+#[derive(Default, Debug)]
+pub struct Decision {
+    pub reasons: Vec<Reason>,
+}
+
+impl Decision {
+    pub fn add(&mut self, when: bool, why: Reason) {
+        if when && !self.reasons.contains(&why) {
+            self.reasons.push(why);
+        }
+    }
+
+    /// A warning only. A real dispatch requires an empty list.
+    pub fn armed(&self) -> bool {
+        self.reasons
+            .iter()
+            .all(|why| why.decided_by() == DecidedBy::Itself)
+    }
+
+    pub fn at_source(
+        &mut self,
+        kind: &crate::merging::MergeOf,
+        now: &Values,
+        here: crate::merging::InOrchard,
+    ) {
+        for why in Merging::reasons(Some(kind), now, here) {
+            // Missing evidence is a refusal now, but is not a reviewer's objection.
+            if why == Merging::Opposed
+                && !here.opposed
+                && !kind
+                    .unopposed
+                    .iter()
+                    .any(|test| test.holds(now) == Some(false))
+            {
+                self.add(true, Reason::Unreadable);
+            } else {
+                self.merge(why);
+            }
+        }
+    }
+
+    pub fn merge(&mut self, why: Merging) {
+        use Reason::*;
+        self.add(
+            true,
+            match why {
+                Merging::Free => return,
+                Merging::Held => Held,
+                Merging::HoldUnknown => Unreadable,
+                Merging::OnOpen => Lower,
+                Merging::Out => Out,
+                Merging::Opposed => Opposed,
+                Merging::OnAnother | Merging::Replaced => DifferentWork,
+                Merging::Unchecked => Checks,
+                Merging::Unreviewed => ReviewInOrchard,
+                Merging::NeedsApproval => Review,
+                Merging::TakenBack => TakenBack,
+                Merging::Unaccepted => Acceptance,
+                Merging::Sending => Push,
+            },
+        );
+    }
+}
+
 impl Choice {
     /// A number or a fixed value leaves no words for an agent to supply.
     pub fn leaves_open(&self) -> bool {
@@ -900,21 +1019,45 @@ impl Choice {
         self.input.iter().filter_map(is).collect()
     }
 
-    /// Only for the warning before a hold ends. Time can pass, work can
-    /// finish and conditions can change. None of that grants a new try.
-    pub fn after_wait(&self, mut standing: Standing, now: &Values) -> bool {
-        standing.paused = false;
-        standing.at_work = false;
-        standing.last_ago = None;
-        standing.interrupted = standing.interrupted.filter(|owner| *owner);
-        if let Some(last) = &mut standing.last {
-            last.next_in = last.next_in.map(|_| 0);
+    pub fn after_wait(&self, standing: Standing, now: &Values) -> bool {
+        self.decision(standing, now, None).armed()
+    }
+
+    pub fn decision(&self, standing: Standing, now: &Values, part: Option<&str>) -> Decision {
+        let mut decision = Decision::default();
+        let Err(all) = self.examine(Asker::Orchard, &Values::new(), now, standing, part) else {
+            return decision;
+        };
+        for no in all {
+            use Reason::*;
+            let why = match no {
+                No::NotTheirs => AsksFirst,
+                No::NotConfirmed => Access,
+                No::OnlyOwner
+                | No::Draft(Drafted::Still | Drafted::Untold | Drafted::Unapproved) => Draft,
+                No::Draft(Drafted::No) => continue,
+                No::Draft(Drafted::Unknown) => Unreadable,
+                No::Merging(why) => {
+                    decision.merge(why);
+                    continue;
+                }
+                No::Paused => Paused,
+                No::Rests | No::Unplaced => Changed,
+                No::Condition(_) => Condition,
+                No::Input(ref name) if matches!(self.input.get(name), Some(Limit::Step { .. })) => {
+                    Unreadable
+                }
+                No::Input(_) => AsksFirst,
+                No::Already | No::NothingLeft => Already,
+                No::TooSoon => Time,
+                No::TooOften => TooOften,
+                No::Pause => Retry,
+                No::NoMoreTries => NoMoreTries,
+                No::AtWork => AtWork,
+            };
+            decision.add(true, why);
         }
-        let mut choice = self.clone();
-        choice.conditions.clear();
-        choice
-            .allows(Asker::Orchard, &Values::new(), now, standing, None)
-            .is_ok()
+        decision
     }
 
     /// The exact input that may go now. `wants` is what an agent asked for. By itself there is none.
@@ -927,6 +1070,19 @@ impl Choice {
         standing: Standing,
         part: Option<&str>,
     ) -> Result<Values, No> {
+        self.examine(asker, wants, now, standing, part)
+            .map_err(|all| all.into_iter().next().expect("a refusal has a reason"))
+    }
+
+    fn examine(
+        &self,
+        asker: Asker,
+        wants: &Values,
+        now: &Values,
+        standing: Standing,
+        part: Option<&str>,
+    ) -> Result<Values, Vec<No>> {
+        let mut reasons = Vec::new();
         let theirs = matches!(
             (self.who, asker),
             (Who::Lead, Asker::Lead)
@@ -959,7 +1115,7 @@ impl Choice {
         if theirs && once_more && next_in == Some(0) {
             let real = |one: &Condition| is_unmet(one) && unmet(one, now) == Unmet::Real;
             if let Some(at) = self.conditions.iter().position(real) {
-                return Err(No::Condition(at));
+                reasons.push(No::Condition(at));
             }
         }
         let no = [
@@ -983,14 +1139,19 @@ impl Choice {
             (once_more && next_in > Some(0), No::Pause),
             (standing.at_work, No::AtWork),
         ];
-        if let Some((_, no)) = no.into_iter().find(|(is, _)| *is) {
-            return Err(no);
-        }
-        if let Some(at) = self.conditions.iter().position(is_unmet) {
-            return Err(No::Condition(at));
+        reasons.extend(no.into_iter().filter_map(|(is, why)| is.then_some(why)));
+        for (at, condition) in self.conditions.iter().enumerate() {
+            if is_unmet(condition) && !reasons.contains(&No::Condition(at)) {
+                reasons.push(No::Condition(at));
+            }
         }
         if by_itself {
-            return self.own_input(now);
+            let input = self.own_input(now, &mut reasons);
+            return if reasons.is_empty() {
+                Ok(input)
+            } else {
+                Err(reasons)
+            };
         }
         // One that is left out can mean more than any value that the owner allowed.
         let limited = self
@@ -1004,9 +1165,13 @@ impl Choice {
                 let given = self.input.get(*name).zip(wants.get(*name));
                 !given.is_some_and(|(limit, value)| limit.fits(value, now))
             });
-        match outside {
-            Some(name) => Err(No::Input(name.clone())),
-            None => Ok(wants.clone()),
+        if let Some(name) = outside {
+            reasons.push(No::Input(name.clone()));
+        }
+        if reasons.is_empty() {
+            Ok(wants.clone())
+        } else {
+            Err(reasons)
         }
     }
 
@@ -1026,26 +1191,31 @@ impl Choice {
         Grounds::of(named.chain(steps), fields, now)
     }
 
-    fn own_input(&self, now: &Values) -> Result<Values, No> {
+    fn own_input(&self, now: &Values, reasons: &mut Vec<No>) -> Values {
         let mut input = Values::new();
         for (name, limit) in &self.input {
             let value = match limit {
                 Limit::Is(value) => value.clone(),
                 Limit::Step { from, .. } => {
                     let Some(Value::Number(from)) = now.get(from) else {
-                        return Err(No::Input(name.clone()));
+                        reasons.push(No::Input(name.clone()));
+                        continue;
                     };
                     let next = limit.steps_to(*from);
                     if next == *from {
-                        return Err(No::NothingLeft);
+                        reasons.push(No::NothingLeft);
+                        continue;
                     }
                     Value::Number(next)
                 }
-                Limit::Within { .. } | Limit::Open => return Err(No::Input(name.clone())),
+                Limit::Within { .. } | Limit::Open => {
+                    reasons.push(No::Input(name.clone()));
+                    continue;
+                }
             };
             input.insert(name.clone(), value);
         }
-        Ok(input)
+        input
     }
 }
 

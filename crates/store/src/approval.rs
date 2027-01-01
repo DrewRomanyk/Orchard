@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use orchard_core::merging::{
-    Merging,
+    InOrchard,
     confirmed::{Next, Step},
 };
 use sqlx::{Connection, Result, SqliteConnection};
@@ -17,7 +17,7 @@ pub struct AtApproval {
     pub artifact: ArtifactView,
     pub lines: BTreeSet<String>,
     pub rules: Vec<RuleHere>,
-    pub lower: Option<(Merging, String)>,
+    pub source: Option<(InOrchard, String)>,
     pub progress: Option<ActionProgress>,
     pub confirmed: Option<(i64, Step, bool)>,
 }
@@ -36,6 +36,7 @@ pub struct ApprovalEffects {
     pub openings: Vec<ToCreate>,
     pub resumes: Vec<SendingView>,
     pub starts: Vec<(ToStart, String, String)>,
+    pub scheduled: BTreeSet<String>,
     pub before: Vec<AtApproval>,
     pub after: Vec<AtApproval>,
 }
@@ -93,7 +94,7 @@ impl ApprovalState {
         let mut state = Self {
             whole: wishes::whole(tx, space, task).await?,
             openings: wishes::due(tx, space, Some(task), None).await?,
-            starts: beforehand::ready(tx, space, None, None).await?,
+            starts: beforehand::armed(tx, space).await?,
             ..Self::default()
         };
         for (of, sending) in Store::half_in(tx, space).await? {
@@ -120,11 +121,8 @@ impl ApprovalState {
             for one in &mut rules {
                 one.standing.paused = paused.contains(&one.task);
             }
-            let lower = if rules
-                .iter()
-                .any(|one| one.standing.merging == Merging::OnOpen)
-            {
-                Store::merge_after_lower_in(tx, space, &artifact, kind, None).await?
+            let source = if kind.merge.is_some() {
+                Some(crate::holds::in_orchard(tx, (space, id), &artifact.version, None).await?)
             } else {
                 None
             };
@@ -150,7 +148,7 @@ impl ApprovalState {
                 lines: lines.remove(id).unwrap_or_default(),
                 artifact,
                 rules,
-                lower,
+                source,
                 progress,
                 confirmed,
             });
@@ -193,7 +191,15 @@ impl ApprovalState {
                 starts.push((start, summary.title, phase.name.clone()));
             }
         }
+        let scheduled =
+            sqlx::query_scalar("SELECT artifact FROM rollouts WHERE space=? AND ended IS NULL")
+                .bind(space)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
         Ok(ApprovalEffects {
+            scheduled,
             endings,
             openings,
             resumes,
