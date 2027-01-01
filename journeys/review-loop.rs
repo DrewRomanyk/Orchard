@@ -1887,6 +1887,9 @@ finish
             assert_eq!(*generation(&page), 3);
             if stop == Some("question_end") {
                 check_brief(&orchard, &page, false);
+                let updated = sent(&orchard, &service, &task);
+                assert_ne!(updated["commit"], first["commit"]);
+                look(&orchard, &change);
                 orchard.accept(&task, STEP, true);
                 assert!(service.questions("act").is_empty());
                 return;
@@ -2086,6 +2089,13 @@ finish
                     Some(0)
                 );
                 check_brief(&restarted, &proposed, false);
+                // Sending the new work changes what Accept would do. Read the
+                // updated draft first, just as on the automatic repair path.
+                if stop != Some("reset_close") {
+                    let updated = sent(&restarted, &service, &task);
+                    assert_ne!(updated["commit"], first["commit"]);
+                    look(&restarted, &change);
+                }
                 restarted.accept(&task, STEP, true);
                 if repeat {
                     review_by_hand(&restarted, &place, &task);
