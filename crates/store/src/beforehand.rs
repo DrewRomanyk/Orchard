@@ -1547,6 +1547,9 @@ async fn select(
                 AND q.id=g.phase WHERE g.number=s.number AND q.line IS p.line)) AS used,
             EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id AND w.generation>s.follows) AS begun,
+            (SELECT c.seq FROM repair_rechecks c JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
+                JOIN review_batches batch ON batch.space=q.space AND batch.id=q.batch JOIN review_rights a ON a.number=batch.allowed_by
+                WHERE c.space=p.space AND c.phase=p.id AND c.follows=s.follows AND a.starts_with=s.number ORDER BY c.seq DESC LIMIT 1) AS recheck,
             ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
                 WHERE f.space=p.space AND f.phase=p.id), 1) AS over
             FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
@@ -1580,6 +1583,12 @@ async fn select(
         let mut uncertain = false;
         let used: i64 = row.try_get("used")?;
         for step in phases {
+            use crate::review_requests::{Permission, Scope, standing};
+            if let Some(seq) = step.try_get::<Option<i64>, _>("recheck")?
+                && standing(tx, space, Scope::Request(seq)).await? != Permission::Live
+            {
+                continue;
+            }
             let paused: i64 = step.try_get("unidentified")?;
             let phase = Named {
                 id: step.try_get("id")?,

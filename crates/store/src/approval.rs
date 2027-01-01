@@ -128,7 +128,9 @@ async fn review_rules(
             );
         }
         if row.try_get("repair")? {
+            use crate::review_requests::{Permission, Scope, standing};
             let left = start
+                && standing(tx, space, Scope::Grant(number)).await? == Permission::Live
                 && beforehand::read(tx, space, Some(&task))
                     .await?
                     .get(&task)

@@ -190,7 +190,7 @@ pub(crate) async fn recheck(
     phase: &str,
     follows: i64,
 ) -> Result<Option<(String, bool)>> {
-    sqlx::query_as("SELECT old.artifact, a.ended IS NULL AND EXISTS(
+    let row:Option<(String,bool,i64)>=sqlx::query_as("SELECT old.artifact, EXISTS(
         SELECT 1 FROM sendings s JOIN artifacts d ON d.space=s.space AND d.id=s.artifact
           AND d.version=s.commit_id AND d.fields->>'draft'=1 AND d.fields->>'state'='open'
           AND NOT d.gone AND d.why IS NULL AND d.kept=d.looks AND d.hold IN ('none','no')
@@ -199,13 +199,20 @@ pub(crate) async fn recheck(
           AND r.decision='accepted' AND NOT r.superseded AND r.publication=a.publication
         WHERE s.space=a.space AND s.task=a.task AND s.by_design=a.draft AND s.artifact=old.artifact
           AND s.state='opened' AND s.stood='open' AND s.later IS NULL AND s.as_sent AND s.is_draft
-          AND s.verified AND s.by_us AND NOT s.let_be AND s.unsure_since IS NULL)
+          AND s.verified AND s.by_us AND NOT s.let_be AND s.unsure_since IS NULL),f.seq
         FROM repair_rechecks c JOIN review_repairs f ON f.space=c.space AND f.seq=c.seq
         JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
         JOIN review_batches b ON b.space=q.space AND b.id=q.batch
         JOIN review_rights a ON a.number=b.allowed_by JOIN sendings old ON old.space=b.space AND old.id=b.sending
-        WHERE NOT f.taken_over AND c.space=? AND a.starts_with=? AND c.phase=? AND c.follows=? ORDER BY f.generation DESC LIMIT 1")
-        .bind(space).bind(number).bind(phase).bind(follows).fetch_optional(tx).await
+        WHERE c.space=? AND a.starts_with=? AND c.phase=? AND c.follows=? ORDER BY f.generation DESC LIMIT 1")
+        .bind(space).bind(number).bind(phase).bind(follows).fetch_optional(&mut *tx).await?;
+    let Some((artifact, open, seq)) = row else {
+        return Ok(None);
+    };
+    Ok(Some((
+        artifact,
+        open && standing(tx, space, Scope::Request(seq)).await? == Permission::Live,
+    )))
 }
 
 /// The owner can accept despite a failed check or review. That choice alone
@@ -268,43 +275,231 @@ pub struct RepairHistory {
     pub draft: Option<String>,
 }
 
-pub(crate) enum Carry {
-    Unrelated,
-    Repair,
-    Owner,
-    Blocked,
+struct Reservation {
+    seq: i64,
+    artifact: String,
+    publication: i64,
+    accepted: bool,
+    repeat: Option<(i64, i64)>,
 }
 
-// The reservation follows a continuation, never an independent start after
-// acceptance or a new publication. The last check before launch also reads the source.
+// A repeated review is still spending the same grant after a continuation.
+// A new, independent approval never matches its approval number.
+async fn reservation(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    generation: i64,
+) -> Result<Option<Reservation>> {
+    let row = sqlx::query(
+        "WITH uses AS (
+        SELECT f.seq, NULL AS follows FROM review_repairs f
+        WHERE f.space=?1 AND f.phase=?2 AND f.generation=?3
+        UNION ALL SELECT c.seq,c.follows FROM repair_rechecks c
+        WHERE c.space=?1 AND c.phase=?2 AND c.follows<?3)
+        SELECT u.seq,s.artifact,r.publication,a.starts_with,u.follows,
+          EXISTS(SELECT 1 FROM results x WHERE x.space=r.space AND x.phase=r.phase
+            AND x.generation=r.generation AND x.decision='accepted') AS accepted
+        FROM uses u JOIN review_questions q ON q.space=?1 AND q.seq=u.seq
+        JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+        JOIN sendings s ON s.space=b.space AND s.id=b.sending
+        JOIN review_rights a ON a.number=b.allowed_by
+        JOIN runs r ON r.space=?1 AND r.phase=?2 AND r.generation=?3
+        WHERE u.follows IS NULL OR r.approved_by=a.starts_with
+        ORDER BY u.follows DESC,u.seq DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .fetch_optional(tx)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let approval = row.try_get("starts_with")?;
+    Ok(Some(Reservation {
+        seq: row.try_get("seq")?,
+        artifact: row.try_get("artifact")?,
+        publication: row.try_get("publication")?,
+        accepted: row.try_get("accepted")?,
+        repeat: row
+            .try_get::<Option<i64>, _>("follows")?
+            .map(|n| (approval, n)),
+    }))
+}
+
+pub(crate) enum Carry {
+    Unrelated,
+    Repair(i64),
+    Owner(i64),
+    Blocked(i64),
+}
+
 pub(crate) async fn carry_repair(
     tx: &mut SqliteConnection,
     old: &Worker,
     order: &Order<'_>,
 ) -> Result<Carry> {
-    let found: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT f.seq,f.taken_over FROM review_repairs f JOIN runs r USING(space,phase,generation)
-         WHERE f.space=? AND f.phase=? AND f.generation=? AND r.publication=?
-         AND NOT EXISTS(SELECT 1 FROM results x WHERE x.space=f.space AND x.phase=f.phase
-            AND x.generation=f.generation AND x.decision='accepted')",
-    )
-    .bind(&old.space)
-    .bind(&old.phase)
-    .bind(old.generation)
-    .bind(order.publication)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((seq, taken)) = found else {
+    let Some(use_of) = reservation(tx, &old.space, &old.phase, old.generation)
+        .await?
+        .filter(|r| !r.accepted && r.publication == order.publication)
+    else {
         return Ok(Carry::Unrelated);
     };
+    let seq = use_of.seq;
+    Ok(match standing(tx, &old.space, Scope::Request(seq)).await? {
+        Permission::Owner => Carry::Owner(seq),
+        Permission::Live
+            if Box::pin(authorized(
+                tx,
+                old,
+                &use_of,
+                order.policy,
+                Some(order.account),
+            ))
+            .await? =>
+        {
+            Carry::Repair(seq)
+        }
+        _ => Carry::Blocked(seq),
+    })
+}
+
+pub(crate) async fn carried(tx: &mut SqliteConnection, old: &Worker, carry: Carry) -> Result<()> {
+    let (seq, taken) = match carry {
+        Carry::Unrelated => return Ok(()),
+        Carry::Owner(seq) => (seq, true),
+        Carry::Repair(seq) => (seq, false),
+        Carry::Blocked(_) => unreachable!("a blocked start is refused before handoff"),
+    };
     if taken {
-        return Ok(Carry::Owner);
+        sqlx::query("UPDATE review_repairs SET taken_over=1 WHERE space=? AND seq=?")
+            .bind(&old.space)
+            .bind(seq)
+            .execute(&mut *tx)
+            .await?;
+        let task: String = sqlx::query_scalar("SELECT task FROM phases WHERE space=? AND id=?")
+            .bind(&old.space)
+            .bind(&old.phase)
+            .fetch_one(&mut *tx)
+            .await?;
+        crate::draft_rights::stop_rechecks(tx, &old.space, &task).await?;
+    } else {
+        sqlx::query(
+            "UPDATE runs SET (approved_by,allowed_as)=(
+            SELECT approved_by,allowed_as FROM runs WHERE space=?1 AND phase=?2 AND generation=?3)
+            WHERE space=?1 AND phase=?2 AND generation=?3+1",
+        )
+        .bind(&old.space)
+        .bind(&old.phase)
+        .bind(old.generation)
+        .execute(&mut *tx)
+        .await?;
     }
+    // A takeover still requires a new acceptance. Only the builder moves this record.
+    sqlx::query("UPDATE review_repairs SET generation=generation+1 WHERE space=? AND phase=? AND generation=? AND seq=?")
+        .bind(&old.space).bind(&old.phase).bind(old.generation).bind(seq).execute(tx).await?;
+    Ok(())
+}
+
+/// A grant can cover a future request. Once work has begun, only the exact
+/// conversation that caused it may spend that grant or get a reply.
+pub(crate) enum Scope {
+    Grant(i64),
+    Request(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Permission {
+    Live,
+    Owner,
+    Stopped(&'static str),
+}
+
+/// This checks the right, independently of a particular action's requirements
+/// (for instance a free try to start, a clear review to reply, or a reset time).
+/// Losing it never restores an acceptance or removes a merge hold.
+pub(crate) async fn standing(
+    tx: &mut SqliteConnection,
+    space: &str,
+    scope: Scope,
+) -> Result<Permission> {
+    use Permission::{Live, Owner, Stopped};
+    let (grant, seq) = match scope {
+        Scope::Grant(n) => (Some(n), None),
+        Scope::Request(seq) => (None, Some(seq)),
+    };
+    let row=sqlx::query(concat!("SELECT f.taken_over,
+        a.ended IS NOT NULL OR g.ended_at IS NOT NULL OR h.ended IS NOT NULL OR p.retired OR p.request_stop IS NOT NULL AS ended,
+        EXISTS (SELECT 1 FROM pauses z JOIN tasks t ON t.project=z.project AND t.space=z.space
+          WHERE t.space=a.space AND t.id=a.task AND z.number>a.pause) AS paused,
+        NOT ",crate::beforehand::confirmed_sign_in!("payer","iif(p.agent IS NULL,h.signed_in,p.person)","a.sign_outs","a.known_as")," AS signed_out,
+        a.publication=(SELECT max(number) FROM publications WHERE space=a.space AND task=a.task)
+          AND a.revision=(SELECT max(number) FROM revisions WHERE space=a.space AND task=a.task)
+          AND h.number=(SELECT max(number) FROM beforehand WHERE space=a.space AND task=a.task AND answers IS NULL)
+          AND EXISTS(SELECT 1 FROM plans WHERE space=a.space AND task=a.task AND done IS NULL AND version=h.plan)
+          AND EXISTS(SELECT 1 FROM kind_yes y WHERE y.space=a.space AND y.number=a.kind_yes AND y.kind=g.kind AND y.ended_at IS NULL)
+          AND a.overrides=(SELECT coalesce(max(number),0) FROM kind_overrides WHERE space=g.space AND kind=g.kind)
+          AND NOT EXISTS(SELECT 1 FROM kind_overrides WHERE space=g.space AND kind=g.kind AND number=a.overrides AND ended_at>=a.at)
+          AND NOT EXISTS(SELECT 1 FROM drops WHERE space=a.space AND task=a.task AND (taken_up IS NULL OR at>=a.at))
+          AND NOT EXISTS(SELECT 1 FROM left_out WHERE space=a.space AND task=a.task AND at>=a.at) AS current,
+        d.id IS NULL OR d.gone OR d.fields->>'state' IS NOT 'open' OR d.fields->>'draft' IS NOT 1 AS closed,
+        c.value->>'resolved' IS 1 AS resolved,
+        c.value IS NULL OR c.value->>'$.request.updated' IS NOT q.updated OR c.value->>'outdated' IS NOT 0
+          OR c.value->>'partial' IS NOT 0 OR c.value->>'$.request.entry' IS NOT n.entry
+          OR c.value->>'$.request.writer' IS NOT n.by_id OR c.value->>'$.request.viewer' IS NOT g.binds->>'account'
+          OR NOT EXISTS(SELECT 1 FROM artifact_entries e WHERE e.space=n.space AND e.artifact=n.artifact
+            AND e.id=n.entry AND e.here AND e.by_id=n.by_id AND e.text=n.text AND e.reply_to IS n.reply_to)
+          OR EXISTS(SELECT 1 FROM artifact_news u WHERE u.space=n.space AND u.artifact=n.artifact AND u.entry=n.entry AND u.seq>n.seq) AS edited,
+        -- Sending the repaired work ends the question on its old version. Only
+        -- this repair's own replacement of that version can carry it forward.
+        (q.ended IS NULL OR EXISTS(
+            SELECT 1 FROM results made JOIN sendings sent ON sent.space=made.space AND sent.files=made.files
+            WHERE made.space=f.space AND made.phase=f.phase AND made.generation=f.generation AND NOT made.superseded
+              AND sent.artifact=d.id AND sent.commit_id=d.version AND sent.commit_id<>b.head
+              AND sent.later IS NULL AND sent.task=a.task AND sent.by_design=a.draft AND sent.branch=s.branch
+              AND sent.state='opened' AND sent.stood='open' AND sent.is_draft AND sent.by_us AND sent.as_sent AND sent.verified))
+          AND d.why IS NULL AND d.kept=d.looks AND d.hold IN ('none','no')
+          AND EXISTS(SELECT 1 FROM artifact_links l WHERE l.space=b.space AND l.id=b.link
+             AND l.artifact=d.id AND l.task=a.task AND l.confirmed AND l.ended IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM link_news u WHERE u.space=b.space AND u.link=b.link AND u.seq=q.seq AND u.state='dismissed')
+          AND EXISTS(SELECT 1 FROM news_people u WHERE u.space=d.space AND u.kind=d.kind AND u.person=n.by_id AND NOT u.everyone AND n.seq>u.since)
+          AND NOT EXISTS (SELECT 1 FROM held_tasks WHERE space=a.space AND task=a.task) AS linked
+        FROM review_rights a JOIN repair_rights arm ON arm.number=a.number
+        JOIN draft_rights g ON g.space=a.space AND g.number=a.draft AND g.task=a.task
+        JOIN beforehand h ON h.number=a.starts_with AND h.space=a.space AND h.task=a.task
+        JOIN beforehand_phases p ON p.number=h.number AND p.phase=a.builder
+        JOIN accounts payer ON payer.space=a.space AND payer.id=coalesce(p.agent,h.account)
+        LEFT JOIN review_repairs f ON f.space=a.space AND f.seq=?3
+        LEFT JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
+        LEFT JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+        LEFT JOIN sendings s ON s.space=b.space AND s.id=b.sending
+        LEFT JOIN artifacts d ON d.space=s.space AND d.id=s.artifact
+        LEFT JOIN artifact_news n ON n.space=q.space AND n.seq=q.seq
+        LEFT JOIN json_each(iif(json_valid(d.data),d.data,'{}'),'$.conversations') c ON c.value->>'id'=q.thread
+        WHERE a.space=?1 AND a.number=coalesce(?2,b.allowed_by)"))
+        .bind(space).bind(grant).bind(seq).fetch_optional(&mut *tx).await?;
+    let changed = Stopped("The review request or its permission changed.");
+    let Some(row) = row else { return Ok(changed) };
     Ok(
-        if Box::pin(authorized(tx, old, seq, order.policy, Some(order.account))).await? {
-            Carry::Repair
+        if row.try_get::<Option<bool>, _>("taken_over")? == Some(true) {
+            Owner
+        } else if seq.is_some() && row.try_get("closed")? {
+            Stopped("The draft is no longer open for repairs.")
+        } else if row.try_get("paused")? {
+            Stopped("Pausing the project ended the repair permission.")
+        } else if seq.is_some() && row.try_get("resolved")? {
+            Stopped("The conversation was resolved.")
+        } else if seq.is_some() && row.try_get("edited")? {
+            Stopped("The review request changed.")
+        } else if row.try_get("signed_out")? {
+            Stopped("The sign-in changed.")
+        } else if row.try_get("ended")? {
+            Stopped("Review permission ended.")
+        } else if !row.try_get::<bool, _>("current")?
+            || (seq.is_some() && !row.try_get::<bool, _>("linked")?)
+        {
+            changed
         } else {
-            Carry::Blocked
+            Live
         },
     )
 }
@@ -315,46 +510,35 @@ pub(crate) async fn repair_stop(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    seq: Option<i64>,
+    phase: &str,
+    generation: i64,
     account: Option<&str>,
 ) -> Result<Option<&'static str>> {
-    let Some(seq) = seq else { return Ok(None) };
-    let row=sqlx::query("SELECT a.ended IS NOT NULL AS ended, d.gone OR d.fields->>'state' IS NOT 'open' OR d.fields->>'draft' IS NOT 1 AS closed,
-        EXISTS (SELECT 1 FROM pauses z JOIN tasks t ON t.project=z.project AND t.space=z.space
-          WHERE t.space=a.space AND t.id=a.task AND z.number>a.pause) AS paused,
-        EXISTS (SELECT 1 FROM json_each(iif(json_valid(d.data),d.data,'{}'),'$.conversations') c WHERE c.value->>'id'=q.thread AND c.value->>'resolved'=1) AS resolved,
-        NOT EXISTS (SELECT 1 FROM json_each(iif(json_valid(d.data),d.data,'{}'),'$.conversations') c WHERE c.value->>'id'=q.thread
-          AND c.value->>'$.request.updated'=q.updated AND c.value->>'outdated'=0) AS edited,
-        payer.budget,payer.signed_out IS 1 OR (a.sign_outs IS NOT NULL AND payer.sign_outs<>a.sign_outs) AS signed_out
-        FROM review_questions q JOIN review_batches b ON b.space=q.space AND b.id=q.batch
-        JOIN review_rights a ON a.number=b.allowed_by
-        JOIN sendings s ON s.space=q.space AND s.id=b.sending
-        JOIN artifacts d ON d.space=s.space AND d.id=s.artifact
-        JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
-        JOIN runs r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
-        JOIN accounts payer ON payer.space=r.space AND payer.id=r.account
-        WHERE q.space=? AND q.seq=?").bind(space).bind(seq).fetch_one(&mut *tx).await?;
+    let Some(use_of) = reservation(tx, space, phase, generation).await? else {
+        return Ok(None);
+    };
+    let seq = use_of.seq;
+    match standing(tx, space, Scope::Request(seq)).await? {
+        Permission::Stopped(why) => return Ok(Some(why)),
+        Permission::Owner => return Ok(None),
+        Permission::Live => {}
+    }
+    if let Some((approval, follows)) = use_of.repeat {
+        return Ok((!matches!(
+            recheck(tx, space, approval, phase, follows).await?,
+            Some((_, true))
+        ) || merging(tx, space, &use_of.artifact).await?)
+            .then_some("The draft is no longer open for repairs."));
+    }
     let one = current(tx, space, Some(task), 0, Looking::Launch(seq))
         .await?
         .pop();
-    Ok(Some(if row.try_get("closed")? {
-        "The draft is no longer open for repairs."
-    } else if row.try_get("paused")? {
-        "Pausing the project ended the repair permission."
-    } else if row.try_get("resolved")? {
-        "The conversation was resolved."
-    } else if row.try_get("edited")? {
-        "The review request changed."
-    } else if row.try_get("signed_out")? {
-        "The sign-in changed."
-    } else if row.try_get("ended")? {
-        "Review permission ended."
-    } else if row.try_get::<&str, _>("budget")? == "spent" {
-        "The budget is spent."
-    } else if row.try_get::<&str, _>("budget")? == "not_set" {
-        "No budget is set."
-    } else if let Some(one) = one {
-        if account.is_some_and(|a| a != one.account) {
+    Ok(Some(if let Some(one) = one {
+        if one.account_budget == "spent" {
+            "The budget is spent."
+        } else if one.account_budget == "not_set" {
+            "No budget is set."
+        } else if account.is_some_and(|a| a != one.account) {
             "The repair was approved for another account."
         } else if merging(tx, space, &one.artifact).await? {
             "A merge is already under way."
@@ -369,10 +553,21 @@ pub(crate) async fn repair_stop(
 async fn authorized(
     tx: &mut SqliteConnection,
     worker: &Worker,
-    seq: i64,
+    use_of: &Reservation,
     policy: orchard_core::RoutePolicy,
     next: Option<&str>,
 ) -> Result<bool> {
+    if let Some((number, follows)) = use_of.repeat {
+        return Ok(matches!(
+            recheck(tx, &worker.space, number, &worker.phase, follows).await?,
+            Some((_, true))
+        ) && !merging(tx, &worker.space, &use_of.artifact).await?
+            && policy.evaluate(
+                orchard_core::Trigger::ReviewRequest,
+                orchard_core::Pace::Runs,
+            ) == orchard_core::Disposition::EligibleForDispatch);
+    }
+    let seq = use_of.seq;
     let task: String = sqlx::query_scalar("SELECT task FROM phases WHERE space=? AND id=?")
         .bind(&worker.space)
         .bind(&worker.phase)
@@ -514,6 +709,7 @@ impl Store {
         .bind(generation)
         .execute(&mut *tx)
         .await?;
+        crate::draft_rights::stop_rechecks(&mut tx, space, task).await?;
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
             "INSERT INTO saves(space,phase,number,generation,files,handled,note)
@@ -669,11 +865,17 @@ impl Store {
 
     /// Only this generation receives the request, as outside content in its brief.
     pub async fn repair_request(&self, worker: &Worker) -> Result<Option<crate::ReviewToAssess>> {
-        let found: Option<(String,String)> = sqlx::query_as("SELECT coalesce(n.place,''),q.conversation FROM review_repairs f
+        let mut tx = self.0.begin().await?;
+        let found: Option<(String,String,i64)> = sqlx::query_as("SELECT coalesce(n.place,''),q.conversation,f.seq FROM review_repairs f
           JOIN review_questions q ON q.space=f.space AND q.seq=f.seq JOIN artifact_news n ON n.space=f.space AND n.seq=f.seq
-          WHERE NOT f.taken_over AND f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await?;
+          WHERE f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&mut *tx).await?;
+        if let Some((_, _, seq)) = &found
+            && standing(&mut tx, &worker.space, Scope::Request(*seq)).await? != Permission::Live
+        {
+            return Ok(None);
+        }
         found
-            .map(|(place, comments)| {
+            .map(|(place, comments, _)| {
                 Ok(crate::ReviewToAssess {
                     number: 1,
                     place,
@@ -684,14 +886,19 @@ impl Store {
     }
 
     pub async fn repair_artifact(&self, worker: &Worker) -> Result<Option<String>> {
-        sqlx::query_scalar("SELECT s.artifact FROM review_repairs f JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
-            JOIN review_batches b ON b.space=q.space AND b.id=q.batch JOIN sendings s ON s.space=b.space AND s.id=b.sending
-            WHERE NOT f.taken_over AND f.space=?1 AND f.phase=?2 AND f.generation=?3
-            UNION ALL SELECT s.artifact FROM repair_rechecks c JOIN review_repairs f ON f.space=c.space AND f.seq=c.seq JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
-            JOIN review_batches b ON b.space=q.space AND b.id=q.batch JOIN sendings s ON s.space=b.space AND s.id=b.sending
-            JOIN review_rights a ON a.number=b.allowed_by
-            JOIN runs r ON r.space=c.space AND r.phase=c.phase AND r.generation=c.follows+1 AND r.approved_by=a.starts_with
-            WHERE NOT f.taken_over AND c.space=?1 AND c.phase=?2 AND r.generation=?3").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await
+        let mut tx = self.0.begin().await?;
+        let Some(use_of) =
+            reservation(&mut tx, &worker.space, &worker.phase, worker.generation).await?
+        else {
+            return Ok(None);
+        };
+        // Even a revoked grant must reach the launch check. Only an owner's
+        // independent run can skip it.
+        Ok(
+            (standing(&mut tx, &worker.space, Scope::Request(use_of.seq)).await?
+                != Permission::Owner)
+                .then_some(use_of.artifact),
+        )
     }
 
     /// A worker may have waited for disk space after taking back the result.
@@ -701,36 +908,12 @@ impl Store {
         policy: orchard_core::RoutePolicy,
     ) -> Result<bool> {
         let mut tx = self.0.begin().await?;
-        let found: Option<i64> = sqlx::query_scalar(
-            "SELECT f.seq FROM review_repairs f
-            WHERE f.space=? AND f.phase=? AND f.generation=?",
-        )
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(seq) = found else {
-            let number:i64=sqlx::query_scalar("SELECT coalesce(approved_by,0) FROM runs WHERE space=? AND phase=? AND generation=?")
-                .bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_one(&mut *tx).await?;
-            let Some((artifact, true)) = recheck(
-                &mut tx,
-                &worker.space,
-                number,
-                &worker.phase,
-                worker.generation - 1,
-            )
-            .await?
-            else {
-                return Ok(false);
-            };
-            return Ok(!merging(&mut tx, &worker.space, &artifact).await?
-                && policy.evaluate(
-                    orchard_core::Trigger::ReviewRequest,
-                    orchard_core::Pace::Runs,
-                ) == orchard_core::Disposition::EligibleForDispatch);
+        let Some(use_of) =
+            reservation(&mut tx, &worker.space, &worker.phase, worker.generation).await?
+        else {
+            return Ok(false);
         };
-        authorized(&mut tx, worker, seq, policy, None).await
+        authorized(&mut tx, worker, &use_of, policy, None).await
     }
 }
 
@@ -754,6 +937,215 @@ async fn spend(
 mod tests {
     use super::*;
     use sqlx::{Connection, Executor, sqlite::SqliteConnectOptions};
+
+    // Every way of spending a repair right must still reach standing. Historical
+    // records, refusals and the owner's own decisions do not confer that right.
+    #[test]
+    fn every_use_of_a_repair_names_its_authority() {
+        use std::{collections::BTreeMap, fs, path::Path};
+        fn scan(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    scan(root, &path, found);
+                    continue;
+                }
+                if !matches!(
+                    path.extension().and_then(|s| s.to_str()),
+                    Some("rs" | "sql")
+                ) {
+                    continue;
+                }
+                let file = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .replace("/src/", "/")
+                    .replace(".rs", "");
+                let source = fs::read_to_string(&path).unwrap();
+                let mut part = "sql";
+                let mut code = String::new();
+                let mut reads = false;
+                for line in source.lines().chain(["fn end()"]) {
+                    let line = line.trim_start();
+                    if line.starts_with("//")
+                        || line.starts_with("#[path")
+                        || (path.ends_with("schema.sql")
+                            && (line.starts_with("CREATE TABLE")
+                                || line.starts_with("CREATE UNIQUE INDEX")
+                                || line.starts_with("FOREIGN KEY")
+                                || line.contains(" REFERENCES ")))
+                    {
+                        continue;
+                    }
+                    if let Some(name) = line
+                        .split_once("fn ")
+                        .map(|(_, n)| n)
+                        .or_else(|| line.strip_prefix("const "))
+                        .or_else(|| line.strip_prefix("CREATE TRIGGER IF NOT EXISTS "))
+                        .or_else(|| line.strip_prefix("CREATE VIEW IF NOT EXISTS "))
+                    {
+                        if reads {
+                            found.insert(format!("{file}::{part}"), std::mem::take(&mut code));
+                        }
+                        if path.ends_with("review_repairs.rs")
+                            && name.starts_with("every_use_of_a_repair_names_its_authority")
+                        {
+                            break;
+                        }
+                        part = name.split(['(', '<', ':', ' ']).next().unwrap();
+                        reads = false;
+                        code.clear();
+                    }
+                    reads |= line
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|word| {
+                            matches!(
+                                word,
+                                "review_rights"
+                                    | "repair_rights"
+                                    | "repair_rechecks"
+                                    | "review_repairs"
+                            )
+                        });
+                    reads |= [
+                        "Looking::",
+                        ".repair_stop",
+                        "::repair_stop(",
+                        "::carry_repair(",
+                        "::carried(",
+                        "::recheck(",
+                        "::after_budget(",
+                        "::needs_acceptance(",
+                        "::changing_after(",
+                        "::changing(",
+                        ".repair_request(",
+                        ".repair_still_allowed(",
+                        ".repair_artifact(",
+                        ".begin_review_repair(",
+                        ".repair_history(",
+                        ".leave_repair(",
+                        ".pending_reviews(",
+                        ".send_review_answer(",
+                        ".review_notes(",
+                        "reservation(",
+                        "repair::checked(",
+                        "repair::allowance(",
+                    ]
+                    .iter()
+                    .any(|word| line.contains(word));
+                    code.extend(line.split_whitespace());
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut uses = BTreeMap::new();
+        for folder in ["store/src", "host/src"] {
+            scan(root, &root.join(folder), &mut uses);
+        }
+        // What can spend it, and the next check on the way to standing.
+        for (name, check) in [
+            ("store/review_requests::current", "standing("),
+            ("store/review_requests::pending", "current("),
+            ("store/review_repairs::after_budget", "current("),
+            ("store/review_requests::reading", "pending("),
+            ("store/review_requests::begin_review", "pending("),
+            ("store/review_requests::send_review_answer", "pending("),
+            ("store/review_repairs::begin_review_repair", "pending("),
+            ("store/review_repairs::carry_repair", "standing("),
+            ("store/review_repairs::recheck", "standing("),
+            ("store/review_repairs::repair_request", "standing("),
+            ("store/review_repairs::repair_artifact", "standing("),
+            ("store/review_repairs::repair_still_allowed", "authorized("),
+            ("store/review_repairs::authorized", "recheck("),
+            ("store/review_repairs::repair_stop", "standing("),
+            ("store/approval::review_rules", "standing("),
+            ("store/beforehand::select", "standing("),
+            ("store/beforehand::start_approved", "::recheck("),
+            ("store/beforehand::held_by_budget", "::after_budget("),
+            ("store/workers::hand_over", "::carry_repair("),
+            ("store/read::phase_summaries", "::repair_stop("),
+            ("store/limits::read", "::repair_stop("),
+            (
+                "host/orchard/review_requests::handle_reviews",
+                ".pending_reviews(",
+            ),
+            (
+                "host/orchard/review_requests::handle_review",
+                ".pending_reviews(",
+            ),
+            (
+                "host/orchard/review_requests::repair_review",
+                ".begin_review_repair(",
+            ),
+            ("host/orchard/acting::run_action", ".send_review_answer("),
+            ("host/orchard/brief::write_brief", ".repair_request("),
+            ("host/orchard/runs::start_agent", ".repair_still_allowed("),
+            ("host/orchard/runs::check_launch", ".repair_artifact("),
+        ] {
+            let body = uses
+                .remove(name)
+                .unwrap_or_else(|| panic!("no longer reads a repair: {name}"));
+            assert!(body.contains(check), "{name} lost {check}");
+        }
+        // The source of the decision, the grant and the records it reads or writes.
+        for name in [
+            "store/review_repairs::standing",
+            "store/review_repairs::reservation",
+            "store/reviews_due.sql::sql",
+            "store/review_requests::approve",
+            "store/review_repairs::carried",
+            "store/review_repairs::leave_repair",
+            "store/draft_rights::stop_rechecks",
+            "store/draft_rights::end_review_reads",
+            "store/needs_person::held_reviews",
+            "store/needs_person::keep_reviews",
+            "store/copy::ALLOWED",
+            "store/copy::COUNTS",
+            "store/schema.sql::end_reviews_after_removing_a_writer",
+            "store/schema.sql::reviews_of_another_version",
+            "store/schema.sql::reviews_without_a_draft",
+            "store/schema.sql::reviews_without_a_start",
+            "store/schema.sql::reviews_taken_back",
+            "host/orchard/owner::leave_repair",
+            // These holds survive the loss of permission.
+            "store/approval::read",
+            "store/review_repairs::changing_after",
+            "store/review_repairs::checked",
+            "store/review_repairs::needs_acceptance",
+            "store/tries::next_of",
+            "store/lead_accepts::why_owner",
+            "store/checks_accept::why_owner",
+            "store/holds::after_hold",
+            "store/holds::in_orchard",
+            "store/holds::merge_gate",
+            "store/holds::merge_view",
+            // Receipts, referrals and what the owner sees.
+            "store/draft_rights::view",
+            "store/review_repairs::repair_history",
+            "store/review_requests::review_notes",
+            "store/artifact_links::OWNER_NEWS",
+            "store/artifact_links::has_news",
+            "store/artifact_links::take_news",
+            "host/orchard/artifacts::review_conversations",
+            "host/orchard/owner::read_full_task",
+            "host/orchard/show::phase_item",
+            "host/orchard/show::task",
+            "host/types::words",
+        ] {
+            assert!(
+                uses.remove(name).is_some(),
+                "no longer reads a repair: {name}"
+            );
+        }
+        assert!(
+            uses.is_empty(),
+            "who allowed these uses of a repair? {:?}",
+            uses.keys()
+        );
+    }
+
     async fn database() -> Result<SqliteConnection> {
         let mut db =
             SqliteConnection::connect_with(&SqliteConnectOptions::new().foreign_keys(false))

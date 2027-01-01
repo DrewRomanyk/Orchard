@@ -54,7 +54,7 @@ pub const WAYS: &[(&str, Way)] = &[
     ("host/orchard/review_requests::repair_review", REVIEWS),
     ("store/review_repairs::begin_review_repair", REVIEWS),
     ("store/review_repairs::leave_repair", Helps),
-    ("store/review_repairs::repair_still_allowed", REVIEWS),
+    ("store/review_repairs::authorized", REVIEWS),
     ("store/review_requests::approve", REVIEWS),
     ("store/review_requests::may_start", REVIEWS),
     ("store/review_requests::begin_review", REVIEWS),

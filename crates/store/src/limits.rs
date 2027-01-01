@@ -1054,7 +1054,6 @@ async fn read(
 ) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(concat!(
         "SELECT p.task, a.phase, a.generation,
-            (SELECT f.seq FROM review_repairs f WHERE f.space=a.space AND f.phase=a.phase AND f.generation=a.generation AND NOT f.taken_over) AS repair,
             a.choice, c.step, c.account AS own, c.onto,
             c.ended, c.sign_in_end, sign.name AS check_account,
             iif(r.signed_in IS NULL AND c.account=r.account AND c.known_as IS NOT NULL,NULL,",
@@ -1135,7 +1134,8 @@ async fn read(
                 tx,
                 space,
                 row.try_get("task")?,
-                row.try_get("repair")?,
+                &phase,
+                row.try_get("generation")?,
                 Some(&account),
             ))
             .await?,

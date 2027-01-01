@@ -89,7 +89,11 @@ pub(crate) async fn give(
 
 // Retire unstarted reviews with the owner's stop. A trigger on review_rights
 // would run on restore too, including in copies without beforehand_phases.
-async fn stop_rechecks(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+pub(crate) async fn stop_rechecks(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<()> {
     sqlx::query(
         "UPDATE beforehand_phases AS p SET retired=1
         WHERE p.space=?1 AND EXISTS (
@@ -97,7 +101,8 @@ async fn stop_rechecks(tx: &mut SqliteConnection, space: &str, task: &str) -> Re
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch
             JOIN review_rights a ON a.space=b.space AND a.number=b.allowed_by
             WHERE c.space=p.space AND c.phase=p.phase AND c.follows=p.follows
-              AND a.task=?2 AND a.starts_with=p.number AND a.ended IS NOT NULL
+              AND a.task=?2 AND a.starts_with=p.number AND (a.ended IS NOT NULL OR EXISTS (
+                SELECT 1 FROM review_repairs f WHERE f.space=c.space AND f.seq=c.seq AND f.taken_over))
               AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.space=c.space AND w.phase=c.phase AND w.generation>c.follows))")
         .bind(space).bind(task).execute(tx).await?;
     Ok(())

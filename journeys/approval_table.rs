@@ -142,7 +142,7 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
                     | "host/orchard/review_requests::start_reading_reviews"
                     | "host/orchard/review_requests::repair_review"
                     | "store/review_repairs::begin_review_repair"
-                    | "store/review_repairs::repair_still_allowed"
+                    | "store/review_repairs::authorized"
                     | "store/review_requests::approve"
                     | "store/review_requests::may_start"
                     | "store/review_requests::begin_review"

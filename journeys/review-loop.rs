@@ -1001,6 +1001,47 @@ fn a_spent_budget_does_not_prevent_reviewing_the_previous_result() {
     review_permissions(Some(true), Some("reset_budget"));
 }
 
+#[test]
+fn a_closed_draft_cannot_start_the_repeat_review_after_an_owner_continuation() {
+    review_permissions(Some(true), Some("later_reset_close"));
+}
+
+#[test]
+fn a_pause_and_resume_cannot_start_the_repeat_review_after_an_owner_continuation() {
+    review_permissions(Some(true), Some("later_manual_pause"));
+}
+
+#[test]
+fn a_resolved_comment_cannot_start_the_repeat_review_after_an_owner_continuation() {
+    review_permissions(Some(true), Some("later_reset_resolved"));
+}
+
+#[test]
+fn setting_aside_a_repair_with_live_permission_also_sets_aside_its_repeat_review() {
+    review_permissions(Some(true), Some("later_manual_aside"));
+}
+
+#[test]
+fn continuing_before_the_limit_resets_does_not_reply_even_with_live_permission() {
+    review_permissions(Some(true), Some("reset_owner"));
+}
+
+fn review_by_hand(orchard: &Orchard, place: &Place, task: &str) {
+    let page = orchard.task(task);
+    let review = phase(&page, "Review");
+    assert_eq!(review["status"], "continue", "{review}");
+    assert_eq!(
+        place.number("SELECT count(*) FROM repair_rechecks"),
+        Some(1)
+    );
+    assert_eq!(place.number("SELECT count(*) FROM beforehand_phases p JOIN repair_rechecks c ON c.space=p.space AND c.phase=p.phase AND c.follows=p.follows WHERE NOT p.retired"),Some(0));
+    assert_eq!(place.number("SELECT count(*) FROM runs r JOIN repair_rechecks c ON c.space=r.space AND c.phase=r.phase WHERE r.generation>c.follows"),Some(0));
+    orchard.resume(task, "Review");
+    let page = orchard.until_status(task, "Review", "result");
+    assert_eq!(phase(&page, "Review")["run"]["generation"], 2);
+    assert_eq!(place.number("SELECT count(*) FROM runs r JOIN repair_rechecks c ON c.space=r.space AND c.phase=r.phase WHERE r.generation>c.follows AND r.approved_by IS NULL"),Some(1));
+}
+
 fn check_brief(orchard: &Orchard, page: &Value, repair: bool) {
     let lines = orchard.log(phase(page, STEP));
     let brief = lines
@@ -1070,7 +1111,9 @@ fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let service = Service::new(&place);
     let program = review_build(&place);
     let workflow = one_step(&place);
-    let repeat = matches!(stop, Some("again" | "end"));
+    let later = stop.and_then(|s| s.strip_prefix("later_"));
+    let repeat = later.is_some() || matches!(stop, Some("again" | "end"));
+    let stop = later.or(stop);
     if repeat {
         let file = place.path("packs/loop/workflows/build/workflow.json");
         let mut flow: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -1094,7 +1137,10 @@ finish
     place.script("implement", WORKER);
     let preparing = matches!(stop, Some("revoked" | "closed" | "merged"));
     let interrupt_repair = stop.and_then(|mode| mode.strip_prefix("repair_"));
-    let manual = matches!(stop, Some("manual_account" | "manual_pause"));
+    let manual = matches!(
+        stop,
+        Some("manual_account" | "manual_pause" | "manual_aside")
+    );
     if stop == Some("manual_account") {
         readable_models(&place)(true);
     }
@@ -1537,6 +1583,13 @@ finish
                     && p["status"] == "stopped"
                     && p.get("handoffBlocked").is_none()
             });
+            if stop == Some("manual_aside") {
+                offer_earlier(&orchard, &task, &first["work"]);
+                orchard.accept(&task, STEP, true);
+                review_by_hand(&orchard, &place, &task);
+                assert!(service.questions("act").is_empty());
+                return;
+            }
             if stop == Some("manual_pause") {
                 let path = format!("/api/projects/{project}/pause");
                 let paused = orchard.tap(&path, &json!({"newest":0}));
@@ -1553,6 +1606,10 @@ finish
                 let page = orchard.until_status(&task, STEP, "result");
                 assert_eq!(*generation(&page), 3);
                 check_brief(&orchard, &page, false);
+                if repeat {
+                    orchard.accept(&task, STEP, true);
+                    review_by_hand(&orchard, &place, &task);
+                }
             } else {
                 orchard.tap("/api/accounts/codex/ask", &json!({}));
                 orchard.tap(
@@ -1615,6 +1672,31 @@ finish
                 orchard.task(&task)["reviewRepairs"][0]["state"],
                 "Waiting for the limit to reset"
             );
+            if stop == Some("reset_owner") {
+                orchard.resume(&task, STEP);
+                let page = orchard.until_status(&task, STEP, "result");
+                check_brief(&orchard, &page, false);
+                let second = sent(&orchard, &service, &task);
+                assert_ne!(second["commit"], first["commit"]);
+                look(&orchard, &change);
+                orchard.accept(&task, STEP, true);
+                look(&orchard, &change);
+                assert!(
+                    orchard.task(&task)["drafts"]["reviews"]["answer"]
+                        .as_bool()
+                        .unwrap()
+                );
+                orchard.stop();
+                assert!(next_reviews(&place, &task).is_empty());
+                assert_eq!(
+                    place.number(
+                        "SELECT count(*) FROM review_repairs WHERE taken_over AND action IS NULL"
+                    ),
+                    Some(1)
+                );
+                assert!(service.questions("act").is_empty());
+                return;
+            }
             if stop == Some("reset_pause") {
                 let path = format!("/api/projects/{project}/pause");
                 let paused = orchard.tap(&path, &json!({"newest":0}));
@@ -1773,6 +1855,9 @@ finish
                 );
                 check_brief(&restarted, &proposed, false);
                 restarted.accept(&task, STEP, true);
+                if repeat {
+                    review_by_hand(&restarted, &place, &task);
+                }
                 restarted.stop();
                 assert!(next_reviews(&place, &task).is_empty());
                 assert!(service.questions("act").is_empty());

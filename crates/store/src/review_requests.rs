@@ -6,8 +6,8 @@ mod repair;
 use orchard_core::review_requests::Opinion;
 pub use repair::RepairHistory;
 pub(crate) use repair::{
-    Carry, after_budget, carry_repair, changing, changing_after, merging, needs_acceptance,
-    recheck, repair_stop,
+    Carry, Permission, Scope, after_budget, carried, carry_repair, changing, changing_after,
+    merging, needs_acceptance, recheck, repair_stop, standing,
 };
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -302,6 +302,7 @@ pub struct PendingReview {
     pub person: Option<String>,
     pub asks: Asks,
     pub permission: i64,
+    account_budget: String,
     starts_with: i64,
     pub same_model: bool,
     pub link: String,
@@ -418,6 +419,16 @@ async fn current(
         let updated: String = row.try_get("updated")?;
         let reader: Option<String> = row.try_get("reader")?;
         let repaired: bool = row.try_get("repaired")?;
+        let scope = if repaired {
+            Scope::Request(row.try_get("seq")?)
+        } else {
+            Scope::Grant(permission)
+        };
+        let repair = row.try_get::<bool, _>("repair")?
+            && standing(tx, space, scope).await? == Permission::Live;
+        if repaired && !repair {
+            continue;
+        }
         if reader.is_some()
             && ((!repaired
                 && (row.try_get::<&str, _>("read_head")? != head
@@ -462,7 +473,6 @@ async fn current(
         };
         let can_reply =
             row.try_get("answer")? && held(tx, space, Action::Answer, about).await?.is_none();
-        let repair: bool = row.try_get("repair")?;
         let mut tries_left = 0;
         let mut merging = false;
         if repair && progress == Progress::Read(Opinion::Inside) {
@@ -510,6 +520,7 @@ async fn current(
             task,
             artifact,
             permission,
+            account_budget: row.try_get("budget")?,
             starts_with: row.try_get("starts_with")?,
             same_model: row.try_get("same_model")?,
             link,

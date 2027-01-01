@@ -2899,7 +2899,6 @@ async fn phase_summaries(
             WHERE d.space=?1 AND d.state IN ('pending','leased')
             AND e.kind IN ('decision','interpretation','note','design'))
         SELECT f.*, p.name, p.designs,
-        (SELECT x.seq FROM review_repairs x WHERE x.space=f.space AND x.phase=f.phase AND x.generation=f.generation AND NOT x.taken_over) AS repair,
         (SELECT min(at) FROM waits_for m WHERE m.phase=f.phase) AS told_at,
         (SELECT max(at) FROM waits_for m WHERE m.phase=f.phase) AS told_last
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
@@ -2935,7 +2934,8 @@ async fn phase_summaries(
                 tx,
                 space,
                 row.try_get("task")?,
-                row.try_get("repair")?,
+                &id,
+                row.try_get("generation")?,
                 None,
             ))
             .await?
