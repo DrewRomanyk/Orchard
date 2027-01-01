@@ -1381,7 +1381,7 @@ impl Orchard {
                         .await?
                     {
                         if rule.task == *id {
-                            grants.artifact(&rule, rule.actions_without_owner(&kind));
+                            grants.artifact(&rule.rule, rule.actions_without_owner(&kind));
                         }
                     }
                 }

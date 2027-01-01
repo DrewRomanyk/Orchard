@@ -475,14 +475,15 @@ impl Orchard {
     pub(super) async fn opening_on_task(
         &self,
         project: &ProjectView,
-        task: &str,
+        page: &Task,
         grants: &mut super::needs_person::Grants,
     ) -> Reply<()> {
+        let Ok((_, Some(new))) = self.how_now(project).await else {
+            return Ok(());
+        };
+        let task = &page.summary.id;
         for design in [true, false] {
-            let Some(rule) = self.opening_rule(&project.id, task, design).await? else {
-                continue;
-            };
-            if let Ok((_, Some(new))) = self.how_now(project).await
+            if let Some(rule) = self.opening_rule(&project.id, task, design).await?
                 && let Some(creates) = opens_by(&new, &rule)
             {
                 grants.opening(
@@ -493,7 +494,45 @@ impl Orchard {
                 break;
             }
         }
+        // Once linked, only the rules at that artifact can speak for it.
+        if !page
+            .artifacts
+            .iter()
+            .any(|one| one.artifact.kind_id == new.known.kind.name)
+        {
+            let to = named(project)?;
+            let place = place_of_kinds(&to.host, &to.repository);
+            let kind = new.known.of_kind_in(Place::At(&place));
+            let whose = &[Who::ByItself, Who::Lead, Who::Worker];
+            for rule in self.after_opening(task, &new, &kind, whose).await? {
+                grants.artifact(&rule, rule.actions(&kind));
+            }
+        }
         Ok(())
+    }
+
+    async fn after_opening(
+        &self,
+        task: &str,
+        new: &New,
+        kind: &store::OfKind,
+        whose: &[Who],
+    ) -> Reply<Vec<store::RuleView>> {
+        let rules = self
+            .store
+            .without_asking(
+                SPACE,
+                RulesFor::Task(task, None),
+                (&new.known.kind.name, kind),
+                whose,
+            )
+            .await?;
+        Ok(rules
+            .into_iter()
+            .filter_map(|(rule, needs, access)| {
+                (needs.always.is_none() && access == store::RuleAccess::Allowed).then_some(rule)
+            })
+            .collect())
     }
 
     async fn selected_rule(&self, one: &ToCreate) -> Reply<Option<CreateRule>> {
@@ -562,20 +601,11 @@ impl Orchard {
         let place = place_of_kinds(&to.host, &to.repository);
         let kind = new.known.of_kind_in(Place::At(&place));
         let rules = self
-            .store
-            .without_asking(
-                SPACE,
-                RulesFor::Task(task, None),
-                (&new.known.kind.name, &kind),
-                &[Who::ByItself],
-            )
+            .after_opening(task, &new, &kind, &[Who::ByItself])
             .await?;
         let fields = new.known.fields_in(Place::At(&place));
         let mut then = Vec::new();
-        for (action, needs, access) in rules {
-            if needs.always.is_some() || access != orchard_store::RuleAccess::Allowed {
-                continue;
-            }
+        for action in rules {
             let title = new
                 .known
                 .action_in(Place::At(&place), &action.action)

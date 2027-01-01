@@ -247,12 +247,11 @@ fn the_task_names_the_rule_that_opens_and_comments_without_a_tap() {
                 }
             }
         };
-        rows(
-            &["push", "open", "answer", "comment", "merge", "change"],
-            false,
-        );
+        rows(&["push", "open", "answer", "merge", "change"], false);
+        rows(&["comment"], true);
         allow(&host, &project, ("by_itself", draft, false));
-        rows(&["push", "open"], true);
+        rows(&["push", "open", "comment"], true);
+        assert_eq!(desk.comments(), 0);
         accept_all(&host, &task);
         let sent = desk.is_there_once(&host, &task);
         assert_eq!(sent["draft"], draft);
@@ -267,6 +266,23 @@ fn the_task_names_the_rule_that_opens_and_comments_without_a_tap() {
         rows(&["push", "open", "comment"], true);
         rows(&["answer", "change", "merge"], false);
         assert_eq!(desk.merges(), 0);
+    }
+}
+
+#[test]
+fn the_task_names_the_agent_who_can_comment_before_opening() {
+    for (who, source) in [("lead", "Lead"), ("worker", "Worker")] {
+        let (desk, host, project) = begun(None);
+        host.add_lead(&project);
+        let task = host.add_task(&project, "Alarms");
+        let mut comment = rule_by_itself(&host, "comment");
+        comment["who"] = who.into();
+        comment["input"] = json!([{"name":"text","is":"Checked"}]);
+        host.tap(&format!("/api/projects/{project}/rules"), &comment);
+        let row = host.action_row(&task, "comment");
+        assert_eq!(row["task"], "By itself", "{row}");
+        assert_eq!(row["source"], source, "{row}");
+        assert_eq!(desk.comments(), 0);
     }
 }
 
@@ -2747,6 +2763,12 @@ fn a_ready_opening_names_the_merge_that_follows() {
     let shown = orchard.task(&task);
     let one = &shown["afterAcceptance"]["accept"][0];
     let (_, body) = decide(&shown, "Review", "accept");
+    let merge_row = || {
+        let row = orchard.action_row(&task, "merge");
+        assert_eq!(row["task"], "By itself", "{row}");
+        assert_eq!(row["source"], "Project rule", "{row}");
+    };
+    merge_row();
     assert_eq!(body["effects"][0]["then"][0]["action"], "merge");
     let mut missing = body.clone();
     missing["effects"][0]["then"] = json!([]);
@@ -2754,6 +2776,7 @@ fn a_ready_opening_names_the_merge_that_follows() {
     assert!(desk.asked("create").is_empty());
     orchard.tap(&path, &body);
     until("the new request merged", || desk.merges() == 1);
+    merge_row();
     assert!(text(&one["says"]).contains("merge"), "{one}");
     orchard.stop();
 }
@@ -2773,6 +2796,9 @@ fn keeping_merge_for_a_person_changes_what_accept_will_do() {
     assert_eq!(orchard.refused(&path, &before).0, 409);
     assert!(desk.asked("create").is_empty());
     let (_, now) = decide(&orchard.task(&task), "Review", "accept");
+    let row = orchard.action_row(&task, "merge");
+    assert_eq!(row["task"], "Ask me", "{row}");
+    assert_eq!(row["source"], "Project", "{row}");
     assert_eq!(now["effects"][0]["then"], json!([]));
     orchard.tap(&path, &now);
     desk.is_there_once(&orchard, &task);

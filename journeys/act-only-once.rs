@@ -4337,6 +4337,22 @@ async fn the_change_row_and_the_writer_agree_for_every_rule_source() -> Result<(
                             .await?,
                     );
                 }
+                let before = desk
+                    .store
+                    .without_asking(
+                        "home",
+                        orchard_store::RulesFor::Task(&post.task, None),
+                        ("letter", &post.kind),
+                        &[Who::ByItself, Who::Lead, Who::Worker],
+                    )
+                    .await?;
+                let before = before.iter().any(|(rule, needs, access)| {
+                    needs.always.is_none()
+                        && *access == orchard_store::RuleAccess::Allowed
+                        && rule.choice.who == who
+                        && rule.actions(&post.kind).contains(&Action::Change)
+                });
+                assert_eq!(before, scope != "artifact" && !held, "{scope} {who:?}");
                 let here = desk
                     .store
                     .rules_here("home", &post.ids.artifact, &post.kind, 1)
@@ -4360,5 +4376,32 @@ async fn the_change_row_and_the_writer_agree_for_every_rule_source() -> Result<(
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_limit_alone_keeps_an_otherwise_allowed_merge_for_the_owner() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.declare_merge();
+    post.checked_and_reviewed().await?;
+    post.let_act(Who::ByItself).await?;
+    let store = &post.desk.store;
+    done(
+        store
+            .always_needs_person(tap(), NeedsAt::Space, Action::Merge)
+            .await?,
+    );
+    let rules = store
+        .rules_here("home", &post.ids.artifact, &post.kind, 1)
+        .await?;
+    let rule = rules.iter().find(|one| one.rule.action == SEND).unwrap();
+    assert_eq!(rule.access, orchard_store::RuleAccess::Allowed);
+    assert_eq!(rule.needs.as_ref().unwrap().action, Action::Merge);
+    assert!(!rule.without_owner());
+    assert!(rule.actions_without_owner(&post.kind).is_empty());
+    assert!(matches!(
+        post.by_rule(None, 1).await?,
+        Allowed::No(NotNow::NeedsPerson(_))
+    ));
     Ok(())
 }

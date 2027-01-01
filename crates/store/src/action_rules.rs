@@ -85,6 +85,16 @@ pub struct RuleView {
     pub at: i64,
 }
 
+impl RuleView {
+    pub fn actions(&self, kind: &OfKind) -> Vec<Action> {
+        what_it_is(
+            (&self.kind, kind),
+            &self.action,
+            &self.choice.says_already(),
+        )
+    }
+}
+
 /// A rule, and how things stand for it at one artifact that is linked to one task.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleHere {
@@ -172,7 +182,7 @@ impl RuleHere {
                 {}
             Err(_) => return vec![],
         }
-        what_it_is((&self.rule.kind, kind), &self.rule.action, &says)
+        self.rule.actions(kind)
     }
 
     pub fn owner_next(

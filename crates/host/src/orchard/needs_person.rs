@@ -405,18 +405,18 @@ impl Grants {
         }
     }
 
-    pub(super) fn artifact(&mut self, rule: &store::RuleHere, actions: Vec<Action>) {
-        let source = if rule.rule.number == 0 {
+    pub(super) fn artifact(&mut self, rule: &store::RuleView, actions: Vec<Action>) {
+        let source = if rule.number == 0 {
             "Artifact type"
-        } else if rule.rule.artifact.is_some() {
+        } else if rule.artifact.is_some() {
             "Artifact rule"
-        } else if rule.rule.task.is_some() {
+        } else if rule.task.is_some() {
             "Task rule"
         } else {
             "Project rule"
         };
         for action in actions {
-            self.record(action, rule.rule.choice.who, source);
+            self.record(action, rule.choice.who, source);
         }
     }
 
