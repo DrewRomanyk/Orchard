@@ -1795,23 +1795,45 @@ pub struct PauseFlag {
     pub reader: Option<orchard_core::RoutePolicy>,
 }
 
+pub struct ChangedFlag {
+    pub id: String,
+    pub task: String,
+    pub title: String,
+    pub turn: i64,
+    pub reads: bool,
+}
+
+pub(crate) enum FlagForecast {
+    CheckAgain(ChangedFlag),
+    Step(FlagAfterPause),
+}
+
 pub(crate) async fn after_pause(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
     artifact: &crate::PauseArtifact,
     flag: &PauseFlag,
-) -> Result<Option<FlagAfterPause>> {
+) -> Result<Option<FlagForecast>> {
     let Some(row) = row(tx, space, &flag.id).await? else {
         return Ok(None);
     };
     if row.try_get::<&str, _>("project")? != project
         || row.try_get::<&str, _>("artifact")? != artifact.id
-        || row.try_get::<i64, _>("turn")? != flag.turn
         || row.try_get::<Option<&str>, _>("ended")?.is_some()
     {
-        // This schedule ended or the Host saw a different turn.
         return Ok(None);
+    }
+    let turn = row.try_get("turn")?;
+    if turn != flag.turn {
+        // Even a look that changes no share advances the turn. Never use its old reader policy.
+        return Ok(Some(FlagForecast::CheckAgain(ChangedFlag {
+            id: flag.id.clone(),
+            task: row.try_get("task")?,
+            title: row.try_get("title")?,
+            turn,
+            reads: schedule_of(row.try_get("schedule")?)?.logs.is_some(),
+        })));
     }
     let unread = match drafted(tx, space, &artifact.id, &artifact.kind).await? {
         Drafted::Still | Drafted::Unapproved | Drafted::Untold => return Ok(None),
@@ -1867,7 +1889,7 @@ pub(crate) async fn after_pause(
             Err(log_readers::Stop::Blocked(_)) => return Ok(None),
         }
     }
-    Ok(Some(FlagAfterPause {
+    Ok(Some(FlagForecast::Step(FlagAfterPause {
         id: flag.id.clone(),
         shown: on_screen(&row)?,
         task: row.try_get("task")?,
@@ -1882,7 +1904,7 @@ pub(crate) async fn after_pause(
         },
         reader_limited,
         reader_busy,
-    }))
+    })))
 }
 
 /// A rollout with a step that waited for the owner only because a person opens flags there, whatever else

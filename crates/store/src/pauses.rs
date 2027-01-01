@@ -31,6 +31,7 @@ use crate::{
 pub struct AfterPause {
     pub retries: Vec<crate::SendingView>,
     pub flags: Vec<crate::FlagAfterPause>,
+    pub changed_flags: Vec<crate::ChangedFlag>,
     pub openings: Vec<crate::ToCreate>,
     pub rules: Vec<(String, crate::RuleHere, Forecast)>,
     pub unchecked: Vec<UncheckedRule>,
@@ -337,10 +338,14 @@ impl Store {
                 let known = artifacts.iter().find(|one| one.id == *id);
                 if let Some(artifact) = known {
                     for flag in &artifact.flags {
-                        all.flags.extend(
-                            crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
-                                .await?,
-                        );
+                        use crate::rollouts::FlagForecast;
+                        match crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
+                            .await?
+                        {
+                            Some(FlagForecast::Step(step)) => all.flags.push(step),
+                            Some(FlagForecast::CheckAgain(one)) => all.changed_flags.push(one),
+                            None => {}
+                        }
                     }
                 }
                 // A schedule owns the flag. The rule dispatcher refuses it with HasSchedule.

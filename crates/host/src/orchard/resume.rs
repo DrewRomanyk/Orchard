@@ -20,12 +20,15 @@ fn wait(when: Forecast) -> String {
     }
 }
 
+struct Preview {
+    all: super::kinds::AllKinds,
+    artifacts: Vec<store::ArtifactView>,
+    reader_waits: std::collections::BTreeMap<String, Vec<String>>,
+    then: store::AfterPause,
+}
+
 impl Orchard {
-    pub(super) async fn after_pause(
-        &self,
-        project: &ProjectView,
-        tasks: &[TaskLine],
-    ) -> Reply<(Vec<store::SendingView>, Vec<WouldGoOn>)> {
+    async fn read_for_resume(&self, project: &ProjectView, tasks: &[TaskLine]) -> Reply<Preview> {
         let all = self.all_kinds().await?;
         let artifacts = self.store.artifacts(SPACE).await?;
         let in_project = |task: &str| tasks.iter().any(|one| one.id == task);
@@ -109,6 +112,32 @@ impl Orchard {
             .store
             .after_pause(SPACE, &project.id, project.pause.number, &places, now())
             .await?;
+        Ok(Preview {
+            all,
+            artifacts,
+            reader_waits,
+            then,
+        })
+    }
+
+    pub(super) async fn after_pause(
+        &self,
+        project: &ProjectView,
+        tasks: &[TaskLine],
+    ) -> Reply<(Vec<store::SendingView>, Vec<WouldGoOn>)> {
+        let mut preview = self.read_for_resume(project, tasks).await?;
+        for _ in 0..2 {
+            if preview.then.changed_flags.is_empty() {
+                break;
+            }
+            preview = self.read_for_resume(project, tasks).await?;
+        }
+        let Preview {
+            all,
+            artifacts,
+            mut reader_waits,
+            then,
+        } = preview;
         let mut actions = vec![];
         let mut add = |id, about, task: String, says| {
             actions.push(WouldGoOn {
@@ -195,6 +224,16 @@ impl Orchard {
                 task,
                 format!("Orchard can {what} “{}”{when}.", there.title),
             );
+        }
+        for one in then.changed_flags {
+            let mut says = format!(
+                "The schedule for “{}” can't be checked now. It may go on after Resume.",
+                one.title
+            );
+            if one.reads {
+                says.push_str(" An agent may read the logs.");
+            }
+            add(one.id, one.turn.to_string(), one.task, says);
         }
         for one in then.flags {
             let share = percent(one.to);
