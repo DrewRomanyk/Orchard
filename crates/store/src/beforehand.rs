@@ -45,8 +45,8 @@ pub struct StepAgent {
 pub struct ByItself<'a> {
     pub agents: &'a [StepAgent],
     pub account: &'a str,
-    /// Each ID with the newest generation on screen, or 0, in any order. None of them is over. One
-    /// that had a worker can only be among them if the same tap approves the design.
+    /// Each ID with its newest generation, or 0. A design approval may name a finished
+    /// step as the template for its counterpart in a new change. Only the copy starts.
     pub phases: &'a [(String, i64)],
     /// The Host's policy for the account.
     pub policy: RoutePolicy,

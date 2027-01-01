@@ -1125,6 +1125,8 @@ sent! {
         stands_on: String,
         /// Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too.
         anew: bool,
+        /// Steps already accepted on a change that comes back. Its other steps can start again.
+        accepted_steps: Vec<String>,
         /// It was merged already, so nothing more is built for it.
         merged: bool,
     }

@@ -3631,6 +3631,8 @@ export type NamedChange = {
   standsOn?: string,
   /** Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too. */
   anew?: boolean,
+  /** Steps already accepted on a change that comes back. Its other steps can start again. */
+  acceptedSteps?: Array<string>,
   /** It was merged already, so nothing more is built for it. */
   merged?: boolean,
 };

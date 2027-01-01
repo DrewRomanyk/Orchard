@@ -133,6 +133,60 @@ pub struct Published {
     pub fenced: Vec<Worker>,
 }
 
+type Work = (Vec<(String, i64)>, Vec<crate::StepAgent>);
+
+fn for_changes(
+    starts: ByItself<'_>,
+    steps: Vec<(String, i64, bool)>,
+    fresh: Vec<(String, i64)>,
+) -> Option<Work> {
+    let places: std::collections::BTreeMap<_, _> =
+        steps.iter().map(|(id, place, _)| (id, place)).collect();
+    let mut phases = starts.phases.to_vec();
+    let mut agents = starts.agents.to_vec();
+    let mut copied = BTreeSet::new();
+    for (id, generation) in fresh {
+        let place = places.get(&id)?;
+        let mut shown = starts
+            .phases
+            .iter()
+            .filter(|(p, _)| places.get(p) == Some(place));
+        let choice = |p: &String| starts.agents.iter().find(|a| a.phase == *p);
+        let first = choice(&shown.next()?.0);
+        for (p, _) in shown {
+            match (first, choice(p)) {
+                (None, None) => {}
+                (Some(a), Some(b))
+                    if !b.same_model
+                        && a.account == b.account
+                        && a.asks == b.asks
+                        && a.signed_in == b.signed_in => {}
+                _ => return None,
+            }
+        }
+        if let Some(agent) = first {
+            if agent.same_model {
+                return None;
+            }
+            agents.push(crate::StepAgent {
+                phase: id.clone(),
+                ..agent.clone()
+            });
+        }
+        copied.insert(**place);
+        phases.push((id, generation));
+    }
+    // A finished or removed step described only the copy. Never start it again.
+    let templates: BTreeSet<_> = steps
+        .iter()
+        .filter(|(_, p, open)| !open && copied.contains(p))
+        .map(|(id, ..)| id)
+        .collect();
+    phases.retain(|(id, _)| !templates.contains(id));
+    agents.retain(|a| !templates.contains(&a.phase));
+    Some((phases, agents))
+}
+
 impl Store {
     /// The task that this tap made already, or `None` if it made nothing yet. `new` is what the client
     /// sent, with the ID of the workflow. Its pack can say something else since, or be gone, so the name
@@ -518,55 +572,31 @@ impl Store {
             if starts.keep {
                 keep_agent(&mut tx, space, &project, starts).await?;
             }
-            // Nobody could name the steps of a change that this very tap makes. The page says that the
-            // yes is for them too.
             let fresh = lines::to_start(&mut tx, space, &added).await?;
-            let mut agents = starts.agents.to_vec();
-            if !fresh.is_empty() && !agents.is_empty() {
-                // A copied step has a new ID and position. Only its place in the workflow
-                // identifies the choice the owner saw for every change.
-                let places: Vec<(String, i64)> = sqlx::query_as(
-                    "SELECT id, place FROM phases WHERE space=? AND task=? AND place IS NOT NULL",
+            let expanded;
+            let starts = if fresh.is_empty() {
+                starts
+            } else {
+                // A new change has no step IDs on screen. The approval names its steps by
+                // their counterparts in the same workflow, even ones already accepted there.
+                let steps: Vec<(String, i64, bool)> = sqlx::query_as(
+                    "SELECT p.id,p.place,f.phase IS NOT NULL AND f.accepted=0 AND f.left_out=0
+                    FROM phases p LEFT JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+                    WHERE p.space=? AND p.task=? AND p.place IS NOT NULL",
                 )
                 .bind(space)
                 .bind(task)
                 .fetch_all(&mut *tx)
                 .await?;
-                let places: std::collections::BTreeMap<_, _> = places.into_iter().collect();
-                for (id, _) in &fresh {
-                    let Some(place) = places.get(id) else {
-                        return Ok(Refusal::Outdated.into());
-                    };
-                    let mut copies = starts
-                        .agents
-                        .iter()
-                        .filter(|a| places.get(&a.phase) == Some(place));
-                    let Some(agent) = copies.next() else { continue };
-                    if agent.same_model
-                        || copies.any(|a| {
-                            a.same_model
-                                || a.account != agent.account
-                                || a.asks != agent.asks
-                                || a.signed_in != agent.signed_in
-                        })
-                        || starts.phases.iter().any(|(p, _)| {
-                            places.get(p) == Some(place)
-                                && !starts.agents.iter().any(|a| a.phase == *p)
-                        })
-                    {
-                        return Ok(Refusal::Outdated.into());
-                    }
-                    agents.push(crate::StepAgent {
-                        phase: id.clone(),
-                        ..agent.clone()
-                    });
+                let Some(work) = for_changes(starts, steps, fresh) else {
+                    return Ok(Refusal::Outdated.into());
+                };
+                expanded = work;
+                ByItself {
+                    agents: &expanded.1,
+                    phases: &expanded.0,
+                    ..starts
                 }
-            }
-            let phases = [starts.phases, &fresh].concat();
-            let starts = ByItself {
-                agents: &agents,
-                phases: &phases,
-                ..starts
             };
             if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
                 return Ok(refusal.into());

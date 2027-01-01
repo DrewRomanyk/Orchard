@@ -137,9 +137,23 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     const last = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id)).at(-1);
     return last && "result" in last && last.result && last.result.id === one.afterEnding?.endsWith && one.afterEnding ? [{ after: one.afterEnding, change: one.change }] : [];
   });
-  const phases = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id));
+  const open = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id)).map(({ id }) => id);
+  // A new change also needs choices for steps that every earlier change finished.
+  // Reuse one visible step per workflow name, preferring one that will itself start.
+  const workflow = new Map<string, typeof steps[number]>();
+  for (const step of steps) {
+    if (!workflow.has(step.name) || open.includes(step.id)) workflow.set(step.name, step);
+  }
+  const added = names?.changes.filter((change) => change.anew) ?? [];
+  const copies = added.map(({ title, acceptedSteps }) => ({
+    title, steps: [...workflow.values()].filter((step) => !acceptedSteps?.includes(step.name) && isOn(optional, step)),
+  })).filter((copy) => copy.steps.length);
+  const templates = added.length ? [...workflow.values()].map(({ id }) => id) : [];
+  const phases = unfinished(task, templates).filter(({ id }) => open.includes(id) || templates.includes(id));
+  const selectedIds = new Set([...on.filter(({ id }) => open.includes(id)).map(({ id }) => id), ...copies.flatMap((copy) => copy.steps.map(({ id }) => id))]);
+  const selected = steps.filter(({ id }) => selectedIds.has(id));
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
-  const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, on });
+  const itself = useStarting(view, phases.filter(({ id }) => selectedIds.has(id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, open, copies });
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   // The Host says it of the newest text, which can be a brief.
@@ -216,7 +230,9 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
-  const first = on.find(({ id }) => itself.phases.some((phase) => phase.id === id));
+  const next = itself.phases.find(({ id }) => open.includes(id));
+  const first = selected.find(({ id }) => id === next?.id) ?? copies[0]?.steps[0];
+  const follows = next?.name ?? (first && copies[0] && first.name + " of “" + copies[0].title + "”");
   const without = designing?.needsReview !== undefined;
   const older = designing?.versions.find((one) => one.revision === revision)?.forBrief === false;
   const button = (
@@ -262,10 +278,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} fresh={names?.changes.filter(({ anew }) => anew).length} of={itself} />}
+      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={selected} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
-      <Decide showNext={endings.length > 0} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={endings.length > 0 ? endings.map(({ after, change }) => <Effects key={after.endsWith} after={after} tap="accept" title={change ? "After you approve · " + change.title : "After you approve"} />) : !again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
+      <Decide showNext={endings.length > 0} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={endings.length > 0 ? endings.map(({ after, change }) => <Effects key={after.endsWith} after={after} tap="accept" title={change ? "After you approve · " + change.title : "After you approve"} />) : !again && <Follows view={view} begins={follows} />}
          above={(running.length > 0 || ticked.length > 0 || (begins && (chosen.checksAccept || chosen.requestChecks))) && <>
            {begins && chosen.checksAccept && <ChecksReminder choice={itself.accepts.choice} />}
            {begins && chosen.requestChecks && <RequestChecks />}

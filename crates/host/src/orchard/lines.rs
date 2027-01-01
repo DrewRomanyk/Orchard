@@ -64,6 +64,7 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
                 None => says.into(),
             },
             anew: named.starts_anew(line.as_ref()).then_some(true),
+            accepted_steps: line.as_ref().and_then(|id| named.accepted.get(id)).cloned(),
             merged: there
                 .is_some_and(|there| named.merged.contains(&there.id))
                 .then_some(true),

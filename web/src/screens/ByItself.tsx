@@ -4,7 +4,7 @@ import type { Account, Agent, AskFirst, ByItself, CheckCommand, Id, Phase, Proje
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
-import { ofStep, stepIn, whoAccepts } from "../ui/changes.ts";
+import { ofStep, stepIn, whoAccepts, type ApprovalSteps } from "../ui/changes.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { everyStep, reviewRuns } from "../ui/optional.ts";
@@ -41,7 +41,7 @@ const named = (task: Pick<Task, "changes">) => ({ id, name, run }: Phase) => ({ 
 /** Only a phase without a worker so far can be let go later. Some are over without any: what designs where the owner wrote the design, and what they went on without. */
 export const unstarted = (task: Pick<Task, "phaseDetails" | "changes">) => task.phaseDetails.filter((p) => !p.run && !isFinished(p)).map(named(task));
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
-export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: stepIn(task, p), generation: p.generation }] : p.status !== "done" ? [named(task)(p)] : []));
+export const unfinished = (task: Task, templates: Id[] = []) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: stepIn(task, p), generation: p.generation }] : p.status !== "done" || templates.includes(p.id) ? [named(task)(p)] : []));
 
 /** What each of these phases would start without, in the Host's words. */
 interface Without extends WithoutMerge { id: Id }
@@ -133,7 +133,7 @@ export function whyNotStarting(project: Project | undefined, chosen: Chosen, acc
 }
 
 /** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. Without a new design, the agent of the `first` of them can go on. */
-export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase, opens = false, approval?: { design: Task["namesChanges"]; on: { name: string }[] }) {
+export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase, opens = false, approval?: ApprovalSteps) {
   const { task, project } = view;
   const prior = first && task.startsItself?.agents && task.startsItself.phaseIds.length ? task.startsItself : undefined;
   const [not, leaveOut] = useState<Id[]>(() => prior ? phases.filter(({ id }) => !prior.phaseIds.includes(id)).map(({ id }) => id) : []);
@@ -158,7 +158,7 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const chosen: Chosen = { needsFullName: Boolean(inherited?.needsFullName), agents: steps.agents, all: steps.all, accountId: agent.accountId, phaseIds, tries, checksAccept, requestChecks: opens && changes && (checksAccept || tries > 0) };
   const unknown = steps.all.some(({ input }) => input.source === "same" && !input.model);
   const shown = unknown ? { ...agent, keepsUnknown: true } : inherited && !agent.keepsUnknown ? { ...agent, takes: inherited } : agent;
-  return { steps, phases, chosen, agent: shown, ...known, not, leaveOut, setTries, accepts: { choice, on: accepts, set: setAccepts, steps: checks, commands } };
+  return { steps, phases, approval, chosen, agent: shown, ...known, not, leaveOut, setTries, accepts: { choice, on: accepts, set: setAccepts, steps: checks, commands } };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
@@ -174,12 +174,10 @@ export const HeldBack = ({ task, held, chosen }: { task: Task; held: boolean; ch
 );
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
-export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, fresh = 0, of: { chosen, agent, setTries, steps: choices, accepts } }: {
+export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, of: { chosen, approval, agent, setTries, steps: choices, accepts } }: {
   task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
   /** The steps that the task has with this tap. */
   all?: (Pick<Phase, "id" | "name" | "readOnly" | "partOf"> & { review?: boolean })[];
-  /** So many changes come with this tap, each with the same steps, and what is chosen here counts for them too. */
-  fresh?: number | undefined;
   /** The design stays, so an agent that worked on it can go on. */
   goesOn?: boolean;
 }) {
@@ -188,12 +186,10 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   const steps = task.phaseDetails.filter(inherits);
   const first = steps[0];
   // Each change has as many tries as the owner says.
-  const selected = all.filter((step) => chosen.phaseIds.includes(step.id));
+  const selected = all.filter(({ id }) => chosen.phaseIds.includes(id) && (!approval || approval.open.includes(id)));
   const byChange = Map.groupBy(selected, ({ id }) => ofStep(task, id).change?.id);
-  const each = byChange.size;
-  const reviews = [...byChange.values()].map((group) => reviewRuns(task.optional, group.map((step) => step.name), chosen.tries));
-  const added = reviewRuns(task.optional, [...new Set(all.map(({ name }) => name))], chosen.tries);
-  for (let i = 0; i < fresh; i++) reviews.push(added);
+  const groups = [...byChange.values(), ...(approval?.copies.map((copy) => copy.steps) ?? [])];
+  const reviews = groups.map((group) => reviewRuns(task.optional, group.map((step) => step.name), chosen.tries));
   const runs = reviews.reduce((sum, group) => sum + group.total, 0);
   const asks = agent.takes?.asks;
   const account = accounts?.find(({ id }) => id === agent.accountId);
@@ -215,7 +211,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
           </Fragment>
         );
       })}
-      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} reviews={reviews} runs={runs} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} each={each + fresh > 1 ? "change" : undefined} />}
+      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} reviews={reviews} runs={runs} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} each={groups.length > 1 ? "change" : undefined} />}
       <ChecksAccept {...accepts} />
       <HeldBack {...{ task, held, chosen }} />
       {chosen.requestChecks && <RequestChecks />}

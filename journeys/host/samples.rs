@@ -3081,6 +3081,7 @@ pub fn named_change() -> NamedChange {
         id: Some(s("t-1-2")),
         stands_on: Some(s("Quiet hours in the settings")),
         anew: Some(true),
+        accepted_steps: Some(vec![s("Build")]),
         merged: Some(true),
     }
 }

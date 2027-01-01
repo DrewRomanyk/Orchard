@@ -967,7 +967,14 @@ async fn another_version_takes_a_change_out_and_brings_it_back_with_its_work() -
         ("page", "nothing"),
         ("watch", "nothing"),
     ];
-    approved(&desk, &task, &again).await?;
+    let returns = writes(&desk, &task, &design(&again)).await?;
+    let named = desk
+        .store
+        .changes_named("home", &task, returns.revision)
+        .await?
+        .unwrap();
+    assert_eq!(named.accepted[&format!("{task}-3")], ["Implement"]);
+    done(approve(&desk, &task, &returns, None).await?);
     let now = ["1 data merged", "4 sound", "2 page", "3 watch"];
     assert_eq!(told(&desk, &task).await?, now);
     let watch = first_of(&desk, &task, "watch").await?;
@@ -1542,6 +1549,97 @@ async fn the_next_step_waits_only_for_its_own_change() -> Result<()> {
 
 async fn starts_with_one_retry() -> Result<(Desk, String)> {
     starts_on(None).await
+}
+
+#[tokio::test]
+async fn a_new_change_needs_a_choice_for_steps_that_the_first_already_finished() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing")]).await?;
+    desk.accept(&task, 0).await?;
+    let seen = writes(
+        &desk,
+        &task,
+        &design(&[("data", "nothing"), ("page", "nothing")]),
+    )
+    .await?;
+    let phases: Vec<_> = desk
+        .phases(&task)
+        .await?
+        .into_iter()
+        .enumerate()
+        .map(|(i, phase)| (phase.0, i64::from(i == 0)))
+        .collect();
+    let from = desk.starts_from().await?;
+    let store = &desk.store;
+    store
+        .save_account("home", "other", "Other", orchard_core::AccountKind::Codex)
+        .await?;
+    done(
+        store
+            .set_budget(
+                tap(),
+                "other",
+                orchard_core::Budget::NoLimit,
+                orchard_core::Budget::NotSet,
+            )
+            .await?,
+    );
+    let agents: Vec<_> = phases
+        .iter()
+        .enumerate()
+        .map(|(i, (phase, _))| orchard_store::StepAgent {
+            same_model: false,
+            phase: phase.clone(),
+            account: "other".into(),
+            policy: order().policy,
+            signed_in: Some("Sam".into()),
+            asks: orchard_store::Asks {
+                model: Some(format!("model-{i}")),
+                effort: None,
+            },
+        })
+        .collect();
+    let starts = ByItself {
+        agents: &agents,
+        phases: &phases,
+        account: "codex",
+        policy: order().policy,
+        signed_in: Some("Pat"),
+        before: StartsShown::default(),
+        asks: &orchard_store::Asks::NOTHING,
+        pause: desk.sees(&task).await?,
+        keep: false,
+        starts_from: &from,
+        tries: 1,
+        checks_accept: None,
+        request_checks: false,
+    };
+    let request = tap();
+    let missing = ByItself {
+        agents: &agents[1..],
+        phases: &phases[1..],
+        ..starts
+    };
+    let wrong = approval(&desk, &task, &seen, Some(missing)).await?;
+    assert!(matches!(
+        store.approve(request, &task, wrong).await?,
+        Tapped::Refused(Refusal::Outdated)
+    ));
+    assert!(!store.was_made(request).await?);
+    assert_eq!(desk.phases(&task).await?.len(), 3);
+    assert!(store.to_start("home").await?.is_empty());
+    let complete = approval(&desk, &task, &seen, Some(starts)).await?;
+    done(store.approve(request, &task, complete).await?);
+    let steps = desk.phases(&task).await?;
+    let plan = desk.plan(&task).await?.starts.unwrap();
+    assert_eq!(plan.upcoming.len(), 5);
+    for (i, step) in steps.iter().enumerate().skip(1) {
+        let chosen = plan.upcoming.iter().find(|a| a.phase == step.0).unwrap();
+        assert_eq!(chosen.agent.account, "other");
+        assert_eq!(chosen.agent.asks, agents[i % 3].asks);
+    }
+    Ok(())
 }
 
 #[tokio::test]

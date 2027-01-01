@@ -3218,6 +3218,19 @@ impl OwnerDesk for Orchard {
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let made = self.store.was_made(tap).await?;
         let view = self.task_view(task).await?;
+        if !made
+            && starts.is_some_and(|s| s.choices.is_none())
+            && approval.changes.as_ref().is_some_and(|changes| {
+                changes.named.iter().any(|change| {
+                    change
+                        .id
+                        .as_deref()
+                        .is_none_or(|id| view.line(id).is_some_and(|line| line.is_out))
+                })
+            })
+        {
+            return Err(refused(store::Refusal::Outdated));
+        }
         let about = (&*view.summary.project, Some(&view));
         // This asks GitHub, so it comes before the turn.
         let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;

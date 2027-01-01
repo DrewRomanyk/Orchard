@@ -200,6 +200,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         id: None,
         stands_on: None,
         anew: None,
+        accepted_steps: None,
         merged: None,
         ..named_change()
     };
