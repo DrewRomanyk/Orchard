@@ -22,6 +22,7 @@ import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { NotListed } from "./AgentLine.tsx";
 import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, type InThePause, type Terms } from "./facts.ts";
+import { FollowChoice, Following } from "./FollowReview.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Bill, ExtraAccess, PaidBy } from "./Paid.tsx";
@@ -138,6 +139,7 @@ type Read = Omit<Incoming, "look" | "readAt">;
 const readOf = ({ look: _, readAt: __, ...read }: Incoming): Read => read;
 
 const NAMES: Partial<Record<keyof Read, string>> = {
+  follow: "when the task ends", followingTask: "the review that follows it",
   title: "its title", text: "its text", textCut: "its text", onto: "the branch it is for", base: "the commit where it left its branch", whose: "whose copy it comes from",
   copy: "whose copy it comes from", author: "who wrote it", files: "the files", more: "the files", steering: "the files", checks: "the checks", keptOut: "the checks", earlier: "what was reviewed before",
 };
@@ -251,6 +253,9 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
   project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; choosing: Choosing;
   skipChecks: [boolean, (skip: boolean) => void]; asking: boolean; change: Change; send: (one: Sent) => void;
 }) {
+  const [picked, pick] = useState<{ shown: string; selected: string[] }>();
+  const options = of.follow;
+  const selected = options && !of.followingTask ? picked && picked.shown === options.shown ? picked.selected : options.suggested : [];
   const others = of.whose === "others_copy";
   const written = useDraft<string>(fieldOf(project))[0]?.trim();
   // Somebody else's code runs only if the owner says so for what is on screen now.
@@ -266,6 +271,7 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : undefined;
+  if (of.followingTask && of.earlier?.version === of.version) return <About of={of} />;
   return (
     <>
       <About of={of} />
@@ -293,12 +299,14 @@ function Found({ project, link, of, accounts, shown, choosing, skipChecks, askin
       )}
       {account && <ExtraAccess account={account} />}
       {project.paused && <p className="note"><b><ProjectName of={project} /> is paused.</b> This review will start; other work stays paused.</p>}
-      <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
+      {of.followingTask ? <p>Review this commit once</p> : options?.unavailable ? <p><Inert text={options.unavailable} /></p> : options && <FollowChoice available={options.available} selected={selected} set={(selected) => pick({ shown: options.shown, selected })} />}
+      <Act means={JSON.stringify(selected)} look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === was.takes?.accountId);
         if (!on) return;
         const { read } = was;
         const start = {
           look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
+          ...(read.follow && selected.length ? { follow: { shown: read.follow.shown, endOn: selected } } : {}),
           ...chosenAccount(on), ...sentAsks(was.takes), ...was.pause,
         };
         send({ start, name: on.name });
@@ -418,6 +426,7 @@ export function Reviews({ of, task }: { of: Review; task: Task }) {
           )}
         </div>
       </div>
+      {of.follow && <Following task={task} follow={of.follow} />}
       <More title="Details">{() => (
         <Facts rows={[
           ["Pull request", <Link host={of.host} link={of.link} />],

@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 22] = [
+const ALLOWED: [Allowed; 23] = [
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
@@ -233,6 +233,11 @@ const ALLOWED: [Allowed; 22] = [
         columns: &["ended_by", "ended_at"],
         ends: "UPDATE kind_overrides SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "task_follows",
+        columns: &["status", "pending", "ended"],
+        ends: "UPDATE task_follows SET status='expired', pending=NULL WHERE ended IS NULL",
     },
     Allowed {
         table: "kind_yes",

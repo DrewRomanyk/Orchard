@@ -785,10 +785,33 @@ sent! {
         ;
         /// The newest review of the same pull request, of whatever commit.
         earlier: EarlierReview,
+        follow: FollowOptions,
+        following_task: Id,
         /// Absent if that account was removed.
         author: String,
         /// The repository with the branch, if that is not the place. Absent if it was removed too.
         copy: String,
+    }
+
+    struct FollowOptions {
+        revision: i64,
+        shown: String,
+        available: Vec<String>,
+        suggested: Vec<String>,
+        ;
+        general: Vec<String>,
+        workflow: Vec<String>,
+        unavailable: String,
+        artifact_type: String,
+    }
+
+    struct FollowStatus {
+        end_on: Vec<String>,
+        status: String,
+        ;
+        outcome: String,
+        ended: String,
+        renew: String,
     }
 
     struct EarlierReview {
@@ -815,6 +838,7 @@ sent! {
         copy: String,
         /// The task that reviewed it before.
         follows: Id,
+        follow: FollowStatus,
     }
 
     struct TheirFile {
@@ -972,10 +996,11 @@ sent! {
         followed: Vec<Id>,
         /// The tasks that wait for this one and are not finished.
         waited_for_by: Vec<Id>,
-        /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
+        /// It reviews what somebody else wrote. Nothing of it is ever merged.
         only_reads: bool,
         priority: Ranked,
         ;
+        follow_ended: bool,
         /// If it has several changes, how many of them are merged.
         changes_merged: ChangesMerged,
         initiative_id: Id,
@@ -3912,6 +3937,7 @@ received! {
     /// One tap for a review: the task, its design as shown, and its first worker. Everything is
     /// `Incoming` as it was on screen.
     struct StartReview {
+        follow: Option<FollowChoice>,
         request_id: RequestId,
         look: Id,
         id: VersionOf,
@@ -3927,6 +3953,17 @@ received! {
         pause: Option<i64>,
         asks: Option<Asks>,
     }
+
+    struct FollowChoice { shown: String, end_on: Vec<String>, }
+    struct SetFollow {
+        request_id: RequestId,
+        shown: String,
+        revision: i64,
+        general: Option<Vec<String>>,
+        workflow: Option<Vec<String>>,
+    }
+    struct EndFollow { request_id: RequestId, }
+    struct CheckFollow { request_id: RequestId, renew: Option<String>, }
 
     struct NewTask {
         request_id: RequestId,

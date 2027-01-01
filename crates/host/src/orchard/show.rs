@@ -254,6 +254,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         followed: task.followed.clone(),
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
+        follow_ended: task.follow_end,
         priority: ranked(task.ranked),
         changes_merged: several.then(|| ChangesMerged {
             merged: task.changes.iter().filter(|one| one.is_merged).count(),
@@ -3363,6 +3364,20 @@ fn flag_ends(task: &store::TaskSummary, one: &EndAsks) -> InboxItem {
 }
 
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
+    if task.plan.follow_end == Some(true) {
+        return vec![InboxItem {
+            detail: "Review ended.".into(),
+            ..item(task)
+        }];
+    }
+    if task.plan.follow_end == Some(false) && task.plan.stage == Stage::OnItsWay {
+        return vec![InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: "Following the pull request.".into(),
+            ..item(task)
+        }];
+    }
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
     if let Some(now) = &task.designing {

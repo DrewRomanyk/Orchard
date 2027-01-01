@@ -767,6 +767,9 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
+        if let (Some(review), Some(follow)) = (&mut shown.review, &view.follow) {
+            review.follow = Some(self.follow_status(follow, &project).await?);
+        }
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
             number: one.number,
@@ -2430,6 +2433,31 @@ impl OwnerDesk for Orchard {
 
     async fn downloads(&self, project: &str) -> Reply<Downloads> {
         self.downloads_of(&self.project_view(project).await?).await
+    }
+
+    async fn follow_options(&self, project: &str) -> Reply<FollowOptions> {
+        self.suggestion(&self.project_view(project).await?).await
+    }
+
+    async fn set_follow(&self, owner: &str, project: &str, new: SetFollow) -> Reply<FollowOptions> {
+        self.save_suggestion(owner, project, new).await
+    }
+
+    async fn end_follow(&self, owner: &str, task: &str, new: EndFollow) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let done = did(self
+            .store
+            .end_follow(tap(owner, &new.request_id), task)
+            .await?)?;
+        self.end_cut_off(done, "follow ended", Why::ReviewEnded)
+            .await?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn check_follow(&self, owner: &str, task: &str, new: CheckFollow) -> Reply<Task> {
+        self.retry_follow(owner, task, new).await?;
+        self.full_task(task).await
     }
 
     async fn incoming(&self, project: &str, link: &str) -> Reply<Incoming> {

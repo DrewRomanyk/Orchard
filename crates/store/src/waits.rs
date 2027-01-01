@@ -142,7 +142,16 @@ impl Store {
             .tasks
             .iter()
             .filter(|other| other.id != known.id && other.dropped.is_none() && !other.archived);
-        let others = others.map(|other| (other.id.clone(), usual_end(other.only_reads)));
+        let others = others.map(|other| {
+            (
+                other.id.clone(),
+                if other.follow_end.is_some() {
+                    Point::Done
+                } else {
+                    usual_end(other.only_reads)
+                },
+            )
+        });
         let not = cannot_wait(&known.id, steps, step, &all, |id| board.designs(id), others);
         Ok(Some(CouldWait { step, not }))
     }

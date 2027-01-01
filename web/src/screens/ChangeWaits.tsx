@@ -74,7 +74,7 @@ function othersOf(task: Task, all: TaskSummary[]): TaskSummary[] {
 }
 
 /** What is meant if nobody says more. A task that only reads is never merged. */
-const endOf = (other: TaskSummary | undefined): Point => (other?.onlyReads ? "accepted" : "merged");
+const endOf = (other: TaskSummary | undefined): Point => (other?.followEnded !== undefined ? "done" : other?.onlyReads ? "accepted" : "merged");
 
 const rowsOf = (query: string, projects: Project[], tasks: TaskSummary[], off: (one: TaskSummary) => string | undefined = () => undefined): FoundGroup[] => findTasks(query, projects, tasks).map(({ label, tasks }) => ({
   label, items: tasks.map(({ task: one, beside }) => ({ id: one.id, label: one.title, to: one.id, off: off(one), before: <TaskName of={one} />, ...(beside && { detail: <ProjectLine of={beside} /> }) })),
@@ -133,7 +133,7 @@ function WaitRows({ task, change, close, form }: { task: Task; change: Change; c
       }}
       foot={(
         <>
-          {step !== undefined && all && all.length > 0 && <p id={field} tabIndex={-1} className="text-muted-foreground"><Inert text={step} /> and every step after it wait until the task you tap is merged{all.some((one) => one.onlyReads) && ", or accepted if it only reads"}. {COUNTS_AS_YOURS}Saving starts nothing.{task.startsItself?.holds && <> <b>Nothing of this task starts by itself after that,</b> until you allow it again.</>}{running.length > 0 && <> <Inert text={list(running)} /> is at work and goes on.</>}</p>}
+          {step !== undefined && all && all.length > 0 && <p id={field} tabIndex={-1} className="text-muted-foreground"><Inert text={step} /> and every step after it wait until the task you tap is merged{all.some((one) => one.onlyReads && one.followEnded === undefined) && ", or accepted for a one-off review"}{all.some((one) => one.followEnded !== undefined) && ", or ended for a review that follows a pull request"}. {COUNTS_AS_YOURS}Saving starts nothing.{task.startsItself?.holds && <> <b>Nothing of this task starts by itself after that,</b> until you allow it again.</>}{running.length > 0 && <> <Inert text={list(running)} /> is at work and goes on.</>}</p>}
           {says}
         </>
       )}
@@ -244,7 +244,7 @@ function One({ id, wait, other, first, project, steps, set, move, remove }: {
         <Field label="Until">
           {({ id }) => (
             <OneOf id={id} label="Until" value={wait.until} onChange={(until) => set({ until })}
-              options={(Object.keys(UNTIL) as Point[]).filter((point) => !other?.onlyReads || point === wait.until || BEFORE_MERGE.includes(point)).map((value) => ({ value, name: UNTIL[value] }))} />
+              options={(Object.keys(UNTIL) as Point[]).filter((point) => !other?.onlyReads || point === wait.until || BEFORE_MERGE.includes(point) || point === "done" && other.followEnded !== undefined).map((value) => ({ value, name: value === "done" && other?.followEnded !== undefined ? "The review task ends" : UNTIL[value] }))} />
           )}
         </Field>
       </div>

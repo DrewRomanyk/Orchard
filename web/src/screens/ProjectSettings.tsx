@@ -17,6 +17,7 @@ import { joinCommand, list, short } from "../ui/words.ts";
 import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
 import { calledOf, CheckRow } from "./CheckRow.tsx";
 import { Downloads } from "./Downloads.tsx";
+import { FollowSettings, followDraft } from "./FollowReview.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
 import { howToTryDraft, HowToTryPart } from "./HowToTry.tsx";
 import { identityDraft, IdentityPart } from "./Identity.tsx";
@@ -92,6 +93,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
     general: useBegun(identityDraft(project.id), preference(project.id, "icon"), preference(project.id, "color")) || name.written,
     lead: useBegun(...leadDrafts(project.id)),
     work: useBegun(preference(project.id, "agent"), howToTryDraft(project.id), pasteDraft(project.id)) || !nothing,
+    workflow: useBegun(followDraft(project.id)),
     person: false,
     connections: useBegun(upstreamDraft(project.id), opensDraft(project.id), mayOpenDraft(project.id)),
   };
@@ -124,6 +126,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
             <WhoAccepts project={project} />
           </Group>
         )}
+        {group === "workflow" && <FollowSettings project={project.id} />}
         {group === "work" && <>
           <Group id="work" name="Work" named>
             <ProjectAgentPart project={project} />

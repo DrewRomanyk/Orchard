@@ -218,6 +218,10 @@ desk! {
         may_draft_list(project: &str) -> MayDraft;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
+        follow_options(project: &str) -> FollowOptions;
+        set_follow(owner: &str, project: &str, new: SetFollow) -> FollowOptions;
+        end_follow(owner: &str, task: &str, new: EndFollow) -> Task;
+        check_follow(owner: &str, task: &str, new: CheckFollow) -> Task;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
         /// What takes room on the disk, as it was measured last. An old answer is measured again.

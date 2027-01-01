@@ -29,6 +29,7 @@ mod first;
 mod fits;
 mod flag_ends;
 mod follow;
+mod follows;
 mod found;
 pub mod go_back;
 mod holds;
@@ -632,6 +633,9 @@ impl Orchard {
             self.throw_away_old_drafts().await;
             self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
+            if let Err(refusal) = self.poll_follows().await {
+                eprintln!("Couldn’t check followed reviews. {}", refusal.message);
+            }
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }

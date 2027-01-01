@@ -1440,6 +1440,11 @@ export type CheckCommand = {
   loopback?: boolean,
 };
 
+export type CheckFollow = {
+  requestId: string,
+  renew?: string,
+};
+
 /** `output` is the end of what it printed, and empty once a later run on that commit replaced it. */
 export type CheckNews = {
   name: string,
@@ -1954,6 +1959,10 @@ export type EndFlag = {
   why?: string,
 };
 
+export type EndFollow = {
+  requestId: string,
+};
+
 /** After a fresh look the owner's rules count again. */
 export type EndHold = {
   requestId: string,
@@ -2207,6 +2216,30 @@ export type Folders = {
   more: number,
   /** The folder around it. */
   up?: string,
+};
+
+export type FollowChoice = {
+  shown: string,
+  endOn: Array<string>,
+};
+
+export type FollowOptions = {
+  revision: number,
+  shown: string,
+  available: Array<string>,
+  suggested: Array<string>,
+  general?: Array<string>,
+  workflow?: Array<string>,
+  unavailable?: string,
+  artifactType?: string,
+};
+
+export type FollowStatus = {
+  endOn: Array<string>,
+  status: string,
+  outcome?: string,
+  ended?: string,
+  renew?: string,
 };
 
 /** What the kinds say about a text that the owner pasted. */
@@ -2579,6 +2612,8 @@ export type Incoming = {
   keptOut: Array<string>,
   /** The newest review of the same pull request, of whatever commit. */
   earlier?: EarlierReview,
+  follow?: FollowOptions,
+  followingTask?: string,
   /** Absent if that account was removed. */
   author?: string,
   /** The repository with the branch, if that is not the place. Absent if it was removed too. */
@@ -4845,6 +4880,7 @@ export type Review = {
   copy?: string,
   /** The task that reviewed it before. */
   follows?: string,
+  follow?: FollowStatus,
 };
 
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
@@ -5599,6 +5635,14 @@ export type SetFavorite = {
   isFavorite: boolean,
 };
 
+export type SetFollow = {
+  requestId: string,
+  shown: string,
+  revision: number,
+  general?: Array<string>,
+  workflow?: Array<string>,
+};
+
 /** Starts nothing. */
 export type SetHowToTry = {
   requestId: string,
@@ -5859,6 +5903,7 @@ export type StartPreview = {
  * `Incoming` as it was on screen.
  */
 export type StartReview = {
+  follow?: FollowChoice,
   requestId: string,
   look: string,
   id: VersionOf,
@@ -6188,9 +6233,10 @@ export type Task = {
   followed: Array<string>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
-  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  /** It reviews what somebody else wrote. Nothing of it is ever merged. */
   onlyReads: boolean,
   priority: Ranked,
+  followEnded?: boolean,
   /** If it has several changes, how many of them are merged. */
   changesMerged?: ChangesMerged,
   initiativeId?: string,
@@ -6305,9 +6351,10 @@ export type TaskSummary = {
   followed: Array<string>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
-  /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
+  /** It reviews what somebody else wrote. Nothing of it is ever merged. */
   onlyReads: boolean,
   priority: Ranked,
+  followEnded?: boolean,
   /** If it has several changes, how many of them are merged. */
   changesMerged?: ChangesMerged,
   initiativeId?: string,
@@ -7167,7 +7214,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InboxItem: { section: "Section", kind: "InboxKind", unreviewed: "Unreviewed", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle", "to_merge"],
   InboxLine: { of: "LineOf", priority: "Priority" },
-  Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
+  Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview", follow: "FollowOptions" },
   Initiative: { warning: "CompletionWarning", rulesRest: "RulesRest", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
@@ -7273,7 +7320,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
   ResultDecision: { checks: "SeenCheck", effects: "AcceptanceFact", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
-  Review: { id: "VersionOf", whose: "Whose" },
+  Review: { id: "VersionOf", whose: "Whose", follow: "FollowStatus" },
   ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
@@ -7325,7 +7372,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Start: { asks: "Asks" },
   StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   StartPreview: { howToTry: "HowToTry" },
-  StartReview: { id: "VersionOf", asks: "Asks" },
+  StartReview: { follow: "FollowChoice", id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },
   Starts: ["ask", "balanced"],
   StartsItself: { asks: "Asks" },

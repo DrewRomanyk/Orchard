@@ -16,6 +16,7 @@ use crate::{
 /// What was read of the pull request, as it was on screen at the tap.
 #[derive(Clone, Copy, Debug)]
 pub struct NewReview<'a> {
+    pub follow: Option<&'a crate::follows::Begin>,
     pub host: &'a str,
     /// Such as `tide/timer`.
     pub scope: &'a str,
@@ -78,6 +79,7 @@ pub struct EarlierReview {
     pub task: String,
     pub title: String,
     pub version: String,
+    pub following: bool,
 }
 
 /// A check of a stranger's code never opens this computer's own network, because it could reach
@@ -141,7 +143,14 @@ impl Store {
             review.scope,
             review.name,
         );
-        let follows = earlier.await?.map(|one| one.task);
+        let earlier = earlier.await?;
+        if let Some(one) = &earlier
+            && one.following
+            && (one.version == review.version || review.follow.is_some())
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        let follows = earlier.map(|one| one.task);
         let (id, phases) = insert(&mut tx, space, tap.owner, task).await?;
         let (whose, copy) = match review.whose {
             Whose::Place => (PLACE, None),
@@ -166,6 +175,12 @@ impl Store {
         .bind(follows)
         .execute(&mut *tx)
         .await?;
+        if let Some(follow) = review.follow
+            && (follow.first.version != review.version
+                || !crate::follows::begin(&mut tx, space, project, &id, follow).await?)
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         // Always a list of its own, so that no later change of the project's reaches it.
         sqlx::query("INSERT INTO task_checks(space,task,checks) VALUES (?,?,?)")
             .bind(space)
@@ -268,11 +283,12 @@ async fn newest(
     scope: &str,
     name: &str,
 ) -> Result<Option<EarlierReview>> {
-    let found: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT t.id, t.title, v.version FROM reviews v JOIN tasks t
+    let found: Option<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT t.id, t.title, v.version, EXISTS (SELECT 1 FROM task_follows f
+            WHERE f.space=v.space AND f.task=v.task AND f.ended IS NULL) AS following FROM reviews v JOIN tasks t
             ON t.space=v.space AND t.id=v.task
         WHERE v.space=? AND t.project=? AND lower(v.host)=lower(?) AND lower(v.scope)=lower(?)
-        AND v.name=? ORDER BY v.rowid DESC LIMIT 1",
+        AND v.name=? ORDER BY following DESC, v.rowid DESC LIMIT 1",
     )
     .bind(space)
     .bind(project)
@@ -281,11 +297,14 @@ async fn newest(
     .bind(name)
     .fetch_optional(tx)
     .await?;
-    Ok(found.map(|(task, title, version)| EarlierReview {
-        task,
-        title,
-        version,
-    }))
+    Ok(
+        found.map(|(task, title, version, following)| EarlierReview {
+            following,
+            task,
+            title,
+            version,
+        }),
+    )
 }
 
 pub(crate) async fn review(

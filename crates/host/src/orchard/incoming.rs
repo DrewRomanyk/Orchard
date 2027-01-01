@@ -21,6 +21,15 @@ const SHOWN: usize = 500;
 
 impl Orchard {
     pub(super) async fn read_incoming(&self, project: &ProjectView, link: &str) -> Reply<Incoming> {
+        let (shown, held, read_at) = self.fresh_incoming(project, link).await?;
+        self.offer_review(project, shown, read_at, held).await
+    }
+
+    pub(super) async fn fresh_incoming(
+        &self,
+        project: &ProjectView,
+        link: &str,
+    ) -> Reply<(Incoming, incoming::Held, i64)> {
         let upstream = sending::named(project)?;
         let place = self.place_of(upstream)?;
         let number = incoming::Incoming::number(&place, link)
@@ -40,7 +49,7 @@ impl Orchard {
         let (read, held) = read.await?;
         let (host, repository) = (&upstream.host, &upstream.repository);
         let shown = shown(read, host, repository, number, read_at);
-        self.offer_review(project, shown, read_at, held).await
+        Ok((shown, held, read_at))
     }
 }
 
@@ -88,6 +97,8 @@ fn shown(
         checks: vec![],
         kept_out: vec![],
         earlier: None,
+        follow: None,
+        following_task: None,
     }
 }
 

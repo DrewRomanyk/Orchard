@@ -43,8 +43,8 @@ pub struct PlanView {
     pub dropped: Option<Dropped>,
     /// The tasks that wait for it and are not finished.
     pub waited_for_by: Vec<String>,
-    /// It reviews a commit of somebody else.
     pub only_reads: bool,
+    pub follow_end: Option<bool>,
     /// What the owner approved to start by itself, as long as something of it did not start.
     pub starts: Option<StartsView>,
     /// By phase, what goes on because the owner answered. Not what went on since.
@@ -353,6 +353,7 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
+    pub follow_end: Option<bool>,
     pulls: BTreeMap<String, Pull>,
     /// The changes of the design, in order.
     lines: Vec<String>,
@@ -462,6 +463,7 @@ impl Known {
             new_flag: false,
             dropped: self.dropped.is_some(),
             only_reads: self.only_reads,
+            followed: self.follow_end,
             clean_up: self.ends.clean_up,
             words,
         }
@@ -616,7 +618,8 @@ impl Board {
             d.note, s.pace, EXISTS (SELECT 1 FROM held_tasks h
                 WHERE h.space=t.space AND h.task=t.id) AS held,
             EXISTS (SELECT 1 FROM reviews v
-                WHERE v.space=t.space AND v.task=t.id) AS only_reads
+                WHERE v.space=t.space AND v.task=t.id) AS only_reads,
+            (SELECT ended IS NOT NULL FROM task_follows f WHERE f.space=t.space AND f.task=t.id) AS follow_end
             FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id
             JOIN task_paces s ON s.space=t.space AND s.task=t.id
             LEFT JOIN drops d ON d.space=t.space AND d.task=t.id AND d.taken_up IS NULL
@@ -661,6 +664,7 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
+                follow_end: row.try_get("follow_end")?,
                 pulls: BTreeMap::new(),
                 lines: Vec::new(),
                 names: Vec::new(),
@@ -715,9 +719,12 @@ impl Board {
         .fetch_all(&mut *tx)
         .await?;
         for (task, step, on, until, why, by_owner) in waits {
-            // Nobody merges a review. Accepted is its end, and what waits for it says so.
+            // Only a one-off review ends on acceptance.
+            let other = &tasks[place(&on)?];
             let until = match point_named(&until)? {
-                Point::Merged | Point::Done if tasks[place(&on)?].only_reads => Point::Accepted,
+                Point::Merged | Point::Done if other.only_reads && other.follow_end.is_none() => {
+                    Point::Accepted
+                }
                 until => until,
             };
             let wait = Wait {
@@ -1125,6 +1132,9 @@ impl<'a> Look<'a> {
         let mut says = sentence(step, holding, sent, |id| self.title(id))?;
         let on: BTreeSet<_> = holding.iter().map(|(wait, _)| &wait.on).collect();
         for other in on.into_iter().filter_map(|id| self.board.find(id)) {
+            if other.follow_end == Some(true) {
+                says += " Ending a review doesn’t accept its findings or merge work.";
+            }
             if other.archived {
                 says += &format!(" The project of “{}” is archived.", other.title);
             }
@@ -1313,6 +1323,7 @@ impl<'a> Look<'a> {
             done: known.said.done,
             dropped: known.dropped.clone(),
             only_reads: known.only_reads,
+            follow_end: known.follow_end,
             waited_for_by: self
                 .waiters(&known.id)
                 .map(|other| other.id.clone())

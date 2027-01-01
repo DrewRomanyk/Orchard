@@ -88,7 +88,7 @@ function useWhole(id: string): boolean {
   const answered = useAnswered((said) => {
     const task = said(paths.read.task(id));
     // Who worked and goes on after a tap stands there at once, with the model.
-    const goOn = task && task.stage !== "dropped" ? task.phaseDetails.filter(({ status }) => status === "asks" || status === "stopped" || status === "continue") : [];
+    const goOn = task && !task.followEnded && task.stage !== "dropped" ? task.phaseDetails.filter(({ status }) => status === "asks" || status === "stopped" || status === "continue") : [];
     const names = goOn.flatMap(({ run }) => (run ? namedBy(said(paths.read.accounts)?.find((one) => one.id === run.accountId), run.asks) : []));
     return [paths.read.inbox, paths.read.projects, paths.read.accounts, paths.read.task(id), ...names];
   });
@@ -204,7 +204,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
 
   const asks = !isText(at) && hasBar(question, task);
   const waits = typeof at === "string" ? at === "ok" : phase?.status === "result";
-  const bar = !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
+  const bar = !task.followEnded && !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
   // Nothing else has the bar at the bottom.
   const free = !bar && !asks && !isText(at);
   const covers = coversIn(panel, whole, bar);
@@ -226,7 +226,7 @@ function Loaded({ task: whole, project, projectUnread, accounts, params }: {
               {dropped && <Dropped task={whole} />}
               <PausedTask task={whole} project={project} accounts={accounts} />
               <AsksThere task={whole} free={free} artifacts={artifacts} />
-              <Asked view={own} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
+              {!task.followEnded && <Asked view={own} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />}
               {!task.review && textsOf(task).map((one) => {
                 const isShown = rev === undefined ? one === reading : one === which;
                 const text = { revision: isShown ? rev : undefined, shown: shown(one), canSwitch: one === "design" && canSwitch, read: (n: number) => read((was) => ({ ...was, [one]: n })) };

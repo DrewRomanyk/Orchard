@@ -1005,6 +1005,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             advice: &[],
         };
         let review = NewReview {
+            follow: None,
             host: "github.com",
             scope: "tide/timer",
             name: "12",

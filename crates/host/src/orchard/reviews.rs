@@ -66,6 +66,10 @@ impl Orchard {
         (shown.checks, shown.kept_out) = (names(&runs), names(&never));
         let of = (&*shown.host, &*shown.id.scope, &*shown.id.name);
         let earlier = self.store.newest_review(SPACE, &project.id, of).await?;
+        shown.following_task = earlier
+            .as_ref()
+            .filter(|one| one.following)
+            .map(|one| one.task.clone());
         shown.earlier = earlier.map(|one| crate::types::EarlierReview {
             task_id: one.task,
             title: one.title,
@@ -74,6 +78,7 @@ impl Orchard {
         let own = self.own_pack().await?;
         let workflow = own.workflows.iter().find(|one| one.id == WORKFLOW);
         let usual = workflow.ok_or_else(|| nothing_here("workflow for a review"))?;
+        shown.follow = Some(self.suggestion(project).await?);
         shown.design = design(&usual.design_template, &shown);
 
         let (bytes, held) =
@@ -143,6 +148,13 @@ impl Orchard {
         let kept = kept(&own).ok_or_else(|| nothing_here("workflow for a review"))?;
         let phases: Vec<_> = (kept.workflow.steps.iter()).map(new_phase).collect();
 
+        let following = match (&offered, &new.follow) {
+            (Some(one), Some(choice)) => {
+                Some(self.begin_follow(project, &one.shown, choice).await?)
+            }
+            _ => None,
+        };
+
         let _turn = self.owner_turn.lock().await;
         // Another tap can have used the look meanwhile, and so can this one, sent twice.
         if self.store.was_made(tap).await? {
@@ -162,6 +174,9 @@ impl Orchard {
                 let place = view.upstream.as_ref().map(|at| (&at.host, &at.repository));
                 if place != Some((&offered.shown.host, &offered.shown.id.scope)) {
                     return Err(outdated("The project has another place on GitHub now."));
+                }
+                if let Some(follow) = &following {
+                    self.check_basis(&view, follow).await?;
                 }
                 account
             }
@@ -188,13 +203,19 @@ impl Orchard {
                 optional: &[],
                 advice: &[],
             };
-            (task, one.review(!new.checks.is_empty()))
+            let mut review = one.review(!new.checks.is_empty());
+            review.follow = following.as_ref();
+            (task, review)
         });
         let sent = json!([
             [new.look, new.id.scope, new.id.name, new.version],
             [new.design, new.checks, new.signed_in]
         ])
         .to_string();
+        let sent = match &new.follow {
+            Some(choice) => json!([sent, choice.shown, choice.end_on]).to_string(),
+            None => sent,
+        };
         let order = Order {
             pause: pause_shown(new.pause, None),
             ..self.order(&account, 0, 0, &asks)
@@ -232,6 +253,7 @@ impl Offered {
         let shown = &self.shown;
         let copy = shown.copy.as_deref();
         NewReview {
+            follow: None,
             host: &shown.host,
             scope: &shown.id.scope,
             name: &shown.id.name,
@@ -293,6 +315,7 @@ pub(super) fn shown(review: &ReviewView) -> Review {
         author: review.author.clone(),
         copy,
         follows: review.follows.clone(),
+        follow: None,
     }
 }
 

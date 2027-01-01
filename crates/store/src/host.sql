@@ -1,5 +1,8 @@
 -- What only the Host needs, beside the tables in schema.sql.
 
+-- An undated answer from a previous Host cannot confirm an end.
+UPDATE task_follows SET pending=NULL, generation=generation+1 WHERE pending IS NOT NULL;
+
 -- One tool call of a run, and what it made. The Host names the call first. The triggers below
 -- then write down what the call made, in the transaction that makes it, so a receipt exists
 -- exactly if the change does. A run has one call at a time, so the unfinished one is the one

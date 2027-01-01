@@ -486,6 +486,7 @@ pub struct TaskLine {
     pub ranked: Ranked,
     /// It reviews a commit of somebody else, so accepted is its end.
     pub only_reads: bool,
+    pub follow_end: Option<bool>,
     /// The account of the newest run of the last phase that anybody worked on.
     pub agent: Option<String>,
     /// The owner archived its project. Nobody can change it now.
@@ -592,6 +593,7 @@ pub struct PhaseSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskView {
+    pub follow: Option<crate::follows::Follow>,
     pub checks_choice: Option<bool>,
     pub checks_under: Vec<String>,
     pub lead_may_accept: Option<Vec<String>>,
@@ -1195,6 +1197,7 @@ macro_rules! open_tasks {
     () => {
         "(SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
                 AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND f.left_out=0
+                AND NOT EXISTS (SELECT 1 FROM task_follows x WHERE x.space=f.space AND x.task=f.task AND x.ended IS NOT NULL)
                 AND NOT EXISTS (SELECT 1
                     FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))"
     };
@@ -1698,6 +1701,11 @@ impl Store {
             _ => (None, vec![]),
         };
         Ok(Some(TaskView {
+            follow: if summary.plan.follow_end.is_some() {
+                crate::follows::for_task(&mut tx, space, task).await?
+            } else {
+                None
+            },
             checks_choice,
             checks_under,
             lead_may_accept,
@@ -2039,6 +2047,7 @@ pub(crate) async fn turns(
         FROM phase_facts f LEFT JOIN changes c ON c.space=f.space AND c.task=f.task
         WHERE f.space=?1 AND f.task IN (SELECT value FROM json_each(?2))
             AND (?3 IS NULL OR f.project=?3)
+            AND NOT EXISTS (SELECT 1 FROM task_follows x WHERE x.space=f.space AND x.task=f.task AND x.ended IS NOT NULL)
         ORDER BY c.at DESC, f.task DESC, f.position"
     ))
     .bind(space)
@@ -2162,6 +2171,7 @@ pub(crate) async fn lines(
             waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
             flag: known.flag.clone(),
             only_reads: known.only_reads,
+            follow_end: known.follow_end,
             agent: agents.remove(&id),
             archived: known.archived,
             initiative,
@@ -2514,6 +2524,7 @@ impl TaskSummary {
             flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
             only_reads: self.plan.only_reads,
+            follow_end: self.plan.follow_end,
             agent: (self.phases.iter().rev())
                 .find_map(|phase| Some(phase.run.as_ref()?.account.clone())),
             ranked: self.ranked,

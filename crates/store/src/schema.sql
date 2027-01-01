@@ -4326,3 +4326,101 @@ SELECT t.space, t.id, CASE
             AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
     ELSE 'accepted' END
 FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);
+
+-- Suggestions govern the next tap only. An empty list turns Follow off.
+CREATE TABLE IF NOT EXISTS follow_choices (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    general TEXT CHECK (json_valid(general)),
+    workflow TEXT CHECK (json_valid(workflow)),
+    PRIMARY KEY (space, project),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
+-- Direct reads have their own sequence. They cannot confirm a link, run a rule or feed an agent.
+CREATE TABLE IF NOT EXISTS task_follows (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    task TEXT NOT NULL,
+    artifact_type TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    terms TEXT NOT NULL CHECK (json_valid(terms)),
+    account TEXT NOT NULL,
+    endings TEXT NOT NULL CHECK (json_valid(endings)),
+    trusted TEXT NOT NULL CHECK (json_valid(trusted)),
+    pending TEXT CHECK (json_valid(pending)),
+    generation INTEGER NOT NULL DEFAULT 0,
+    due INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','unknown','reopened','expired')),
+    ended INTEGER,
+    outcome TEXT,
+    proof TEXT,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task, project) REFERENCES tasks (space, id, project),
+    CHECK ((ended IS NULL) = (outcome IS NULL) AND (ended IS NULL) = (proof IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS open_follow ON task_follows (space, project, artifact_type, subject)
+WHERE ended IS NULL;
+
+CREATE TABLE IF NOT EXISTS follow_entries (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    entry TEXT NOT NULL,
+    content TEXT NOT NULL CHECK (json_valid(content)),
+    PRIMARY KEY (space, task, entry),
+    FOREIGN KEY (space, task) REFERENCES task_follows (space, task)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS follow_update AFTER UPDATE ON task_follows
+WHEN old.status <> new.status OR old.ended IS NOT new.ended OR old.terms <> new.terms BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_revoke AFTER UPDATE OF ended_at ON kind_yes
+WHEN new.ended_at IS NOT NULL BEGIN
+    UPDATE task_follows SET status='expired', pending=NULL, generation=generation+1
+    WHERE space=new.space AND artifact_type=new.kind AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_override AFTER INSERT ON kind_overrides BEGIN
+    UPDATE task_follows SET status='expired', pending=NULL, generation=generation+1
+    WHERE space=new.space AND artifact_type=new.kind AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_unset AFTER UPDATE OF ended_at ON kind_overrides BEGIN
+    UPDATE task_follows SET status='expired', pending=NULL, generation=generation+1
+    WHERE space=new.space AND artifact_type=new.kind AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_place AFTER DELETE ON upstreams BEGIN
+    UPDATE task_follows SET status='expired', pending=NULL, generation=generation+1
+    WHERE space=old.space AND project=old.project AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_move AFTER UPDATE ON upstreams
+WHEN old.host <> new.host OR old.repository <> new.repository OR old.opens IS NOT new.opens BEGIN
+    UPDATE task_follows SET status='expired', pending=NULL, generation=generation+1
+    WHERE space=new.space AND project=new.project AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_pause AFTER INSERT ON pauses BEGIN
+    UPDATE task_follows SET pending=NULL, generation=generation+1
+    WHERE space=new.space AND project=new.project AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_hold AFTER INSERT ON pause_words BEGIN
+    UPDATE task_follows SET pending=NULL, generation=generation+1
+    WHERE space=new.space AND task=new.task AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_archive AFTER INSERT ON archives BEGIN
+    UPDATE task_follows SET pending=NULL, generation=generation+1
+    WHERE (space,project) IN (SELECT space,project FROM pauses WHERE number=new.pause) AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS follow_drop AFTER INSERT ON drops BEGIN
+    UPDATE task_follows SET status='expired', pending=NULL, generation=generation+1
+    WHERE space=new.space AND task=new.task AND ended IS NULL;
+END;

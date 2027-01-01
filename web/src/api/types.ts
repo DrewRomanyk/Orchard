@@ -34,6 +34,10 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text
  * POST   /api/projects/:id/tasks NewTask → Task
+ * GET    /api/projects/:id/review-follow FollowOptions
+ * POST   /api/projects/:id/review-follow SetFollow → FollowOptions
+ * POST   /api/tasks/:id/follow/end EndFollow → Task
+ * POST   /api/tasks/:id/follow/check CheckFollow → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/name RenameProject → Project
  * POST   /api/projects/:id/settings ChangeProject → Project

@@ -223,10 +223,11 @@ impl Touches<'_> {
                 id,
             ),
         };
-        let found: Option<(bool, bool, Option<String>)> = sqlx::query_as(&format!(
+        let found: Option<(bool, bool, bool, Option<String>)> = sqlx::query_as(&format!(
             "WITH touched (project, task) AS ({of})
             SELECT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=?1 AND j.project=o.project),
             EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=o.task AND taken_up IS NULL),
+            EXISTS (SELECT 1 FROM task_follows WHERE space=?1 AND task=o.task AND ended IS NOT NULL),
             (SELECT i.name FROM members m JOIN initiatives i
                 ON i.space=m.space AND i.id=m.initiative
                 WHERE m.space=?1 AND m.task=o.task AND i.confirmed IS NOT NULL)
@@ -236,9 +237,10 @@ impl Touches<'_> {
         .bind(id)
         .fetch_optional(tx)
         .await?;
-        let (archived, dropped, complete) = found.unwrap_or_default();
+        let (archived, dropped, ended, complete) = found.unwrap_or_default();
         Ok(match self {
             _ if archived => Some(Refusal::ProjectArchived),
+            _ if ended => Some(Refusal::Outdated),
             Self::Around(_) => None,
             _ if dropped => Some(Refusal::Dropped),
             Self::Accepted(_) => None,

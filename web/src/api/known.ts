@@ -41,6 +41,7 @@ const ANSWERS: Record<string, string> = {
   "/api/tasks/*/design/*": "DesignRevision",
   "/api/phases/*/changes": "Changes",
   "/api/phases/*/newer-base": "WouldBring",
+  "/api/projects/*/review-follow": "FollowOptions",
   "/api/projects/*/accepts": "WhoAccepts",
   "/api/projects/*/feedback": "Feedback",
   "/api/projects/*/lead/messages": "LeadMessage",
