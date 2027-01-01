@@ -1113,7 +1113,7 @@ impl Store {
         )
         .await?;
         let below = match lower {
-            Some((new, None)) => Some(new.title.clone()),
+            Some((new, None)) if here.work != Work::LinkedOnly => Some(new.title.clone()),
             _ if here.place == Place::OnOpen => Some(title),
             _ => None,
         };

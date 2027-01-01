@@ -781,6 +781,9 @@ impl Store {
         let Some(there) = known(tx, space, artifact).await? else {
             return Ok(vec![]);
         };
+        // For a request linked to a step by hand there is no sending whose place says Out.
+        // The rule still cannot act until this approval restores the step's change.
+        let was_out = returning.is_some() && is_of_what_is_out(tx, space, artifact, None).await?;
         let tasks: Vec<(String, String)> = sqlx::query_as(
             "SELECT DISTINCT l.task, t.project FROM artifact_links l
             JOIN tasks t ON t.space=l.space AND t.id=l.task
@@ -809,7 +812,7 @@ impl Store {
                 }
                 let says = rule.choice.says_already();
                 let of = (&rule, &says);
-                let standing = standing(tx, place, of, &there, kind, now).await?;
+                let mut standing = standing(tx, place, of, &there, kind, now).await?;
                 let next_try = match standing.last.and_then(|last| last.next_in) {
                     Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
                     _ => None,
@@ -840,6 +843,9 @@ impl Store {
                         .allows(Asker::Orchard, &Values::new(), fields, at, part)
                 };
                 let merges = crate::holds::merges((&there.kind, kind), action, &says);
+                if was_out && merges {
+                    standing.merging = Merging::Out;
+                }
                 let needs_answer = !asked.is_empty()
                     || merges && took_it_back(tx, here, &there.reading.version).await?;
                 // A rest or an unanswered push can end without another tap. The

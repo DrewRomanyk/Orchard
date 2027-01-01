@@ -2596,7 +2596,7 @@ fn accept_beside_merge(draft: bool, paused: bool, linked: bool) {
     let (task, path, mut body) = last_of(&orchard, &project);
     body.as_object_mut().unwrap().remove("sends");
     if linked {
-        let there = linked_request(&desk, &orchard, &task, false, 1, 0);
+        let there = linked_request(&desk, &orchard, &task, None, false, 1, 0);
         let mut rule = rule_by_itself(&orchard, "merge");
         rule["artifactId"] = there["id"].clone();
         hold.on();
@@ -2750,6 +2750,7 @@ fn linked_request(
     desk: &Desk,
     orchard: &Orchard,
     task: &str,
+    phase: Option<&Value>,
     queued: bool,
     approvals: u32,
     awaited: u32,
@@ -2759,8 +2760,11 @@ fn linked_request(
             "state": "open", "merged_at": null, "user": { "login": "kim" },
             "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
     fs::write(desk.github.join("all"), other.to_string()).unwrap();
-    let new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
+    let mut new = json!({ "kindId": KIND, "theirs": "node-42", "taskId": task, "wants": [],
             "role": "Opened by hand", "place": "github.com/tide/timer" });
+    if let Some(id) = phase {
+        new["phaseId"] = id.clone();
+    }
     orchard.tap("/api/artifacts", &new)
 }
 
@@ -2780,6 +2784,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             &desk,
             &orchard,
             &task,
+            None,
             state == "queued",
             u32::from(!waiting),
             u32::from(waiting),
@@ -2928,7 +2933,7 @@ fn a_linked_merge_starting_does_not_change_the_tap() {
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
     let (task, path, _) = last_of(&orchard, &project);
-    let there = linked_request(&desk, &orchard, &task, false, 1, 1);
+    let there = linked_request(&desk, &orchard, &task, None, false, 1, 1);
     let mut rule = rule_by_itself(&orchard, "merge");
     rule["artifactId"] = there["id"].clone();
     rule["conditions"] = json!([{"field":"approvals","atLeast":2}]);
@@ -3331,6 +3336,38 @@ fn restored_change(opens: bool) {
 #[test]
 fn returning_with_an_open_pull_request_shows_the_merge_rule() {
     returning_request("rule");
+}
+
+#[test]
+fn returning_frees_the_merge_of_a_pull_request_linked_to_its_step() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    pull_kind(&desk);
+    let host = Orchard::start(&desk.place);
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::finish_data(&host, &task, || {});
+    let data = of(&host.task(&task), 0);
+    let step = &phase(&data, "Review")["id"];
+    let linked = linked_request(&desk, &host, &task, Some(step), false, 1, 0);
+    returned::leave_out(&host, &task);
+    merges_by_itself(&host, &project);
+    let look = format!("/api/artifacts/{}/look", text(&linked["id"]));
+    host.tap(&look, &json!({}));
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let yes = returned::checked(&host, &task, &page, "rule");
+    let path = format!("/api/tasks/{task}/approve");
+    let mut old = yes.clone();
+    old["effects"][0]["then"] = json!([]);
+    assert_eq!(host.refused(&path, &old).0, 409);
+    assert_eq!(desk.merges(), 0);
+    host.tap(&path, &yes);
+    host.tap(&look, &json!({}));
+    until("one merge", || desk.merges() == 1);
+    assert!(desk.asked("create").is_empty());
+    host.stop();
 }
 
 #[test]
