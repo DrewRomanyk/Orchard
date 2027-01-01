@@ -5244,9 +5244,6 @@ async fn a_spent_off_tap_cannot_turn_off_a_reopened_flag_elsewhere() -> Result<(
         menu.outside.version += 1;
         menu.worst = 0.4;
         menu.now += DAY;
-        if when == "tap" {
-            menu.sees_who_has().await?;
-        }
         let turn = menu.view().await?.turn;
         let look = menu.look_at_flag().await?;
         let moved = async || -> Result<()> {

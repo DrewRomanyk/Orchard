@@ -1125,6 +1125,11 @@ fn a_waiting_request_can_spend_a_try_when_one_is_available_again() {
 }
 
 #[test]
+fn a_waiting_request_recovers_after_an_interrupted_look() {
+    review_permissions(Some(true), Some("tries_interrupted"));
+}
+
+#[test]
 fn answering_a_builders_question_keeps_the_same_repair_and_reply() {
     review_permissions(Some(true), Some("question"));
 }
@@ -1336,7 +1341,7 @@ finish
     let question = matches!(stop, Some("question" | "question_end"));
     let reset = stop.is_some_and(|s| s.starts_with("reset"));
     let wait = match stop {
-        Some("tries_return" | "tries_pause") => Some((
+        Some("tries_return" | "tries_pause" | "tries_interrupted") => Some((
             "tries",
             "No tries remain for this repair.",
             "UPDATE beforehand SET tries=0",
@@ -1844,6 +1849,14 @@ finish
                 stopped_on_resume(&orchard.get(&path), &task);
                 return;
             }
+            if why == "tries" {
+                // The other referral takes its own look. Stopping during it leaves the
+                // request ineligible until a new look completes.
+                until("the other request reaches the owner", || {
+                    place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-1'")
+                        == Some(1)
+                });
+            }
             orchard.stop();
             place.rows("DROP TRIGGER make_repair_wait");
             if why == "tries" {
@@ -1854,6 +1867,20 @@ finish
                         .any(|one| one.next == orchard_core::review_requests::Next::Repair),
                     "{due:?}"
                 );
+                if stop == Some("tries_interrupted") {
+                    let database = place.data().join("private/orchard.db");
+                    // The Host stopped mid-look and the next reading is due when it restarts.
+                    tokio::runtime::Runtime::new().unwrap().block_on(async {
+                        let store = orchard_store::Store::open(&database).await.unwrap();
+                        store
+                            .begin_look("home", text(&first["artifactId"]), 1)
+                            .await
+                            .unwrap()
+                            .unwrap();
+                        store.close().await;
+                    });
+                    assert!(next_reviews(&place, &task).is_empty());
+                }
                 start()
             } else {
                 let restarted = start();

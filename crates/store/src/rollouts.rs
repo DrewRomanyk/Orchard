@@ -475,13 +475,54 @@ pub fn asks((said, since): &(Next, i64)) -> Option<String> {
     Some(format!("{} {share} {since}", one.is))
 }
 
+fn flag_rest(row: &SqliteRow) -> Result<Option<&'static str>> {
+    Ok(crate::place_rest(&orchard_core::effective::Where {
+        place: row.try_get("flag_place")?,
+        before: row.try_get("flag_before")?,
+    }))
+}
+
+// The schedule stands still while the place is unknown. Its last step can
+// no longer tell the owner who has the flag, or which question still applies.
+fn share_for_owner(row: &SqliteRow) -> Result<Option<f64>> {
+    if flag_rest(row)?.is_some() {
+        return Ok(observed(row)?.0);
+    }
+    row.try_get("seen")
+}
+
+fn current_stands(row: &SqliteRow) -> Result<Option<(Next, i64)>> {
+    let Some(text) = row.try_get::<Option<&str>, _>("stands")? else {
+        return Ok(None);
+    };
+    let said = read(text)?;
+    if flag_rest(row)?.is_some()
+        && let Next::Asks(ask) = &said
+    {
+        let expected = match ask {
+            Ask::Again(_) => Some(0.0),
+            Ask::MovedByHand(share) => Some(*share),
+            Ask::NextStep(_) | Ask::LogsFound(_) | Ask::LogsUnknown(_) => {
+                Some(row.try_get("share")?)
+            }
+            _ => None,
+        };
+        if let Some(share) = expected
+            && !observed(row)?.0.is_some_and(|now| is(share, now))
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some((said, row.try_get("stands_since")?)))
+}
+
 /// What a tap rests on that lets it go on or leaves it alone: this pause, the newest step, who has the
 /// flag, and whether it has to be off. A yes ends a pause too, and a step can be on its way before a
 /// look shows it.
 fn on_screen(row: &SqliteRow) -> Result<String> {
     let (paused, moved): (Option<i64>, Option<i64>) =
         (row.try_get("paused")?, row.try_get("moved")?);
-    let (seen, is_off): (Option<f64>, bool) = (row.try_get("seen")?, row.try_get("is_off")?);
+    let (seen, is_off): (Option<f64>, bool) = (share_for_owner(row)?, row.try_get("is_off")?);
     Ok(json(&(paused, moved, seen, is_off)))
 }
 
@@ -2055,7 +2096,7 @@ async fn last_move(
 }
 
 const COLUMNS: &str = concat!(
-    "SELECT r.*, t.project, t.title AS task_title, a.title, a.kind, a.theirs, a.digest AS kind_digest, a.fields, ", flag_ends::evidence!(), ", ",
+    "SELECT r.*, t.project, t.title AS task_title, a.title, a.kind, a.theirs, a.digest AS kind_digest, a.fields, a.place AS flag_place, a.place_before AS flag_before, ", flag_ends::evidence!(), ", ",
     can_be_open!(),
     " AS may_be_open, ",
     looked_since!(),
@@ -2182,14 +2223,13 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
             Some((*how, row.try_get("ended_by")?, row.try_get("ended_at")?))
         }
     };
-    let stands: Option<&str> = row.try_get("stands")?;
-    let stands = stands.map(|text| Ok::<_, Error>((read(text)?, row.try_get("stands_since")?)));
+    let stands = current_stands(row)?;
     let mut needs = needs(tx, row).await?;
     let mut at = at_of(row)?;
     at.next = has_yes(tx, row).await?;
     let logs = match Reader::read(tx, space, &id).await? {
         Some(reader) => {
-            if reader.kept && matches!(stands, Some(Ok((Next::Asks(Ask::LogsUnknown(_)), _)))) {
+            if reader.kept && matches!(stands, Some((Next::Asks(Ask::LogsUnknown(_)), _))) {
                 let task = About::Task(row.try_get("task")?);
                 needs = needs_person::held(tx, space, Action::Start, task)
                     .await?
@@ -2200,8 +2240,9 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         None => None,
     };
     let seen = observed(row)?.0;
+    let place_rest = flag_rest(row)?;
     Ok(RolloutView {
-        place_rest: crate::artifacts::place_rest_in(tx, space, row.try_get("artifact")?).await?,
+        place_rest,
         unread_place: unread_place(tx, row, seen).await?,
         logs,
         last_report: from_json(row.try_get("missing_since")?)?,
@@ -2224,11 +2265,12 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         turn: row.try_get("turn")?,
         at,
         seen,
-        may_be_open: row.try_get("may_be_open")?,
+        may_be_open: row.try_get("may_be_open")?
+            || place_rest.is_some() && seen.is_none_or(|share| share > 0.0),
         unwatched: row.try_get("unwatched")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
         shown: on_screen(row)?,
-        stands: stands.transpose()?,
+        stands,
         measured: measured_of(row.try_get("measured")?)?,
         moves: moves.collect::<Result<_>>()?,
         found: row.try_get("found")?,
@@ -3100,11 +3142,7 @@ impl Store {
                 close_last(&mut tx, (space, id)).await?;
             }
             RolloutTap::Yes { asks: shown, .. } => {
-                let stands: Option<&str> = row.try_get("stands")?;
-                let asked = stands.map(read).transpose()?;
-                let asked =
-                    asked.map(|asked| Ok::<_, Error>((asked, row.try_get("stands_since")?)));
-                let asked = asked.transpose()?;
+                let asked = current_stands(&row)?;
                 let asked = asked.filter(|asked| asks(asked).as_deref() == Some(shown));
                 let Some((Next::Asks(asked), _)) = asked else {
                     return Ok(Refusal::Outdated.into());
@@ -3171,8 +3209,7 @@ impl Store {
 
 /// Who has it by the last look. If that says nothing, everybody: whoever wants it off wants it off for all.
 fn open_now(row: &SqliteRow) -> Result<f64> {
-    let seen: Option<f64> = row.try_get("seen")?;
-    Ok(seen.unwrap_or(100.0))
+    Ok(share_for_owner(row)?.unwrap_or(100.0))
 }
 
 async fn place_is_fresh(
