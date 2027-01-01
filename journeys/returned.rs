@@ -84,6 +84,14 @@ pub fn plan(host: &Orchard, task: &str, page: &Value) -> Vec<Value> {
 }
 
 pub fn plan_for(host: &Orchard, task: &str, body: &Value) -> Vec<Value> {
+    let plan = preview(host, task, body);
+    plan["effects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{plan}"))
+        .clone()
+}
+
+pub fn preview(host: &Orchard, task: &str, body: &Value) -> Value {
     let rollouts: Vec<_> = body["rollouts"]
         .as_array()
         .into_iter()
@@ -97,11 +105,7 @@ pub fn plan_for(host: &Orchard, task: &str, body: &Value) -> Vec<Value> {
         .bytes()
         .map(|b| format!("%{b:02x}"))
         .collect();
-    let plan = host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"));
-    plan["effects"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{plan}"))
-        .clone()
+    host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"))
 }
 
 /// The browser plays the same rows. Each one must reach the Host intact.

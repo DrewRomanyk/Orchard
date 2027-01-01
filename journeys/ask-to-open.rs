@@ -3606,3 +3606,34 @@ fn returning_with_an_unmatched_ending_is_not_an_empty_approval() {
     host.tap(&path, &returned::checked(&host, &task, &page, "finish"));
     host.stop();
 }
+
+#[test]
+fn a_busy_writer_holds_only_the_approval_preview() {
+    use std::time::{Duration, Instant};
+    let (desk, host, project) = begun(None);
+    works(&desk, "", None);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    returned::leave_data_out(&host, &task, || {});
+    let page = returned::back(&host, &task, TWO_CHANGES);
+    let yes = returned::yes(&page);
+    let expected = returned::plan_for(&host, &task, &yes);
+    assert_eq!(expected[0]["fact"]["kind"], "finish");
+    let (begun, ready) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| desk.place.write_for(Duration::from_secs(7), &begun));
+        ready.recv().unwrap();
+        let started = Instant::now();
+        let now = host.task(&task);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(now["design"], page["design"]);
+        assert_eq!(now["changes"][1]["out"], true);
+        assert!(now["changes"][1].get("afterApproval").is_none());
+        let started = Instant::now();
+        let plan = returned::preview(&host, &task, &yes);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(plan.get("effects").is_none(), "{plan}");
+        assert_eq!(plan["returning"][0], page["changes"][1]["id"]);
+    });
+    assert_eq!(returned::plan_for(&host, &task, &yes), expected);
+    host.stop();
+}

@@ -604,7 +604,12 @@ impl Store {
         links: &crate::ApprovalLinks,
         rollouts: &[MayMove<'_>],
     ) -> Result<Option<crate::ApprovalEffects>> {
-        let mut tx = self.write().await?;
+        // A task read can still show everything else while the only writer is busy.
+        let mut tx =
+            match tokio::time::timeout(std::time::Duration::from_secs(1), self.write()).await {
+                Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => return Ok(None),
+                Ok(result) => result?,
+            };
         let current: Option<(i64, i64)> = sqlx::query_as("SELECT number,revision FROM publications WHERE space=? AND task=? ORDER BY number DESC LIMIT 1")
             .bind(space).bind(task).fetch_optional(&mut *tx).await?;
         let publication = current.map_or(0, |p| p.0);

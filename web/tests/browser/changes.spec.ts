@@ -480,3 +480,26 @@ test("approval shows and sends the complete plan even without a returning result
   await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: effects.map(({ fact }) => fact) });
 });
+
+test("a busy approval preview keeps the task readable and tries again before offering the tap", async ({ page, orchard }) => {
+  const task = takesOut(orchard);
+  const fact = { kind: "open", target: "menu", later: true, then: [] } as const;
+  const says = "When the project goes on, Orchard may resume sending to tide/timer and open a pull request.";
+  orchard.mock.approvalEffects.set(task.id, [{ fact: { ...fact, then: [] }, says }]);
+  let busy = true;
+  await page.route("**/api/tasks/t-late/approval-plan?*", async (route) => {
+    if (!busy) return route.fallback();
+    await route.fulfill({ json: { available: [], open: [], copies: [], runs: [0, 0, 0, 0], reviewRuns: [0, 0, 0, 0], reviewers: 0, changes: 1 } });
+  });
+  await orchard.open("tasks/t-late?show=design");
+  const card = dock(page);
+  await expect(card.getByText(/can’t tell what approving will do/)).toBeVisible();
+  await expect(page.getByRole("region", { name: /Approve / }).first()).toBeVisible();
+  const button = card.getByRole("button", { name: /^Approve/ }).first();
+  await expect(button).toBeDisabled();
+  busy = false;
+  await expect(card.getByText(says, { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ effects: [fact] });
+});

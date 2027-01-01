@@ -1,5 +1,5 @@
 import { useApprovalLinks } from "./TaskAccess.tsx";
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Approval, ByItself, CheckCommand, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -13,7 +13,7 @@ import { brings } from "../ui/moved.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { canChooseAgain, chosenOf, everyStep, isLapsed, isOn, missingReviewer, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
 import { EffectList } from "./Wish.tsx";
@@ -135,10 +135,18 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
   const links = useApprovalLinks(task);
   const rollouts = moves && !readers.off ? readPlans(plans, readers.takes).map((plan) => plan.reader) : undefined;
-  const preview = useRead(paths.read.approvalPlan(task.id, {
+  const host = useHost();
+  const path = paths.read.approvalPlan(task.id, {
     revision, optional: optional ?? [], access: links.facts.access, ...(rollouts && { rollouts }),
-  }, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
+  }, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id));
+  const preview = useRead(path);
   const plan = preview.value;
+  const waiting = plan !== undefined && plan.effects === undefined;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void host.again(path), 2000);
+    return () => clearInterval(timer);
+  }, [host, path, waiting]);
   const open = plan?.open ?? [];
   const effects = plan?.effects ?? [];
   const happensAnyway = ({ fact }: typeof effects[number]) => fact.kind === "merge" && !fact.then.length;
@@ -183,7 +191,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   // What they switched rests on the brief of that moment. If that is another one now, they read this first, also after they were on another page.
   const before = kept && (lapsed || kept.revision !== newestOf(task)) ? { ...now, revision: kept.revision, publication: kept.approval } : undefined;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
-  const shown = useShown(plan && known && !drafts.loads && (itself.sure || !begins) ? now : undefined, {
+  const shown = useShown(plan?.effects && known && !drafts.loads && (itself.sure || !begins) ? now : undefined, {
     revision: (was) => `the ${designing ? "design" : "revision"}, which was ${nameOf(task, was)} when you switched something here`, newest: (_, now) => (now === designing?.brief.number ? "the brief, which has a newer revision" : "the newest revision"), text: "the text",
     publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, accepted: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
@@ -232,12 +240,12 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const follows = next?.name ?? (first && copies[0] && first.name + " of “" + copies[0].title + "”");
   const without = designing?.needsReview !== undefined;
   const older = designing?.versions.find((one) => one.revision === revision)?.forBrief === false;
-  const after = effects.length > 0 && <>
+  const after = waiting && !notYet ? <p role="status">Orchard can’t tell what approving will do right now. Trying again…</p> : effects.length > 0 && <>
     {due.length > 0 && <EffectList title="After you approve" items={due} />}
     {anyway.length > 0 && <EffectList title="Happens anyway" items={anyway} />}
   </>;
   const button = (
-    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
+    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || waiting && "Waiting for the approval preview." || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
       const itself = starting(was, chosen, keeps);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
