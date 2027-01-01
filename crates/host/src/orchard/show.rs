@@ -1527,7 +1527,7 @@ fn not_gone_on(over: store::Over, says: &str) -> String {
         Over::Limit => "Its account has reached its limit.",
         Over::SignedIn => "Another person is signed in to its account now, or nobody can say who.",
         Over::NotConfirmed => "It is not confirmed that it ended.",
-        Over::TooLate => "Orchard was closed for too long meanwhile.",
+        Over::TooLate => "It waited too long.",
         Over::Edits => "What it had not saved is not all there.",
         Over::NotSame => "The same agent could not go on.",
         Over::Refused if says.is_empty() => "Its account cannot be used now.",

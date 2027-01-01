@@ -1581,3 +1581,26 @@ for (const [before, letters] of [["Ye", "s"], ["", "Yes"]] as const) {
     expect(orchard.sent()).toEqual([]);
   });
 }
+
+test("an interrupt waits for a place only until the tap expires", async ({ page, orchard }) => {
+  await interrupts(page, orchard, "the agent of a task");
+  await interrupt(page);
+  await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+  const [phase, task] = orchard.mock.phase("t-pays-review");
+  const project = orchard.mock.project(task.projectId);
+  project.limits = { tasks: 1, running: ["other"], full: "1 task running", used: "0", ended: 1, readings: [] };
+  const wait = "1 task running. It goes on when a place is free.";
+  phase.run!.interrupted!.why = wait;
+  orchard.mock.changed([task.id], [project.id]);
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  const offer = page.getByRole("button", { name: /^Continue/ });
+  await expect(page.getByRole("main")).toContainText(wait);
+  await expect(page.getByRole("link", { name: "Change limit" })).toBeVisible();
+  await expect(offer).toHaveCount(0);
+  orchard.mock.goesNotOnIn(phase.id, "It waited too long.");
+  await expect(page.getByRole("main")).toContainText("It did not go on. It waited too long.");
+  await expect(offer).toBeDisabled();
+  delete project.limits;
+  orchard.mock.changed([task.id], [project.id]);
+  await expect(offer).toBeEnabled();
+});

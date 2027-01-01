@@ -80,9 +80,9 @@ export function fullFor(project: Project | undefined, task: string) {
   return limits?.full && !limits.running.includes(task) ? limits.full : undefined;
 }
 
-export function ProjectWait({ project, task }: { project: Project | undefined; task?: string }) {
+export function ProjectWait({ project, task, reason }: { project: Project | undefined; task?: string; reason?: string }) {
   const full = task !== undefined && fullFor(project, task);
-  const why = [full, project?.limits?.warning].filter(Boolean).join(" · ");
+  const why = reason ?? [full, project?.limits?.warning].filter(Boolean).join(" · ");
   if (!project || !why) return null;
   return <p className="note"><Inert text={why} /> · <a href={toSettings(project.id, "work", "limits")}>Change limit</a></p>;
 }

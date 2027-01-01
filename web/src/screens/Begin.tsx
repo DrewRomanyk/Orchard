@@ -244,7 +244,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">You interrupted the worker</h2>
-        {full ? <ProjectWait project={project} task={task.id} /> : <p role="status">{GOES_ON_SOON}</p>}
+        {last.interrupted?.why ? <ProjectWait project={project} reason={last.interrupted.why} /> : <p role="status">{GOES_ON_SOON}</p>}
         <Waiting phase={phase} task={task} title="It gets this first" />
         <Decide><Stop phase={phase} task={task} word /></Decide>
       </section>

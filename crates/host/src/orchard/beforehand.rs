@@ -90,6 +90,7 @@ impl Orchard {
                     && let orchard_core::RunFor::Task { task, .. } = one.is_for
                     && let Some(why) = self.store.task_wait(SPACE, &task, false).await?
                 {
+                    let why = format!("{why}. It goes on when a place is free.");
                     current.insert(one.worker.phase, (task, why));
                 }
             }
