@@ -1,5 +1,6 @@
 // Reads one pull request, with everything that is so now.
 import { apart, checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf, whyFailed } from "./checks.mjs";
+import { accountsOf, comparison, evidence, requests, withinBudget } from "./evidence.mjs";
 import { graphql } from "./github.mjs";
 import { heldBy, LABELS } from "./labels.mjs";
 
@@ -7,7 +8,7 @@ const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId
 const PAGE = "pageInfo { hasNextPage endCursor }";
 const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository commit { oid } author { ${WHO} }`;
 
-const ASKED = "__typename ... on Actor { login } ... on Team { combinedSlug }";
+const ASKED = "__typename ... on Actor { login } ... on User { databaseId } ... on Team { combinedSlug databaseId }";
 
 // Of the commit itself. The rollup has them too, but there is none while every workflow waits for somebody's yes.
 const SUITES = "checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion updatedAt workflowRun { runNumber event workflow { databaseId name } } } }";
@@ -29,7 +30,7 @@ const LISTS = {
   opinions: (after) => `opinions: latestOpinionatedReviews(first: 100${after}) { ${PAGE} nodes { ${REVIEW} } }`,
   // Everybody who was ever asked. GitHub's own list loses a person with any review, also one that only comments.
   asked: (after) => `asked: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT], first: 100${after}) { ${PAGE} nodes {
-    ... on ReviewRequestedEvent { __typename createdAt requestedReviewer { ${ASKED} } }
+    ... on ReviewRequestedEvent { __typename id actor { ${WHO} } createdAt requestedReviewer { ${ASKED} } }
     ... on ReviewRequestRemovedEvent { __typename createdAt requestedReviewer { ${ASKED} } } } }`,
   files: (after) => `files(first: 100${after}) { ${PAGE} nodes { path changeType additions deletions } }`,
 };
@@ -40,7 +41,7 @@ const MOST_FILES = 300;
 const ALL = `query($id: ID!) {
   viewer { login id }
   node(id: $id) { ... on PullRequest {
-    number title url body state isDraft createdAt updatedAt headRefOid headRefName baseRefName isCrossRepository
+    number title url body state isDraft createdAt updatedAt headRefOid baseRefOid headRefName baseRefName isCrossRepository
     additions deletions changedFiles mergeable mergeStateStatus reviewDecision isInMergeQueue
     author { ${WHO} }
     headRepositoryOwner { login }
@@ -54,9 +55,10 @@ const ALL = `query($id: ID!) {
     autoMergeRequest { enabledAt }
     mergeQueueEntry { position state }
     ${LABELS}
+    reopens: timelineItems(itemTypes: REOPENED_EVENT, last: 1) { filteredCount }
     readied: timelineItems(itemTypes: READY_FOR_REVIEW_EVENT, last: 1) { filteredCount }
     redrafted: timelineItems(itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { filteredCount }
-    reviewRequests(first: 100) { totalCount nodes { asCodeOwner requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
+    reviewRequests(first: 100) { totalCount nodes { asCodeOwner requestedReviewer { ${ASKED} } } }
     comments(last: 100) { pageInfo { hasPreviousPage } nodes { fullDatabaseId isMinimized body url createdAt author { ${WHO} } } }
     reviews(last: 100) { pageInfo { hasPreviousPage } nodes { ${REVIEW} body createdAt } }
     ${Object.values(LISTS).map((list) => list("")).join("\n")}
@@ -139,7 +141,7 @@ function place(path, line) {
 }
 
 /** Everything that people wrote, oldest first. `where` is the line of the first comment, and not where that line is now. */
-function entriesOf(host, pr, threads, room) {
+function entriesOf(host, pr, threads, asked, room) {
   // Another GitHub has accounts with the same numbers.
   const by = (actor) => ({ by: { name: actor?.login ?? "ghost", ...(actor?.databaseId && { id: `${host}/${actor.databaseId}` }) } });
   const about = (commit) => commit && { about: commit.oid };
@@ -148,6 +150,7 @@ function entriesOf(host, pr, threads, room) {
   const time = (node) => node.submittedAt ?? node.publishedAt ?? node.createdAt;
 
   const entries = [
+    ...requests(host, asked, by),
     ...(pr.body ? [{ id: "description", type: "description", ...by(pr.author), text: cut(pr.body), at: pr.createdAt, link: pr.url }] : []),
     ...pr.comments.nodes.filter(({ isMinimized }) => !isMinimized).map((comment) => (
       { id: `comment-${comment.fullDatabaseId}`, type: "comment", ...by(comment.author), text: cut(unmark(comment.body)), at: time(comment), link: comment.url })),
@@ -162,7 +165,7 @@ function entriesOf(host, pr, threads, room) {
         { id: `line-${comment.fullDatabaseId}`, type: "line_comment", ...by(comment.author), text: cut(unmark(comment.body)), at: time(comment), link: comment.url, where,
           ...(comment.replyTo ? { replyTo: `line-${comment.replyTo.fullDatabaseId}` } : about(comment.originalCommit)) }));
     }),
-  ].sort((one, other) => (one.at < other.at ? -1 : 1));
+  ].sort((one, other) => (one.at < other.at ? -1 : one.at > other.at ? 1 : 0));
 
   // Older than the start of a list that goes on, something is missing between the others.
   const from = lists.filter(({ pageInfo }) => pageInfo.hasPreviousPage).map(({ nodes }) => time(nodes[0])).sort().at(-1) ?? "";
@@ -244,8 +247,9 @@ function drafts(pr, known) {
 }
 
 /** `room` is how many bytes Orchard takes for this one. `why` is whether somebody wants to read what the failed checks said. */
-export async function look(host, id, room, follow = [], settings, checkHold, why = false) {
+export async function look(host, id, room, follow = [], settings, checkHold, why = false, diff) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
+  room = Math.min(room, 256 * 1024);
   const hold = heldBy(pr ?? {}, hidden, settings);
   checkHold?.(hold, pr?.headRefOid);
   if (!viewer?.id) throw new Error("GitHub did not identify the signed-in account.");
@@ -285,6 +289,8 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
 
   const data = fit({
     account: viewer.id,
+    accounts: accountsOf(host, pr, asked, opinions, withoutWord),
+    postingName: viewer.login,
     checks,
     files: files.map((file) => ({ path: file.path, change: file.changeType.toLowerCase(), added: file.additions, removed: file.deletions })),
     reviews: reviewsOf(pr, opinions),
@@ -303,17 +309,19 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     cut: [files.length < pr.changedFiles && "files", pr.reviews.pageInfo.hasPreviousPage && "reviews", pr.reviewRequests?.totalCount > pr.reviewRequests?.nodes.length && "awaited"].filter(Boolean),
   }, Math.min(250_000, room / 2));
 
-  return {
+  const reading = {
     title: pr.title,
     link: pr.url,
     place: `${host}/${pr.repository.nameWithOwner}`,
     version: pr.headRefOid,
     // A push moves it too, also one that brings an earlier commit back.
     changedAt: pr.updatedAt,
-    actsAs: viewer.login,
+    actsAs: `${host}/${viewer.id}`,
     ...(follow.length && await followed(host, pr.repository.nameWithOwner, follow)),
     ...(why && { whyFailed: await whyFailed(host, pr.repository.nameWithOwner, counted) }),
     fields: {
+      reopens: known("reopens", pr.reopens?.filteredCount ?? null),
+      base_revision: known("baseRefOid", pr.baseRefOid ?? null),
       state: pr.state.toLowerCase(),
       draft: pr.isDraft,
       ...drafts(pr, known),
@@ -349,7 +357,11 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
       merge_methods: methods(pr.repository).join(", "),
     },
     // The fields need some room too.
-    ...entriesOf(host, pr, threads, room - size(data) - 10_000),
+    ...entriesOf(host, pr, threads, asked, room - size(data) - 10_000),
     data,
   };
+  const parts = evidence(host, pr, hidden, reading, checks, seen, opinions);
+  if (diff !== undefined) parts.diff = await comparison(host, id, pr, viewer, diff);
+  reading.details = { parts };
+  return withinBudget(`${host}/${id}`, reading, room);
 }
