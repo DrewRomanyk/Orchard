@@ -185,7 +185,7 @@ impl Orchard {
                 format!("“{}” · {words}", one.title),
             );
         }
-        for (id, one, forecast) in then.rules {
+        for (id, one, mut decision) in then.rules {
             let there = find(&id)?;
             let known = all
                 .named(&there.kind)
@@ -201,10 +201,10 @@ impl Orchard {
                 );
                 continue;
             };
-            let when = if action.impossible(&one.fields).is_some() {
-                " when the action is possible".to_owned()
-            } else {
-                wait(forecast)
+            decision.at_action(&action, &one.fields);
+            let when = match Forecast::rule(&decision) {
+                Forecast::NotAutomatic => continue,
+                forecast => wait(forecast),
             };
             let says = format!(
                 "Orchard can run “{}” on “{}”{when}.",

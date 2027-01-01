@@ -1,7 +1,7 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
 use orchard_core::{
-    artifact::Who,
+    artifact::{Decision, Who},
     merging::{
         Merging,
         confirmed::{Next, Step, Waiting},
@@ -33,7 +33,7 @@ pub struct AfterPause {
     pub flags: Vec<crate::FlagAfterPause>,
     pub changed_flags: Vec<crate::ChangedFlag>,
     pub openings: Vec<crate::ToCreate>,
-    pub rules: Vec<(String, crate::RuleHere, Forecast)>,
+    pub rules: Vec<(String, crate::RuleHere, Decision)>,
     pub unchecked: Vec<UncheckedRule>,
     pub confirmed: Vec<(String, String, Step, Forecast)>,
 }
@@ -91,9 +91,9 @@ impl AfterPause {
             {
                 continue;
             }
-            let when = Forecast::rule(&one.automatic_decision(kind));
-            if when != Forecast::NotAutomatic {
-                self.rules.push((there.id.clone(), one, when));
+            let decision = one.automatic_decision(kind);
+            if decision.armed() {
+                self.rules.push((there.id.clone(), one, decision));
             }
         }
     }
