@@ -440,6 +440,10 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "an artifact can belong to several projects, and it asks whether one is there still",
     ),
+    (
+        "saved_workflow",
+        "only reads a receipt, while a new project copy checks its project",
+    ),
     ("hold_merge", "only stops a merge"),
     ("end_hold", "starts nothing"),
     ("set_starts", "about an account"),
@@ -936,6 +940,14 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     });
     let there = there.await?;
     let before = rows(&desk).await?;
+    let private = orchard_store::NewWorkflowVersion {
+        workflow: "engineering/build-a-change",
+        project: Some(&desk.project),
+        base: None,
+        source: "pack",
+        snapshot: r#"{"purpose":"Secret instruction"}"#,
+    };
+    done(desk.store.save_workflow(tap(), "copy", private).await?);
     let task = desk.ready("Secret alarms").await?;
     desk.accept(&task, 0).await?;
     done(desk.by_itself(&task, &[1]).await?);

@@ -38,6 +38,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/identity` | `was` | `identity` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
+| `POST /api/workflow-copies/:id` | `base` `compared` `restore` | `steps` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
 | `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `when` `again` `input` `everyHours` |

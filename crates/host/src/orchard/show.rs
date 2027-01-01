@@ -643,6 +643,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }
     };
     Task {
+        workflow_version: super::workflows::label(&view.snapshot),
         change,
         changes,
         // Only who asks the store what the newest design names can tell.
@@ -2565,29 +2566,27 @@ pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
     }
 }
 
-pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
+pub fn pack_from(origin: orchard_store::PackOrigin) -> PackFrom {
+    use orchard_store::PackOrigin;
+    match origin {
+        PackOrigin::Orchard => PackFrom::Orchard,
+        PackOrigin::Bundle => PackFrom::Bundle,
+        PackOrigin::Folder => PackFrom::Folder,
+    }
+}
+
+pub fn pack(pack: &packs::Pack, origin: orchard_store::PackOrigin, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
     });
     let workflows = pack.workflows.iter().map(|workflow| {
-        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
-        Workflow {
-            id: workflow.id.clone(),
-            name: workflow.name.clone(),
-            version: workflow.version.clone(),
-            description: workflow.description.clone(),
-            fingerprint: brief::kept(pack, &workflow.id, own)
-                .expect("the pack has its own workflows")
-                .fingerprint,
-            design_template: workflow.design_template.clone(),
-            brief_template: workflow.brief_template.clone(),
-            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
-            phases,
-        }
+        let kept =
+            brief::kept(pack, &workflow.id, own, origin).expect("the pack has its own workflows");
+        flow(workflow, kept.fingerprint)
     });
     Pack {
-        from,
+        from: pack_from(origin),
         folder: pack.folder.display().to_string(),
         name: pack.name.clone(),
         version: pack.version.clone(),
@@ -2597,6 +2596,20 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     }
 }
 
+pub(super) fn flow(workflow: &packs::Workflow, fingerprint: String) -> Workflow {
+    let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+    Workflow {
+        id: workflow.id.clone(),
+        name: workflow.name.clone(),
+        version: workflow.version.clone(),
+        description: workflow.description.clone(),
+        fingerprint,
+        design_template: workflow.design_template.clone(),
+        brief_template: workflow.brief_template.clone(),
+        optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+        phases,
+    }
+}
 pub fn blocked(why: Blocked) -> &'static str {
     match why {
         Blocked::Denied => "This account cannot be used now.",
@@ -4262,7 +4275,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .decides = packs::Decides::Owner;
-        let shown = pack(&example, PackFrom::Folder, &example);
+        let shown = pack(&example, orchard_store::PackOrigin::Folder, &example);
         let phases = &shown.workflows[0].phases;
         let expected = SuggestedAccept {
             by: SuggestedWho::LeadWhenSure,
