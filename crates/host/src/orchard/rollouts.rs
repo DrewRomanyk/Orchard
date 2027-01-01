@@ -1459,16 +1459,11 @@ impl Orchard {
         linked.retain(|one| one.links.iter().any(|link| link.task == task));
         let all = self.all_kinds().await?;
         let is_merged = self.store.is_merged(SPACE, task).await?;
-        let mut merged = BTreeSet::new();
-        if schedules.iter().any(|one| one.needs != [rule::THIS_CHANGE])
-            && let Ok(named) = self.store.changes_named(SPACE, task, revision).await?
-        {
-            for (change, line) in named.changes.into_iter().zip(named.lines) {
-                if line.is_some_and(|id| named.merged.contains(&id)) {
-                    merged.insert(change.name);
-                }
-            }
-        }
+        let merged = if schedules.iter().any(|one| one.needs != [rule::THIS_CHANGE]) {
+            self.store.merged_for_flags(SPACE, task, revision).await?
+        } else {
+            BTreeSet::new()
+        };
         let before = self.store.flags_before(SPACE, task).await?;
         let (there, now) = ((&*linked, &*before, rights), self.clock());
         let plans = schedules.into_iter();

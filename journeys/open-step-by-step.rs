@@ -419,6 +419,18 @@ impl Menu {
     }
 
     async fn look_at_place(&self) -> Result<i64> {
+        self.look_at_merges(None).await
+    }
+
+    async fn look_with_help(&self) -> Result<i64> {
+        self.look_at_merges(Some(Contained {
+            is: Contains::Yes,
+            ..Contained::cannot_tell("c3", "Release 8 is there.")
+        }))
+        .await
+    }
+
+    async fn look_at_merges(&self, third: Option<Contained>) -> Result<i64> {
         let answer = Contained {
             is: self.runs,
             ..Contained::cannot_tell("c1", "Release 7 is there.")
@@ -427,7 +439,7 @@ impl Menu {
             is,
             ..Contained::cannot_tell("c2", "Release 7 is there.")
         });
-        let answers = [answer].into_iter().chain(second).collect();
+        let answers = [answer].into_iter().chain(second).chain(third).collect();
         let look = look("production", "7".into(), vec![], Some(answers));
         let kind = OfKind {
             digest: "places".into(),
@@ -1200,8 +1212,14 @@ async fn three_changes(needs: &str) -> Result<Menu> {
 }
 
 async fn three_changes_at(needs: &str, place: &str) -> Result<Menu> {
+    let mut menu = named_menu(needs, place, &block(STEPS)).await?;
+    merge_first_two(&mut menu).await?;
+    Ok(menu)
+}
+
+async fn named_menu(needs: &str, place: &str, schedule: &str) -> Result<Menu> {
     let mut text = design(
-        &block(STEPS)
+        &schedule
             .replace("this change", needs)
             .replace("production", place),
     );
@@ -1210,8 +1228,12 @@ async fn three_changes_at(needs: &str, place: &str) -> Result<Menu> {
             "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
         ));
     }
-    let mut menu = Menu::designed(&text).await?;
+    let menu = Menu::designed(&text).await?;
     done(menu.approve(1, 1, 0, true).await?);
+    Ok(menu)
+}
+
+async fn merge_first_two(menu: &mut Menu) -> Result<()> {
     let mut results = vec![];
     for line in 0..2 {
         let mut result = String::new();
@@ -1232,7 +1254,151 @@ async fn three_changes_at(needs: &str, place: &str) -> Result<Menu> {
     menu.runs = Contains::Yes;
     menu.second_runs = Some(Contains::Yes);
     menu.look_at_place().await?;
-    Ok(menu)
+    Ok(())
+}
+
+async fn starts_as_shown(menu: &mut Menu, merged: bool) -> Result<()> {
+    let shown = menu
+        .desk
+        .store
+        .merged_for_flags("home", &menu.task, 1)
+        .await?;
+    assert_eq!(shown.contains("data"), merged, "before the tap");
+    let next = menu.tick().await?;
+    if merged {
+        assert_eq!(next, watching(0, DAY));
+        assert_eq!(menu.wrote, [10.0]);
+    } else {
+        assert!(
+            matches!(&next, Next::Stands(Why::NotLive(why)) if why.contains("data is not merged")),
+            "{next:?}"
+        );
+        assert!(menu.wrote.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_flag_approval_counts_only_a_confirmed_merge() -> Result<()> {
+    for as_sent in [true, false] {
+        let mut menu = named_menu("data", "production", &block(STEPS)).await?;
+        let mut result = String::new();
+        for phase in 0..PHASES.len() {
+            result = menu.desk.accept(&menu.task, phase).await?;
+        }
+        menu.merge_of_change(1, &result, "c1").await?;
+        if !as_sent {
+            // Somebody pushed another commit and merged that one.
+            sqlx::query("UPDATE sendings SET as_sent=0,merged_as=NULL WHERE id='c1'")
+                .execute(&menu.desk.raw)
+                .await?;
+        }
+        menu.runs = Contains::Yes;
+        menu.look_at_place().await?;
+        starts_as_shown(&mut menu, as_sent).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_after_the_merge_counts_only_for_the_work_that_was_merged() -> Result<()> {
+    for (files, owner) in [("base", false), ("base", true), ("different", true)] {
+        let mut menu = named_menu("data", "production", &block(STEPS)).await?;
+        menu.desk.accept(&menu.task, 0).await?;
+        let sent = menu.desk.accept(&menu.task, 1).await?;
+        // The pull request went out while the last step was skipped. It merges while that step is back.
+        menu.merge_of_change(1, &sent, "c1").await?;
+        menu.runs = Contains::Yes;
+        menu.look_at_place().await?;
+        assert!(matches!(menu.tick().await?, Next::Stands(Why::NotLive(_))));
+        let handed = done(menu.desk.start(&menu.task, 2).await?);
+        let desk = &menu.desk;
+        desk.store.lease(&handed.worker, order().policy).await?;
+        let result = desk.propose_files(&handed, files).await?;
+        done(desk.decide_files(tap(), &result, files).await?);
+        assert!(matches!(menu.tick().await?, Next::Stands(Why::NotLive(_))));
+        let desk = &menu.desk;
+        if owner {
+            let plan = desk.plan(&menu.task).await?;
+            let says = orchard_store::Says {
+                result: Some(&result),
+                flag: plan.flag.as_deref(),
+                newest: plan.words.iter().map(|word| word.at).max().unwrap_or(0),
+                point: Point::Merged,
+                reached: true,
+                note: "",
+            };
+            done(desk.store.say(tap(), &menu.task, says).await?.unwrap());
+        } else {
+            desk.store
+                .report(repository(&menu.task, &result, true))
+                .await?;
+        }
+        starts_as_shown(&mut menu, files == "base").await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn everyone_waits_for_the_whole_task_even_when_the_flag_stays() -> Result<()> {
+    let stays = block(STEPS).replace(
+        "14 days after everyone has it",
+        "stays, because support needs it",
+    );
+    let mut menu = named_menu("page", "production", &stays).await?;
+    merge_first_two(&mut menu).await?;
+    let help = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of_change(3, &help, "c3").await?;
+    menu.desk
+        .store
+        .report(repository(&menu.task, &help, true))
+        .await?;
+    let wait = menu.desk.ready("Next menu").await?;
+    done(
+        menu.desk
+            .set(&wait, None, &[until(&menu.task, Point::FlagEveryone)])
+            .await?
+            .unwrap(),
+    );
+    done(menu.desk.by_itself(&wait, &[0]).await?);
+    menu.tick().await?;
+    menu.later(DAY).await?;
+    menu.later(2 * DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+    let next = menu.later(DAY).await?;
+    assert!(
+        matches!(&next, Next::Stands(Why::CannotTellLive(why)) if why.contains("help")),
+        "{next:?}"
+    );
+    let desk = &menu.desk;
+    let rollout = menu.view().await?.id;
+    let ready = async || {
+        Ok::<_, sqlx::Error>(
+            desk.store
+                .to_start("home")
+                .await?
+                .iter()
+                .any(|one| one.task == wait),
+        )
+    };
+    desk.store.report_flags("home", &rollout).await?;
+    assert!(!ready().await?);
+    assert!(desk.plan(&menu.task).await?.done.is_none());
+    assert!(
+        desk.plan(&menu.task)
+            .await?
+            .words
+            .iter()
+            .any(|w| w.point == Point::FlagSome && w.reached && w.fresh)
+    );
+    menu.look_with_help().await?;
+    desk.store.report_flags("home", &rollout).await?;
+    assert!(ready().await?);
+    assert!(desk.plan(&menu.task).await?.done.is_some());
+    // No new report yet. The old yes cannot start another task after a rollback.
+    menu.look_at_place().await?;
+    assert!(!ready().await?);
+    Ok(())
 }
 
 #[tokio::test]
@@ -3899,5 +4065,25 @@ async fn a_confirmation_of_named_changes_is_for_the_merges_on_screen() -> Result
     assert_eq!(menu.yes(&old).await?, Tapped::Refused(Refusal::Outdated));
     done(menu.yes(&menu.asked().await?).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_named_flag_stops_if_a_dependency_changes_before_launch() -> Result<()> {
+    let menu = three_changes("page").await?;
+    let FlagMove::Now { id, .. } = menu.begins().await? else {
+        unreachable!()
+    };
+    sqlx::query("UPDATE lines SET stands_on=NULL WHERE task=? AND name='page'")
+        .bind(&menu.task)
+        .execute(&menu.desk.raw)
+        .await?;
+    assert!(
+        !menu
+            .desk
+            .store
+            .may_still_move("home", &id, menu.now)
+            .await?
+    );
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Flags that open by the schedule of an approved design, see decision 020. The right, what was read
 //! and the next move are compared and saved in one transaction, so nothing comes between.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{ByShare, Contains, Drafted, Measured, Measurement, Value, Values},
@@ -1911,6 +1911,25 @@ pub(crate) async fn report_flags(
 }
 
 impl Store {
+    /// The changes the owner can count as merged beside the tap for a flag.
+    pub async fn merged_for_flags(
+        &self,
+        space: &str,
+        task: &str,
+        revision: i64,
+    ) -> Result<BTreeSet<String>> {
+        let mut tx = self.0.begin().await?;
+        let mut merged = BTreeSet::new();
+        if let Ok(named) = lines::named(&mut tx, space, (task, revision)).await? {
+            for (change, line) in named.changes.into_iter().zip(named.lines) {
+                if line.is_some_and(|id| named.merged.contains(&id)) {
+                    merged.insert(change.name);
+                }
+            }
+        }
+        Ok(merged)
+    }
+
     /// Whether the change that a flag of this task waits for is merged.
     pub async fn is_merged(&self, space: &str, task: &str) -> Result<bool> {
         let mut tx = self.0.begin().await?;

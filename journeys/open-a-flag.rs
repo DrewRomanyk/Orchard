@@ -1899,6 +1899,11 @@ fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
             says.contains("data, page") && !says.contains("help"),
             "{says}"
         );
+        assert!(says.contains("once they are merged"), "{says}");
+        assert!(
+            says.contains("every change is merged and running"),
+            "{says}"
+        );
         let mut stale = body.clone();
         stale["rollouts"][0]["says"] = says.replace("data, page", "page").into();
         assert_eq!(host.refused(&to, &stale).0, 409);
