@@ -380,6 +380,41 @@ test("a failed check on the review card never gets a tick, even after merge", as
     assert.match(bar, /text-destructive"><span class="inert"[^>]*>Failed<\/span>/);
     assert.doesNotMatch(bar, /<svg|bg-done/);
   }
+  artifact.reviewCounts = { failed: 1, running: 2, passed: 12, opposed: 1, approved: 2 };
+  artifact.steps.push({ title: "Reviews", shows: "review", reached: true });
+  const counts = (await draw()).match(/<ol\b.*?<\/ol>/s)![0];
+  assert.match(counts, /text-destructive">1 failed<.*2 running.*12 passed/);
+  assert.match(counts, /text-destructive">1 asks for changes<.*2 approved/);
+  assert.doesNotMatch(counts, /<svg|bg-done/);
   delete artifact.reviewFiles;
-  assert.match(await draw(), /Times it became a draft/);
+  const legacy = await draw();
+  assert.match(legacy, /Times it became a draft/);
+  assert.doesNotMatch(legacy, /12 passed/);
+});
+
+test("the review headings lead with failures while successes fold below the open rows", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  artifact.reviewCounts = { failed: 1, passed: 12, opposed: 1, approved: 2 };
+  artifact.details = JSON.stringify({ parts: {
+    checks: { status: "complete", items: [
+      ...Array.from({ length: 12 }, (_, index) => ({ title: `Passed test ${index}`, result: "passed" })),
+      { title: "Order total", result: "failed" },
+    ] },
+    votes: { status: "complete", items: [
+      { voter: "berry", vote: "approved" }, { voter: "sage", vote: "approved" }, { voter: "mint", vote: "opposed" },
+    ] },
+  } });
+  const html = await renderScreen("ArtifactReview", "ArtifactReview", {
+    artifact, support: { family: "change_request", parts: ["checks", "votes"], terminal: [] },
+    retry: () => {}, stateShown: false,
+  }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  const headings = html.match(/<h3\b.*?<\/h3>/gs) ?? [];
+  assert.equal(headings.length, 2);
+  assert.match(headings[0]!, /Reviews.*text-destructive">1 asks for changes<.* · .*2 approved/);
+  assert.match(headings[1]!, /Checks.*text-destructive">1 failed<.* · .*12 passed/);
+  assert.match(html, /mint.*<summary[^>]*font-normal.*Approvals/s);
+  assert.match(html, /Order total.*<summary[^>]*font-normal.*Passed checks/s);
+  assert.doesNotMatch(html, /Passed test 0|berry|sage/);
 });

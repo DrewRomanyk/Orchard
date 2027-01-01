@@ -722,6 +722,10 @@
       }
     ],
     "reading": 3,
+    "reviewCounts": {
+      "failed": 1,
+      "passed": 12
+    },
     "reviewFiles": "files",
     "rules": [
       {

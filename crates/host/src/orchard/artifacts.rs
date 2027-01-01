@@ -1335,6 +1335,45 @@ fn fits_role(role: &str) -> Reply<()> {
     fits("What it is for the task", role, LONGEST_ROLE)
 }
 
+fn review_counts(details: &str, version: &str) -> Option<BTreeMap<String, i64>> {
+    use serde_json::Value as Json;
+    let details = serde_json::from_str::<Json>(details).ok()?;
+    let items = |name: &str| {
+        let part = &details["parts"][name];
+        matches!(part["status"].as_str(), Some("complete" | "partial"))
+            .then(|| part["items"].as_array())
+            .flatten()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["version"].as_str().is_none_or(|v| v == version))
+    };
+    let mut counts = BTreeMap::new();
+    for check in items("checks") {
+        if let Some(result @ ("failed" | "running" | "passed")) = check["result"].as_str() {
+            *counts.entry(result.to_owned()).or_default() += 1;
+        }
+    }
+    // Each identified reviewer has one position. A comment is not a new position.
+    let mut people = BTreeMap::new();
+    for vote in items("votes") {
+        let Some(word @ ("opposed" | "approved" | "withdrawn")) = vote["vote"].as_str() else {
+            continue;
+        };
+        if vote["counts"] == "no" {
+            continue;
+        }
+        if let Some(id) = vote["voter"].as_str() {
+            people.insert(id, word);
+        } else if word != "withdrawn" {
+            *counts.entry(word.to_owned()).or_default() += 1;
+        }
+    }
+    for word in people.into_values().filter(|word| *word != "withdrawn") {
+        *counts.entry(word.to_owned()).or_default() += 1;
+    }
+    (!counts.is_empty()).then_some(counts)
+}
+
 pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     let known = all.named(&view.kind);
     let state = if view.gone {
@@ -1347,12 +1386,15 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         ArtifactState::Known
     };
     let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+    let review = known.filter(|k| {
+        k.may_run() && k.kind.supports.is_some() && k.digest == view.digest && !view.gone
+    });
     ArtifactSummary {
-        review_files: known
-            .filter(|k| {
-                k.may_run() && k.kind.supports.is_some() && k.digest == view.digest && !view.gone
-            })
-            .map(|k| k.digest.clone()),
+        review_files: review.map(|k| k.digest.clone()),
+        review_counts: review
+            .filter(|_| view.why.is_none() && view.reading > 0)
+            .and(view.details.as_deref())
+            .and_then(|details| review_counts(details, &view.version)),
         id: view.id.clone(),
         kind_id: view.kind.clone(),
         theirs: view.theirs.clone(),
@@ -1607,6 +1649,40 @@ fn of_two(first: Option<Seen>, again: Seen, elsewhere: bool) -> Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_counts_only_summarize_reported_outcomes() {
+        use serde_json::json;
+        let parts = json!({
+            "checks":{"status":"partial","items":[
+                {"result":"failed","title":"private job"}, {"result":"running"},
+                {"result":"passed"}, {"result":"passed","version":"old"}, {"result":"unknown"}
+            ]},
+            "votes":{"status":"complete","items":[
+                {"voter":"one","vote":"approved"}, {"voter":"one","vote":"opposed"},
+                {"voter":"two","vote":"approved"}, {"voter":"two","vote":"commented"},
+                {"voter":"three","vote":"approved"}, {"voter":"three","vote":"withdrawn"},
+                {"voter":"four","vote":"approved","counts":"no"}, {"vote":"opposed","version":"old"}
+            ]}
+        });
+        let totals =
+            |parts: serde_json::Value| review_counts(&json!({"parts":parts}).to_string(), "now");
+        assert_eq!(
+            json!(totals(parts)),
+            json!({"failed":1,"running":1,"passed":1,"opposed":1,"approved":1})
+        );
+        for status in ["denied", "unknown", "unsupported"] {
+            assert_eq!(
+                totals(json!({"checks":{"status":status},"votes":{"status":status}})),
+                None
+            );
+        }
+        assert_eq!(
+            totals(json!({"checks":{"status":"complete","items":[]}})),
+            None
+        );
+        assert_eq!(review_counts("{}", "now"), None);
+    }
 
     fn look(version: &str, at: i64) -> Seen {
         Seen::Reading(Box::new(artifact::Look {

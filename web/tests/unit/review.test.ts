@@ -1,7 +1,7 @@
 // Guards data: partial readings never mean no evidence, and display names cannot join accounts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf, lineCounts, partNotice, reviewsOf, waiting } from "../../src/ui/review.ts";
+import { checksOf, lineCounts, outcomes, partNotice, reviewGroups, reviewsOf, waiting } from "../../src/ui/review.ts";
 
 test("the review view distinguishes missing, denied, partial and complete checks", () => {
   assert.equal(partNotice("checks", undefined), "Couldn’t read checks.");
@@ -30,11 +30,41 @@ test("the review view matches only known IDs and keeps requests distinct from vo
   assert.equal(waiting(undefined, true), "waiting");
 });
 
-test("the review view folds only more than five successes and places failures first", () => {
+test("the review view folds long lists of successes and places failures first", () => {
   const passed = Array.from({ length: 5 }, () => ({ result: "passed" }));
   assert.equal(checksOf(passed).folded.length, 0);
   const checks = checksOf([...passed, { result: "passed" }, { result: "running" }, { result: "failed" }]);
   assert.deepEqual(checks.visible.map(({ result }) => result), ["failed", "running"]);
   assert.equal(checks.folded.length, 6);
   assert.deepEqual(lineCounts([{ patch: "@@ -1 +1 @@\n-one\n+two\n rest" }, { patch: "+end" }]), { added: 2, removed: 1 });
+});
+
+test("the review view and the card put failures first and never turn an outage into zero", () => {
+  const reviewCounts = { passed: 12, failed: 1, running: 2, approved: 2, opposed: 1 };
+  const artifact = { state: "known" as const, reviewCounts };
+  assert.deepEqual(outcomes(artifact, "checks"), [
+    { label: "failed", count: 1, bad: true }, { label: "running", count: 2 }, { label: "passed", count: 12 },
+  ]);
+  assert.deepEqual(outcomes(artifact, "review"), [
+    { label: "asks for changes", count: 1, bad: true }, { label: "approved", count: 2 },
+  ]);
+  assert.deepEqual(outcomes({ state: "known", reviewCounts: { opposed: 2 } }, "review"), [{ label: "ask for changes", count: 2, bad: true }]);
+  assert.deepEqual(outcomes({ state: "known", reviewCounts: { passed: 12 } }, "checks"), [{ label: "passed", count: 12 }]);
+  for (const field of ["checks", "review"]) {
+    assert.deepEqual(outcomes({ state: "unknown", reviewCounts }, field), []);
+    assert.deepEqual(outcomes({ state: "known" }, field), []);
+  }
+  assert.deepEqual(checksOf([{ result: "passed" }, { result: "failed" }]).visible, [{ result: "failed" }]);
+});
+
+test("the review view keeps objections and pending requests open above folded approvals", () => {
+  const rows = reviewsOf({
+    reviewers: { status: "complete", items: [{ subject: { type: "person", id: "a" }, requested: true }] },
+    votes: { status: "complete", items: [
+      { voter: "a", vote: "approved" }, { voter: "b", vote: "approved" }, { voter: "c", vote: "opposed" },
+    ] },
+  }, [], new Map());
+  const { visible, folded } = reviewGroups(rows, "now");
+  assert.deepEqual(visible.map(({ name }) => name), ["c", "a"]);
+  assert.deepEqual(folded.map(({ name }) => name), ["b"]);
 });

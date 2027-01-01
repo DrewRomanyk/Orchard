@@ -713,6 +713,9 @@ export type Artifact = {
   unseen: number,
   /** The allowed files whose declaration gives this reading its meaning. */
   reviewFiles?: string,
+  /** Outcomes shown in the review and its task card. An absent count proves nothing. */
+  reviewCounts?: {
+  [key in string]: number },
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -904,6 +907,9 @@ export type ArtifactSummary = {
   unseen: number,
   /** The allowed files whose declaration gives this reading its meaning. */
   reviewFiles?: string,
+  /** Outcomes shown in the review and its task card. An absent count proves nothing. */
+  reviewCounts?: {
+  [key in string]: number },
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
