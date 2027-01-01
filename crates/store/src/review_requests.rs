@@ -594,7 +594,9 @@ pub struct ReviewNote {
     pub thread: String,
     pub reason: Option<String>,
     pub words: Option<String>,
-    pub answered: bool,
+    pub seq: i64,
+    pub entry: String,
+    pub answer: Option<String>,
 }
 
 impl Store {
@@ -704,7 +706,7 @@ impl Store {
             SELECT b.allowed_by,q.thread,q.seq,q.words,q.action FROM review_batches b
                 JOIN review_questions q ON q.space=b.space AND q.batch=b.id WHERE b.space=?1
             UNION ALL SELECT allowed_by,thread,seq,NULL,NULL FROM review_referrals WHERE space=?1)
-            SELECT n.thread,o.reason,n.words,x.state='did' AND x.entry IS NOT NULL AS answered
+            SELECT n.thread,o.reason,n.words,n.seq,e.entry,CASE WHEN x.state='did' THEN x.entry END AS answer
             FROM notes n JOIN review_rights a ON a.number=n.allowed_by AND a.space=?1 AND a.task=?2
             JOIN artifact_news e ON e.space=a.space AND e.seq=n.seq AND e.artifact=?3
             LEFT JOIN review_referrals o ON o.space=a.space AND o.allowed_by=a.number AND o.seq=n.seq
@@ -717,7 +719,9 @@ impl Store {
                     thread: row.try_get("thread")?,
                     reason: row.try_get("reason")?,
                     words: row.try_get("words")?,
-                    answered: row.try_get::<Option<bool>, _>("answered")?.unwrap_or(false),
+                    seq: row.try_get("seq")?,
+                    entry: row.try_get("entry")?,
+                    answer: row.try_get("answer")?,
                 })
             })
             .collect()

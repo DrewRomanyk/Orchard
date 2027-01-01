@@ -806,22 +806,38 @@ finish
         !held.iter().any(|one| one["entry"]["id"] == "line-0"),
         "{held:#?}"
     );
+    let handoff = held
+        .iter()
+        .find(|one| one["entry"]["id"] == "line-1")
+        .unwrap();
+    let link = text(&now["artifacts"][0]["linkId"]);
+    orchard.tap(
+        &format!("/api/links/{link}/news"),
+        &json!({"news":[handoff["id"]],"send":false}),
+    );
+    let dismissed = orchard.task(&task);
+    assert!(
+        dismissed["artifacts"][0]["conversations"][1]
+            .get("needsOwner")
+            .is_none()
+    );
     assert_eq!(now["drafts"]["reviews"], yes["reviews"]);
     service.change(|now| {
         now["comments"].as_array_mut().unwrap().push(json!({
             "id":"line-3","type":"line_comment","by":{"id":"github.com/102","name":"Sam"},
             "text":"What about timers?","about":first["commit"],"where":"quiet.txt:1"
         }));
-        now["conversations"].as_array_mut().unwrap().push(json!({
-            "id":"thread-3","comments":["line-3"],"resolved":false,"partial":false,"outdated":false,
-            "request":{"entry":"line-3","writer":"github.com/102","viewer":"github.com/12","updated":"2026-02-01T13:00:00Z"}
-        }));
+        now["conversations"][0]["comments"] = json!(["line-0", "line-3"]);
+        now["conversations"][0]["request"] = json!({"entry":"line-3","writer":"github.com/102","viewer":"github.com/12","updated":"2026-02-01T13:00:00Z"});
     });
     look(&orchard, &change);
     assert_eq!(
         place.number("SELECT count(*) FROM artifact_news WHERE entry='line-3'"),
         Some(1)
     );
+    let again = orchard.task(&task);
+    let follow_up = &again["artifacts"][0]["conversations"][0];
+    assert!(follow_up.get("answered").is_none() && follow_up.get("assessment").is_none());
     let end = format!("/api/tasks/{task}/end-drafts");
     let number = &now["drafts"]["number"];
     orchard.refused(&end, &json!({"number":0,"reviewsOnly":true}));

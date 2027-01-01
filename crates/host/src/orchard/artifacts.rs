@@ -1225,6 +1225,7 @@ impl Orchard {
         &self,
         task: &str,
         open: bool,
+        held: &[ArtifactNewsView],
         artifact: &ArtifactView,
         known: Option<&Arc<Known>>,
     ) -> Reply<ReviewThreads> {
@@ -1311,15 +1312,22 @@ impl Orchard {
                 .collect();
             let note = notes.iter().find(|one| one.thread == thread.id);
             let needs = open && !thread.resolved && !thread.outdated;
+            // The receipt answers one comment. Another question on the same line can still be open.
+            let last = thread.comments.last();
+            let current = note.filter(|one| {
+                last.is_some_and(|id| id == &one.entry || Some(id) == one.answer.as_ref())
+            });
             let place = thread.file.map(|file| match thread.line {
                 Some(line) => format!("{file}:{line}"),
                 None => file,
             });
             conversations.push(ReviewConversation {
                 place,
-                assessment: note.and_then(|one| one.words.clone()),
-                needs_owner: note.filter(|_| needs).and_then(|one| one.reason.clone()),
-                answered: note.filter(|one| one.answered).map(|_| true),
+                assessment: current.and_then(|one| one.words.clone()),
+                needs_owner: note
+                    .filter(|one| needs && held.iter().any(|item| item.id == one.seq))
+                    .and_then(|one| one.reason.clone()),
+                answered: current.filter(|one| one.answer.is_some()).map(|_| true),
                 id: thread.id,
                 resolved: thread.resolved,
                 outdated: thread.outdated,
@@ -1417,6 +1425,7 @@ impl Orchard {
                     !over
                         && artifact.fields.get("state")
                             == Some(&orchard_core::artifact::Value::Text("open".into())),
+                    &one.held,
                     artifact,
                     known,
                 )
