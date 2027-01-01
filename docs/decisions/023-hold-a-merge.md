@@ -52,6 +52,8 @@ A person can want one change merged without wanting a rule to act on this or any
 
 The confirmation names the published change, result, design approval, evidence, required reviews and checks, account, terms, method, commit, target branch and full difference from the merge base. A new tip of the same branch can leave that difference unchanged. Orchard compares it again and lets the repository judge the join. A different branch, head or difference needs another decision. An uncertain answer calls for looking up the receipt, never a second send.
 
+A confirmation above an open change waits for that change to merge. If the merge changes the difference under review, Orchard ends the confirmation and asks again. A squash can leave the difference unchanged. Even then, if a different commit went into the lower change, the owner must see that warning and confirm again. Only this new decision can cover work that Orchard cannot verify was checked together. A rule still waits.
+
 When both the project and the repository report no checks, the owner can approve this one merge without checks. The review says so before the tap. Missing readings never count as an empty list. A rule has no such exception.
 
 Removing the link to the task cancels what has yet to leave Orchard. The task keeps the outcome of a request already sent. A known exit from the merge queue without merging needs a new confirmation. An unknown outcome still waits for the original receipt.

@@ -134,13 +134,16 @@ pub fn reviewing(desk: &Desk) -> (Orchard, Hold) {
     kind["fields"][0]["values"] = json!(["open", "closed", "merged"]);
     fs::write(manifest, kind.to_string()).unwrap();
     let file = folder.join("main.mjs");
-    let base = desk.place.git(&["rev-parse", "main"]);
+    let repository = json!(desk.there);
     let source=fs::read_to_string(&file).unwrap().replace("against: 0,",r#"base: one.base.ref, merge_methods: "squash", merge: "ready", in_queue: one.in_queue ?? false, auto_merge: false, against: 0,"#)
         .replace("checked: true", r#"checked: (one.checks ?? "passed") === "passed", checks: one.checks ?? "passed""#)
         .replace("entries: [], data: {}",r#"entries: [], data: {account:"kim"}"#)
         .replace("  case \"act\":", &format!(r#"  case "comparison":
     const pr = all().find(one => asked.artifact.id === "node-" + one.number);
-    say({{comparison:{{repository:"tide/timer",number:pr.number,head:pr.head.sha,base:pr.base.ref,tip:"{0}",from:"{0}",queue:false}}}});
+    const git = (...args) => execFileSync("git", ["--git-dir", {repository}, ...args], {{encoding:"utf8"}}).trim();
+    const tip = git("rev-parse", "refs/heads/" + pr.base.ref);
+    const from = git("merge-base", tip, pr.head.sha);
+    say({{comparison:{{repository:"tide/timer",number:pr.number,head:pr.head.sha,base:pr.base.ref,tip,from,queue:false}}}});
     break;
   case "did_it":
     say(all().some(one => asked.artifact.id === "node-" + one.number && one.state === "merged") ? {{did:{{says:"Merged."}}}} : {{unsure:"Still looking."}});
@@ -150,7 +153,7 @@ pub fn reviewing(desk: &Desk) -> (Orchard, Hold) {
     if (is("breaks")) process.exit(3);
     say({{prepareMerge:true}});
     if (!line().ready) {{say({{refused:"No."}});break;}}
-    if (is("refuse")) {{say({{refused:"No."}});break;}}"#,base.trim()))
+    if (is("refuse")) {{say({{refused:"No."}});break;}}"#))
         .replace("({ ...one, draft: false })", r#"("node-" + one.number === asked.artifact.id ? { ...one, draft: false } : one)"#)
         .replace("asked.action === \"ready\"", "asked.action === \"make_ready\"")
         .replace("    say({ did: { says: asked.action",r#"    if (asked.action === "merge") {

@@ -2,7 +2,11 @@
 //! The owner's confirmation of a single published change. A reading identifies the files,
 //! proof and rules. Only the Host can also compare the work with the repository.
 
-use orchard_core::{merging::confirmed::Checks, phase::Status, review::Scope};
+use orchard_core::{
+    merging::{InOrchard, Place, confirmed::Checks},
+    phase::Status,
+    review::Scope,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -44,6 +48,9 @@ pub struct ReviewAt<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MergeBasis {
+    pub here: InOrchard,
+    pub paused: bool,
+    pub below: String,
     pub design: i64,
     previous: i64,
     pub files: String,
@@ -166,7 +173,7 @@ impl ReviewAt<'_> {
         }
         let t = self.target;
         let row = sqlx::query(&format!(
-            "SELECT p.id AS phase,r.files,r.publication,r.decision IS 'accepted' AS accepted,
+            "SELECT p.id AS phase,p.project,r.files,r.publication,r.decision IS 'accepted' AS accepted,
                 coalesce((SELECT max(y.number) FROM merge_yes y
                     WHERE y.space=a.space AND y.artifact=a.id), 0) AS previous,
                 s.line,l.id AS link, a.fields->>'draft' AS draft,
@@ -248,7 +255,20 @@ impl ReviewAt<'_> {
             row.try_get::<Option<&str>, _>("place")?,
             row.try_get::<i64, _>("drafted_again")?,
         )));
+        let (here, below) =
+            crate::holds::in_orchard(tx, (space, self.artifact), &t.head, None).await?;
+        let paused = crate::pauses::pace(
+            tx,
+            space,
+            crate::pauses::For::Lead(row.try_get("project")?),
+            None,
+        )
+        .await?
+            == orchard_core::Pace::Paused;
         Ok(Some(MergeBasis {
+            here,
+            paused,
+            below,
             design,
             files,
             scope,
@@ -272,6 +292,10 @@ impl Store {
 }
 
 impl MergeBasis {
+    pub(crate) fn another(&self) -> Option<&str> {
+        (self.here.place == Place::OnAnother).then_some(self.below.as_str())
+    }
+
     pub fn can_confirm(&self) -> bool {
         self.checks.can_confirm()
             && self.reviewed
@@ -297,6 +321,7 @@ impl MergeBasis {
             ),
             (&t.repository, t.number, &t.head, &t.base, &t.difference),
             (&self.evidence, &self.terms, effects),
+            (self.another(), self.here.place.stops_tap(), &self.below),
         )))
     }
 }
@@ -380,7 +405,10 @@ impl Store {
             }
             let current = at.read(&mut tx, space).await?;
             if !current.is_some_and(|next| {
-                next.accepted && next.evidence == now.evidence && next.terms == now.terms
+                next.accepted
+                    && next.evidence == now.evidence
+                    && next.terms == now.terms
+                    && next.another() == now.another()
             }) {
                 return Ok(Refusal::Outdated.into());
             }
@@ -390,7 +418,7 @@ impl Store {
         let number = sqlx::query_scalar(
             "INSERT INTO merge_yes(space,task,sending,artifact,result,design,head,base,difference,
                 evidence,terms,comparison,who,at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING number",
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,json_set(?, '$.another', ?),?,?) RETURNING number",
         )
         .bind(space)
         .bind(at.task)
@@ -401,9 +429,10 @@ impl Store {
         .bind(&t.head)
         .bind(&t.base)
         .bind(&t.difference)
-        .bind(now.evidence)
-        .bind(now.terms)
+        .bind(&now.evidence)
+        .bind(&now.terms)
         .bind(json(t))
+        .bind(now.another())
         .bind(tap.owner)
         .bind(when)
         .fetch_one(&mut *tx)
@@ -608,6 +637,100 @@ mod tests {
             method: "squash".into(),
             queue: false,
         }
+    }
+
+    /// Check the confirmation itself. The separate send gate would hide
+    /// a mistake here by also refusing a merge above an open change.
+    #[tokio::test]
+    async fn a_confirmation_checks_the_change_below_before_the_send_gate() -> Result<()> {
+        use orchard_core::merging::confirmed::{Changed, Next, Progress, Step};
+        let dir = tempfile::tempdir().unwrap();
+        let (store, mut db) = reviewed(dir.path()).await?;
+        sqlx::raw_sql(
+            "UPDATE artifacts SET fields=json_set(fields, '$.merge', 'ready');
+             INSERT INTO plans(space,task) VALUES ('s','one');
+             INSERT INTO lines(space,id,task,number,title) VALUES ('s','l2','one',2,'Data');
+             UPDATE lines SET stands_on='l2' WHERE id='l1';
+             UPDATE sendings SET stands_on='below' WHERE id='sending';
+             INSERT INTO phases(space,id,project,task,line,position,name,purpose,proof,read_only,skills,review)
+                VALUES ('s','p2','project','one','l2',2,'review','','',1,'[]',1);
+             INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review,outside,
+                 decision,decided_by,decided_at)
+                VALUES ('s','r2','p2',1,1,'lower files',1,'','[]','clear','[]','accepted','owner','then');
+             CREATE TEMP TABLE lower AS SELECT * FROM sendings;
+             UPDATE lower SET id='lower',line='l2',result='r2',files='lower files',branch='lower',commit_id='below',
+                stands_on=NULL,number=3,artifact=NULL;
+             INSERT INTO sendings SELECT * FROM lower;",
+        )
+        .execute(&mut db)
+        .await?;
+        let kind = OfKind::default();
+        let target = target();
+        let at = ReviewAt {
+            task: "one",
+            artifact: "a",
+            sending: "sending",
+            result: "r1",
+            target: &target,
+            kind: &kind,
+            places: &[],
+        };
+        let tap = |request| Tap {
+            space: "s",
+            owner: "owner",
+            request,
+        };
+        let before = store.merge_basis("s", at).await?.unwrap();
+        assert_eq!(before.here.place, Place::OnOpen);
+        let Tapped::Done(number) = store
+            .confirm_merge(tap("first"), at, &before.shown_with(&at, "[]"), async {
+                Some("[]".into())
+            })
+            .await?
+        else {
+            panic!("confirm before")
+        };
+        let first = store.confirmation("s", "a").await?.unwrap();
+        assert_eq!(
+            first.next(&mut db, "s", &at, Progress::Pending).await?,
+            Next::Wait
+        );
+
+        sqlx::query("UPDATE sendings SET stood='merged',as_sent=0 WHERE id='lower'")
+            .execute(&mut db)
+            .await?;
+        let after = store.merge_basis("s", at).await?.unwrap();
+        assert_eq!(after.here.place, Place::OnAnother);
+        assert_eq!(
+            first.next(&mut db, "s", &at, Progress::Pending).await?,
+            Next::AskAgain(Changed::Lower)
+        );
+        assert_eq!(
+            store.withdraw_merge(tap("end"), "one", "a", number).await?,
+            Tapped::Done(())
+        );
+        let fresh = store.merge_basis("s", at).await?.unwrap();
+        let Tapped::Done(_) = store
+            .confirm_merge(tap("second"), at, &fresh.shown_with(&at, "[]"), async {
+                Some("[]".into())
+            })
+            .await?
+        else {
+            panic!("confirm after")
+        };
+        let second = store.confirmation("s", "a").await?.unwrap();
+        assert_eq!(
+            second.next(&mut db, "s", &at, Progress::Pending).await?,
+            Next::Start(Step::Merge)
+        );
+        sqlx::query("UPDATE artifacts SET hold='yes'")
+            .execute(&mut db)
+            .await?;
+        assert_eq!(
+            second.next(&mut db, "s", &at, Progress::Pending).await?,
+            Next::Wait
+        );
+        Ok(())
     }
 
     #[tokio::test]
@@ -879,12 +1002,12 @@ mod tests {
                     operation: "op",
                 };
                 let id = store
-                    .begin_confirmed("s", &order, &words, 5)
+                    .begin_confirmed("s", &order, Some(&words), 5)
                     .await?
                     .unwrap_or_else(|| panic!("could not begin {step:?} {event}"));
                 assert!(
                     store
-                        .begin_confirmed("s", &order, &words, 5)
+                        .begin_confirmed("s", &order, Some(&words), 5)
                         .await?
                         .is_none()
                 );
@@ -968,7 +1091,7 @@ mod tests {
                     assert_eq!(recovered.can_withdraw, step == Step::MakeReady);
                     assert!(
                         store
-                            .begin_confirmed("s", &order, &words, 15)
+                            .begin_confirmed("s", &order, Some(&words), 15)
                             .await?
                             .is_none()
                     );

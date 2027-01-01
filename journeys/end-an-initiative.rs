@@ -1493,7 +1493,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
             seen_by_others: true,
             can_be_undone: false,
         };
-        let begun = store.begin_confirmed("home", &order, &words, 1).await?;
+        let begun = store
+            .begin_confirmed("home", &order, Some(&words), 1)
+            .await?;
         check("begin_confirmed", begun.is_none()).await?;
         let sent = store.send_confirmed("home", "one", &order).await?;
         check("send_confirmed", !sent).await?;

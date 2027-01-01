@@ -4,7 +4,10 @@
 
 use orchard_core::{
     artifact::Value,
-    merging::confirmed::{Checks, Progress, Step},
+    merging::{
+        Place,
+        confirmed::{Checks, Progress, Step},
+    },
     review::Scope,
 };
 use orchard_packs::Comparison;
@@ -25,6 +28,8 @@ use super::{
 use crate::types::{
     AcceptanceEffect, Artifact, ConfirmMerge, MergeOffer, MergeReview, WithdrawMerge,
 };
+
+pub(super) const LOWER_MERGE: &str = "Orchard will ask again if the lower merge changes this comparison or brings in a different commit.";
 
 pub(super) struct Read {
     subject: store::MergeSubject,
@@ -72,6 +77,48 @@ fn effects(list: &[AcceptanceEffect]) -> String {
 }
 
 impl Orchard {
+    async fn why_waiting(
+        &self,
+        yes: &store::Confirmation,
+        known: &Known,
+        there: &store::ArtifactView,
+    ) -> Reply<String> {
+        let kind = known.of_kind(there);
+        let places = known.draft_places(there);
+        let at = store::ReviewAt {
+            task: &yes.task,
+            artifact: &there.id,
+            sending: &yes.sending,
+            result: &yes.result,
+            target: &yes.target,
+            kind: &kind,
+            places: &places,
+        };
+        let Some(basis) = self.store.merge_basis(SPACE, at).await? else {
+            return Ok("Orchard cannot verify this result on the open change. Look again or withdraw the confirmation.".into());
+        };
+        if basis.paused {
+            return Ok("The project is paused.".into());
+        }
+        if basis.queued == Some(true) {
+            return Ok("A merge is already underway. Wait for its outcome.".into());
+        }
+        let action = if basis.draft == Some(true) {
+            "make_ready"
+        } else {
+            "merge"
+        };
+        if let Some(action) = known.action_at(there, action)
+            && let Some(reason) = known.impossible(there, &action)
+        {
+            return Ok(reason);
+        }
+        let merging = yes.merging(&basis, &kind, &there.fields);
+        Ok(super::who_may::of_merge(merging)
+            .unwrap_or("Orchard will check again before sending it.")
+            .into())
+    }
+
     pub(super) async fn merge_offer(
         &self,
         known: Option<&Arc<Known>>,
@@ -82,9 +129,21 @@ impl Orchard {
             return Ok(None);
         }
         let latest = self.store.confirmation(SPACE, &there.id).await?;
-        let left_queue = latest
-            .as_ref()
-            .is_some_and(|yes| yes.ended.as_deref() == Some("left_queue"));
+        let notice = match latest.as_ref().and_then(|yes| yes.ended.as_deref()) {
+            Some("left_queue") => Some(
+                "This change left the queue without merging. Review it again to confirm another attempt.",
+            ),
+            Some("lower") => Some(
+                "The change below landed on a different commit. Review this change again before merging.",
+            ),
+            Some("difference") => {
+                Some("The comparison changed. Review the new difference and confirm again.")
+            }
+            Some("changed" | "terms") => {
+                Some("The terms of this merge changed. Review it again before merging.")
+            }
+            _ => None,
+        };
         if let Some(yes) = latest.filter(|x| x.ended.is_none()) {
             let message = match yes.progress {
                 Progress::InQueue => "The merge was sent. Look again to see how it ended.",
@@ -100,16 +159,19 @@ impl Orchard {
                 Progress::Ended => {
                     "It could not go through. Withdraw this confirmation to review it again."
                 }
-                Progress::Pending | Progress::MadeReady => {
-                    "You agreed to this merge. It waits for a fresh look, checks, reviews and the end of any hold."
-                }
+                Progress::Pending | Progress::MadeReady => "You agreed to this merge.",
             };
             let mut waiting = message.to_owned();
-            if matches!(yes.progress, Progress::Pending | Progress::MadeReady)
-                && let Some(reason) = stops
-            {
+            if matches!(yes.progress, Progress::Pending | Progress::MadeReady) {
                 waiting.push(' ');
-                waiting.push_str(reason);
+                let reason = match (stops, known) {
+                    (Some(reason), _) => reason.to_owned(),
+                    (_, Some(known)) if there.why.is_none() => {
+                        self.why_waiting(&yes, known, there).await?
+                    }
+                    _ => "Orchard needs a fresh reading from the approved program.".into(),
+                };
+                waiting.push_str(&reason);
             }
             return Ok(Some(MergeOffer {
                 number: yes.target.number,
@@ -133,7 +195,7 @@ impl Orchard {
                 number: s.number,
                 withdraw: None,
                 waiting: None,
-                notice: left_queue.then(|| "This change left the queue without merging. Review it again to confirm another attempt.".into()),
+                notice: notice.map(str::to_owned),
             }))
     }
 
@@ -252,6 +314,16 @@ impl Orchard {
             (_, false, Some(false)) => "This accepts the result and permits this merge.",
         }
         .to_owned();
+        match basis.here.place {
+            Place::OnOpen => {
+                acceptance.push(' ');
+                acceptance.push_str(LOWER_MERGE);
+            }
+            Place::OnAnother => {
+                acceptance.push_str(" The change below landed on a different commit from the one this work was built on. Orchard cannot confirm they were checked together.");
+            }
+            Place::Free | Place::Out => {}
+        }
         for merge in merges.iter().filter(|one| !one.fact.then.is_empty()) {
             acceptance.push(' ');
             acceptance.push_str(&merge.says);
@@ -433,7 +505,6 @@ impl Orchard {
             || action.only_asks()
             || !action.did_it
             || !known.kind.asks_before.contains(name)
-            || known.impossible(&there, &action).is_some()
         {
             return Ok(());
         }
@@ -442,7 +513,10 @@ impl Orchard {
         if acting::sent(&action, &input, &there.version)? != input {
             return Ok(());
         }
-        let words = acting::words(&action, &input, acting::posting_name(&there));
+        let words = known
+            .impossible(&there, &action)
+            .is_none()
+            .then(|| acting::words(&action, &input, acting::posting_name(&there)));
         let operation = acting::operation();
         let order = Order {
             read,
@@ -452,7 +526,7 @@ impl Orchard {
         let owner_turn = self.owner_turn.lock().await;
         let Some(id) = self
             .store
-            .begin_confirmed(SPACE, &order.step(&operation), &words, now())
+            .begin_confirmed(SPACE, &order.step(&operation), words.as_ref(), now())
             .await?
         else {
             return Ok(());

@@ -1,6 +1,6 @@
 //! The owner's permission to make one reviewed change ready and merge it once.
 
-use super::{InOrchard, MergeOf, Merging, Values};
+use super::{InOrchard, MergeOf, Merging, Place, Values};
 
 /// A checked list of zero required checks is different from a missing reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,19 @@ impl Checks {
 
     /// Only this owner's confirmation can stand in for an empty list. The
     /// source still has to affirm that it has no checks or that they passed.
-    pub fn merging(self, kind: Option<&MergeOf>, fields: &Values, mut here: InOrchard) -> Merging {
+    pub fn merging(
+        self,
+        kind: Option<&MergeOf>,
+        fields: &Values,
+        mut here: InOrchard,
+        below: &str,
+        another: Option<&str>,
+    ) -> Merging {
+        // Only the owner who saw this warning can cross a different lower
+        // commit. All the other stops, including the checks after it, remain.
+        if here.place == Place::OnAnother && another == Some(below) {
+            here.place = Place::Free;
+        }
         if self == Self::None && kind.is_some() {
             here.checked = true;
         }
@@ -44,6 +56,8 @@ pub struct Reviewed<'a> {
     pub head: &'a str,
     pub base: &'a str,
     pub difference: &'a str,
+    /// The lower change the owner was warned had landed differently.
+    pub another: Option<&'a str>,
     pub result: &'a str,
     pub design: &'a str,
     /// Covers the published attempt, proof and required workflow reviews.
@@ -76,6 +90,7 @@ pub enum Changed {
     Head,
     Base,
     Difference,
+    Lower,
     Design,
     Result,
     Evidence,
@@ -128,6 +143,9 @@ impl Reviewed<'_> {
         ) {
             return Some(Changed::Change);
         }
+        if self.another != now.another {
+            return Some(Changed::Lower);
+        }
         [
             (self.head, now.head, Changed::Head),
             (self.base, now.base, Changed::Base),
@@ -167,7 +185,13 @@ impl Reviewed<'_> {
             Repository::Draft if progress == Progress::MadeReady => {
                 Next::AskAgain(Changed::DraftAgain)
             }
-            _ if matches!(now.merging, Merging::Held | Merging::HoldUnknown) => Next::Wait,
+            _ if matches!(
+                now.merging,
+                Merging::Held | Merging::HoldUnknown | Merging::OnOpen | Merging::OnAnother
+            ) =>
+            {
+                Next::Wait
+            }
             Repository::Draft => Next::Start(Step::MakeReady),
             Repository::Ready if now.merging == Merging::Free => Next::Start(Step::Merge),
             Repository::Waiting | Repository::Ready => Next::Wait,
@@ -198,6 +222,7 @@ mod tests {
         head: "work",
         base: "main",
         difference: "files",
+        another: None,
         result: "result",
         design: "design",
         evidence: "checks and reviews",
@@ -242,6 +267,13 @@ mod tests {
     #[test]
     fn only_the_reviewed_change_can_go_on() {
         for (reviewed, why) in [
+            (
+                Reviewed {
+                    another: Some("Data"),
+                    ..YES
+                },
+                Changed::Lower,
+            ),
             (
                 Reviewed {
                     task: "other",
@@ -338,7 +370,12 @@ mod tests {
             ..OPEN
         };
         for reading in [OPEN, draft] {
-            for merging in [Merging::Held, Merging::HoldUnknown] {
+            for merging in [
+                Merging::Held,
+                Merging::HoldUnknown,
+                Merging::OnOpen,
+                Merging::OnAnother,
+            ] {
                 assert_eq!(
                     YES.next(Pending, Some(Reading { merging, ..reading })),
                     Wait

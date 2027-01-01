@@ -200,9 +200,13 @@ impl Orchard {
             format!("Without the hold it merges by itself once {below}checks and reviews are good{more}.")
         });
         if own.is_some() && self.store.confirmation_pending(SPACE, &there.id).await? {
-            let confirmed = format!(
+            let mut confirmed = format!(
                 "Without the hold the merge you confirmed can go ahead once {below}checks and reviews pass."
             );
+            if view.place == Place::OnOpen {
+                confirmed.push(' ');
+                confirmed.push_str(super::confirmed::LOWER_MERGE);
+            }
             after_hold = Some(match after_hold {
                 Some(rule) => format!("{confirmed} {rule}"),
                 None => confirmed,

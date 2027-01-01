@@ -14,9 +14,7 @@ use crate::{
     action_rules::finish_attempt,
     artifact_actions::ActionWords,
     holds::{self, MergeBy, SAME, Start, Stop},
-    pauses::{For, pace},
     requests_outside::{self, Bound},
-    tasks::project_of,
     values::from_json,
 };
 
@@ -33,6 +31,7 @@ pub struct Confirmation {
     pub ready_action: Option<String>,
     pub merge_action: Option<String>,
     pub ended: Option<String>,
+    another: Option<String>,
     design: String,
     evidence: String,
     terms: String,
@@ -45,7 +44,7 @@ pub(crate) async fn latest(
     artifact: &str,
 ) -> Result<Option<Confirmation>> {
     let row = sqlx::query(
-        "SELECT y.*,r.state AS ready_state,r.merge_send AS ready_send,
+        "SELECT y.*,y.comparison->>'another' AS another,r.state AS ready_state,r.merge_send AS ready_send,
             m.state AS merge_state,m.merge_send AS sent
         FROM merge_yes y
         LEFT JOIN artifact_actions r ON r.space=y.space AND r.id=y.ready_action
@@ -85,6 +84,7 @@ pub(crate) async fn latest(
         artifact: row.try_get("artifact")?,
         sending: row.try_get("sending")?,
         result: row.try_get("result")?,
+        another: row.try_get("another")?,
         design: row.try_get::<i64, _>("design")?.to_string(),
         target: from_json(row.try_get("comparison")?)?,
         evidence: row.try_get("evidence")?,
@@ -215,6 +215,21 @@ fn repository(now: &Values, base: &str) -> Option<Repository> {
 }
 
 impl Confirmation {
+    pub fn merging(
+        &self,
+        basis: &crate::MergeBasis,
+        kind: &crate::OfKind,
+        fields: &Values,
+    ) -> orchard_core::merging::Merging {
+        basis.checks.merging(
+            kind.merge.as_ref(),
+            fields,
+            basis.here,
+            &basis.below,
+            self.another.as_deref(),
+        )
+    }
+
     fn expected(&self) -> Reviewed<'_> {
         Reviewed {
             task: &self.task,
@@ -225,6 +240,7 @@ impl Confirmation {
             head: &self.target.head,
             base: &self.target.base,
             difference: &self.target.difference,
+            another: self.another.as_deref(),
             result: &self.result,
             design: &self.design,
             evidence: &self.evidence,
@@ -232,7 +248,7 @@ impl Confirmation {
         }
     }
 
-    async fn next(
+    pub(super) async fn next(
         &self,
         tx: &mut SqliteConnection,
         space: &str,
@@ -242,23 +258,6 @@ impl Confirmation {
         let Some(basis) = at.read(tx, space).await? else {
             return Ok(Next::Wait);
         };
-        let Some(project) = project_of(tx, space, at.task).await? else {
-            return Ok(Next::Wait);
-        };
-        if pace(tx, space, For::Lead(&project), None).await? == orchard_core::Pace::Paused {
-            return Ok(Next::Wait);
-        }
-        let now = holds::says_now(tx, space, at.artifact).await?;
-        let Some(repository) = repository(&now, &at.target.base) else {
-            return Ok(Next::Wait);
-        };
-        let kind = ("orchard/pull-request", at.kind);
-        let input = at.target.input(Step::Merge);
-        if !holds::merges(kind, "merge", &input) {
-            return Ok(Next::Wait);
-        }
-        let (here, _) = holds::in_orchard(tx, (space, at.artifact), &at.target.head, None).await?;
-        let merging = basis.checks.merging(at.kind.merge.as_ref(), &now, here);
         let design = basis.design.to_string();
         let reviewed = Reviewed {
             task: at.task,
@@ -269,6 +268,7 @@ impl Confirmation {
             head: &at.target.head,
             base: &at.target.base,
             difference: &at.target.difference,
+            another: basis.another(),
             result: at.result,
             design: &design,
             evidence: &basis.evidence,
@@ -277,7 +277,17 @@ impl Confirmation {
         if !basis.accepted || !basis.checks.can_confirm() || !basis.reviewed {
             return Ok(Next::AskAgain(Changed::Evidence));
         }
-        Ok(self.expected().next(
+        let now = holds::says_now(tx, space, at.artifact).await?;
+        let Some(repository) = repository(&now, &at.target.base) else {
+            return Ok(Next::Wait);
+        };
+        let kind = ("orchard/pull-request", at.kind);
+        let input = at.target.input(Step::Merge);
+        if !holds::merges(kind, "merge", &input) {
+            return Ok(Next::Wait);
+        }
+        let merging = self.merging(&basis, at.kind, &now);
+        let next = self.expected().next(
             progress,
             Some(Reading {
                 reviewed,
@@ -285,7 +295,11 @@ impl Confirmation {
                 merging,
                 scope: basis.scope,
             }),
-        ))
+        );
+        if matches!(next, Next::Start(_)) && basis.paused {
+            return Ok(Next::Wait);
+        }
+        Ok(next)
     }
 }
 
@@ -324,11 +338,13 @@ impl Store {
         latest(&mut *self.0.begin().await?, space, artifact).await
     }
 
+    /// A source restriction can prevent sending without preventing a
+    /// comparison. In that case pass no words and only retire a stale yes.
     pub async fn begin_confirmed(
         &self,
         space: &str,
         order: &ConfirmedStep<'_>,
-        words: &ActionWords,
+        words: Option<&ActionWords>,
         now: i64,
     ) -> Result<Option<String>> {
         let at = &order.at;
@@ -337,7 +353,7 @@ impl Store {
             return Ok(None);
         };
         if yes.number != order.number
-            || yes.ended.is_some()
+            || !matches!(yes.progress, Progress::Pending | Progress::MadeReady)
             || yes.task != at.task
             || yes.sending != at.sending
             || yes.result != at.result
@@ -346,14 +362,14 @@ impl Store {
         }
         let step = match yes.next(&mut tx, space, at, yes.progress).await? {
             Next::Start(step) if step == order.step => step,
-            Next::AskAgain(_) | Next::End => {
-                sqlx::query("UPDATE merge_yes SET ended='changed' WHERE space=? AND number=? AND ended IS NULL")
-                    .bind(space).bind(order.number).execute(&mut *tx).await?;
+            next @ (Next::AskAgain(_) | Next::End) => {
+                end(&mut tx, space, order.number, next).await?;
                 tx.commit().await?;
                 return Ok(None);
             }
             _ => return Ok(None),
         };
+        let Some(words) = words else { return Ok(None) };
         let busy: bool = sqlx::query_scalar(&format!(
             "SELECT EXISTS(SELECT 1 FROM open_actions
             WHERE space=?1 AND artifact IN {SAME} AND state IN ('running','asked','unsure'))"
@@ -482,14 +498,22 @@ async fn permit(
         Stop::One(id, "The confirmation no longer allows this action."),
     )
     .await?;
-    if matches!(next, Next::AskAgain(_) | Next::End) {
-        sqlx::query(
-            "UPDATE merge_yes SET ended='changed' WHERE space=? AND number=? AND ended IS NULL",
-        )
-        .bind(space)
-        .bind(order.number)
-        .execute(&mut *tx)
-        .await?;
-    }
+    end(tx, space, order.number, next).await?;
     Ok(false)
+}
+
+async fn end(tx: &mut SqliteConnection, space: &str, number: i64, next: Next) -> Result<()> {
+    let reason = match next {
+        Next::AskAgain(Changed::Lower) => "lower",
+        Next::AskAgain(Changed::Difference) => "difference",
+        Next::AskAgain(_) | Next::End => "changed",
+        _ => return Ok(()),
+    };
+    sqlx::query("UPDATE merge_yes SET ended=? WHERE space=? AND number=? AND ended IS NULL")
+        .bind(reason)
+        .bind(space)
+        .bind(number)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
