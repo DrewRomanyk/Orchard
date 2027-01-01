@@ -338,3 +338,38 @@ test("an unconfirmed link asks before a merge while the draft approval still cou
   await expect(rested(page)).toContainText("Merge asks you first because of an unconfirmed link. Without that link, your rule can merge this by itself.");
   await expect(rested(page).getByRole("button", { name: "Let my rules act" })).toBeEnabled();
 });
+
+test("reading a chosen review and posting an answer need separate choices on that draft", async ({ page, orchard }) => {
+  places(orchard);
+  const { mock } = orchard;
+  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
+  mock.artifacts.kind(PULL).people = [
+    { name: "Aster", id: "github.com/102" },
+    { name: "Birch", id: "github.com/103" },
+    { name: "Cedar", id: "elsewhere.example/102" },
+  ];
+  await orchard.open("tasks/t-guide?show=design");
+  const writer = page.getByRole("checkbox", { name: "From Aster" });
+  const post = page.getByRole("checkbox", { name: /Post the builder/ });
+  await expect(writer).toBeVisible();
+  await expect(writer).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "From Cedar" })).toHaveCount(0);
+  await expect(post).toHaveCount(0);
+  await writer.check();
+  await expect(post).not.toBeChecked();
+  await post.check();
+  await tick(page).uncheck();
+  await expect(writer).toHaveCount(0);
+  await tick(page).check();
+  await expect(writer).not.toBeChecked();
+  await writer.check();
+  await expect(post).not.toBeChecked();
+  await post.check();
+  await page.getByRole("combobox", { name: /starts on this draft/ }).selectOption({ label: "2" });
+  await page.getByRole("combobox", { name: /answers per conversation/ }).selectOption({ label: "1" });
+  await audit(page);
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  await expect.poll(() => body(orchard)).toMatchObject({
+    reviews: { accountId: "acc-codex", reviewers: ["github.com/102"], starts: 2, rounds: 1, answer: true },
+  });
+});

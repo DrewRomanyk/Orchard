@@ -52,6 +52,8 @@ impl Orchard {
             change: None,
             can_be_tried: false,
             review: None,
+            earlier_review: None,
+            repair: None,
             designing: None,
             last_save: None,
             findings: vec![],

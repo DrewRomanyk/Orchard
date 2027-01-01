@@ -539,6 +539,7 @@ export type Answered = {
 };
 
 export type Approval = {
+  reviews?: HandleReviews,
   requestId: string,
   access?: Array<LinkChoice>,
   effects?: Array<AcceptanceFact>,
@@ -2372,6 +2373,20 @@ export type HandleNews = {
   news: Array<number>,
   /** The next agent gets it. False if nobody needs it. */
   send: boolean,
+};
+
+/** A separate permission for this builder to read reviews on the draft approved with it. */
+export type HandleReviews = {
+  phaseId: string,
+  accountId: string,
+  /** Individually chosen writers. Never everyone. */
+  reviewers: Array<string>,
+  /** Across all conversations on this draft, from 1 to 10. */
+  starts: number,
+  /** Answered rounds per conversation, from 1 to 3. */
+  rounds: number,
+  /** May post the builder’s answers to this draft. */
+  answer: boolean,
 };
 
 /**
@@ -4963,6 +4978,12 @@ export type ReviewConversation = {
   outdated: boolean,
   partial: boolean,
   comments: Array<ArtifactEntry>,
+  /** The latest assessment that belongs to this task and conversation. */
+  assessment?: string,
+  /** Why this conversation needs the owner. Closed work never asks. */
+  needsOwner?: string,
+  /** A confirmed reply, independent of the source's resolution. */
+  answered?: boolean,
 };
 
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
@@ -7257,7 +7278,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
+  Approval: { reviews: "HandleReviews", access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
   ApprovalPlan: { copies: "ApprovalCopy" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
