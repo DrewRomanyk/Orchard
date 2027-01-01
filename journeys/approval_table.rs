@@ -139,6 +139,13 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
                     | "store/leads::start_or_not"
                     | "host/orchard/interrupts::go_on"
                     | "store/interrupts::begin"
+                    | "host/orchard/review_requests::start_reading_reviews"
+                    | "host/orchard/review_requests::repair_review"
+                    | "store/review_repairs::begin_review_repair"
+                    | "store/review_repairs::authorized"
+                    | "store/review_requests::approve"
+                    | "store/review_requests::may_start"
+                    | "store/review_requests::begin_review"
                     | "host/orchard/disk_room::goes_on_waiting" => {}
                     new => panic!("Can an approval release {new}?"),
                 }
@@ -234,6 +241,9 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
                     | "repeat_save"
                     | "keep_feedback"
                     | "attach"
+                    | "reviews_to_read"
+                    | "assess_reviews"
+                    | "refer_review"
                     | "finish_review"
                     | "finish_lead"
                     | "link_for_agent"
@@ -303,8 +313,18 @@ fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
                 "send_by_rule" | "send_on_by_rule" | "may_push" | "may_ask" | "begin_by_rule"
                 | "prepare_action" | "send_prepared" | "may_still_merge" | "start_approved" => {}
                 // Each needs its own trigger: a question, news, a limit, a fresh result or a schedule.
-                "start_is_kept" | "continue_awaited" | "go_on_after_limit" | "start_lead"
-                | "accept_as_lead" | "accept_by_checks" | "may_still_move" | "move_on" => {}
+                "start_is_kept"
+                | "continue_awaited"
+                | "go_on_after_limit"
+                | "start_lead"
+                | "accept_as_lead"
+                | "accept_by_checks"
+                | "may_still_move"
+                | "move_on"
+                | "begin_review"
+                | "begin_review_repair"
+                | "may_read_reviews"
+                | "send_review_answer" => {}
                 new => panic!("Which approval can release {new}?"),
             }
         }
@@ -1443,13 +1463,7 @@ fn resume_exits(source: &str, names: &[&str], questions: usize, known: &[&str]) 
         let mut found = false;
         for (at, _) in source.match_indices(&format!("fn {name}(")) {
             found = true;
-            let prefix = source[..at].rsplit_once('\n').unwrap().1;
-            let indent = prefix.len() - prefix.trim_start().len();
-            let end = format!("\n{}}}", " ".repeat(indent));
-            let body = source[at..].split_once(&end).unwrap().0;
-            for line in body.lines() {
-                code.extend(line.split("//").next().unwrap().split_whitespace());
-            }
+            code.push_str(&resume_body(source, at));
         }
         assert!(found, "where did {name} move?");
     }
@@ -1483,6 +1497,33 @@ fn resume_exits(source: &str, names: &[&str], questions: usize, known: &[&str]) 
     }
 }
 
+fn resume_body(source: &str, at: usize) -> String {
+    let mut code = String::new();
+    let prefix = source[..at].rsplit_once('\n').unwrap().1;
+    let indent = prefix.len() - prefix.trim_start().len();
+    let end = format!("\n{}}}", " ".repeat(indent));
+    let body = source[at..].split_once(&end).unwrap().0;
+    for line in body.lines() {
+        code.extend(line.split("//").next().unwrap().split_whitespace());
+    }
+    code
+}
+
+fn silent_results(source: &str, signature: &str, kind: &str, owner: usize, ended: usize) {
+    let at = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("where did {signature} move?"));
+    let code = resume_body(source, at);
+    for (result, expected) in [("Owner", owner), ("Ended", ended)] {
+        let exit = format!("{kind}::{result}");
+        assert_eq!(
+            code.matches(&exit).count(),
+            expected,
+            "review {exit} in {signature}"
+        );
+    }
+}
+
 #[test]
 #[should_panic(expected = "new silent exit")]
 fn resume_notices_an_unexplained_skip() {
@@ -1496,7 +1537,75 @@ fn resume_notices_an_unexplained_skip() {
 
 #[test]
 fn resume_accounts_for_each_silent_exit() {
-    let host = include_str!("../crates/host/src/orchard/resume.rs");
+    check_resume_sources(RESUME_HOST, RESUME_FLAGS, RESUME_SENDS, RESUME_CORE);
+}
+
+const RESUME_HOST: &str = include_str!("../crates/host/src/orchard/resume.rs");
+const RESUME_FLAGS: &str = include_str!("../crates/store/src/rollouts.rs");
+const RESUME_SENDS: &str = include_str!("../crates/store/src/sendings.rs");
+const RESUME_CORE: &str = include_str!("../crates/core/src/rollout.rs");
+
+#[test]
+fn resume_notices_each_new_silent_result_and_a_forgotten_list() {
+    let mut missed = vec![];
+    let mut check = |what, host: &str, flags: &str, sends: &str, core: &str| {
+        if std::panic::catch_unwind(|| check_resume_sources(host, flags, sends, core)).is_ok() {
+            missed.push(what);
+        }
+    };
+    let insert = |source: &str, function: &str, extra: &str| {
+        let (before, body) = source.split_once(function).unwrap();
+        let (signature, tail) = body.split_once('{').unwrap();
+        format!("{before}{function}{signature}{{\n{extra}\n{tail}")
+    };
+    for why in ["FlagForecast::Ended", "FlagForecast::Owner"] {
+        let flags = insert(
+            RESUME_FLAGS,
+            "async fn forecast(",
+            &format!("return Ok({why});"),
+        );
+        check(why, RESUME_HOST, &flags, RESUME_SENDS, RESUME_CORE);
+    }
+    let sends = insert(RESUME_SENDS, "async fn retry(", "return Ok(Retry::Owner);");
+    check(
+        "Retry::Owner",
+        RESUME_HOST,
+        RESUME_FLAGS,
+        &sends,
+        RESUME_CORE,
+    );
+    let core = insert(
+        RESUME_CORE,
+        "pub fn after_pause(",
+        "return Err(PauseStop::Ended);",
+    );
+    check(
+        "PauseStop::Ended",
+        RESUME_HOST,
+        RESUME_FLAGS,
+        RESUME_SENDS,
+        &core,
+    );
+    let host = RESUME_HOST.replace(".chain(unchecked_flags)", "");
+    assert_ne!(host, RESUME_HOST);
+    check(
+        "unchecked_flags",
+        &host,
+        RESUME_FLAGS,
+        RESUME_SENDS,
+        RESUME_CORE,
+    );
+    assert!(missed.is_empty(), "missed {missed:?}");
+}
+
+fn check_resume_sources(host: &str, flags: &str, sends: &str, core: &str) {
+    let readers = include_str!("../crates/store/src/log_readers.rs");
+    silent_results(flags, "fn forecast(", "FlagForecast", 5, 1);
+    silent_results(sends, "fn retry(", "Retry", 3, 4);
+    silent_results(readers, "fn may_dispatch(", "Stop", 1, 0);
+    silent_results(core, "fn after_pause(&self", "PauseStop", 1, 1);
+    silent_results(core, "pub fn after_pause(", "PauseStop", 3, 3);
+    silent_results(core, "fn ask_after_pause(", "PauseStop", 1, 0);
     // Unknown type evidence never drops a stored schedule. The other
     // skips are a line already shown or an owner-only action.
     resume_exits(
@@ -1504,6 +1613,7 @@ fn resume_accounts_for_each_silent_exit() {
         &["read_for_resume", "after_pause"],
         12,
         &[
+            "foroneinchanged_flags.into_iter().chain(unchecked_flags){",
             "there.title),);continue;",
             "Forecast::NotAutomatic=>continue,",
             "shown.contains(phase.as_str()){continue;",
@@ -1515,6 +1625,7 @@ fn resume_accounts_for_each_silent_exit() {
         12,
         &[
             "(!actions.is_empty()).then_some(actions)",
+            "(!stopped.is_empty()).then_some(stopped)",
             "any(is_it).then_some(true)",
         ],
     );
@@ -1586,7 +1697,7 @@ fn resume_accounts_for_each_silent_exit() {
     resume_exits(
         store,
         &["rules_for", "after_pause"],
-        15,
+        16,
         &[
             "!tasks.contains(&row.task){continue;",
             "OwnerOnly|Impossible=>{}",
@@ -1596,6 +1707,19 @@ fn resume_accounts_for_each_silent_exit() {
             "openings.retain(|one|one.project==project)",
             "tasks.contains(&link.task)){continue;",
             "there.read_at.is_some(){continue;",
+        ],
+    );
+    // A step that is off, or no stopped reservation for this generation.
+    resume_exits(
+        include_str!("../crates/store/src/review_repairs.rs"),
+        &["stopped_repairs"],
+        5,
+        &[
+            "PhaseFacts::read(tx,space,&phase).await?else{continue;",
+            "repair_stop(tx,space,&task,&phase,step.generation,None).await?else{continue;",
+            "self.starts.remove(&phase);",
+            "Status::Stopped|Status::Continue|Status::Waits|Status::Asks",
+            "Permission::Stopped(why)=standing(tx,space,Scope::Grant(grant)).await?",
         ],
     );
     // Wrong repository, owner-only override, or a rule already counted.
@@ -1627,39 +1751,37 @@ fn resume_accounts_for_each_silent_exit() {
         8,
         &[],
     );
+    resume_exits(sends, &["retry"], 5, &["SendingState::Half{..}=>{}"]);
+    let limits = include_str!("../crates/store/src/limits.rs");
+    // Keep the dispatch inventory separate. A missing sign-in holds the start,
+    // but it must never hide a wait from Resume.
     resume_exits(
-        include_str!("../crates/store/src/sendings.rs"),
-        &["retry"],
+        limits,
+        &["follows", "may_go_on"],
         5,
-        &["SendingState::Half{..}=>{}"],
-    );
-    resume_exits(
-        include_str!("../crates/store/src/limits.rs"),
-        &["waiting_after_pause", "follows", "may_go_on"],
-        6,
         &[
             "one.may_go_on().filter(|_|one.needs.is_some()==needs)else{continue;",
             "self.rule.is_none()).then_some(self.at)",
         ],
     );
     resume_exits(
-        include_str!("../crates/store/src/rollouts.rs"),
+        limits,
+        &["waiting_after_pause", "next"],
+        1,
+        &[
+            "foroneinread(tx,space,None,None).await?{",
+            "!tasks.contains(&one.task){continue;",
+            "NextAfterLimit::Asks(_)|NextAfterLimit::Taps=>continue,",
+        ],
+    );
+    resume_exits(
+        flags,
         &["after_pause", "forecast"],
-        24,
+        25,
         &["FlagForecast::Owner|FlagForecast::Ended=>{}", "Ok(())=>{}"],
     );
-    resume_exits(
-        include_str!("../crates/store/src/log_readers.rs"),
-        &["may_dispatch"],
-        4,
-        &[],
-    );
-    resume_exits(
-        include_str!("../crates/core/src/rollout.rs"),
-        &["after_pause", "ask_after_pause"],
-        4,
-        &[],
-    );
+    resume_exits(readers, &["may_dispatch"], 4, &[]);
+    resume_exits(core, &["after_pause", "ask_after_pause"], 4, &[]);
     resume_exits(
         include_str!("../crates/core/src/resume.rs"),
         &["rule", "confirmed"],

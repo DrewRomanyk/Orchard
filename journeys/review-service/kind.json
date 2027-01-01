@@ -8,7 +8,7 @@
   "place": { "title": "Repository", "example": "github.com/cafe/shop" },
   "finds": [{ "says": "Its address", "example": "https://github.com/cafe/shop/pull/1", "starts": ["https://github.com/"] }],
   "fields": [
-    { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged"] },
+    { "name": "state", "title": "State", "type": "choice", "values": ["open", "closed", "merged"] },
     { "name": "draft", "title": "Still a draft", "type": "yes_no" },
     { "name": "was_draft", "title": "Ever a draft", "type": "yes_no" },
     { "name": "drafts_again", "title": "Times a draft again", "type": "number" },

@@ -476,6 +476,14 @@ sent! {
         sendings: Vec<SendingThen>,
         /// Other work that can go ahead without another tap.
         actions: Vec<WouldGoOn>,
+        /// These still need the owner after Resume. They never count as starts.
+        stopped_repairs: Vec<StoppedRepair>,
+    }
+
+    struct StoppedRepair {
+        task_id: Id,
+        title: String,
+        why: String,
     }
 
     struct SendingThen {
@@ -1115,6 +1123,28 @@ sent! {
         change_reviews: Vec<ChangeReview>,
         /// The owner allowed it with the design, and it counts now.
         drafts: AllowsDrafts,
+        /// Accepted work taken up again for a review. Newest first.
+        review_repairs: Vec<ReviewRepair>,
+    }
+
+    struct EarlierRepairResult {
+        result_id: Id,
+        generation: i64,
+        save: i64,
+    }
+
+    struct ReviewRepair {
+        accepted_at: String,
+        owner: bool,
+        head: String,
+        attempt: i64,
+        writer: String,
+        request: String,
+        state: String,
+        ;
+        why: String,
+        earlier: EarlierRepairResult,
+        draft: String,
     }
 
     /// What was sent of one change of a task, and what the owner said about its end.
@@ -1209,6 +1239,8 @@ sent! {
         says: String,
         by: String,
         at: String,
+        ;
+        reviews: HandleReviews,
     }
 
     /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
@@ -4134,7 +4166,26 @@ received! {
         starts_itself: Option<ByItself>,
     }
 
+    /// A separate permission for this builder to read reviews on the draft approved with it.
+    #[derive(Serialize)]
+    struct HandleReviews {
+        phase_id: Id,
+        account_id: Id,
+        /// Individually chosen writers. Never everyone.
+        reviewers: Vec<Id>,
+        /// Across all conversations on this draft, from 1 to 10.
+        starts: i64,
+        /// Answered rounds per conversation, from 1 to 3.
+        rounds: i64,
+        /// May reopen accepted work for small requests inside the approved design, using the task’s tries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repair: Option<bool>,
+        /// May post the builder’s answers to this draft.
+        answer: bool,
+    }
+
     struct Approval {
+        reviews: Option<HandleReviews>,
         limits: Option<String>,
         request_id: RequestId,
         access: Option<Vec<LinkChoice>>,
@@ -4192,11 +4243,21 @@ received! {
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }
 
+    /// Put the earlier result back on the task for a fresh decision.
+    struct LeaveRepair {
+        request_id: RequestId,
+        result_id: Id,
+        generation: i64,
+        save: i64,
+    }
+
     /// Nothing more of the task goes to its place without a tap.
     struct EndDrafts {
         request_id: RequestId,
         /// `AllowsDrafts.number` on screen.
         number: i64,
+        /// Withdraw only review starts and replies, keeping draft publication independent.
+        reviews_only: Option<bool>,
     }
 
     struct ChosenOptional { part: OptionalPart, name: String, on: bool, }

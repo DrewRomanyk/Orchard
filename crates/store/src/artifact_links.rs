@@ -228,11 +228,19 @@ pub struct ToContinue {
 // A wake, a failed request or a rollback still matters. Unanswered and exhausted
 // requests already have their own decision.
 const OWNER_NEWS: &str =
-    "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) AS after_task
+    "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) OR EXISTS (SELECT 1 FROM review_referrals o
+        JOIN review_rights y ON y.space=o.space AND y.number=o.allowed_by
+        WHERE o.space=n.space AND o.seq=n.seq AND y.task=p.task) AS after_task
     FROM link_news n JOIN link_phases p USING(space,link)
     JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
     JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
     WHERE n.space=?1 AND s.action IS NULL
+    AND NOT EXISTS (SELECT 1 FROM review_questions q
+        JOIN review_batches b ON b.space=q.space AND b.id=q.batch AND b.link=n.link
+        LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
+        JOIN artifact_actions x ON x.space=q.space AND x.id=coalesce(q.action,f.action) AND x.state='did' AND x.entry IS NOT NULL
+        WHERE q.space=n.space AND q.seq=n.seq AND NOT EXISTS (
+            SELECT 1 FROM review_referrals o WHERE o.space=q.space AND o.seq=q.seq))
     AND (p.phase IS NOT NULL AND n.state='held' OR NOT EXISTS (
         SELECT 1 FROM json_each(?4) q
         WHERE json_extract(q.value,'$[0]')=a.kind AND json_extract(q.value,'$[1]')=s.event))
@@ -1100,6 +1108,8 @@ async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: boo
                     WHERE k.space=?1 AND k.id=l.link
                     AND coalesce(b.position<=a.position AND coalesce(b.line=a.line,1),1)))
             AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
+                AND NOT EXISTS (SELECT 1 FROM review_referrals o JOIN review_rights a ON a.number=o.allowed_by
+                    WHERE o.space=n.space AND o.seq=n.seq AND a.task=l.task)
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>
             (SELECT coalesce(max(o.generation),0) FROM workers o
@@ -1218,7 +1228,9 @@ pub(crate) async fn take_news(
         JOIN artifact_links l ON l.space=n.space AND l.id=n.link
         WHERE n.space=?1 AND p.phase=?2 AND (n.state='waiting' OR ?3 AND n.state='held'
             AND (n.times>0 OR l.batches<?4)
-            AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))
+            AND NOT EXISTS (SELECT 1 FROM review_referrals o JOIN review_rights a ON a.number=o.allowed_by
+                    WHERE o.space=n.space AND o.seq=n.seq AND a.task=l.task)
+                AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))
         ORDER BY n.seq LIMIT ?5",
     )
     .bind(space)

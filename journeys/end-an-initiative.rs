@@ -1028,6 +1028,25 @@ impl Desk {
 
 /// What can still happen while a task is dropped, and why.
 const STILL: &[(&str, &str)] = &[
+    (
+        "begin_review",
+        "only on a live task with the same accepted work",
+    ),
+    (
+        "may_read_reviews",
+        "a dropped task loses the approval to start",
+    ),
+    (
+        "begin_review_repair",
+        "requires live approval and accepted work on an open draft",
+    ),
+    ("reviews_to_read", "no brief after the drop"),
+    ("assess_reviews", "no assessment after the drop"),
+    (
+        "send_review_answer",
+        "a dropped task loses the permission to answer",
+    ),
+    ("refer_review", "only about work that is still open"),
     ("offer_result", "refused, see lead-accepts.rs"),
     ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),
@@ -1717,8 +1736,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("start_by_itself", said == Tapped::Refused(NO)).await?;
     let said = store.ask_first(tap(), &undecided, 1).await?;
     check("ask_first", said == Tapped::Refused(NO)).await?;
+    let said = store.end_review_reads(tap(), &undecided, 1).await?;
+    check("end_review_reads", said == Tapped::Refused(NO)).await?;
     let said = store.end_drafts(tap(), &undecided, 1).await?;
     check("end_drafts", said == Tapped::Refused(NO)).await?;
+    let said = store.leave_repair(tap(), &undecided, "r1", 2, 1).await?;
+    check("leave_repair", said == Tapped::Refused(NO)).await?;
     let shown = Shown {
         generation: 1,
         base: "base",

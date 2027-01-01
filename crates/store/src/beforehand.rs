@@ -585,6 +585,23 @@ impl Store {
         let Some((one, follows)) = found.filter(|(one, _)| same(one)) else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         };
+        if let Some((artifact, open)) =
+            crate::review_requests::recheck(&mut tx, space, one.number, phase, follows).await?
+            && (!open
+                || crate::review_requests::merging(&mut tx, space, &artifact).await?
+                || crate::projects::dispatch(
+                    &mut tx,
+                    space,
+                    order.account,
+                    order.policy,
+                    Trigger::ReviewRequest,
+                    For::Phase(phase),
+                )
+                .await?
+                    != Some(orchard_core::Disposition::EligibleForDispatch))
+        {
+            return Ok(Err(Refusal::Handoff(Blocked::Denied)));
+        }
         // Where the way names somebody now, a yes that names nobody can have been for another payer.
         let agent = one.on(phase);
         let at = if one.answers {
@@ -1066,6 +1083,9 @@ pub(crate) async fn held_by_budget(
     };
     let mut all = ready(tx, space, None, None).await?;
     all.retain(|one| one.account == account && one.needs.is_none() && holds(one));
+    if matches!(budget, Some(Budget::NotSet | Budget::Spent)) {
+        all.extend(Box::pin(crate::review_requests::after_budget(tx, space, account)).await?);
+    }
     Ok(all)
 }
 
@@ -1527,6 +1547,9 @@ async fn select(
                 AND q.id=g.phase WHERE g.number=s.number AND q.line IS p.line)) AS used,
             EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id AND w.generation>s.follows) AS begun,
+            (SELECT c.seq FROM repair_rechecks c JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
+                JOIN review_batches batch ON batch.space=q.space AND batch.id=q.batch JOIN review_rights a ON a.number=batch.allowed_by
+                WHERE c.space=p.space AND c.phase=p.id AND c.follows=s.follows AND a.starts_with=s.number ORDER BY c.seq DESC LIMIT 1) AS recheck,
             ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
                 WHERE f.space=p.space AND f.phase=p.id), 1) AS over
             FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
@@ -1560,6 +1583,16 @@ async fn select(
         let mut uncertain = false;
         let used: i64 = row.try_get("used")?;
         for step in phases {
+            use crate::review_requests::{Permission, Scope, standing};
+            // A completed Review is part of the history the next repair needs.
+            // Only an outstanding start spends the earlier request's permission.
+            let started: bool = step.try_get("begun")?;
+            if !started
+                && let Some(seq) = step.try_get::<Option<i64>, _>("recheck")?
+                && standing(tx, space, Scope::Request(seq)).await? != Permission::Live
+            {
+                continue;
+            }
             let paused: i64 = step.try_get("unidentified")?;
             let phase = Named {
                 id: step.try_get("id")?,
@@ -1590,7 +1623,6 @@ async fn select(
                     },
                 );
             }
-            let started: bool = step.try_get("begun")?;
             let needs_model = agents
                 .get(&phase.id)
                 .is_some_and(|a| a.same_model && a.asks.model.is_none());

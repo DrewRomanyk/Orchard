@@ -651,6 +651,16 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         onto,
     };
     let mut resumes = pausing();
+    add(
+        "StoppedRepair",
+        resumes
+            .stopped_repairs
+            .take()
+            .unwrap()
+            .iter()
+            .map(json)
+            .collect(),
+    );
     resumes.sendings = Some(vec![sending(None)]);
     resumes.actions = Some(vec![WouldGoOn {
         asks_again: None,
@@ -1201,6 +1211,9 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
             vec![
                 json(&review_conversation()),
                 json(&ReviewConversation {
+                    answered: None,
+                    assessment: None,
+                    needs_owner: None,
                     place: None,
                     ..review_conversation()
                 }),
@@ -1318,6 +1331,8 @@ const PARTS: &[&str] = &[
     "KindSetting",
     "KindUse",
     "AllowsDrafts",
+    "ReviewRepair",
+    "EarlierRepairResult",
     "MayCreateNow",
     "MergeHold",
     "MergeOffer",
@@ -1621,7 +1636,9 @@ fn the_host_reads_what_the_client_sends() {
             "SetRule" => reads::<SetRule>(name, &body, required),
             "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
             "EndDrafts" => reads::<EndDrafts>(name, &body, required),
+            "LeaveRepair" => reads::<LeaveRepair>(name, &body, required),
             "YesToDrafts" => reads::<YesToDrafts>(name, &body, required),
+            "HandleReviews" => reads::<HandleReviews>(name, &body, required),
             "DeclineWish" => reads::<DeclineWish>(name, &body, required),
             "PutWishAway" => reads::<PutWishAway>(name, &body, required),
             "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),

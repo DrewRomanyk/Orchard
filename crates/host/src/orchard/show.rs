@@ -768,6 +768,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         merge_history: None,
         rules_rest: None,
         drafts: None,
+        review_repairs: None,
         review: view.review.as_ref().map(super::reviews::shown),
         designing: design.designing.as_ref().map(|now| {
             let template = snapshot.as_ref().ok();
@@ -2432,6 +2433,7 @@ pub fn pausing(
         starts,
         goes_on,
         actions: None,
+        stopped_repairs: None,
         sendings: (!sendings.is_empty()).then(|| {
             sendings
                 .into_iter()
@@ -3588,7 +3590,12 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             ..item(task)
         })
     }));
-    if matches!(task.plan.stage, Stage::OnItsWay | Stage::Done) {
+    if let Some((_, why)) = task.missed_replies.last_key_value() {
+        items.push(InboxItem {
+            detail: why.clone(),
+            ..item(task)
+        });
+    } else if matches!(task.plan.stage, Stage::OnItsWay | Stage::Done) {
         let without = without(task);
         items.push(InboxItem {
             detail: if without.is_empty() {
@@ -3720,6 +3727,16 @@ fn phase_item(
         phase_id: Some(phase.id.clone()),
         ..item_of(task, phase.line.as_ref())
     };
+    if let Some(reason) = phase.repair_stop
+        && phase.status != Status::Asks
+    {
+        return Some(InboxItem {
+            kind: InboxKind::Stopped,
+            detail: reason.into(),
+            at: run.and_then(|r| r.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let not_gone_on = run.and_then(|run| match run.interrupt.as_ref()? {
         store::InterruptView::Over(over, says) => Some(format!(

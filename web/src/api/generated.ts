@@ -506,6 +506,7 @@ export type AllowsDrafts = {
   says: string,
   by: string,
   at: string,
+  reviews?: HandleReviews,
 };
 
 /** From here on this always needs a person there, whatever a rule, a Lead or an approval says. */
@@ -558,6 +559,7 @@ export type Answered = {
 };
 
 export type Approval = {
+  reviews?: HandleReviews,
   limits?: string,
   requestId: string,
   access?: Array<LinkChoice>,
@@ -2053,6 +2055,12 @@ export type EarlierPublication = {
   shown: string,
 };
 
+export type EarlierRepairResult = {
+  resultId: string,
+  generation: number,
+  save: number,
+};
+
 export type EarlierReview = {
   taskId: string,
   title: string,
@@ -2082,6 +2090,8 @@ export type EndDrafts = {
   requestId: string,
   /** `AllowsDrafts.number` on screen. */
   number: number,
+  /** Withdraw only review starts and replies, keeping draft publication independent. */
+  reviewsOnly?: boolean,
 };
 
 /** One tap for exactly this flag as it was on screen. */
@@ -2451,6 +2461,22 @@ export type HandleNews = {
   news: Array<number>,
   /** The next agent gets it. False if nobody needs it. */
   send: boolean,
+};
+
+/** A separate permission for this builder to read reviews on the draft approved with it. */
+export type HandleReviews = {
+  phaseId: string,
+  accountId: string,
+  /** Individually chosen writers. Never everyone. */
+  reviewers: Array<string>,
+  /** Across all conversations on this draft, from 1 to 10. */
+  starts: number,
+  /** Answered rounds per conversation, from 1 to 3. */
+  rounds: number,
+  /** May reopen accepted work for small requests inside the approved design, using the task’s tries. */
+  repair?: boolean,
+  /** May post the builder’s answers to this draft. */
+  answer: boolean,
 };
 
 /**
@@ -3238,6 +3264,14 @@ export type LeavePullRequest = {
   shown: SendingShown,
   /** How far it came, as it was on screen. */
   problem: string,
+};
+
+/** Put the earlier result back on the task for a fresh decision. */
+export type LeaveRepair = {
+  requestId: string,
+  resultId: string,
+  generation: number,
+  save: number,
 };
 
 export type LeftBranch = {
@@ -4194,6 +4228,8 @@ export type Pausing = {
   sendings?: Array<SendingThen>,
   /** Other work that can go ahead without another tap. */
   actions?: Array<WouldGoOn>,
+  /** These still need the owner after Resume. They never count as starts. */
+  stoppedRepairs?: Array<StoppedRepair>,
 };
 
 export type Phase = {
@@ -5094,6 +5130,12 @@ export type ReviewConversation = {
   comments: Array<ArtifactEntry>,
   /** The file and line may still be known when all comments are missing. */
   place?: string,
+  /** The latest assessment that belongs to this task and conversation. */
+  assessment?: string,
+  /** Why this conversation needs the owner. Closed work never asks. */
+  needsOwner?: string,
+  /** A confirmed reply, independent of the source's resolution. */
+  answered?: boolean,
 };
 
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
@@ -5102,6 +5144,19 @@ export type ReviewPart = {
   read: string,
   /** What goes into the text. */
   text: string,
+};
+
+export type ReviewRepair = {
+  acceptedAt: string,
+  owner: boolean,
+  head: string,
+  attempt: number,
+  writer: string,
+  request: string,
+  state: string,
+  why?: string,
+  earlier?: EarlierRepairResult,
+  draft?: string,
 };
 
 /**
@@ -6325,6 +6380,12 @@ export type StopTrial = {
   trialId: string,
 };
 
+export type StoppedRepair = {
+  taskId: string,
+  title: string,
+  why: string,
+};
+
 /** What takes room on the disk of this computer. */
 export type Storage = {
   /** Where all of it lies. */
@@ -6511,6 +6572,8 @@ export type Task = {
   changeReviews?: Array<ChangeReview>,
   /** The owner allowed it with the design, and it counts now. */
   drafts?: AllowsDrafts,
+  /** Accepted work taken up again for a review. Newest first. */
+  reviewRepairs?: Array<ReviewRepair>,
   id: string,
   /**
    * The key of its project and its number there, such as `RGW-14`. The number never changes. An
@@ -7443,11 +7506,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AgentTodo: { state: "AgentStepState" },
   AllowEarlier: { links: "EarlierLink" },
   Allowing: { starts: "StartsThen", goesOn: "GoesOnThen" },
+  AllowsDrafts: { reviews: "HandleReviews" },
   AlwaysNeedsPerson: { action: "KeptAction" },
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
+  Approval: { reviews: "HandleReviews", access: "LinkChoice", effects: "AcceptanceFact", closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts", changes: "ReadChanges" },
   ApprovalPlan: { copies: "ApprovalCopy", effects: "AcceptanceEffect" },
   ArchiveBlocked: { halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
@@ -7631,7 +7695,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector"],
   PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
-  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen", sendings: "SendingThen", actions: "WouldGoOn" },
+  Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen", sendings: "SendingThen", actions: "WouldGoOn", stoppedRepairs: "StoppedRepair" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", requestChecks: "RequestChecks", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
@@ -7671,6 +7735,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
   ReviewConversation: { comments: "ArtifactEntry" },
+  ReviewRepair: { earlier: "EarlierRepairResult" },
   ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
@@ -7741,7 +7806,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", limits: "ActionComparison", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", limits: "ActionComparison", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", reviewRepairs: "ReviewRepair", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess", conversations: "ReviewConversation" },
   TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },

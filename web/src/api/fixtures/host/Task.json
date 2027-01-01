@@ -311,6 +311,8 @@
         "conversationCount": 1,
         "conversations": [
           {
+            "answered": false,
+            "assessment": "This needs a larger change.",
             "comments": [
               {
                 "at": "2026-12-21T22:20:00Z",
@@ -328,6 +330,7 @@
               }
             ],
             "id": "thread-1",
+            "needsOwner": "This change goes beyond the design.",
             "outdated": false,
             "partial": false,
             "place": "clock.js:3",
@@ -892,6 +895,17 @@
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
       "number": 1,
+      "reviews": {
+        "accountId": "a",
+        "answer": true,
+        "phaseId": "p1",
+        "repair": true,
+        "reviewers": [
+          "github.com/102"
+        ],
+        "rounds": 1,
+        "starts": 2
+      },
       "says": "As soon as the work of this task is handed in, Orchard opens it."
     },
     "followed": [
@@ -1749,6 +1763,24 @@
       "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "whose": "others_copy"
     },
+    "reviewRepairs": [
+      {
+        "acceptedAt": "2026-12-21T22:20:00Z",
+        "attempt": 1,
+        "draft": "71cc3117",
+        "earlier": {
+          "generation": 2,
+          "resultId": "r1",
+          "save": 1
+        },
+        "head": "71cc3117",
+        "owner": true,
+        "request": "Keep the alarm on.",
+        "state": "Repair stopped",
+        "why": "The conversation was resolved.",
+        "writer": "Aster"
+      }
+    ],
     "rolloutPlans": {
       "plans": [
         {

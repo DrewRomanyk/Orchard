@@ -1719,6 +1719,7 @@ export class Mock {
       task = this.task(id);
       act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(this.#one(task, { result: (body as T.SendPullRequest).sends.resultId }), body)) : part === "leave-out" ? this.#leaveOut(this.#one(task, { result: (body as T.LeaveOut).rest.resultId }), body) : part === "bring-back" ? this.#bringBack(this.#one(task, { change: task.changes?.find((one) => one.leftOut?.id === (body as T.BringBack).leftOut)?.id ?? null }), body) : part === "rollouts" ? this.#letMove(task, body) : part === "log-readers" ? this.#letLogsGo(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "let-rules-act" ? this.#letAct(body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : part === "end-drafts" ? this.#endDrafts(task, body)
+        : part === "leave-repair" ? this.#leaveRepair(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
       task = this.world.tasks.find(({ rollouts }) => rollouts.some((one) => one.id === id)) ?? this.task(id);
@@ -2020,9 +2021,29 @@ export class Mock {
     if (yes) task.drafts = { number: ++this.#draftNumber, says: yes.says, by: this.world.owner, at: iso() };
   }
 
-  #endDrafts(task: T.Task, { number }: T.EndDrafts): void {
+  #leaveRepair(task: T.Task, { resultId, generation, save }: T.LeaveRepair): void {
+    const repair = task.reviewRepairs?.find(({ earlier }) => earlier?.resultId === resultId);
+    const phase = task.phaseDetails.find((p) => p.run?.generation === generation && ["stopped", "continue"].includes(p.status));
+    if (!repair?.earlier || repair.earlier.generation !== generation || repair.earlier.save !== save || !phase?.run || (phase.save?.number ?? 0) !== save) {
+      throw outdated("The repair changed.");
+    }
+    const commit = repair.head;
+    phase.save = { number: save + 1, commit, note: "The owner chose the earlier result for review.", at: iso() };
+    phase.result = { id: randomUUID(), commit, publication: phase.run.publication, revision: phase.run.revision, summary: "Earlier result", gaps: [], at: iso() };
+    phase.checks = this.#required(phase, task, commit).map(({ name }) => ({ name, state: "pass", commit, attempt: 1 }));
+    phase.status = "result";
+    delete phase.afterLimit;
+    repair.state = "Repair set aside";
+    delete repair.earlier;
+    delete repair.why;
+  }
+
+  #endDrafts(task: T.Task, { number, reviewsOnly }: T.EndDrafts): void {
     if (task.drafts?.number !== number) throw outdated("What you allowed has changed since.");
-    delete task.drafts;
+    if (reviewsOnly) {
+      if (!task.drafts.reviews) throw outdated("What you allowed has changed since.");
+      delete task.drafts.reviews;
+    } else delete task.drafts;
   }
 
   /** What the last phase that changes files handed in goes there, as a new draft or onto the one that is there. */
@@ -2818,6 +2839,7 @@ export class Mock {
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete task.behind;
     this.#allowDrafts(task, body.drafts);
+    if (task.drafts && body.reviews) task.drafts.reviews = body.reviews;
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {

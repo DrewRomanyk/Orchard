@@ -7,8 +7,14 @@
 //! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
 //! played Claude Code, which writes down that it began.
 
+#[allow(dead_code)]
+mod opening;
 mod places;
 mod program;
+#[allow(dead_code)]
+mod reviewed;
+#[allow(dead_code)]
+mod sending;
 mod shop;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
@@ -84,6 +90,7 @@ fn every_way_to_start_is_known() {
         ".begin_with_lead(",
         ".start_review(",
         ".begin_review(",
+        ".begin_review_repair(",
         ".create_review(",
         ".start_thread(",
         ".begin_thread(",
@@ -378,6 +385,46 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
                 assert_eq!(self.runs(), i64::try_from(so_far.len()).ok(), "{what}");
             }
         }
+    }
+}
+
+#[test]
+fn a_yes_to_build_does_not_let_a_review_start_a_claude_plan() {
+    for (account, starts) in ACCOUNTS {
+        let mut world = World::new();
+        sending::made_up_github(world.place());
+        world.again();
+        let host = world.host();
+        opening::agree_to(host, "orchard/pull-request");
+        host.tap(
+            "/api/kinds/orchard%2Fpull-request/people",
+            &json!({"person":"github.com/102","name":"Sam","choose":true}),
+        );
+        let project = &world.project;
+        host.tap(
+            &format!("/api/projects/{project}/upstream"),
+            &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
+        );
+        let task = host.draft_task(project, "Quiet hours", SMALL_CHANGE, DESIGN);
+        let shown = host.task(&task);
+        let mut yes = reviewed::yes(host, &task);
+        yes["startsItself"] = starts_itself(host, &shown, BUILD);
+        host.choose(&mut yes["startsItself"], account);
+        yes["reviews"] = json!({"phaseId":phase(&shown,BUILD)["id"],"accountId":account,
+            "reviewers":["github.com/102"],"starts":1,"rounds":1,"answer":false});
+        let path = reviewed::approve(&task);
+        if starts {
+            host.tap(&path, &yes);
+        } else {
+            host.refused(&path, &yes);
+            assert_eq!(world.runs(), Some(0));
+            yes.as_object_mut().unwrap().remove("reviews");
+            host.tap(&path, &yes);
+        }
+        assert_eq!(
+            world.place().number("SELECT count(*) FROM review_rights"),
+            Some(i64::from(starts))
+        );
     }
 }
 

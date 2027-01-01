@@ -345,6 +345,9 @@ async fn why_owner(
     yes: i64,
     touched: Option<&Touched>,
 ) -> Result<Option<String>> {
+    if crate::review_requests::needs_acceptance(tx, space, &found.phase, found.generation).await? {
+        return Ok(Some("Review the work changed for the pull request.".into()));
+    }
     if crate::behind::needs_owner(tx, space, &found.phase).await? {
         return Ok(Some("Check who gets this change when it goes live.".into()));
     }

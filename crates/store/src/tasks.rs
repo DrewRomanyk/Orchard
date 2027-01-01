@@ -587,6 +587,18 @@ impl Store {
         if let Some(right) = shown.drafts {
             draft_rights::give(&mut tx, tap, task, right).await?;
         }
+        if !crate::review_requests::approve(
+            &mut tx,
+            tap,
+            task,
+            links.reviews.as_ref(),
+            shown.starts,
+            shown.drafts,
+        )
+        .await?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         if !agrees(effects).await {
             return Ok(Refusal::EffectsChanged.into());
         }
