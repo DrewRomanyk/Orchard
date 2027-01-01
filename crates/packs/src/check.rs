@@ -108,6 +108,7 @@ enum Question {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
+    #[serde(default, deserialize_with = "crate::not_null")]
     diff: Option<String>,
     id: String,
     settings: Option<Json>,
@@ -787,6 +788,15 @@ impl<'a> Play<'a> {
         let mut events = vec![];
         let mut unread = vec![];
         for (id, seen) in seen {
+            if artifacts
+                .iter()
+                .any(|one| one.id == id && one.diff.is_some())
+            {
+                if let Seen::Unknown(why, _) = seen {
+                    unread.push(why);
+                }
+                continue;
+            }
             let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
                 Seen::Reading(mut look) => {
