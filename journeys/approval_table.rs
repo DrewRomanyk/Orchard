@@ -1182,20 +1182,47 @@ fn stored_rule_when_only_another_repository_allows_it() {
     stored_rule("ask here");
 }
 
-fn unavailable_opening(named: bool, paused: bool) {
+#[derive(Clone, Copy, PartialEq)]
+enum Return {
+    Restart,
+    Resume,
+    Interrupted,
+}
+
+fn unavailable_opening(named: bool, when: Return, following: Option<&str>) {
+    let interrupted = when == Return::Interrupted;
+    let paused = when != Return::Restart;
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
-    let host = Orchard::start(&desk.place);
+    let (host, hold) = Orchard::start_and_hold_at(&desk.place, "create opens");
     agree(&host);
     let project = project(&host, &desk, PASSES);
     if named {
         let was = json!({"host":"github.com","repository":"tide/timer","branch":"main"});
         opens(&host, &project, &was, KIND);
     }
+    if let Some(action) = following {
+        let mut rule = rule_by_itself(&host, action);
+        if action == "comment" {
+            rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
+        }
+        host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    }
     allow(&host, &project, ("by_itself", false, false));
     let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
-    returned::leave_data_out(&host, &task, || pause(&host, &project));
+    if interrupted {
+        returned::finish_data(&host, &task, || hold.on());
+        hold.until_there();
+        pause(&host, &project);
+        hold.go_on();
+        until("interrupted", || {
+            host.task(&task)["changes"][0]["pullRequest"]["state"] == "half"
+        });
+        returned::leave_out(&host, &task);
+    } else {
+        returned::leave_data_out(&host, &task, || pause(&host, &project));
+    }
     if !paused {
         go_on(&host, &project);
     }
@@ -1216,7 +1243,11 @@ fn unavailable_opening(named: bool, paused: bool) {
     let fact = &lines[0]["fact"];
     assert_eq!(fact["kind"], "open", "{lines:?}");
     assert!(
-        text(&lines[0]["says"]).contains("opening a pull request can't be checked now"),
+        text(&lines[0]["says"]).contains(if interrupted {
+            "resume sending"
+        } else {
+            "opening a pull request can't be checked now"
+        }),
         "{lines:?}"
     );
     assert_eq!(
@@ -1228,10 +1259,23 @@ fn unavailable_opening(named: bool, paused: bool) {
     assert_eq!(host.refused(&path, &yes).0, 409);
     yes["effects"] = json!([{"kind":"finish","target":page["changes"][1]["afterApproval"]["endsWith"],"later":false,"then":[]}]);
     assert_eq!(host.refused(&path, &yes).0, 409);
+    if following.is_some() {
+        yes["effects"] = json!([fact]);
+        yes["effects"][0]["then"] = json!([]);
+        assert_eq!(host.refused(&path, &yes).0, 409, "{lines:?}");
+        yes["effects"] = json!([fact]);
+        yes["effects"][0]["then"][0]["shown"] = json!("another rule");
+        assert_eq!(host.refused(&path, &yes).0, 409, "{lines:?}");
+    }
     yes["effects"] = json!([fact]);
     host.tap(&path, &yes);
     assert!(desk.asked("create").is_empty());
     for action in ["open", "push"] {
+        assert_eq!(host.action_row(&task, action)["task"], "Can't tell");
+    }
+    if let Some(action) = following {
+        assert_eq!(fact["then"][0]["action"], action, "{lines:?}");
+        assert!(text(&lines[0]["says"]).contains(action), "{lines:?}");
         assert_eq!(host.action_row(&task, action)["task"], "Can't tell");
     }
     fs::write(&file, &was).unwrap();
@@ -1244,22 +1288,44 @@ fn unavailable_opening(named: bool, paused: bool) {
         Orchard::start(&desk.place)
     };
     until("the opening", || !desk.asked("create").is_empty());
+    if following == Some("merge") {
+        until("the new request merged", || desk.merges() == 1);
+    } else if following == Some("comment") {
+        until("the comment", || desk.comments() == 1);
+    }
     assert_eq!(desk.asked("create").len(), 1);
-    assert_eq!(host.action_row(&task, "open")["task"], "By itself");
+    if following.is_none() {
+        assert_eq!(host.action_row(&task, "open")["task"], "By itself");
+    }
     host.stop();
 }
 
 #[test]
 fn unavailable_opening_when_the_project_resumes() {
-    unavailable_opening(false, true);
+    unavailable_opening(false, Return::Resume, None);
 }
 
 #[test]
 fn unavailable_opening_when_the_host_restarts() {
-    unavailable_opening(true, false);
+    unavailable_opening(true, Return::Restart, None);
 }
 
 #[test]
 fn unavailable_opening_when_the_named_type_returns_before_resume() {
-    unavailable_opening(true, true);
+    unavailable_opening(true, Return::Resume, None);
+}
+
+#[test]
+fn unavailable_opening_names_the_merge_after_restart() {
+    unavailable_opening(true, Return::Restart, Some("merge"));
+}
+
+#[test]
+fn unavailable_opening_names_the_merge_after_an_interrupted_send() {
+    unavailable_opening(false, Return::Interrupted, Some("merge"));
+}
+
+#[test]
+fn unavailable_opening_names_other_automatic_actions() {
+    unavailable_opening(false, Return::Resume, Some("comment"));
 }

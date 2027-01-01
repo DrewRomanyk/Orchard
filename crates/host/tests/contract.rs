@@ -639,7 +639,32 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             }),
         ],
     );
-    add("Pausing", vec![json(&pausing())]);
+    let sending = |onto| SendingThen {
+        shown: SendingShown {
+            id: "s-1".into(),
+            tries: 1,
+        },
+        task_id: "t-1".into(),
+        title: "New menu".into(),
+        branch: "menu".into(),
+        repository: "cafe/shop".into(),
+        onto,
+    };
+    let mut resumes = pausing();
+    resumes.sendings = Some(vec![sending(None)]);
+    resumes.actions = Some(vec![WouldGoOn {
+        asks_again: None,
+        id: "line-1".into(),
+        about: "result-1".into(),
+        task_id: "t-1".into(),
+        title: "New menu".into(),
+        says: "Orchard can open a pull request from menu in cafe/shop.".into(),
+    }]);
+    add(
+        "SendingThen",
+        vec![json(&sending(None)), json(&sending(Some(3)))],
+    );
+    add("Pausing", vec![json(&pausing()), json(&resumes)]);
     add("Allowing", vec![json(&allowing())]);
     add("Archiving", vec![json(&archiving())]);
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);

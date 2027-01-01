@@ -57,9 +57,9 @@
                 "asked": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "lou" } },
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "pat" } },
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "max" } },
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-lou", "login": "lou" } },
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-pat", "login": "pat" } },
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-max", "login": "max" } },
                     {
                       "__typename": "ReviewRequestedEvent",
                       "createdAt": "2026-12-01T08:00:00Z",
@@ -68,7 +68,7 @@
                     {
                       "__typename": "ReviewRequestRemovedEvent",
                       "createdAt": "2026-12-02T08:00:00Z",
-                      "requestedReviewer": { "__typename": "User", "login": "pat" }
+                      "requestedReviewer": { "__typename": "User", "id": "user-pat", "login": "pat" }
                     }
                   ]
                 },
@@ -82,7 +82,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "__typename": "User", "login": "lou", "databaseId": 101 }
+                      "author": { "__typename": "User", "id": "user-lou", "login": "lou", "databaseId": 101 }
                     },
                     {
                       "fullDatabaseId": "2",
@@ -91,7 +91,7 @@
                       "submittedAt": "2026-12-02T07:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "__typename": "User", "login": "max", "databaseId": 102 }
+                      "author": { "__typename": "User", "id": "user-max", "login": "max", "databaseId": 102 }
                     }
                   ]
                 },
@@ -266,8 +266,8 @@
                 "asked": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "lou" } },
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-03T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "lou" } }
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-lou", "login": "lou" } },
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-03T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-lou", "login": "lou" } }
                   ]
                 },
                 "opinions": {
@@ -280,7 +280,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "__typename": "User", "login": "lou", "databaseId": 101 }
+                      "author": { "__typename": "User", "id": "user-lou", "login": "lou", "databaseId": 101 }
                     }
                   ]
                 },
@@ -446,11 +446,11 @@
                 "asked": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "lou" } },
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-lou", "login": "lou" } },
                     {
                       "__typename": "ReviewRequestedEvent",
                       "createdAt": "2026-12-01T08:00:00Z",
-                      "requestedReviewer": { "__typename": "Team", "combinedSlug": "cafe/kitchen" }
+                      "requestedReviewer": { "__typename": "Team", "id": "team-kitchen", "combinedSlug": "cafe/kitchen" }
                     }
                   ]
                 },
@@ -464,7 +464,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
-                      "author": { "__typename": "User", "login": "lou", "databaseId": 101 }
+                      "author": { "__typename": "User", "id": "user-lou", "login": "lou", "databaseId": 101 }
                     }
                   ]
                 },
@@ -633,12 +633,17 @@
                     {
                       "__typename": "ReviewRequestedEvent",
                       "createdAt": "2026-12-01T08:00:00Z",
-                      "requestedReviewer": { "__typename": "Team", "combinedSlug": "cafe/kitchen" }
+                      "requestedReviewer": { "__typename": "Team", "id": "team-kitchen", "combinedSlug": "cafe/kitchen" }
                     },
                     {
                       "__typename": "ReviewRequestedEvent",
                       "createdAt": "2026-12-01T08:00:00Z",
-                      "requestedReviewer": { "__typename": "Team", "combinedSlug": "cafe/bar" }
+                      "requestedReviewer": { "__typename": "User", "id": "other-lou", "login": "lou" }
+                    },
+                    {
+                      "__typename": "ReviewRequestedEvent",
+                      "createdAt": "2026-12-01T08:00:00Z",
+                      "requestedReviewer": { "__typename": "Team", "id": "team-bar", "combinedSlug": "cafe/bar" }
                     }
                   ]
                 },
@@ -652,7 +657,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "__typename": "User", "login": "lou", "databaseId": 101 }
+                      "author": { "__typename": "User", "id": "user-lou", "login": "lou", "databaseId": 101 }
                     }
                   ]
                 },
@@ -676,7 +681,10 @@
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "behalf": {
                   "pageInfo": { "hasNextPage": false },
-                  "nodes": [{ "fullDatabaseId": "1", "onBehalfOf": { "pageInfo": { "hasNextPage": false }, "nodes": [{ "combinedSlug": "cafe/kitchen" }] } }]
+                  "nodes": [{ "fullDatabaseId": "1", "onBehalfOf": { "pageInfo": { "hasNextPage": false }, "nodes": [
+                    { "id": "team-kitchen", "combinedSlug": "cafe/chefs" },
+                    { "id": "other-team", "combinedSlug": "cafe/bar" }
+                  ] } }]
                 }
               }
             }
@@ -718,7 +726,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 0,
-              "asked_without_approval": 1,
+              "asked_without_approval": 2,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -758,7 +766,7 @@
               ],
               "awaited": [],
               "conversations": [],
-              "unapproved": ["cafe/bar"],
+              "unapproved": ["lou", "cafe/bar"],
               "chain": [
                 {
                   "number": 12,
@@ -835,7 +843,7 @@
                 "asked": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
-                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "login": "lou" } },
+                    { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": { "__typename": "User", "id": "user-lou", "login": "lou" } },
                     { "__typename": "ReviewRequestedEvent", "createdAt": "2026-12-01T08:00:00Z", "requestedReviewer": null }
                   ]
                 },
@@ -849,7 +857,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "__typename": "User", "login": "lou", "databaseId": 101 }
+                      "author": { "__typename": "User", "id": "user-lou", "login": "lou", "databaseId": 101 }
                     }
                   ]
                 },
@@ -1017,7 +1025,7 @@
                     {
                       "__typename": "ReviewRequestedEvent",
                       "createdAt": "2026-12-01T08:00:00Z",
-                      "requestedReviewer": { "__typename": "Team", "combinedSlug": "cafe/kitchen" }
+                      "requestedReviewer": { "__typename": "Team", "id": "team-kitchen", "combinedSlug": "cafe/kitchen" }
                     }
                   ]
                 },
@@ -1031,7 +1039,7 @@
                       "submittedAt": "2026-12-02T08:00:00Z",
                       "authorCanPushToRepository": true,
                       "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
-                      "author": { "__typename": "User", "login": "lou", "databaseId": 101 }
+                      "author": { "__typename": "User", "id": "user-lou", "login": "lou", "databaseId": 101 }
                     }
                   ]
                 },

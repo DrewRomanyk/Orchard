@@ -196,6 +196,7 @@ pub struct CreateRule {
 /// it is still the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToCreate {
+    pub kind: String,
     pub project: String,
     pub task: String,
     /// The change of the task that the result is of.
@@ -694,7 +695,7 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
 /// when they accepted that result. Both are of the one clock. Every step that a right takes asks this and
 /// [`needs`], and nothing else.
 const RIGHTS: &str = "SELECT * FROM (
-    SELECT t.space, t.project, t.task, t.line, t.result, t.files, t.turn, a.number, a.who,
+    SELECT t.space, t.project, t.task, t.line, t.result, t.files, t.turn, a.number, a.kind, a.who,
         max(coalesce(a.turn,0), coalesce((SELECT max(n.back) FROM create_wishes n
             WHERE n.space=t.space AND n.line=t.line),0),
             coalesce((SELECT max(e.ended_at) FROM needs_person e WHERE e.space=t.space
@@ -726,6 +727,7 @@ fn may(row: &SqliteRow, wish: Option<&WishView>, accepting: bool) -> Result<Opti
         return Ok(None);
     }
     Ok(Some(ToCreate {
+        kind: row.try_get("kind")?,
         project: row.try_get("project")?,
         task: row.try_get("task")?,
         line: row.try_get("line")?,

@@ -5,7 +5,7 @@
 use orchard_core::{
     artifact::{Value, Values},
     merging::Place,
-    merging::confirmed::{Changed, Next, Progress, Reading, Repository, Reviewed, Step},
+    merging::confirmed::{Changed, Next, Progress, Reading, Repository, Reviewed, Step, Waiting},
 };
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -265,7 +265,7 @@ impl Confirmation {
         progress: Progress,
     ) -> Result<Next> {
         let Some(basis) = at.read(tx, space).await? else {
-            return Ok(Next::Wait);
+            return Ok(Next::Wait(Waiting::Evidence));
         };
         let design = basis.design.to_string();
         let reviewed = Reviewed {
@@ -288,12 +288,12 @@ impl Confirmation {
         }
         let now = holds::says_now(tx, space, at.artifact).await?;
         let Some(repository) = repository(&now, &at.target.base) else {
-            return Ok(Next::Wait);
+            return Ok(Next::Wait(Waiting::Reading));
         };
         let kind = ("orchard/pull-request", at.kind);
         let input = at.target.input(Step::Merge);
         if !holds::merges(kind, "merge", &input) {
-            return Ok(Next::Wait);
+            return Ok(Next::Wait(Waiting::Kind));
         }
         let merging = self.merging(&basis, at.kind, &now);
         let next = self.expected().next(
@@ -306,7 +306,7 @@ impl Confirmation {
             }),
         );
         if matches!(next, Next::Start(_)) && basis.paused {
-            return Ok(Next::Wait);
+            return Ok(Next::Wait(Waiting::Paused));
         }
         Ok(next)
     }

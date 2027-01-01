@@ -174,8 +174,7 @@ impl Orchard {
         }
         let room = self.take_room(0);
         let room = room.map_err(|lack| failed(format!("{}.", lack.words())))?;
-        let mut policy = self.tools.policy(&account);
-        policy.provider_allowed &= self.tools.why_not_start(&account.id).is_none();
+        let policy = self.reader_policy(&account);
         Ok(Ready {
             text,
             policy,
@@ -186,6 +185,12 @@ impl Orchard {
             room,
             rest,
         })
+    }
+
+    fn reader_policy(&self, account: &AccountView) -> RoutePolicy {
+        let mut policy = self.tools.policy(account);
+        policy.provider_allowed &= self.tools.why_not_start(&account.id).is_none();
+        policy
     }
 
     pub(super) async fn reader_can_begin(

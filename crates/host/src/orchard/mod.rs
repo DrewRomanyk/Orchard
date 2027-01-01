@@ -62,6 +62,7 @@ mod readers;
 mod reading;
 mod repair;
 mod resolve_start;
+mod resume;
 mod review_requests;
 mod review_text;
 mod reviews;

@@ -1715,6 +1715,166 @@ async fn has_yes(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<bool> {
     Ok(needs_since(tx, row, Some(yes)).await?.is_none())
 }
 
+/// The next step still depends on fresh readings. Only an increase and its
+/// log reader wait for Resume. A crossed limit turns the flag off even in a pause.
+pub struct FlagAfterPause {
+    pub id: String,
+    pub shown: String,
+    pub task: String,
+    pub title: String,
+    pub to: f64,
+    pub moves: bool,
+    pub reads: bool,
+    pub waits: orchard_core::rollout::WaitFor,
+    pub reader_limited: bool,
+    pub reader_busy: bool,
+}
+
+async fn reader_kept(tx: &mut SqliteConnection, row: &SqliteRow, reader: &Reader) -> Result<bool> {
+    let task = About::Task(row.try_get("task")?);
+    Ok(reader.kept
+        || needs_person::held(tx, row.try_get("space")?, Action::Start, task)
+            .await?
+            .is_some())
+}
+
+struct State {
+    last: Option<(i64, Tried)>,
+    stood: At,
+    lost: bool,
+    reader: Option<Reader>,
+    logs: Logs,
+}
+
+async fn state(
+    tx: &mut SqliteConnection,
+    row: &SqliteRow,
+    schedule: &Schedule,
+    now: i64,
+) -> Result<State> {
+    let (space, id) = (row.try_get("space")?, row.try_get("id")?);
+    let last = last_move(tx, space, id).await?;
+    let mut stood = at_of(row)?;
+    // A setting that is newer than the yes takes it away.
+    let lost = stood.next && !has_yes(tx, row).await?;
+    stood.next &= !lost;
+    let reader = Reader::read(tx, space, id).await?;
+    let mut logs = match (&reader, &schedule.logs) {
+        (Some(reader), Some(logs)) => {
+            let step = (stood.share, stood.since);
+            reader.known(tx, step, logs.most, now).await?
+        }
+        _ => Logs::default(),
+    };
+    logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
+    Ok(State {
+        last,
+        stood,
+        lost,
+        reader,
+        logs,
+    })
+}
+
+/// What the Host knows without fetching a log or running a program.
+pub struct PauseFlag {
+    pub id: String,
+    pub turn: i64,
+    pub digest: String,
+    pub now: i64,
+    pub reader: Option<orchard_core::RoutePolicy>,
+}
+
+pub(crate) async fn after_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    artifact: &crate::PauseArtifact,
+    flag: &PauseFlag,
+) -> Result<Option<FlagAfterPause>> {
+    let Some(row) = row(tx, space, &flag.id).await? else {
+        return Ok(None);
+    };
+    if row.try_get::<&str, _>("project")? != project
+        || row.try_get::<&str, _>("artifact")? != artifact.id
+        || row.try_get::<i64, _>("turn")? != flag.turn
+        || row.try_get::<Option<&str>, _>("ended")?.is_some()
+    {
+        // This schedule ended or the Host saw a different turn.
+        return Ok(None);
+    }
+    let unread = match drafted(tx, space, &artifact.id, &artifact.kind).await? {
+        Drafted::Still | Drafted::Unapproved | Drafted::Untold => return Ok(None),
+        Drafted::Unknown => true,
+        Drafted::No => false,
+    };
+    let schedule = schedule_of(row.try_get("schedule")?)?;
+    let State {
+        last,
+        stood,
+        reader,
+        logs,
+        ..
+    } = state(tx, &row, &schedule, flag.now).await?;
+    let (share, as_agreed) = match flag_ends::observation(&row)? {
+        flag_ends::Observation::Present => observed(&row)?,
+        // As in `there`, an unread flag is not evidence of a manual change.
+        flag_ends::Observation::Gone
+        | flag_ends::Observation::AwaitingLook
+        | flag_ends::Observation::Unknown(_) => (None, true),
+    };
+    let given = Now {
+        now: flag.now,
+        at: stood,
+        logs,
+        share,
+        as_agreed,
+        live: &live_now(tx, &row, share.is_some_and(|s| schedule.after(s).is_none())).await?,
+        numbers: &measured_of(row.try_get("measured")?)?,
+        hold: match held(tx, &row, &flag.digest).await? {
+            Yes(()) => None,
+            No(why) | Unknown(why) => Some(why),
+        },
+        tried: last.map(|(_, tried)| tried),
+        off: may_turn_off(&row, &flag.digest)?,
+    };
+    let Some(step) = orchard_core::rollout::after_pause(&schedule, &given) else {
+        return Ok(None);
+    };
+    let mut reader_limited = false;
+    let mut reader_busy = false;
+    if step.reads {
+        let (Some(reader), Some(policy)) = (reader, flag.reader) else {
+            return Ok(None);
+        };
+        if reader_kept(tx, &row, &reader).await? {
+            return Ok(None);
+        }
+        match reader.may_dispatch(tx, project, policy).await? {
+            Ok(()) => {}
+            Err(log_readers::Stop::Limit) => reader_limited = true,
+            Err(log_readers::Stop::Busy) => reader_busy = true,
+            Err(log_readers::Stop::Blocked(_)) => return Ok(None),
+        }
+    }
+    Ok(Some(FlagAfterPause {
+        id: flag.id.clone(),
+        shown: on_screen(&row)?,
+        task: row.try_get("task")?,
+        title: row.try_get("title")?,
+        to: step.to,
+        moves: step.moves,
+        reads: step.reads,
+        waits: if unread {
+            orchard_core::rollout::WaitFor::Flag
+        } else {
+            step.waits
+        },
+        reader_limited,
+        reader_busy,
+    }))
+}
+
 /// A rollout with a step that waited for the owner only because a person opens flags there, whatever else
 /// is in its way now.
 #[derive(Clone, Debug, PartialEq)]
@@ -1982,6 +2142,16 @@ struct There {
     version: String,
     share: Option<f64>,
     as_agreed: bool,
+}
+
+fn may_turn_off(row: &SqliteRow, digest: &str) -> Result<Off> {
+    Ok(
+        if row.try_get("off_by_owner")? || off_of(row.try_get("digest")?) == off_of(digest) {
+            Off::Agreed
+        } else {
+            Off::Changed
+        },
+    )
 }
 
 /// The part of [`MayMove::digest`] about turning it off.
@@ -2425,20 +2595,13 @@ impl Store {
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
-        let last = last_move(&mut tx, space, looked.rollout).await?;
-        let mut stood = at_of(&row)?;
-        // A setting that is newer than the yes takes it away.
-        let lost = stood.next && !has_yes(&mut tx, &row).await?;
-        stood.next &= !lost;
-        let reader = Reader::read(&mut tx, space, looked.rollout).await?;
-        let mut logs = match (&reader, &schedule.logs) {
-            (Some(reader), Some(logs)) => {
-                let step = (stood.share, stood.since);
-                reader.known(&mut tx, step, logs.most, now).await?
-            }
-            _ => Logs::default(),
-        };
-        logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
+        let State {
+            last,
+            stood,
+            lost,
+            reader,
+            logs,
+        } = state(&mut tx, &row, &schedule, now).await?;
         let reports = looked.measured.unwrap_or_default();
         let values: Vec<_> = reports
             .iter()
@@ -2462,9 +2625,7 @@ impl Store {
             tried: last.map(|(_, tried)| tried),
             off: match looked.way {
                 None => Off::Impossible,
-                Some(_) if row.try_get("off_by_owner")? => Off::Agreed,
-                Some(_) if off_of(row.try_get("digest")?) == off_of(looked.digest) => Off::Agreed,
-                Some(_) => Off::Changed,
+                Some(_) => may_turn_off(&row, looked.digest)?,
             },
         };
         if looked.measured.is_none()
@@ -2477,22 +2638,17 @@ impl Store {
         let mut reading = None;
         // A log reader cannot be started by hand. Give the owner the step instead, before
         // fetching the log. Taking the setting away does not answer that question.
-        if let (Next::Reads(to), Some(reader)) = (&said, &reader) {
-            let task = About::Task(row.try_get("task")?);
-            if reader.kept
-                || needs_person::held(&mut tx, space, Action::Start, task)
-                    .await?
-                    .is_some()
-            {
-                if !reader.kept {
-                    sqlx::query("UPDATE log_readers SET kept=1 WHERE space=? AND rollout=?")
-                        .bind(space)
-                        .bind(looked.rollout)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-                said = Next::Asks(Ask::LogsUnknown(*to));
+        if let (Next::Reads(to), Some(reader)) = (&said, &reader)
+            && reader_kept(&mut tx, &row, reader).await?
+        {
+            if !reader.kept {
+                sqlx::query("UPDATE log_readers SET kept=1 WHERE space=? AND rollout=?")
+                    .bind(space)
+                    .bind(looked.rollout)
+                    .execute(&mut *tx)
+                    .await?;
             }
+            said = Next::Asks(Ask::LogsUnknown(*to));
         }
         if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
             said = Next::Stands(Why::LogsAreFetched);

@@ -1918,11 +1918,15 @@ test("a pull request says in one line what it waits for, with its checks and rev
 });
 
 test("a flag has its share in one line, and one next action", async ({ page, orchard }) => {
+  const flag = orchard.mock.artifacts.get("art-flag");
+  flag.fields.find((field) => field.name === "variant_shares")!.value = JSON.stringify({ new: 15, classic: null });
   await orchard.open(FLAG);
   const overview = page.getByRole("region", { name: "Artifact overview" });
   await expect(overview.getByRole("status")).toHaveText("15% live · up from 5%");
   await expect(overview.getByRole("button", { name: "Switch the flag…" })).toBeVisible();
   await expect(page.getByLabel("How it is now")).not.toContainText("Share that gets");
+  await expect(page.getByLabel("How it is now")).not.toContainText("Share by variant");
+  await expect(overview).not.toContainText('"classic":null');
 });
 
 test("the place in the head of an artifact ends a line only behind a slash", async ({ page, orchard }) => {

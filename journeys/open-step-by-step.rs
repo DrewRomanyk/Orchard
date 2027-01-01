@@ -2384,6 +2384,186 @@ async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Resu
     Ok(())
 }
 
+impl Menu {
+    async fn paused_flag(&self, pause: i64) -> Result<orchard_store::AfterPause> {
+        use orchard_store::{PauseArtifact, PauseFlag};
+        let view = self.view().await?;
+        let artifact = PauseArtifact {
+            id: self.flag.clone(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id,
+                turn: view.turn,
+                digest: self.digest.into(),
+                now: self.now,
+                reader: None,
+            }],
+        };
+        self.desk
+            .store
+            .after_pause("home", &self.desk.project, pause, &[artifact], self.now)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn resume_leaves_the_release_question_to_the_owner() -> Result<()> {
+    for named in [false, true] {
+        let mut menu = if named {
+            named_menu("page", "ask me", &block(STEPS)).await?
+        } else {
+            let mut menu =
+                Menu::designed(&design(&block(STEPS).replace("production", "ask me"))).await?;
+            done(menu.approve(1, 1, 0, true).await?);
+            menu
+        };
+        assert!(matches!(menu.tick().await?, Next::Stands(_)));
+        let store = &menu.desk.store;
+        let project = &menu.desk.project;
+        done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+        let page = menu.paused_flag(1).await?;
+        done(store.go_on(tap(), project, 1, &[]).await?);
+        if named {
+            merge_first_two(&mut menu).await?;
+        } else {
+            menu.merge().await?;
+        }
+        assert!(matches!(menu.later(DAY).await?, Next::Asks(Ask::IsLive(_))));
+        assert!(menu.wrote.is_empty());
+        assert!(page.flags.is_empty(), "named: {named}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_checks_for_a_newer_design_behind_a_retry() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let moved = menu.begins().await?;
+    menu.ends(&moved, ActionState::Refused).await?;
+    assert!(matches!(menu.tick().await?, Next::Stands(Why::TriesAt(_))));
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    assert_eq!(menu.paused_flag(1).await?.flags.len(), 1);
+    done(
+        store
+            .revise(tap(), &menu.task, &design(&block(OTHER_STEPS)), 1)
+            .await?,
+    );
+    assert!(menu.paused_flag(1).await?.flags.is_empty());
+    done(store.go_on(tap(), project, 1, &[]).await?);
+    assert_eq!(
+        menu.later(HOUR).await?,
+        Next::Stands(Why::Hold(Hold::NewerDesign))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_lists_a_retry_until_the_schedule_needs_the_owner() -> Result<()> {
+    use orchard_core::rollout::WaitFor;
+    let mut menu = Menu::open().await?;
+    for attempt in 1..=3 {
+        let moved = menu.begins().await?;
+        menu.ends(&moved, ActionState::Refused).await?;
+        menu.tick().await?;
+        let store = &menu.desk.store;
+        let project = &menu.desk.project;
+        let pause = attempt;
+        done(
+            store
+                .pause(tap(), project, attempt - 1, Running::MayFinish)
+                .await?,
+        );
+        let page = menu.paused_flag(pause).await?;
+        if attempt < 3 {
+            assert_eq!(page.flags.len(), 1);
+            assert_eq!(page.flags[0].waits, WaitFor::Retry);
+        } else {
+            assert!(page.flags.is_empty());
+        }
+        done(store.go_on(tap(), project, pause, &[]).await?);
+        menu.now += HOUR;
+    }
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::CannotMove));
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_leaves_a_scheduled_flag_to_its_schedule() -> Result<()> {
+    use orchard_core::artifact::{Choice, Who};
+    use orchard_store::{ChosenOver, PauseArtifact};
+    let menu = Menu::at_ten().await?;
+    let mut kind = flags();
+    kind.acts.get_mut("turn_off").unwrap().who = Some(ChosenOver {
+        choice: Choice {
+            who: Who::ByItself,
+            conditions: vec![],
+            input: BTreeMap::new(),
+            every_hours: None,
+            ready: None,
+            again: None,
+        },
+        says: "Turn it off".into(),
+        by: "owner".into(),
+        at: 5,
+    });
+    let artifact = PauseArtifact {
+        id: menu.flag.clone(),
+        kind,
+        places: vec![],
+        flags: vec![],
+    };
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(
+        store
+            .agree_to_kind(tap(), "file", "files", &BTreeMap::new())
+            .await?,
+    );
+    let flag = store.artifact("home", &menu.flag).await?.unwrap().artifact;
+    let link = &flag.links[0];
+    let access = store
+        .link_access("home", &menu.flag, &menu.task, &artifact.kind)
+        .await?
+        .unwrap();
+    let grant = orchard_store::AccessChange {
+        link: link.id.clone(),
+        number: link.number,
+        shown: access.shown,
+        action: "change".into(),
+        allow: true,
+    };
+    done(
+        store
+            .set_access(tap(), &grant, &artifact.kind, menu.now)
+            .await?,
+    );
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    let page = async || {
+        store
+            .after_pause(
+                "home",
+                project,
+                1,
+                std::slice::from_ref(&artifact),
+                menu.now,
+            )
+            .await
+    };
+    assert!(page().await?.rules.is_empty());
+    done(menu.leaves().await?);
+    let rules = page().await?.rules;
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].1.rule.action, "turn_off");
+    assert!(
+        rules[0].1.without_owner() && rules[0].1.may.is_ok(),
+        "{rules:?}"
+    );
+    Ok(())
+}
+
 /// Neither a rule of the owner nor an agent with one, for as long as Orchard moves it.
 #[tokio::test]
 async fn nobody_else_moves_a_flag_with_a_schedule() -> Result<()> {

@@ -1,5 +1,13 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
+use orchard_core::{
+    artifact::{No, Who},
+    merging::{
+        Merging,
+        confirmed::{Next, Step, Waiting},
+    },
+    resume::{Forecast, InProject},
+};
 use std::collections::BTreeSet;
 
 use orchard_core::{Pace, lead::Skip, needs_person::Action};
@@ -17,6 +25,80 @@ use crate::{
     tasks::project_of,
     values::json,
 };
+
+/// What this project's pause alone keeps from going ahead without another tap.
+#[derive(Default)]
+pub struct AfterPause {
+    pub retries: Vec<crate::SendingView>,
+    pub flags: Vec<crate::FlagAfterPause>,
+    pub openings: Vec<crate::ToCreate>,
+    pub rules: Vec<(String, crate::RuleHere, Forecast)>,
+    pub confirmed: Vec<(String, String, Step, Forecast)>,
+}
+
+/// A source hold can disappear at the next reading. The owner's hold
+/// applies to every card for the change and needs a tap to release.
+async fn in_project(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    merging: Merging,
+) -> Result<InProject> {
+    let held = merging == Merging::Held && crate::holds::hold_on(tx, space, id).await?.is_some();
+    let opposed = if merging == Merging::Opposed {
+        let version: String =
+            sqlx::query_scalar("SELECT version FROM artifacts WHERE space=? AND id=?")
+                .bind(space)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        crate::holds::in_orchard(tx, (space, id), &version, None)
+            .await?
+            .0
+            .opposed
+    } else {
+        false
+    };
+    Ok(InProject { held, opposed })
+}
+
+fn rule_forecast(one: &crate::RuleHere, here: InProject) -> Forecast {
+    use crate::RuleAccess;
+    use Forecast::{NotAutomatic, Now, When};
+    if one.rule.choice.who != Who::ByItself || one.came_back.is_some() || one.needs.is_some() {
+        return NotAutomatic;
+    }
+    match one.access {
+        RuleAccess::Allowed => {}
+        RuleAccess::Owner if one.standing.unplaced => {}
+        RuleAccess::Owner
+        | RuleAccess::Needs(_)
+        | RuleAccess::ApproveFirst(_)
+        | RuleAccess::Ended(_)
+        | RuleAccess::PossibleMerge { .. }
+        | RuleAccess::EndsDraft => return NotAutomatic,
+    }
+    match &one.may {
+        Ok(_) if one.asked_owner && !one.asks_anew => When("there is a new version"),
+        Ok(_) => Now,
+        Err(why) => {
+            let input = if let No::Input(name) = why {
+                one.rule.choice.input.get(name)
+            } else {
+                None
+            };
+            here.rule(why, one.standing.unplaced, input)
+        }
+    }
+}
+
+/// Where an action can run, including the draft and ready forms of a pull request.
+pub struct PauseArtifact {
+    pub id: String,
+    pub kind: crate::OfKind,
+    pub places: Vec<crate::OfKind>,
+    pub flags: Vec<crate::PauseFlag>,
+}
 
 /// What the owner reads of a run that a pause ended.
 pub const ENDED_BY_PAUSE: &str = "Stopped because you paused its project.";
@@ -166,6 +248,105 @@ impl Store {
     /// got ready meanwhile. The page shows it before the tap.
     pub async fn starts_when_it_goes_on(&self, space: &str, project: &str) -> Result<Vec<ToStart>> {
         only_paused(&mut *self.0.begin().await?, space, project).await
+    }
+
+    /// Ask the same questions as the workers, with just this pause lifted. Roll back the
+    /// preview, including any change notices, before showing the answer.
+    pub async fn after_pause(
+        &self,
+        space: &str,
+        project: &str,
+        pause: i64,
+        artifacts: &[PauseArtifact],
+        now: i64,
+    ) -> Result<AfterPause> {
+        let mut tx = self.write().await?;
+        let half: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT s.task, s.id, s.tries FROM sendings s
+             JOIN tasks t ON t.space=s.space AND t.id=s.task
+             JOIN lines l ON l.space=s.space AND l.id=s.line
+             WHERE s.space=? AND t.project=? AND s.state='half' AND s.let_be=0
+               AND l.out_by IS NULL ORDER BY s.rowid",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ended = sqlx::query(
+            "UPDATE pauses SET ended_at=at, ended_by='preview'
+             WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(pause)
+        .execute(&mut *tx)
+        .await?;
+        let mut all = AfterPause::default();
+        if ended.rows_affected() == 1 {
+            for (task, id, tries) in half {
+                all.retries
+                    .extend(Self::resume_in(&mut tx, space, &task, (&id, tries)).await?);
+            }
+            all.openings = crate::wishes::due(&mut tx, space, None, None).await?;
+            all.openings.retain(|one| one.project == project);
+            for artifact in artifacts {
+                let PauseArtifact {
+                    id,
+                    kind,
+                    places,
+                    flags,
+                } = artifact;
+                for flag in flags {
+                    all.flags.extend(
+                        crate::rollouts::after_pause(&mut tx, space, project, artifact, flag)
+                            .await?,
+                    );
+                }
+                // A schedule owns the flag. The rule dispatcher refuses it with HasSchedule.
+                if crate::rollouts::is_moved(&mut tx, space, id).await? {
+                    continue;
+                }
+                let here = Self::rules_here_in(&mut tx, space, id, kind, now).await?;
+                for one in here.into_iter().filter(|one| one.rule.project == project) {
+                    let facts = in_project(&mut tx, space, id, one.standing.merging).await?;
+                    let when = rule_forecast(&one, facts);
+                    if when != Forecast::NotAutomatic {
+                        all.rules.push((id.clone(), one, when));
+                    }
+                }
+                if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
+                    && yes.ended.is_none()
+                    && project_of(&mut tx, space, &yes.task).await?.as_deref() == Some(project)
+                {
+                    let at = crate::ReviewAt {
+                        task: &yes.task,
+                        artifact: id,
+                        sending: &yes.sending,
+                        result: &yes.result,
+                        target: &yes.target,
+                        kind,
+                        places,
+                    };
+                    let next = yes.next(&mut tx, space, &at, yes.progress).await?;
+                    // Missing evidence can return. A known different head has no confirmation.
+                    if next == Next::Wait(Waiting::Evidence) && sqlx::query_scalar::<_,bool>(
+                        "SELECT version<>? AND why IS NULL AND read_at IS NOT NULL FROM artifacts WHERE space=? AND id=?"
+                    ).bind(&yes.target.head).bind(space).bind(id).fetch_one(&mut *tx).await? {
+                        continue;
+                    }
+                    let facts = if let Next::Wait(Waiting::Merge(why)) = next {
+                        in_project(&mut tx, space, id, why).await?
+                    } else {
+                        InProject::default()
+                    };
+                    if let Some((step, when)) = facts.confirmed(next) {
+                        all.confirmed.push((id.clone(), yes.task, step, when));
+                    }
+                }
+            }
+        }
+        tx.rollback().await?;
+        Ok(all)
     }
 
     /// End the pause with this number. `starts` is what [`Store::starts_when_it_goes_on`] gave, each

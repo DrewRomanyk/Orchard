@@ -1575,12 +1575,57 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
                 assert!(why.contains("This project was paused"), "{point}: {why}");
                 assert!(why.contains(there), "{point}: {why}");
                 stays_so(&orchard, &desk, &task);
+                let page = orchard.get(&format!("/api/projects/{project}/pause"));
+                assert_eq!(
+                    page["sendings"],
+                    json!([{
+                        "shown": half["shown"], "taskId": task, "title": "Alarms",
+                        "repository": "tide/timer", "branch": half["branch"]
+                    }]),
+                    "{point}: {page}"
+                );
                 go_on(&orchard, &project);
                 let sent = desk.is_there_once(&orchard, &task);
                 assert_eq!(sent["shown"]["tries"], 3, "{sent}");
             });
         }
     });
+}
+
+#[test]
+fn taking_back_the_right_while_paused_stops_the_first_send_too() {
+    let (desk, orchard, project, _hold) = held_by_right("create opens");
+    let (task, path, mut body) = last_of(&orchard, &project);
+    body.as_object_mut().unwrap().remove("sends");
+    pause(&orchard, &project);
+    body["effects"] = effects(&orchard.task(&task), "accept");
+    orchard.tap(&path, &body);
+    let page = || orchard.get(&format!("/api/projects/{project}/pause"));
+    assert_eq!(page()["actions"][0]["taskId"], task);
+    take_back(&orchard, &project);
+    assert_eq!(page()["actions"], Value::Null);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    assert!(desk.asked("create").is_empty());
+}
+
+#[test]
+fn the_pause_lists_only_what_the_right_still_sends() {
+    let (desk, orchard, project, hold) = held_by_right("create opens");
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    accept_all(&orchard, &task);
+    hold.until_there();
+    pause(&orchard, &project);
+    hold.go_on();
+    let half = ended(&orchard, &task, 1);
+    let page = || orchard.get(&format!("/api/projects/{project}/pause"));
+    assert_eq!(page()["sendings"][0]["shown"], half["shown"]);
+    take_back(&orchard, &project);
+    assert_eq!(page()["sendings"], Value::Null);
+    go_on(&orchard, &project);
+    stays_so(&orchard, &desk, &task);
+    assert_eq!(orchard.task(&task)["pullRequest"]["shown"], half["shown"]);
 }
 
 /// A pause or a right that ended is not about the owner's own tap. That they do not want this work any
@@ -2625,6 +2670,16 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
         orchard.tap(&path, &body);
         if row["paused"] == true {
             assert!(desk.asked("create").is_empty());
+            let page = orchard.get(&format!("/api/projects/{project}/pause"));
+            let actions = &page["actions"];
+            assert_eq!(actions.as_array().map(Vec::len), Some(1), "{page}");
+            assert_eq!(actions[0]["taskId"], task);
+            assert_eq!(actions[0]["title"], shown["title"]);
+            assert!(
+                text(&actions[0]["says"]).contains("open a pull request"),
+                "{page}"
+            );
+            assert!(text(&actions[0]["says"]).contains("tide/timer"), "{page}");
             go_on(&orchard, &project);
         }
         if offline && opens {

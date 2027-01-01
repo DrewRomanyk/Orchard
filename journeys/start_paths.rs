@@ -91,7 +91,7 @@ pub const WAYS: &[(&str, Way)] = &[
     ("store/artifact_links::continue_awaited", NEWS),
     ("store/limits::go_on_after_limit", LIMIT),
     ("store/log_readers::may_ever", LOGS),
-    ("store/log_readers::may_begin", LOGS),
+    ("store/log_readers::may_dispatch", LOGS),
     ("store/log_readers::begin", LOGS),
     ("store/leads::may_take", LEAD),
     ("store/leads::start_lead", LEAD),

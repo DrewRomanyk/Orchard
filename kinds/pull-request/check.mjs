@@ -260,6 +260,28 @@ async function play(step, folder = HERE, reply = { yes: true }, prepared = reply
 
 async function playCase(name, folder) {
   const steps = read(name).steps;
+  if (name === "asked.json") {
+    const renamed = structuredClone(steps[0]);
+    const first = renamed.outside[0].body.data.node;
+    first.asked.nodes[0].requestedReviewer.login = "formerly-lou";
+    first.asked.nodes.at(-1).requestedReviewer.login = "formerly-pat";
+    steps.push(renamed);
+    const hidden = structuredClone(steps[5]);
+    hidden.outside[1].body.data.node.behalf.nodes[0].onBehalfOf.nodes = [];
+    steps.push(hidden);
+    for (const missing of ["request", "author", "team", "review"]) {
+      const step = structuredClone(steps[missing === "request" || missing === "author" ? 0 : 3]);
+      const pr = step.outside[0].body.data.node;
+      if (missing === "request") delete pr.asked.nodes[0].requestedReviewer.id;
+      if (missing === "author") delete pr.opinions.nodes[0].author.id;
+      if (missing === "team") step.outside[1].body.data.node.behalf.nodes[0].onBehalfOf.nodes[0].id = null;
+      if (missing === "review") step.outside[1].body.data.node.behalf.nodes[0].fullDatabaseId = null;
+      const { reading } = step.answers[0];
+      reading.fields.asked_without_approval = null;
+      delete reading.data.unapproved;
+      steps.push(step);
+    }
+  }
   if (name === "merge.json") {
     // The extra look at failed checks may be the only one that sees the hold.
     const held = structuredClone(steps.find(({ ask, answers }) => ask.input.despite && answers[0].did));
@@ -318,6 +340,9 @@ const FAULTS = [
   ["two-servers.json", "github.mjs", "if (!signedIn(host)) throw new Refused(signIn(host));", ""],
   ["token.json", "github.mjs", ', redirect: "manual"', ""],
   ["token.json", "github.mjs", '.replaceAll(token, "…")', ""],
+  ["asked.json", "look.mjs", "last.set(one.id,", "last.set(one.login ?? one.combinedSlug,"],
+  ["asked.json", "look.mjs", "author.id === one.id", "author.login === one.login"],
+  ["asked.json", "look.mjs", "one.id === team.id", "one.combinedSlug === team.combinedSlug"],
   ["asked.json", "look.mjs", " && submittedAt > at", ""],
   ["asked.json", "look.mjs", "if (!one) return null;", "if (!one) continue;"],
   ["asked.json", "look.mjs", 'if (one.__typename !== "Bot") ', ""],

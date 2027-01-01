@@ -1270,7 +1270,7 @@ impl Orchard {
             );
             let mut then = vec![];
             if kind == AcceptanceKind::Open {
-                for step in self.openings(task, &project, None).await?.1 {
+                for step in self.following_resume(task, &project, what).await? {
                     says.push_str(" and ");
                     says.push_str(&step.title);
                     then.push(step.fact);
@@ -1316,14 +1316,35 @@ impl Orchard {
                 effect
             } else {
                 // An unavailable type can return while the right still stands.
+                let mut says =
+                    "Your rule for opening a pull request can't be checked now. It may act later."
+                        .to_owned();
+                if !opening.1.is_empty() {
+                    says.push_str(" Orchard may then ");
+                    says.push_str(
+                        &opening
+                            .1
+                            .iter()
+                            .map(|one| one.title.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" and "),
+                    );
+                    says.push('.');
+                }
                 AcceptanceEffect {
-                    says: "Your rule for opening a pull request can't be checked now. It may act later.".into(),
+                    says,
                     rules: None,
                     fact: AcceptanceFact {
                         kind: AcceptanceKind::Open,
-                        target: format!("{}@{}@unchecked@{:?}@{}", due.line, due.result, due.rule, due.wish.as_deref().unwrap_or_default()),
+                        target: format!(
+                            "{}@{}@unchecked@{:?}@{}",
+                            due.line,
+                            due.result,
+                            due.rule,
+                            due.wish.as_deref().unwrap_or_default()
+                        ),
                         later: true,
-                        then: vec![],
+                        then: opening.1.into_iter().map(|one| one.fact).collect(),
                     },
                 }
             };
@@ -2097,7 +2118,10 @@ impl OwnerDesk for Orchard {
         let view = self.project_view(project).await?;
         let running = self.store.running_in(SPACE, project).await?;
         let (mut starts, mut goes_on) = (vec![], vec![]);
+        let tasks = self.store.task_lines(SPACE, Some(project)).await?;
+        let (mut sendings, mut actions) = (vec![], vec![]);
         if view.pause.now.is_some() {
+            (sendings, actions) = self.after_pause(&view, &tasks).await?;
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
                 let why = self.why_not_right_then(&one, &account).await?;
@@ -2144,8 +2168,8 @@ impl OwnerDesk for Orchard {
                 goes_on.push((then, true, why));
             }
         }
-        let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        let mut now = show::pausing(&view.pause, running, starts, goes_on, &tasks);
+        let mut now = show::pausing(&view.pause, running, starts, goes_on, sendings, &tasks);
+        now.actions = (!actions.is_empty()).then_some(actions);
         let waits = self.live.did_not_begin();
         for one in &mut now.running {
             let is_it = |(phase, generation): &(String, i64)| {
