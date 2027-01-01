@@ -644,6 +644,107 @@ fn an_unidentified_return_cannot_start_a_review_after_acceptance() {
     review_permissions(Some(true), Some("sign_out"));
 }
 
+#[test]
+fn pausing_with_stop_ends_a_review_reader() {
+    review_permissions(Some(true), Some("pause"));
+}
+
+#[test]
+fn archiving_and_deleting_leave_no_review_reader_behind() {
+    for action in ["archive", "delete"] {
+        review_permissions(Some(true), Some(action));
+    }
+}
+
+#[test]
+fn the_next_conversation_cannot_exceed_the_approved_number_of_reads() {
+    review_permissions(Some(true), Some("limit"));
+}
+
+fn stop_review_run(
+    place: &Place,
+    orchard: &Orchard,
+    project: &str,
+    task: &str,
+    action: &str,
+    phase: &str,
+    generation: i64,
+) {
+    let run = place
+        .data()
+        .join(format!("private/runs/{phase}-{generation}"));
+    let token = run.join("secret/token");
+    until("the agent is running", || {
+        place
+            .number(&format!(
+                "SELECT process_group FROM runs WHERE phase='{phase}' AND generation={generation}"
+            ))
+            .is_some()
+    });
+    assert!(token.is_file());
+    assert!(!place.processes(&[orchard.id()]).is_empty());
+    let path = format!("/api/projects/{project}");
+    let screen = if action == "pause" {
+        "pause"
+    } else {
+        "archive"
+    };
+    let url = format!("{path}/{screen}");
+    let shown = orchard.get(&url);
+    let runs = shown["running"].as_array().unwrap();
+    assert_eq!(runs.len(), 1, "{shown}");
+    assert_eq!(runs[0]["phaseId"], phase);
+    assert_eq!(runs[0]["generation"], generation);
+    assert_eq!(runs[0]["taskId"], task);
+    assert_eq!(runs[0]["projectId"], project);
+    let mut body = json!({"newest":shown["newest"],"stops":[]});
+    if screen == "archive" {
+        let requests: Vec<_> = shown["pullRequests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| json!({"taskId":r["taskId"],"number":r["number"]}))
+            .collect();
+        body["pullRequests"] = requests.into();
+        body["openTasks"] = shown["openTasks"].clone();
+        body["waitedForBy"] = json!([]);
+    }
+    orchard.refused(&url, &body);
+    body["stops"] = json!([{"phaseId":phase,"generation":generation}]);
+    orchard.tap(&url, &body);
+    until("the stopped agent and its private folder are gone", || {
+        !token.exists()
+            && !run.exists()
+            && place.processes(&[orchard.id()]).is_empty()
+            && place.number(&format!(
+                "SELECT stopped FROM workers WHERE phase='{phase}' AND generation={generation}"
+            )) == Some(1)
+    });
+    if action == "delete" {
+        let archived = orchard.get("/api/archived-projects")[0].clone();
+        let delete = json!({
+            "pause":archived["pause"], "name":archived["name"], "onlyHere":archived["onlyHere"]
+        });
+        orchard.tap(&format!("{path}/delete"), &delete);
+        assert_eq!(place.number("SELECT count(*) FROM projects"), Some(0));
+        assert_eq!(place.number("SELECT count(*) FROM workers"), Some(0));
+    }
+    assert!(!run.exists());
+}
+
+fn next_reviews(place: &Place, task: &str) -> Vec<orchard_store::PendingReview> {
+    let database = place.data().join("private/orchard.db");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let store = orchard_store::Store::open(&database).await.unwrap();
+        let due = store
+            .pending_reviews("home", Some(task), i64::MAX)
+            .await
+            .unwrap();
+        store.close().await;
+        due
+    })
+}
+
 fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
@@ -655,6 +756,10 @@ call get_brief {}
 call assess_review {"assessments":[{"number":1,"opinion":"question","words":"Alarms still ring."},{"number":2,"opinion":"outside","words":"Adding another clock needs a new design."}]}
 finish
 "#);
+    let interrupt = stop.filter(|mode| matches!(*mode, "pause" | "archive" | "delete"));
+    if interrupt.is_some() {
+        place.script("review-request", "call get_brief {}\nhang\n");
+    }
     let start = || Orchard::start_build(&program, &place, None);
     let orchard = start();
     let kinds = orchard.get("/api/kinds");
@@ -687,6 +792,14 @@ finish
         "/api/kinds/orchard%2Fpull-request/people",
         &json!({"person":"github.com/102","name":"Sam","choose":true}),
     );
+    // Both writers are chosen for the kind. Only one may ask on this task.
+    orchard.tap(
+        "/api/kinds/orchard%2Fpull-request/people",
+        &json!({"person":"github.com/103","name":"Sam","choose":true}),
+    );
+    if stop == Some("limit") {
+        yes["reviews"]["starts"] = 1.into();
+    }
     for field in ["startsItself", "drafts"] {
         let mut without = yes.clone();
         without.as_object_mut().unwrap().remove(field);
@@ -747,7 +860,7 @@ finish
         });
         return;
     }
-    if let Some(action) = stop {
+    if let Some(action @ ("answer" | "start")) = stop {
         let path = format!("/api/projects/{project}/needs-person");
         let held = orchard.tap(&path, &json!({"action":action}));
         let choice = held
@@ -771,6 +884,27 @@ finish
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
     let orchard = start();
+    if let Some(action) = interrupt {
+        until("a reader starts", || {
+            place.number("SELECT count(*) FROM review_batches") == Some(1)
+        });
+        let phase = &place.rows("SELECT phase FROM review_batches")[0];
+        stop_review_run(&place, &orchard, &project, &task, action, phase, 1);
+        orchard.stop();
+        assert!(next_reviews(&place, &task).is_empty());
+        let restarted = start();
+        assert_eq!(
+            place.number("SELECT count(*) FROM workers WHERE state='active'"),
+            Some(0)
+        );
+        assert_eq!(
+            place.number("SELECT count(*) FROM review_batches"),
+            Some(i64::from(action != "delete"))
+        );
+        assert!(service.questions("act").is_empty());
+        restarted.stop();
+        return;
+    }
     if answer.is_none() || stop == Some("start") {
         look(&orchard, &change);
         assert!(orchard.task(&task)["drafts"].get("reviews").is_none());
@@ -808,6 +942,10 @@ finish
     assert_eq!(*generation(&now), 1);
     assert_eq!(now["artifacts"][0]["conversations"][0]["resolved"], false);
     assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+    assert_eq!(
+        place.rows("SELECT thread FROM review_questions ORDER BY position"),
+        ["thread-0", "thread-1"]
+    );
     assert_eq!(
         place.number("SELECT count(*) FROM review_questions"),
         Some(2)
@@ -869,6 +1007,20 @@ finish
     let again = orchard.task(&task);
     let follow_up = &again["artifacts"][0]["conversations"][0];
     assert!(follow_up.get("answered").is_none() && follow_up.get("assessment").is_none());
+    if stop == Some("limit") {
+        orchard.stop();
+        let due = next_reviews(&place, &task);
+        assert_eq!(due.len(), 1);
+        use orchard_core::review_requests::{Next, Owner};
+        assert_eq!(due[0].next, Next::Ask(Owner::Starts));
+        place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+        let _again = start();
+        until("the extra request goes to the owner", || {
+            place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-0'") == Some(1)
+        });
+        assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+        return;
+    }
     let end = format!("/api/tasks/{task}/end-drafts");
     let number = &now["drafts"]["number"];
     orchard.refused(&end, &json!({"number":0,"reviewsOnly":true}));
@@ -878,6 +1030,7 @@ finish
     assert!(after["drafts"].get("reviews").is_none());
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+    assert!(next_reviews(&place, &task).is_empty());
     let orchard = start();
     look(&orchard, &change);
     assert_eq!(service.questions("act").len(), 1);
