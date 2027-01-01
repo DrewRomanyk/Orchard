@@ -2882,6 +2882,41 @@ fn a_confirmation_makes_the_reviewed_change_ready_and_merges_it_once() {
 }
 
 #[test]
+fn resume_lists_a_confirmed_draft_even_while_its_type_is_away() {
+    let (desk, host, task, at, _) = reviewed_change();
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    pause(&host, &project);
+    let shown = host.get(&format!("{at}/review-merge"));
+    host.tap(
+        &format!("{at}/confirm-merge"),
+        &json!({"shown":text(&shown["shown"])}),
+    );
+    let preview = || {
+        let page = host.get(&format!("/api/projects/{project}/pause"));
+        let line = &page["actions"][0];
+        assert_eq!(line["taskId"], task, "{page}");
+        assert!(
+            text(&line["says"]).contains("mark ready and then merge"),
+            "{page}"
+        );
+        assert!(desk.read("make_readys").is_empty());
+        assert_eq!(desk.merges(), 0);
+    };
+    preview();
+    let folder = desk.place.path("build/kinds/pull-request");
+    let away = desk.place.path("build/pull.away");
+    fs::rename(&folder, &away).unwrap();
+    preview();
+    go_on(&host, &project);
+    fs::rename(away, folder).unwrap();
+    host.tap(&format!("{at}/look"), &json!({}));
+    until("the confirmed merge", || desk.merges() == 1);
+    host.stop();
+    assert_eq!(desk.read("make_readys").lines().count(), 1);
+    assert_eq!(desk.merges(), 1);
+}
+
+#[test]
 fn a_hold_after_confirmation_waits_for_release_and_a_fresh_look() {
     let (desk, host, _, at, stop) = reviewed_change();
     let shown = host.get(&format!("{at}/review-merge"));
