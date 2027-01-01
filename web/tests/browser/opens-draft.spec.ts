@@ -365,10 +365,14 @@ test("reading a chosen review and posting an answer need separate choices on tha
   await writer.check();
   await expect(post).not.toBeChecked();
   await post.check();
-  await page.getByRole("button", { name: /starts on this draft/ }).click();
-  await page.getByRole("menuitemradio", { name: "2", exact: true }).click();
-  await page.getByRole("button", { name: /answers per conversation/ }).click();
-  await page.getByRole("menuitemradio", { name: "1", exact: true }).click();
+  const limit = async (name: RegExp, value: string) => {
+    await page.getByRole("button", { name }).click();
+    const menu = page.getByRole("menu", { name });
+    await menu.getByRole("menuitemradio", { name: value, exact: true }).click();
+    await expect(menu).toHaveCount(0);
+  };
+  await limit(/starts on this draft/, "2");
+  await limit(/answers per conversation/, "1");
   await audit(page);
   await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
   await expect.poll(() => body(orchard)).toMatchObject({
