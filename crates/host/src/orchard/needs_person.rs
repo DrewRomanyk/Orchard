@@ -420,8 +420,8 @@ impl Grants {
         }
     }
 
-    pub(super) fn schedule(&mut self) {
-        self.record(Action::Flag, Who::ByItself, "Flag schedule");
+    pub(super) fn schedule(&mut self, source: &'static str) {
+        self.record(Action::Flag, Who::ByItself, source);
     }
 }
 

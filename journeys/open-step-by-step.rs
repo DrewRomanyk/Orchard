@@ -4663,3 +4663,45 @@ async fn a_named_flag_stops_if_a_dependency_changes_before_launch() -> Result<()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn the_task_limit_holds_a_named_flag_after_the_changes_arrive_and_at_launch() -> Result<()> {
+    for at_launch in [false, true] {
+        let mut menu = named_menu("page", "production", &block(STEPS)).await?;
+        let limit = r#"INSERT INTO task_limits(space,task,workflow,asks)
+            VALUES ('home',?,'[]','["flag:Implement"]')"#;
+        if !at_launch {
+            sqlx::query(limit)
+                .bind(&menu.task)
+                .execute(&menu.desk.raw)
+                .await?;
+        }
+        assert!(matches!(
+            menu.tick().await?,
+            Next::Stands(Why::NotLive(_) | Why::CannotTellLive(_))
+        ));
+        merge_first_two(&mut menu).await?;
+        if at_launch {
+            let FlagMove::Now { id, .. } = menu.begins().await? else {
+                unreachable!()
+            };
+            sqlx::query(limit)
+                .bind(&menu.task)
+                .execute(&menu.desk.raw)
+                .await?;
+            assert!(
+                !menu
+                    .desk
+                    .store
+                    .may_still_move("home", &id, menu.now)
+                    .await?
+            );
+        } else {
+            assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(10.0)));
+        }
+        let why = menu.view().await?.needs.unwrap();
+        assert_eq!(why.level, orchard_core::needs_person::Level::Task);
+        assert!(menu.wrote.is_empty());
+    }
+    Ok(())
+}

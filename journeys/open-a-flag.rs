@@ -1989,5 +1989,16 @@ fn a_copied_workflow_waits_for_the_approved_changes_of_its_flag() {
         "{why}"
     );
     assert_eq!(shop.flag(), (false, 0));
+    let row = host.action_row(id, "flag");
+    assert_eq!(row["task"], "By itself", "{row}");
+    assert_eq!(row["source"], "Flag schedule · Waiting for changes");
+    host.tap(
+        &format!("/api/projects/{project}/needs-person"),
+        &json!({"action":"flag"}),
+    );
+    let held = host.action_row(id, "flag");
+    assert_eq!(held["task"], "Ask me", "{held}");
+    assert_eq!(held["source"], "Project");
+    assert_eq!(shop.flag(), (false, 0));
     host.stop();
 }
