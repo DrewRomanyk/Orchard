@@ -1857,18 +1857,23 @@ fn a_retry_date_in_the_past_never_calls_a_source_back_at_once() {
     host.stop();
 }
 
-#[test]
-fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
-    let shop = Shop::new();
-    let host = shop.host();
-    let task = shop.task(&host);
-    shop.link_all(&host, &task);
+fn menu_changes(shop: &Shop) -> String {
     let mut design = shop.design();
     for (name, below) in [("data", "nothing"), ("page", "data"), ("help", "nothing")] {
         design.push_str(&format!(
             "\n```change\nname: {name}\ntitle: Menu\nstands on: {below}\n```\n"
         ));
     }
+    design
+}
+
+#[test]
+fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    let design = menu_changes(&shop);
     let to = format!("/api/tasks/{task}/approve");
     for (after, needs) in [(1, "this change"), (2, "unknown"), (3, "page")] {
         let text = design.replace("needs: this change", &format!("needs: {needs}"));
@@ -1923,4 +1928,63 @@ fn the_flag_approval_names_its_prerequisites_and_rejects_a_different_list() {
             "{now}"
         );
     }
+}
+
+#[test]
+fn a_copied_workflow_waits_for_the_approved_changes_of_its_flag() {
+    let shop = Shop::new();
+    let host = shop.host();
+    for kind in [FLAG, NUMBER, PLACE] {
+        agree(&host, kind);
+    }
+    let project = host.add_project(&shop.place);
+    let base = host.fingerprint(BUILD_A_CHANGE);
+    let copies = host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":base, "compared":base, "restore":base}),
+    );
+    let fingerprint = &copies[0]["flow"]["fingerprint"];
+    assert_ne!(fingerprint, &base);
+    let task = host.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &json!({
+            "title":"A copied menu", "outcome":"People see it.", "workflow":BUILD_A_CHANGE,
+            "fingerprint":fingerprint, "design":shop.design()
+        }),
+    );
+    let id = text(&task["id"]);
+    let (path, body) = accepting(&host.task(id));
+    let brief = host.tap(&path, &body);
+    assert!(brief["rolloutPlans"].is_null());
+    assert_eq!(brief["rollouts"], json!([]));
+    let design = menu_changes(&shop).replace("needs: this change", "needs: page");
+    host.tap(
+        &format!("/api/tasks/{id}/design"),
+        &json!({"after":1,"text":design,"isDesign":true,"accepted":1}),
+    );
+    shop.link_all(&host, id);
+    let shown = host.task(id);
+    let mut yes = without_review(&shown);
+    yes["changes"] = read_changes(&shown);
+    yes["rollouts"] = read_plans(&shown);
+    let says = text(&yes["rollouts"][0]["says"]);
+    assert!(
+        says.contains("data, page") && !says.contains("help"),
+        "{says}"
+    );
+    host.tap(&format!("/api/tasks/{id}/approve"), &yes);
+    let waiting = until_seen(&host, id, |one| {
+        one["now"]
+            .as_str()
+            .is_some_and(|why| why.contains("data is not merged"))
+    });
+    let why = text(&waiting["now"]);
+    assert!(
+        why.contains("data is not merged")
+            && why.contains("page is not merged")
+            && !why.contains("help"),
+        "{why}"
+    );
+    assert_eq!(shop.flag(), (false, 0));
+    host.stop();
 }

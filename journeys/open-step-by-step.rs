@@ -1317,6 +1317,40 @@ async fn an_open_pull_request_is_a_wait_for_a_merge_without_a_warning() -> Resul
         } else {
             starts_as_shown(&mut menu, Contains::CannotTell).await?;
         }
+        // A confirmation grants permission. Only the report of the merge names
+        // the commit to ask about, and the place still has to have it.
+        let merged = orchard_store::SendingState::Opened {
+            number: 1,
+            as_sent: true,
+            draft: false,
+            stood: orchard_store::Stood::Merged,
+            merged_as: Some(format!("c{line}")),
+            by_us: true,
+            created: true,
+        };
+        menu.desk.store.stands("home", "open", &merged).await?;
+        if !everyone {
+            menu.runs = Contains::No;
+        }
+        menu.third_runs = Some(Contains::No);
+        menu.look_at_place().await?;
+        let name = if everyone { "help" } else { "data" };
+        let wait = menu.tick().await?;
+        assert!(
+            matches!(wait, Next::Stands(Why::NotLive(ref why)) if why.contains(&format!("{name} is not running there"))),
+            "{wait:?}"
+        );
+        assert!(menu.view().await?.ended.is_none());
+        menu.runs = Contains::Yes;
+        menu.third_runs = Some(Contains::Yes);
+        menu.look_at_place().await?;
+        if everyone {
+            menu.later(DAY).await?;
+            assert!(menu.view().await?.ended.is_some());
+            assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+        } else {
+            starts_as_shown(&mut menu, Contains::Yes).await?;
+        }
     }
     Ok(())
 }
