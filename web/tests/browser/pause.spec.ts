@@ -167,6 +167,7 @@ test.describe("while the page still loads after a tap of the owner", () => {
     await expect(card(page)).toContainText(one.why);
     await expect(card(page).getByRole("link", { name: one.title })).toHaveAttribute("href", /#\/tasks\/t-logs$/);
     await expect(card(page)).not.toContainText(/May go on after Resume|Nothing is waiting/);
+    await expect(card(page)).toContainText("Nothing starts then.");
     await expect(card(page).getByRole("button", { name: "Resume", exact: true })).toBeEnabled();
     await audit(page);
   });

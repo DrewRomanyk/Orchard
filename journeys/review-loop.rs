@@ -624,6 +624,11 @@ fn a_chosen_writer_gets_one_answer_after_the_builder_reads_the_accepted_draft() 
 }
 
 #[test]
+fn the_second_disagreement_in_one_conversation_goes_to_the_owner() {
+    review_permissions(Some(true), Some("disagree"));
+}
+
+#[test]
 fn reading_without_a_right_to_answer_leaves_the_question_with_the_owner() {
     review_permissions(Some(false), None);
 }
@@ -1386,6 +1391,12 @@ call get_brief {}"#
         place.script("review-request",r#"
 call get_brief {}
 call assess_review {"assessments":[{"number":1,"opinion":"inside","words":"Keep alarms on at night."},{"number":2,"opinion":"outside","words":"Adding a clock needs a new design."}]}
+finish
+"#);
+    } else if stop == Some("disagree") {
+        place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"disagree","words":"Alarms still ring."},{"number":2,"opinion":"outside","words":"Adding another clock needs a new design."}]}
 finish
 "#);
     } else {
@@ -2471,6 +2482,23 @@ finish
     let again = orchard.task(&task);
     let follow_up = &again["artifacts"][0]["conversations"][0];
     assert!(follow_up.get("answered").is_none() && follow_up.get("assessment").is_none());
+    if stop == Some("disagree") {
+        orchard.stop();
+        place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"disagree","words":"Timers still ring too."}]}
+finish
+"#);
+        place.sql("UPDATE artifact_news SET at=at-60000 WHERE entry='line-3'");
+        let restarted = start();
+        until("the owner gets the second disagreement", || {
+            let task = restarted.task(&task);
+            task["artifacts"][0]["conversations"][0]["needsOwner"] == "The builder disagreed again."
+        });
+        assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(2));
+        assert_eq!(service.questions("act").len(), 1);
+        return;
+    }
     if stop == Some("limit") {
         orchard.stop();
         let due = next_reviews(&place, &task);
