@@ -1489,6 +1489,15 @@ fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
                 assert!(why.contains("This project was paused"), "{point}: {why}");
                 assert!(why.contains(there), "{point}: {why}");
                 stays_so(&orchard, &desk, &task);
+                let page = orchard.get(&format!("/api/projects/{project}/pause"));
+                assert_eq!(
+                    page["sendings"],
+                    json!([{
+                        "shown": half["shown"], "taskId": task, "title": "Alarms",
+                        "repository": "tide/timer", "branch": half["branch"]
+                    }]),
+                    "{point}: {page}"
+                );
                 go_on(&orchard, &project);
                 let sent = desk.is_there_once(&orchard, &task);
                 assert_eq!(sent["shown"]["tries"], 3, "{sent}");
