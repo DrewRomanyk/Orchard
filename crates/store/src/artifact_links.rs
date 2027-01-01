@@ -229,7 +229,7 @@ const OWNER_NEWS: &str =
     FROM link_news n JOIN link_phases p USING(space,link)
     JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
     JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
-    WHERE n.space=?1 AND s.action IS NULL
+    WHERE n.space=?1 AND s.action IS NULL AND (s.entry IS NULL OR s.reading>=a.review_since)
     AND (p.phase IS NOT NULL AND n.state='held' OR NOT EXISTS (
         SELECT 1 FROM json_each(?4) q
         WHERE json_extract(q.value,'$[0]')=a.kind AND json_extract(q.value,'$[1]')=s.event))

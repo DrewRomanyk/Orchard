@@ -2334,6 +2334,9 @@ async fn review_entries_follow_the_window_and_never_cross_access_changes() -> Re
                 !denied && !switched
             );
             assert_eq!(private(&shown), !denied && !switched);
+            assert_eq!(shown.artifact.unseen, shown.news.len() as i64);
+            let visible = desk.news_for_owner("home").await?;
+            assert!(visible.iter().all(|one| one.many <= shown.artifact.unseen));
         }
     }
     Ok(())

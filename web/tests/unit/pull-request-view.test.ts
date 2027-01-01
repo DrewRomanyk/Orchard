@@ -431,10 +431,17 @@ test("review evidence stays visible without inventing a revision or hiding the d
   const destination = "https://unrelated.example.org/comment/17";
   artifact.entries = [{ id: "late", text: "Latest warning", link: destination, sort: "Comment", edited: false, ours: false }];
   artifact.entries.push(...["first", "earlier"].map((id) => ({ id, text: id + " remark", sort: "Comment", edited: false, ours: false })));
+  artifact.entries.push({ id: "asked", text: "An old request", sort: "Request", reviewRequested: true,
+    recipient: JSON.stringify({ type: "team", id: "earlier team" }), edited: false, ours: false });
   Object.assign(artifact, { reviewEntries: ["late", "first"] });
+  artifact.kindId = "orchard/pull-request";
+  artifact.data = JSON.stringify({ accounts: [{ id: "app/7", name: "helper" }, { id: "person/7", name: "reader" }] });
   const parts = {
     checks: { status: "complete", items: [{ title: "Build", testMerge: true, version: "trial", result: "failed" }] },
-    votes: { status: "complete", items: [{ voter: "unknown", vote: "approved" }] },
+    votes: { status: "complete", items: [
+      { voter: "7", voterType: "app", vote: "approved", counts: "no" },
+      { voter: "7", vote: "approved" },
+    ] },
   };
   artifact.reviewCounts = { failed: 1 };
   const draw = (discussion?: object) => {
@@ -454,7 +461,9 @@ test("review evidence stays visible without inventing a revision or hiding the d
   }
   const shown = await draw({ status: "complete", items: [{ entry: "first" }] });
   assert.match(shown, /first remark.*Other entries.*Latest warning.*Earlier/s);
-  assert.doesNotMatch(shown, /earlier remark/);
+  assert.doesNotMatch(shown, /earlier remark|earlier team|An old request/);
+  assert.match(shown, /App <\/span>.*helper/s);
+  assert.doesNotMatch(shown, /Person |reader/);
   assert.doesNotMatch(await draw({ status: "denied" }), /Latest warning|first remark|Earlier/);
   parts.checks.status = "partial";
   parts.checks.items[0]!.testMerge = false;
