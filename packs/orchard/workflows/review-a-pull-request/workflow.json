@@ -1,5 +1,6 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "following": { "follow": "subject", "endOn": ["merged", "closed"] },
   "name": "Review a pull request",
   "description": "One independent review of exactly one commit that somebody else wrote. Orchard makes such a task from the link of a pull request. Changes no files.",
   "phases": [

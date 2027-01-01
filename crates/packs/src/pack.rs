@@ -56,6 +56,12 @@ pub struct Workflow {
     pub name: String,
     pub description: String,
     pub design_template: String,
+    #[serde(
+        default,
+        deserialize_with = "an_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub following: Option<Following>,
     /// What the text of a new task begins as if an agent designs it. Then `design_template` is for
     /// that agent.
     #[serde(
@@ -75,6 +81,34 @@ pub struct Workflow {
     /// call it this way too.
     #[serde(rename = "phases")]
     pub steps: Vec<Step>,
+}
+
+/// A suggestion only. The Host resolves its subject and checks the declared endings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Following {
+    pub follow: String,
+    pub end_on: Vec<String>,
+}
+
+impl Following {
+    fn check(&self) -> Checked {
+        check_list("endOn", &self.end_on, 32)?;
+        ensure(!self.end_on.is_empty(), || {
+            "endOn needs at least one state".into()
+        })?;
+        for key in std::iter::once(&self.follow).chain(&self.end_on) {
+            ensure(
+                key.len() <= 64
+                    && key.starts_with(|c: char| c.is_ascii_lowercase())
+                    && key
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'),
+                || "invalid follow or endOn name".into(),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// Who says yes or no where work waits for that. See decision 012.
@@ -236,6 +270,8 @@ struct PackFile {
 #[serde(deny_unknown_fields)]
 #[serde(bound = "E: Deserialize<'de>")]
 struct WorkflowFile<E> {
+    #[serde(default, deserialize_with = "an_object")]
+    following: Option<Following>,
     version: String,
     name: String,
     description: String,
@@ -447,6 +483,7 @@ fn load_workflow(folder: &Folder, pack: &PackFile, name: &str) -> Result<Workflo
         name: file.name,
         description: file.description,
         design_template,
+        following: file.following,
         brief_template,
         design: file.design,
         steps,
@@ -459,6 +496,9 @@ fn read_workflow(
     skills: &[String],
 ) -> Result<(WorkflowFile<EitherForm>, Vec<Step>), String> {
     let file: WorkflowFile<EitherForm> = object(text)?;
+    if let Some(one) = &file.following {
+        one.check()?;
+    }
     let grouped = file.phases.iter().filter(|one| one.steps.is_some()).count();
     let (steps, places) = match grouped {
         0 => {

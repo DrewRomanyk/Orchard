@@ -64,8 +64,10 @@ pub struct Task<'a> {
     /// since when the task is done, were about the old one.
     pub new_flag: bool,
     pub dropped: bool,
-    /// It only read a commit of somebody else, so nothing of it goes anywhere. Accepted is its end.
+    /// It only read a commit of somebody else, so nothing of it goes anywhere. It may also follow that change.
     pub only_reads: bool,
+    /// A dedicated follower has an end independent of the result and the merge.
+    pub followed: Option<bool>,
     pub clean_up: CleanUp,
     pub words: &'a [Word<'a>],
 }
@@ -213,6 +215,13 @@ impl<'a> Task<'a> {
     fn without_dropping(&self, point: Point) -> Reading {
         if self.flag.is_none() && matches!(point, Point::FlagSome | Point::FlagEveryone) {
             return Reading::NoFlag;
+        }
+        if let Some(ended) = self.followed {
+            match point {
+                Point::Done if ended => return Reading::Reached,
+                Point::Merged | Point::Done => return Reading::NotYet,
+                _ => {}
+            }
         }
         if !self.approved || (point >= Point::Accepted && self.result.is_none()) {
             return Reading::NotYet;
@@ -634,6 +643,25 @@ mod tests {
     }
 
     /// Whoever waits for such a task goes on once it is accepted, whichever point they wait for.
+    #[test]
+    fn following_never_turns_an_ending_into_acceptance_or_a_merge() {
+        for ended in [false, true] {
+            for accepted in [false, true] {
+                let task = Task {
+                    only_reads: true,
+                    followed: Some(ended),
+                    approved: true,
+                    result: accepted.then_some("work"),
+                    ..Task::default()
+                };
+                assert_eq!(task.done(None, 5), ended.then_some(5));
+                assert_eq!(task.stands(Point::Accepted), accepted);
+                assert!(!task.stands(Point::Merged));
+                assert_eq!(task.stands(Point::Done), ended);
+            }
+        }
+    }
+
     #[test]
     fn a_task_that_only_reads_is_done_once_it_is_accepted() {
         let open = Task {

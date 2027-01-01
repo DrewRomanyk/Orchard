@@ -8,6 +8,13 @@
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})(\\.(0|[1-9][0-9]{0,4})){2}$" },
     "name": { "$ref": "#/$defs/text", "maxLength": 60 },
     "description": { "$ref": "#/$defs/text", "maxLength": 1024 },
+    "following": {
+      "type": "object", "additionalProperties": false, "required": ["follow", "endOn"],
+      "properties": {
+        "follow": { "$ref": "#/$defs/followName" },
+        "endOn": { "type": "array", "items": { "$ref": "#/$defs/followName" }, "minItems": 1, "maxItems": 32, "uniqueItems": true }
+      }
+    },
     "design": {
       "description": "Who should approve the design. Only a suggestion, as in accept.",
       "type": "object",
@@ -32,6 +39,7 @@
     }
   },
   "$defs": {
+    "followName": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])" },
     "phase": {
       "description": "One agent does its steps in one conversation, except for a review and a step with ownAgent.",
       "type": "object",

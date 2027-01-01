@@ -1,0 +1,683 @@
+{
+  "description": "Synthetic independent cases. Each answer is a direct look, except where a duplicate or delayed reply is explicitly described. Version names are local. Only the Git cases refer to commits. Events named requested select request entries. Owner actions describe expected tests.",
+  "cases": [
+    {
+      "example": "Git review",
+      "state": {
+        "field": "state",
+        "final": [
+          "merged",
+          "closed"
+        ],
+        "again": "reopens"
+      },
+      "workflow": {
+        "follow": "subject",
+        "endOn": [
+          "merged",
+          "closed"
+        ],
+        "roundOn": [
+          "requested"
+        ],
+        "whenPendingAgain": true
+      },
+      "steps": [
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fields": {
+                "state": "open",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T10:25:00Z",
+              "entries": [
+                {
+                  "id": "req24",
+                  "type": "request",
+                  "for": {
+                    "type": "person",
+                    "id": "reader7"
+                  },
+                  "by": {
+                    "id": "user3",
+                    "name": "Lee"
+                  },
+                  "text": "Review requested",
+                  "at": "2026-12-31T10:24:00Z"
+                }
+              ],
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "The first tap covers commit A from Orchard."
+        },
+        {
+          "owner": "Accept round one with findings. Restart the Host."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "fields": {
+                "state": "open",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T11:00:00Z",
+              "entries": [
+                {
+                  "id": "req24",
+                  "type": "request",
+                  "for": {
+                    "type": "person",
+                    "id": "reader7"
+                  },
+                  "by": {
+                    "id": "user3",
+                    "name": "Lee"
+                  },
+                  "text": "Review requested",
+                  "at": "2026-12-31T10:24:00Z"
+                }
+              ],
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": false
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "Keep findings about A. No new request."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "fields": {
+                "state": "open",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T11:25:00Z",
+              "entries": [
+                {
+                  "id": "req24",
+                  "type": "request",
+                  "for": {
+                    "type": "person",
+                    "id": "reader7"
+                  },
+                  "by": {
+                    "id": "user3",
+                    "name": "Lee"
+                  },
+                  "text": "Review requested",
+                  "at": "2026-12-31T10:24:00Z"
+                },
+                {
+                  "id": "req25",
+                  "type": "request",
+                  "for": {
+                    "type": "person",
+                    "id": "reader7"
+                  },
+                  "by": {
+                    "id": "user3",
+                    "name": "Lee"
+                  },
+                  "text": "Review requested",
+                  "at": "2026-12-31T11:24:00Z"
+                }
+              ],
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "One offer for both the new entry and pending transition."
+        },
+        {
+          "owner": "Try the old approval. Refuse. Review B with a fresh tap and accept."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "fields": {
+                "state": "merged",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T12:00:00Z"
+            }
+          },
+          "expect": "End once, without a start. Keep both rounds."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "fields": {
+                "state": "merged",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T12:00:00Z"
+            }
+          },
+          "expect": "A duplicate answer cannot end the task twice."
+        }
+      ]
+    },
+    {
+      "example": "Closed, then found again",
+      "state": {
+        "field": "state",
+        "final": [
+          "merged",
+          "closed"
+        ],
+        "again": "reopens"
+      },
+      "workflow": {
+        "follow": "subject",
+        "endOn": [
+          "merged",
+          "closed"
+        ],
+        "roundOn": [
+          "requested"
+        ]
+      },
+      "steps": [
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fields": {
+                "state": "open",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T10:25:00Z",
+              "entries": [
+                {
+                  "id": "req24",
+                  "type": "request",
+                  "for": {
+                    "type": "person",
+                    "id": "reader7"
+                  },
+                  "by": {
+                    "id": "user3",
+                    "name": "Lee"
+                  },
+                  "text": "Review requested",
+                  "at": "2026-12-31T10:24:00Z"
+                }
+              ],
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "Begin following."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fields": {
+                "state": "closed",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T10:35:00Z"
+            }
+          },
+          "expect": "End and fence the running worker. A late result cannot accept it."
+        },
+        {
+          "owner": "Paste the link again after it reopens. No poll was running on the closed task."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fields": {
+                "state": "open",
+                "reopens": 1
+              },
+              "changedAt": "2026-12-31T11:00:00Z"
+            }
+          },
+          "expect": "Offer a linked task with a new tap."
+        },
+        {
+          "answer": {
+            "id": "github.example/PR82",
+            "reading": {
+              "title": "One change",
+              "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "fields": {
+                "state": "closed",
+                "reopens": 0
+              },
+              "changedAt": "2026-12-31T10:35:00Z"
+            }
+          },
+          "expect": "A reply from the old opening cannot end the new task."
+        }
+      ]
+    },
+    {
+      "example": "No request ID",
+      "state": {
+        "field": "state",
+        "final": [
+          "applied",
+          "withdrawn"
+        ]
+      },
+      "workflow": {
+        "follow": "subject",
+        "endOn": [
+          "applied",
+          "withdrawn"
+        ],
+        "whenPendingAgain": true
+      },
+      "steps": [
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              },
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  },
+                  "diff": {
+                    "status": "partial",
+                    "items": [
+                      {
+                        "patch": "-Tea\n+Green tea"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "Do not offer a round on a partial diff.",
+          "ask": {
+            "format": 1,
+            "question": "look",
+            "artifacts": [
+              {
+                "id": "flags.example/P31",
+                "diff": "v2"
+              }
+            ]
+          }
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              },
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  },
+                  "diff": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "patch": "-Tea\n+Green tea"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "Start only with a complete versioned snapshot and fresh approval.",
+          "ask": {
+            "format": 1,
+            "question": "look",
+            "artifacts": [
+              {
+                "id": "flags.example/P31",
+                "diff": "v2"
+              }
+            ]
+          }
+        },
+        {
+          "owner": "Accept the first review."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              },
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "A repeat of true is quiet."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              },
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": false
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "Remember explicit false."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              }
+            }
+          },
+          "expect": "Unknown is neither false nor true."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              },
+              "details": {
+                "parts": {
+                  "reviewers": {
+                    "status": "complete",
+                    "items": [
+                      {
+                        "subject": {
+                          "type": "person",
+                          "id": "reader7"
+                        },
+                        "requested": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "expect": "Offer another round once, even at the same version."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "withdrawn"
+              }
+            }
+          },
+          "expect": "Without changedAt, wait for confirmation."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "withdrawn"
+              }
+            }
+          },
+          "expect": "End as withdrawn after the second direct look."
+        }
+      ]
+    },
+    {
+      "example": "Ticket",
+      "state": {
+        "field": "state",
+        "final": [
+          "resolved"
+        ]
+      },
+      "workflow": {
+        "follow": "subject",
+        "endOn": [
+          "resolved"
+        ]
+      },
+      "steps": [
+        {
+          "answer": {
+            "id": "tickets.example/site9/204",
+            "reading": {
+              "title": "One change",
+              "version": "snapshot1",
+              "fields": {
+                "state": "assigned"
+              }
+            }
+          },
+          "expect": "Follow without any review request."
+        },
+        {
+          "answer": {
+            "id": "tickets.example/site9/204",
+            "unknown": "Access denied"
+          },
+          "expect": "Keep waiting."
+        },
+        {
+          "answer": {
+            "id": "tickets.example/site9/204",
+            "reading": {
+              "title": "One change",
+              "version": "snapshot2",
+              "fields": {
+                "state": "resolved"
+              }
+            }
+          },
+          "expect": "Confirm on another look."
+        },
+        {
+          "answer": {
+            "id": "tickets.example/site9/204",
+            "reading": {
+              "title": "One change",
+              "version": "snapshot2",
+              "fields": {
+                "state": "resolved"
+              }
+            }
+          },
+          "expect": "End even without Git or an agent."
+        }
+      ]
+    },
+    {
+      "example": "A deleted proposal",
+      "state": {
+        "field": "state",
+        "final": [
+          "applied",
+          "withdrawn"
+        ]
+      },
+      "workflow": {
+        "follow": "subject",
+        "endOn": [
+          "applied",
+          "withdrawn"
+        ]
+      },
+      "steps": [
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "reading": {
+              "title": "One change",
+              "version": "v2",
+              "fields": {
+                "state": "pending"
+              }
+            }
+          },
+          "expect": "Keep the review open."
+        },
+        {
+          "answer": {
+            "id": "flags.example/P31",
+            "gone": "The source confirms deletion."
+          },
+          "expect": "End as gone, without acceptance."
+        }
+      ]
+    }
+  ]
+}

@@ -22,7 +22,11 @@ impl Step {
     /// The first step that is not finished. A task that is merged or dropped is at none. `next` is the
     /// first phase without an accepted result, and counts only while the task has none either.
     pub fn of(task: &point::Task<'_>, next: u32) -> Option<Self> {
-        if task.dropped || task.stands(Point::Merged) {
+        if task.dropped
+            || task.stands(Point::Merged)
+            || task.followed == Some(true)
+            || task.followed.is_some() && task.result.is_some()
+        {
             None
         } else if !task.approved {
             Some(Self::Designing)
