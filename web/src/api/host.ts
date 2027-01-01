@@ -350,6 +350,12 @@ export class Host {
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
 
+  /** A new reading loads its own comparison. An unchanged one still has the old refusal. */
+  retryOutdatedDiff({ id, reading, state }: Pick<Artifact, "id" | "reading" | "state">, link: string) {
+    const path = read.artifactDiff(id, link, reading);
+    if (state === "known" && this.peek(path).refusal?.error === "outdated") void this.again(path);
+  }
+
   /** A comparison can reveal lost access before an ordinary look confirms it. */
   withholdReview({ id, kindId, theirs, kind, links, reading }: Artifact) {
     const summary = { id, kindId, theirs, kind, links, reading, title: "Access denied", state: "unknown" as const,

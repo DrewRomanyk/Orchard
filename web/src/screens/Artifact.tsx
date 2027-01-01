@@ -135,7 +135,12 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
   const mine = task.artifacts.find((one) => one.artifact.id === artifact.id);
   const lead = useRead(paths.read.projects).value?.find((one) => one.id === task.projectId)?.lead;
   const newest = useSeen(artifact);
-  const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
+  const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, {
+    say: "Orchard looked again", shows: paths.read.artifact(artifact.id),
+    done: (fresh) => {
+      if (here && fresh.reading === artifact.reading && fresh.links.some(({ id }) => id === here.id)) host.retryOutdatedDiff(fresh, here.id);
+    },
+  });
   const holding = useChange("artifact");
   const { hold } = artifact;
   // This only takes away, so nothing on screen has to be right for it.

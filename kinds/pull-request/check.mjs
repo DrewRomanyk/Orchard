@@ -466,6 +466,8 @@ async function reviewComparison() {
   patchDenied.outside.pop();
   patchDenied.outside.at(-1).status = 403;
   assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "denied" });
+  patchDenied.outside.at(-1).status = 503;
+  assert.deepEqual((await play(patchDenied))[0].reading.details.parts.diff, { status: "unknown" });
   patchDenied.outside.at(-1).status = 401;
   assert.equal((await play(patchDenied))[0].denied, true);
   for (const type of ["NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES"]) {

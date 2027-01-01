@@ -3495,6 +3495,22 @@ test("one open review shares a diff and never polls it or shows it after closing
   requests()[1]!.answer(409, { error: "outdated", message: "Try again" });
   await settle();
   assert.equal(host.peek(path).value, undefined);
+  const fresh = { id: "item", reading: 2, state: "known" } as const;
+  host.retryOutdatedDiff({ ...fresh, reading: 3 }, "link");
+  host.retryOutdatedDiff({ ...fresh, state: "unknown" }, "link");
+  assert.equal(requests().length, 2);
+  host.retryOutdatedDiff(fresh, "link");
+  await settle();
+  assert.equal(requests().length, 3);
+  requests()[2]!.answer(200, { part: JSON.stringify({ status: "unknown" }) });
+  await settle();
+  host.retryOutdatedDiff(fresh, "link");
+  assert.equal(requests().length, 3);
+  void host.again(path);
+  await settle();
+  requests()[3]!.answer(200, { part });
+  await settle();
+  assert.equal(host.peek(path).value?.part, part);
   close();
 });
 

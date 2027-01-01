@@ -253,6 +253,13 @@ test("the same review sections show a proposal outside Git without granting any 
   await openTask(page, "Show free places before signing in");
   await more(page, "Add an artifact…");
   const box = doing(page);
+  let comparisons = 0;
+  await page.route(/\/api\/artifacts\/[^/]+\/diff\?/, async (route) => {
+    comparisons++;
+    if (comparisons === 1) return route.fulfill({ status: 409, json: { error: "outdated", message: "The comparison changed." } });
+    if (comparisons === 2) return route.fulfill({ json: { part: JSON.stringify({ status: "unknown" }) } });
+    return route.continue();
+  });
   await box.getByLabel("Paste a link or a path").fill("proposal:17");
   await box.getByRole("button", { name: "Look what it is" }).click();
   await box.getByRole("button", { name: "Add it to this task" }).click();
@@ -269,10 +276,16 @@ test("the same review sections show a proposal outside Git without granting any 
   await expect(section("Comments")).toContainText(discussion[0].link);
   await expect(section("Comments").getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", discussion[0].link);
   await expect(section("Checks").getByRole("heading")).not.toContainText("1 passed");
+  const looks = () => writes.filter((path) => path.endsWith("/look")).length;
+  const before = looks();
+  await section("Diff").getByRole("button", { name: "Look again" }).click();
+  await section("Diff").getByRole("button", { name: "Try again" }).click();
+  await expect(section("Diff")).toContainText("<button>Apply</button>");
+  expect(looks()).toBe(before + 1);
+  expect(comparisons).toBe(3);
   await expect(section("Diff").getByRole("heading")).not.toContainText("+");
   await expect(section("Targets")).toContainText(/env4\/menu\s*applied.*metadata · cfg4/s);
   await expect(section("Targets")).toContainText(/env4\/tea\s*failed.*metadata · cfg4/s);
-  await expect(section("Diff")).toContainText("<button>Apply</button>");
   await expect(section("Diff").getByRole("button")).toHaveCount(0);
   expect(writes.filter((path) => /\/(act|start|run|merge|publish)$/.test(path))).toEqual([]);
 });
