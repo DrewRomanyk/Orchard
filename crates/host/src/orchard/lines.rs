@@ -149,21 +149,31 @@ impl Read {
 }
 
 impl Orchard {
-    /// What an approval of the newest version of the design makes of the changes. The owner can approve the
-    /// same one again, with other parts of the workflow.
-    pub(super) async fn with_named_changes(&self, mut task: Task, view: &TaskView) -> Reply<Task> {
-        // A brief that an agent designs from names nothing, whatever it says.
-        let design = match &task.designing {
-            Some(designing) => designing.design.as_ref(),
-            None => Some(&task.design.latest),
-        };
-        let Some(design) = design else {
-            return Ok(task);
+    /// An unsent brief can be newer than the design on the approval card.
+    pub(super) async fn changes_for_approval(
+        &self,
+        view: &TaskView,
+    ) -> Reply<Option<Result<ChangesNamed, String>>> {
+        let revision = match &view.summary.designing {
+            Some(designing) => {
+                let Some(design) = designing.versions.last() else {
+                    return Ok(None);
+                };
+                design.revision
+            }
+            None => view.summary.revision,
         };
         let named = self
             .store
-            .changes_named(SPACE, &view.summary.id, design.number);
-        task.names_changes = shown(view, named.await?);
+            .changes_named(SPACE, &view.summary.id, revision)
+            .await?;
+        Ok(Some(named))
+    }
+
+    pub(super) async fn with_named_changes(&self, mut task: Task, view: &TaskView) -> Reply<Task> {
+        if let Some(named) = self.changes_for_approval(view).await? {
+            task.names_changes = shown(view, named);
+        }
         Ok(task)
     }
 }

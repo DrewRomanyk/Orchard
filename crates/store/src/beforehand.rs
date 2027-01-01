@@ -157,6 +157,7 @@ pub struct GoesOnView {
 
 /// The run handed to the Host and the limits that hold now, including after a wait for disk space.
 pub struct LaunchTerms {
+    pub allowed_as: Option<String>,
     pub account: String,
     pub asks: Asks,
     pub person: Option<String>,
@@ -497,7 +498,7 @@ impl Store {
     pub async fn launch_terms(&self, worker: &Worker) -> Result<LaunchTerms> {
         let mut tx = self.0.begin().await?;
         let row = sqlx::query(
-            "SELECT r.account, r.asked_model, r.asked_effort, w.automatic, b.exact_models,
+            "SELECT r.account, r.allowed_as, r.asked_model, r.asked_effort, w.automatic, b.exact_models,
             b.answers IS NOT NULL AS answer, s.keep_model IS NOT NULL AS same_model,
             CASE WHEN s.agent IS NOT NULL THEN s.person WHEN b.number IS NOT NULL THEN b.signed_in
                 ELSE r.signed_in END AS person,
@@ -517,6 +518,7 @@ impl Store {
         let person: Option<String> = row.try_get("person")?;
         let asks = Asks::from(&row)?;
         Ok(LaunchTerms {
+            allowed_as: row.try_get("allowed_as")?,
             limited: crate::limits::is_at_limit(&mut tx, worker).await?,
             account,
             asks,
@@ -1608,28 +1610,61 @@ pub enum SignIn {
     In(Option<String>),
 }
 
-// A matching person proves a return. Without names only the uninterrupted sign-in
-// counts. Scripts have no observations, and older permissions have no count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckSignIn {
+    Earlier,
+    SignedOut(String),
+    Another(String),
+}
+
+impl CheckSignIn {
+    pub(crate) fn read(row: &sqlx::sqlite::SqliteRow) -> Result<Option<Self>> {
+        Ok(match row.try_get::<Option<&str>, _>("sign_in_change")? {
+            None => None,
+            Some("out") => Some(Self::SignedOut(row.try_get("check_account")?)),
+            Some("another") => Some(Self::Another(row.try_get("check_account")?)),
+            Some(_) => Some(Self::Earlier),
+        })
+    }
+}
+
+// A matching name proves a return. When either side lacks a name, only
+// uninterrupted sign-in counts. An earlier permission has no count.
+macro_rules! sign_in_change {
+    ($account:literal, $person:literal, $count:literal) => {
+        concat!(
+            "(CASE WHEN ",
+            $account,
+            ".signed_out=1 THEN 'out' ",
+            "WHEN ",
+            $person,
+            "=",
+            $account,
+            ".observed_person THEN NULL ",
+            "WHEN ",
+            $person,
+            "<>",
+            $account,
+            ".observed_person THEN 'another' ",
+            "WHEN ",
+            $count,
+            " IS NULL THEN 'earlier' ",
+            "WHEN ",
+            $count,
+            "<>",
+            $account,
+            ".sign_outs THEN 'out' END)"
+        )
+    };
+}
+pub(crate) use sign_in_change;
+
 macro_rules! confirmed_sign_in {
     ($account:literal, $person:literal, $count:literal) => {
         concat!(
             "(",
-            $account,
-            ".signed_out IS NOT 1 AND (",
-            $person,
-            "=",
-            $account,
-            ".observed_person OR ",
-            $count,
-            "=",
-            $account,
-            ".sign_outs AND (",
-            $account,
-            ".signed_out IS NULL OR ",
-            $person,
-            " IS ",
-            $account,
-            ".observed_person))) IS TRUE"
+            crate::beforehand::sign_in_change!($account, $person, $count),
+            " IS NULL)"
         )
     };
 }
@@ -1694,7 +1729,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
                 sqlx::query(
-                    "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL
+                    "UPDATE limit_choices SET ended='person',sign_in_end='signed_out' WHERE space=?1 AND ended IS NULL
                     AND (account=?2 AND person IS NULL AND known_as IS NULL
                         OR onto=?2 AND onto_person IS NULL AND onto_known_as IS NULL)",
                 )

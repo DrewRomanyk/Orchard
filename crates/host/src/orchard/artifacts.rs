@@ -1359,7 +1359,7 @@ fn shown_wait(
     });
     let needs_tap = wait
         .check_account
-        .as_deref()
+        .as_ref()
         .map(super::check_sign_in)
         .or_else(|| {
             ended
@@ -1673,7 +1673,7 @@ mod tests {
                 ends_at: None,
                 ended: Some(10),
                 why: None,
-                check_account: Some(name.into()),
+                check_account: Some(orchard_store::CheckSignIn::SignedOut(name.into())),
             };
             let shown = shown_wait(&wait, str::to_owned, vec!["A reply".into()], false, None);
             assert_eq!(

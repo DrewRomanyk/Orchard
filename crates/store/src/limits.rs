@@ -111,7 +111,7 @@ pub struct LimitChoiceView {
 /// What follows after the newest run of a phase, if that ended at a limit while a choice held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AfterLimitView {
-    pub check_account: Option<String>,
+    pub check_account: Option<crate::CheckSignIn>,
     pub generation: i64,
     pub step: Step,
     /// Where it goes on, or would have.
@@ -413,7 +413,7 @@ impl Store {
     /// If the owner's choice for a limit started this run.
     pub async fn agreed_at_limit(&self, worker: &Worker) -> Result<Option<AgreedAtLimit>> {
         let row = sqlx::query(
-            "SELECT c.number, c.onto_known_as, c.ended FROM after_limits a
+            "SELECT c.number, c.onto_known_as, c.ended, c.sign_in_end FROM after_limits a
             JOIN limit_choices c ON c.number=a.choice
             WHERE a.space=? AND a.phase=? AND a.next=?",
         )
@@ -443,6 +443,14 @@ impl Store {
     /// [`Store::runs_for`], for the tools that say it only then.
     pub async fn runs_known_as(&self, worker: &Worker, known: &str) -> Result<()> {
         let mut tx = self.write().await?;
+        // Preparing a new conversation cannot replace the name on the permission.
+        sqlx::query("UPDATE runs SET allowed_as=? WHERE space=? AND phase=? AND generation=? AND allowed_as IS NULL")
+            .bind(known)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL AND EXISTS
                 (SELECT 1 FROM runs r WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3
@@ -637,8 +645,15 @@ async fn seconds(tx: &mut SqliteConnection) -> Result<i64> {
 }
 
 async fn end(tx: &mut SqliteConnection, choice: i64, why: Over) -> Result<()> {
-    sqlx::query("UPDATE limit_choices SET ended=? WHERE number=? AND ended IS NULL")
-        .bind(why.name())
+    // Earlier databases constrain ended to the original six reasons.
+    let detail = matches!(why, Over::Earlier | Over::SignedOut).then_some(why.name());
+    sqlx::query("UPDATE limit_choices SET ended=?,sign_in_end=? WHERE number=? AND ended IS NULL")
+        .bind(if detail.is_some() {
+            Over::Person.name()
+        } else {
+            why.name()
+        })
+        .bind(detail)
         .bind(choice)
         .execute(tx)
         .await?;
@@ -726,7 +741,8 @@ fn step_of(row: &SqliteRow, column: &str) -> Result<Option<Step>> {
 }
 
 fn over_of(row: &SqliteRow) -> Result<Option<Over>> {
-    let name: Option<&str> = row.try_get("ended")?;
+    let name: Option<&str> = row.try_get("sign_in_end")?;
+    let name = name.or(row.try_get("ended")?);
     Ok(name.map(|name| Over::named(name).unwrap_or(Over::TakenBack)))
 }
 
@@ -977,7 +993,7 @@ async fn busy_model(
 
 /// One row of `after_limits` whose phase had no other worker since.
 struct Waiting {
-    check_account: Option<String>,
+    check_account: Option<crate::CheckSignIn>,
     task: String,
     phase: String,
     generation: i64,
@@ -1029,10 +1045,10 @@ async fn read(
 ) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(concat!(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
-            c.ended, iif(",
-        crate::beforehand::confirmed_sign_in!("sign", "r.signed_in", "r.sign_outs"),
-        " OR (r.signed_in IS NULL AND c.account=r.account AND c.known_as IS NOT NULL),
-            NULL,sign.name) AS check_account,
+            c.ended, c.sign_in_end, sign.name AS check_account,
+            iif(r.signed_in IS NULL AND c.account=r.account AND c.known_as IS NOT NULL,NULL,",
+        crate::beforehand::sign_in_change!("sign", "r.signed_in", "r.sign_outs"),
+        ") AS sign_in_change,
             c.known_as, c.onto_known_as, c.onto_person,
             coalesce(a.asks, iif(c.step='lighter' AND ",
         same_model!(),
@@ -1104,7 +1120,7 @@ async fn read(
         let rule: Option<&str> = row.try_get("asks")?;
         let phase: String = row.try_get("phase")?;
         all.push(Waiting {
-            check_account: row.try_get("check_account")?,
+            check_account: crate::CheckSignIn::read(row)?,
             needs: held(tx, space, Action::Start, About::Phase(&phase)).await?,
             task: row.try_get("task")?,
             phase,

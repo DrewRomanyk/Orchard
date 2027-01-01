@@ -4243,3 +4243,28 @@ fn a_waiting_start_asks_again_when_the_sign_in_changed() {
     );
     assert!(!ran.exists());
 }
+
+#[test]
+fn an_earlier_start_says_what_to_check() {
+    let place = Place::new();
+    scripts(&place);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "asked again");
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    orchard.start_phase(&task, "Implement");
+    hold.until_there();
+    place.sql("UPDATE runs SET sign_outs=NULL,signed_in=NULL");
+    hold.go_on();
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["endedAt"].is_string()
+    });
+    let run = &phase(&shown, "Implement")["run"];
+    assert!(
+        text(&run["detail"]).contains(
+            "Orchard doesn't know who was signed in when you allowed this. Check and tap Continue."
+        ),
+        "{run}"
+    );
+    orchard.stop();
+}

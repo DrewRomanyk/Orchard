@@ -162,7 +162,7 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
     if let Some(account) = &one.check_account {
         match one.next {
             NextAfterLimit::GoesOn(_) => stuck = Some(super::check_sign_in(account)),
-            NextAfterLimit::Asks(WhyAsks::Over(Over::Person)) => {
+            NextAfterLimit::Asks(WhyAsks::Over(Over::Person | Over::Earlier | Over::SignedOut)) => {
                 says = Some(super::check_sign_in(account))
             }
             _ => {}

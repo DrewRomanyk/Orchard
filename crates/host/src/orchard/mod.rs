@@ -337,8 +337,20 @@ fn sentence(text: &str) -> String {
     }
 }
 
-fn check_sign_in(name: &str) -> String {
-    format!("{name} signed out. Check who is signed in and tap Continue.")
+fn check_sign_in(change: &orchard_store::CheckSignIn) -> String {
+    use orchard_store::CheckSignIn;
+    match change {
+        CheckSignIn::Earlier => {
+            "Orchard doesn't know who was signed in when you allowed this. Check and tap Continue."
+                .into()
+        }
+        CheckSignIn::SignedOut(name) => {
+            format!("{name} signed out. Check who is signed in and tap Continue.")
+        }
+        CheckSignIn::Another(name) => format!(
+            "Somebody else is signed in to {name}. Check who is signed in and tap Continue."
+        ),
+    }
 }
 
 impl Orchard {

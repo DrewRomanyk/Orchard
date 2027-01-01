@@ -942,8 +942,19 @@ pub(crate) async fn same_sign_in(tx: &mut SqliteConnection, worker: &Worker) -> 
 
 impl Store {
     /// A worker can have waited for room since the decision to start it.
-    pub async fn still_signed_in(&self, worker: &Worker) -> Result<bool> {
-        same_sign_in(&mut *self.0.acquire().await?, worker).await
+    pub async fn sign_in_change(&self, worker: &Worker) -> Result<Option<crate::CheckSignIn>> {
+        let row = sqlx::query(concat!(
+            "SELECT a.name AS check_account, ",
+            crate::beforehand::sign_in_change!("a", "r.signed_in", "r.sign_outs"),
+            " AS sign_in_change FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+            WHERE r.space=? AND r.phase=? AND r.generation=?"
+        ))
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await?;
+        crate::CheckSignIn::read(&row)
     }
 }
 

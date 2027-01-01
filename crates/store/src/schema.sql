@@ -1654,6 +1654,8 @@ CREATE TABLE IF NOT EXISTS runs (
     approved_by INTEGER,
     -- Missing on older runs. Only a matching identity can confirm those.
     sign_outs INTEGER,
+    -- A name given separately by the tool. It follows a wait even across a run without a name.
+    allowed_as TEXT,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
     -- Why it ended without what it was for, see `Reason` in runs.rs. NULL if the owner or Orchard's
@@ -3743,6 +3745,7 @@ CREATE TABLE IF NOT EXISTS limit_choices (
     -- A time of the one clock.
     at INTEGER NOT NULL,
     by TEXT NOT NULL,
+    sign_in_end TEXT,
     ended TEXT CHECK (ended IN ('taken_back', 'account', 'person', 'budget', 'asks_first', 'model')),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, onto) REFERENCES accounts (space, id),

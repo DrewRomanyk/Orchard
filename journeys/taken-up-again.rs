@@ -1270,7 +1270,10 @@ async fn a_waiting_task_asks_again_when_the_sign_in_changed() -> Result<()> {
     assert!(next.is_err(), "listed {}, got {next:?}", ready.len());
     assert!(ready.is_empty());
     let view = store.news_waits("home", Some(&waits.task)).await?.remove(0);
-    assert_eq!(view.check_account.as_deref(), Some("Codex"));
+    assert_eq!(
+        view.check_account,
+        Some(orchard_store::CheckSignIn::SignedOut("Codex".into()))
+    );
     waits.is_told_once(&desk).await
 }
 
@@ -1316,7 +1319,7 @@ async fn the_same_person_can_continue_after_a_restart() -> Result<()> {
         .await?
         .unwrap();
     store.runs_for(&next.worker, "one").await?;
-    assert!(store.still_signed_in(&next.worker).await?);
+    assert_eq!(store.sign_in_change(&next.worker).await?, None);
     assert_eq!(
         events(&store.lease(&next.worker, order().policy).await?.unwrap()),
         ["signed"]
@@ -1348,10 +1351,13 @@ async fn a_wait_keeps_its_sign_in_until_the_next_run_begins() -> Result<()> {
     store
         .observed_person("home", "another", SignIn::Out)
         .await?;
-    assert!(store.still_signed_in(&next.worker).await?);
+    assert_eq!(store.sign_in_change(&next.worker).await?, None);
     for sign_in in [SignIn::Out, SignIn::Out, SignIn::In(None)] {
         store.observed_person("home", "codex", sign_in).await?;
-        assert!(!store.still_signed_in(&next.worker).await?);
+        assert_eq!(
+            store.sign_in_change(&next.worker).await?,
+            Some(orchard_store::CheckSignIn::SignedOut("Codex".into()))
+        );
     }
     let count: i64 = sqlx::query_scalar("SELECT sign_outs FROM accounts WHERE id='codex'")
         .fetch_one(&desk.raw)
@@ -1380,7 +1386,10 @@ async fn an_earlier_wait_asks_once_and_keeps_the_news() -> Result<()> {
         .news_waits("home", Some(&waits.task))
         .await?
         .remove(0);
-    assert_eq!(wait.check_account.as_deref(), Some("Codex"));
+    assert_eq!(
+        wait.check_account,
+        Some(orchard_store::CheckSignIn::Earlier)
+    );
     waits.is_told_once(&desk).await?;
     Ok(())
 }

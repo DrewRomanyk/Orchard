@@ -300,6 +300,33 @@ impl Orchard {
         })
     }
 
+    /// A tool may name the person only when asked separately. Unknown on either
+    /// side leaves the decision to the sign-out count.
+    pub(super) async fn check_named_sign_in(
+        &self,
+        account: &str,
+        allowed: Option<&str>,
+    ) -> Reply<()> {
+        let Some(allowed) = allowed else {
+            return Ok(());
+        };
+        let Some(adapter) = self.tools.adapter(account, "", "", None, None) else {
+            return Ok(());
+        };
+        let who = self.tools.who(account);
+        if let Some(now) = self.person(who.as_ref(), &adapter).await?
+            && now != allowed
+        {
+            let name = self.account(account).await?.name;
+            let change = orchard_store::CheckSignIn::Another(name);
+            return Err(Refusal::new(
+                Problem::Blocked,
+                super::check_sign_in(&change),
+            ));
+        }
+        Ok(())
+    }
+
     /// As a hash. `None` if nobody says it.
     async fn person(
         &self,

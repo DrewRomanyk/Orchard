@@ -1749,11 +1749,8 @@ impl OwnerDesk for Orchard {
 
     async fn approval_plan(&self, task: &str, off: &str) -> Reply<ApprovalPlan> {
         let view = self.task_view(task).await?;
-        let named = self
-            .store
-            .changes_named(SPACE, task, view.summary.revision)
-            .await?;
-        Ok(super::lines::approval_plan(&view, named.ok(), off))
+        let named = self.changes_for_approval(&view).await?.and_then(Result::ok);
+        Ok(super::lines::approval_plan(&view, named, off))
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {

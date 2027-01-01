@@ -96,8 +96,8 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{
-    ByItself, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown, StartsView, StepAgent,
-    ToStart,
+    ByItself, CheckSignIn, GoesOnView, LaunchTerms, SignIn, StartsByItself, StartsShown,
+    StartsView, StepAgent, ToStart,
 };
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
@@ -586,6 +586,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("accounts", "signed_out", "INTEGER CHECK (signed_out IN (0, 1))"),
         ("accounts", "observed_person", "TEXT"),
         ("runs", "sign_outs", "INTEGER"),
+        ("runs", "allowed_as", "TEXT"),
+        ("limit_choices", "sign_in_end", "TEXT"),
         (
             "workers",
             "paused_since_start",
@@ -1251,7 +1253,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         )
         .await?;
         tx.execute(
-            "UPDATE limit_choices SET ended='person' WHERE ended IS NULL
+            "UPDATE limit_choices SET ended='person',sign_in_end='earlier' WHERE ended IS NULL
             AND (person IS NULL AND known_as IS NULL OR onto_person IS NULL AND onto_known_as IS NULL)",
         )
         .await?;
