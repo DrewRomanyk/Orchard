@@ -80,8 +80,18 @@ pub fn back(host: &Orchard, task: &str, design: &str) -> Value {
 }
 
 pub fn plan(host: &Orchard, task: &str, page: &Value) -> Vec<Value> {
-    let body = yes(page);
-    let choices = json!({"revision":body["revision"], "access":body.get("access").cloned().unwrap_or(json!([])), "optional":[]});
+    plan_for(host, task, &yes(page))
+}
+
+pub fn plan_for(host: &Orchard, task: &str, body: &Value) -> Vec<Value> {
+    let rollouts: Vec<_> = body["rollouts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|one| &one["reader"])
+        .collect();
+    let choices = json!({"revision":body["revision"], "access":body.get("access").cloned().unwrap_or(json!([])),
+        "optional":body.get("optional").cloned().unwrap_or(json!([])), "rollouts":rollouts});
     let query: String = choices
         .to_string()
         .bytes()

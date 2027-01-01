@@ -381,15 +381,9 @@ fn what_holds_a_flag_holds_it_after_the_next_approval_too() {
     let stays = "This flag stays paused. You let it go on yourself.";
     assert!(says(&shown).contains(stays), "{shown}");
     // The publication would be refused without the schedule that keeps watching this open flag.
-    let access = approval(&shown).get("access").cloned().unwrap_or(json!([]));
-    let choices = json!({"revision":2,"access":access,"optional":[],"rollouts":[null]});
-    let query: String = choices
-        .to_string()
-        .bytes()
-        .map(|b| format!("%{b:02x}"))
-        .collect();
-    let preview = host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"));
-    assert_eq!(preview["effects"], json!([]), "{preview}");
+    let mut choice = approval(&shown);
+    choice["rollouts"] = read_plans(&shown);
+    assert!(returned::plan_for(&host, &task, &choice).is_empty());
     assert_eq!(host.task(&task)["design"]["publication"]["number"], 1);
     // Whoever made up a page that only leaves out what was there before gets nothing either.
     let mut body = approval(&shown);
@@ -2203,6 +2197,10 @@ fn switching_off_the_rest_uses_the_flag_of_the_new_design() {
         assert_eq!(host.refused(&path, &yes).0, 409);
         let now = &page["afterApproval"]["accept"][0];
         assert!(text(&now["says"]).contains("“100%”"), "{now}");
+        let card = returned::plan_for(&host, &task, &yes);
+        assert_eq!(card.len(), 1);
+        assert_eq!(card[0]["fact"], now["fact"]);
+        assert!(text(&card[0]["says"]).contains("“100%”"), "{card:?}");
         yes["effects"] = json!([now["fact"]]);
         let done = host.tap(&path, &yes);
         assert_eq!(accepted(&done), page["afterApproval"]["endsWith"].as_str());

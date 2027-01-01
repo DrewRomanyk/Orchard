@@ -902,13 +902,15 @@ impl Orchard {
                 .is_some_and(|p| p.revision != revision)
             && view.lines.iter().any(|line| line.ending.is_some())
         {
+            // The task describes the earlier ending if the remaining optional work is off.
+            // The approval card asks separately with the owner's actual selections.
             let optional = view
                 .optional
                 .iter()
                 .map(|one| store::Chosen {
                     part: one.part,
                     name: one.name.clone(),
-                    on: one.on.unwrap_or(false),
+                    on: one.fixed.is_some() && one.on.unwrap_or(false),
                 })
                 .collect::<Vec<_>>();
             let access = shown
