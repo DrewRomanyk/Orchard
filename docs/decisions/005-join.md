@@ -67,11 +67,11 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/lead/messages/interrupt` | `message` `was` `generation` | |
-| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` `drafts` `checksAccept` | `requestChecks` `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/accept` | `limits` `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` `drafts` `checksAccept` | `requestChecks` `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
-| `POST /api/tasks/:id/accept-brief` | `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `access` `changes` `effects` | `revision` `withoutReview` |
+| `POST /api/tasks/:id/accept-brief` | `limits` `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
+| `POST /api/tasks/:id/approve` | `limits` `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `access` `changes` `effects` | `revision` `withoutReview` |
 | `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/rollouts/:id/end` | `shown`, after the Host looked again | `does`, and `why` to keep the flag |

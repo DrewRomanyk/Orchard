@@ -164,7 +164,11 @@ async fn actions(
             let kind = (name.as_str(), place);
             for rule in rules_for(tx, space, at, kind, &whose).await? {
                 for action in what_rule_covers(kind, &rule) {
-                    names.insert(action.name());
+                    // These names select needs_person settings. Task-only limits are
+                    // bound separately by their revision, even on a restore.
+                    if orchard_core::needs_person::Action::ALL.contains(&action) {
+                        names.insert(action.name());
+                    }
                 }
             }
         }
