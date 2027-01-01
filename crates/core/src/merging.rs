@@ -115,7 +115,10 @@ pub enum Merging {
     Opposed,
     OnAnother,
     Unchecked,
+    /// An approval at the source cannot clear this review in Orchard.
     Unreviewed,
+    /// The source can still supply the missing review.
+    NeedsApproval,
     TakenBack,
     Replaced,
     Unaccepted,
@@ -149,6 +152,8 @@ impl Merging {
     pub const ON_ANOTHER: &str = "Orchard cannot confirm that these changes were checked together. Only you can merge this change.";
     pub const OUT: &str = "The design no longer includes this change. Only you can merge it.";
     pub const REPLACED: &str = "Newer work replaced this result.";
+    pub const UNREVIEWED: &str =
+        "The review in Orchard is not clear. Only you can merge this change.";
     pub const UNACCEPTED: &str = "This result still needs acceptance in Orchard.";
 
     /// `now` is empty if nobody could read it. What nobody knows is never a yes.
@@ -192,12 +197,15 @@ impl Merging {
         if !(all(|kind| &kind.checked) || only_here && here.checked) {
             return Self::Unchecked;
         }
-        if here.work == Work::Unknown {
+        if here.work == Work::Unknown || here.awaited {
             return Self::Unreviewed;
         }
-        match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
-            true => Self::Free,
-            false => Self::Unreviewed,
+        if here.reviewed || all(|kind| &kind.reviewed) {
+            Self::Free
+        } else if kind.is_some_and(|kind| !kind.reviewed.is_empty()) {
+            Self::NeedsApproval
+        } else {
+            Self::Unreviewed
         }
     }
 }
@@ -423,7 +431,7 @@ mod tests {
         assert_eq!(of("on_hold"), Merging::HoldUnknown);
         assert_eq!(of("against"), Merging::Opposed);
         assert_eq!(of("green"), Merging::Unchecked);
-        assert_eq!(of("approvals"), Merging::Unreviewed);
+        assert_eq!(of("approvals"), Merging::NeedsApproval);
         let unread = Merging::of(Some(&kind()), &Values::new(), ALL);
         assert_eq!(unread, Merging::HoldUnknown);
         // Another one that knows the same change cannot tell, and that this one sees no hold is no answer.
@@ -477,7 +485,7 @@ mod tests {
         };
         assert_eq!(
             Merging::of(Some(&kind()), &now, without),
-            Merging::Unreviewed
+            Merging::NeedsApproval
         );
     }
 

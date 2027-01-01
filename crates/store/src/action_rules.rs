@@ -108,7 +108,7 @@ pub struct RuleHere {
     pub asks_to_merge: bool,
 }
 
-/// A rule that can take the next step without the owner. The warning when
+/// Who can take the next step on a merge rule. The warning when
 /// releasing a hold covers more, including checks or reviews not yet arranged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeWhen {
@@ -118,6 +118,7 @@ pub enum MergeWhen {
     Checks,
     Review,
     Push,
+    Owner,
 }
 
 impl RuleHere {
@@ -131,7 +132,7 @@ impl RuleHere {
         progress.is_none()
             && rules.iter().all(|one| {
                 let at = one.standing.merging;
-                one.merge_when(kind).is_none()
+                matches!(one.merge_when(kind), None | Some(MergeWhen::Owner))
                     || one.unrequested_approval(kind, at).is_some()
                     || at == Merging::Sending && left_push
             })
@@ -156,7 +157,7 @@ impl RuleHere {
         let of_kind = kind
             .merge
             .iter()
-            .filter(|_| after == Merging::Unreviewed)
+            .filter(|_| after == Merging::NeedsApproval)
             .flat_map(|merge| &merge.reviewed);
         self.rule
             .choice
@@ -217,10 +218,11 @@ impl RuleHere {
             Merging::Sending => Some(MergeWhen::Push),
             Merging::Unchecked => matches!(checks, Some(Value::Text(value)) if value == "waiting")
                 .then_some(MergeWhen::Checks),
-            Merging::Unreviewed if self.unrequested_approval(kind, after).is_some() => {
+            Merging::NeedsApproval if self.unrequested_approval(kind, after).is_some() => {
                 Some(MergeWhen::Conditions)
             }
-            Merging::Unreviewed => self.requested().then_some(MergeWhen::Review),
+            Merging::Unreviewed => Some(MergeWhen::Owner),
+            Merging::NeedsApproval => self.requested().then_some(MergeWhen::Review),
             Merging::OnOpen
             | Merging::Out
             | Merging::OnAnother
@@ -1420,7 +1422,8 @@ async fn last_permission(
             Merging::Replaced => return Ok(Err(Merging::REPLACED)),
             Merging::Unaccepted => return Ok(Err(Merging::UNACCEPTED)),
             Merging::TakenBack => return Ok(Err("You took this work back.")),
-            Merging::Unreviewed => return Ok(Err("This commit still needs a review.")),
+            Merging::Unreviewed => return Ok(Err(Merging::UNREVIEWED)),
+            Merging::NeedsApproval => return Ok(Err("This commit still needs a review.")),
         }
         let reserved: Option<String> = sqlx::query_scalar(
             "SELECT json_extract(merge_grounds,'$[1]') FROM artifact_actions WHERE space=? AND id=?"
