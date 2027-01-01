@@ -4176,6 +4176,90 @@ WHEN old.stopped <> new.stopped BEGIN
         WHERE p.space = new.space AND p.id = new.phase;
 END;
 
+-- Permission for one published change. A receipt stays attached even if the owner withdraws
+-- permission. Only that receipt can say what became of a request that already left.
+CREATE TABLE IF NOT EXISTS merge_yes (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    sending TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    result TEXT NOT NULL,
+    design INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    base TEXT NOT NULL,
+    difference TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    terms TEXT NOT NULL,
+    comparison TEXT NOT NULL CHECK (json_type(comparison) = 'object'),
+    who TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    ready_action TEXT,
+    merge_action TEXT,
+    ended TEXT,
+    FOREIGN KEY (space, task, design) REFERENCES publications (space, task, number),
+    FOREIGN KEY (space, sending) REFERENCES sendings (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    FOREIGN KEY (space, ready_action) REFERENCES artifact_actions (space, id),
+    FOREIGN KEY (space, merge_action) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_merge_yes ON merge_yes (space, artifact) WHERE ended IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS one_merge_sending ON merge_yes (space, sending) WHERE ended IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS merge_yes_insert AFTER INSERT ON merge_yes BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS merge_yes_update AFTER UPDATE ON merge_yes BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- An unanswered request can still merge. Only a known failure frees the
+-- owner to approve another attempt, and only for the matching queue entry.
+CREATE TRIGGER IF NOT EXISTS merge_yes_left_queue AFTER UPDATE OF state ON action_requests
+WHEN new.state = 'failed' AND old.state IN ('asked', 'running', 'no_answer') BEGIN
+    UPDATE merge_yes SET ended = 'left_queue'
+        WHERE space = new.space AND artifact = new.artifact AND merge_action = new.action
+            AND ended IS NULL;
+END;
+
+-- Taking a decision back and then making the same decision again must never bring a yes back.
+CREATE TRIGGER IF NOT EXISTS merge_yes_reopened AFTER UPDATE OF decision, superseded ON results
+WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
+    UPDATE merge_yes SET ended = 'result' WHERE space = new.space AND ended IS NULL
+        AND (result = new.id OR new.id IN (SELECT value FROM json_each(comparison, '$.results')));
+END;
+
+CREATE TRIGGER IF NOT EXISTS merge_yes_new_design AFTER INSERT ON publications BEGIN
+    UPDATE merge_yes SET ended = 'design' WHERE space = new.space AND task = new.task AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS merge_yes_dropped AFTER INSERT ON drops BEGIN
+    UPDATE merge_yes SET ended = 'dropped' WHERE space = new.space AND task = new.task AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS merge_yes_new_sending AFTER UPDATE OF later, artifact, stood, as_sent ON sendings
+WHEN new.later IS NOT NULL OR new.stood IS NOT 'open' OR NOT new.as_sent OR new.artifact IS NOT old.artifact BEGIN
+    UPDATE merge_yes SET ended = CASE new.stood WHEN 'merged' THEN 'merged' WHEN 'closed' THEN 'closed'
+            ELSE 'change' END
+        WHERE space = new.space AND sending = new.id AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS merge_yes_new_head AFTER UPDATE OF version, drafted_again, fields, data ON artifacts
+WHEN new.version <> old.version OR new.drafted_again <> old.drafted_again
+    OR new.fields->>'state' IN ('merged', 'closed')
+    OR new.fields->>'base' IS NOT old.fields->>'base'
+    OR new.data->>'account' IS NOT old.data->>'account' BEGIN
+    UPDATE merge_yes SET ended = CASE
+            WHEN new.version <> old.version THEN 'head'
+            WHEN new.drafted_again <> old.drafted_again THEN 'draft'
+            WHEN new.fields->>'state' IN ('merged','closed') THEN new.fields->>'state'
+            ELSE 'terms' END
+        WHERE space = new.space AND artifact = new.id AND ended IS NULL;
+END;
+
 CREATE TRIGGER IF NOT EXISTS sendings_insert AFTER INSERT ON sendings BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;

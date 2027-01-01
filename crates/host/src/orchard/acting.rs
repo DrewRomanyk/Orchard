@@ -30,6 +30,7 @@ use crate::{secret, types::*};
 pub(super) enum Last {
     Review(Box<(store::PendingReview, store::ActionWords)>),
     Rule(Arc<store::PreparedAction>),
+    Confirmed(Box<super::confirmed::Order>),
     Tap(Box<store::OfKind>),
     Rollout,
     /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
@@ -298,6 +299,7 @@ impl Orchard {
         artifact: &str,
         asked: Asked,
     ) -> Reply<Finished> {
+        let confirmed = matches!(asked.last, Last::Confirmed(_));
         let pending = match &asked.last {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
@@ -365,6 +367,7 @@ impl Orchard {
                                 .map_err(|_| "Orchard could not save the answer.".to_owned())?;
                             id=Some(saved.ok_or("The review or its permission changed.")?);
                         }
+                        Last::Confirmed(_) => {}
                         Last::Tap(of_kind) => {
                             if !host
                                 .block_on(orchard.store.send_tapped(
@@ -403,6 +406,19 @@ impl Orchard {
                 }
                 if send && asked.merges {
                     fault::point("a merge asks to send");
+                    if let Last::Confirmed(order) = &asked.last {
+                        let id = id.as_deref().ok_or("Missing confirmation.")?;
+                        if orchard.is_closing() {
+                            return Err("Orchard is stopping.".into());
+                        }
+                        let checking = order.step(&asked.operation);
+                        let may = orchard.store.send_confirmed(SPACE, id, &checking);
+                        if !host.block_on(may).map_err(|_| "The last check failed.")? {
+                            return Err("The confirmation no longer allows this action.".into());
+                        }
+                        fault::point("a merge was sent");
+                        return Ok(());
+                    }
                     let (of_kind, plan) = match &asked.last {
                         Last::Rule(plan) => (plan.kind(), Some(plan.as_ref())),
                         Last::Tap(kind) => (kind.as_ref(), None),
@@ -440,6 +456,10 @@ impl Orchard {
                 },
                 &asked.of(),
                 asked.account.as_deref(),
+                match &asked.last {
+                    Last::Confirmed(order) => Some(&order.read.comparison),
+                    _ => None,
+                },
                 &mut decide,
             ),
             };
@@ -475,6 +495,9 @@ impl Orchard {
                 .observe_merge(SPACE, artifact, orchard_store::Observation::Held(receipt))
                 .await?;
         } else if merges
+            // Stopped requests resume. A failed one-off confirmation must
+            // instead keep its refusal unless the Host itself was stopping.
+            && (!confirmed || self.is_closing())
             && !refused
             && let Acted::Refused(why) | Acted::AccountChanged(why) = &acted
         {

@@ -34,6 +34,7 @@ import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
 import { OnHold } from "./OnHold.tsx";
 import { Address, LinkOutside, OpenLink, OpenOutside } from "./OpenLink.tsx";
+import { ReviewMerge } from "./ReviewMerge.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
@@ -335,6 +336,7 @@ function Shown({ artifact, kind, task, open, opening }: { artifact: Artifact; ki
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {here?.access && <TaskPermissions artifact={artifact} link={here} />}
       {hold && <OnHold artifact={artifact} hold={hold} />}
+      {artifact.mergeOffer?.taskId === task.id && <ReviewMerge artifact={artifact} offer={artifact.mergeOffer} />}
       {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
@@ -782,6 +784,7 @@ function Leave({ link, artifact, task, cancel }: { link: ArtifactLink; artifact:
   return (
     <div className="grid gap-2.5 text-sm">
       <p>Take <Inert text={artifact.title} /> off this task? Nothing changes outside. The task stops tracking updates from it.</p>
+      {artifact.mergeOffer?.taskId === task.id && artifact.mergeOffer.waiting && <p>Taking it off this task ends the merge confirmation. A request already sent can still go through. Its outcome stays on the task.</p>}
       {link.unlinkEndsYes && <p>This changes the rules you approved. They need your approval again.</p>}
       <div className="flex flex-wrap items-end gap-2">
         <Act change={change} shown={shown} look="stop" onAct={(read) => void change.send<Artifact, Unlink>(`${paths.link(link.id)}/unlink`, read, {

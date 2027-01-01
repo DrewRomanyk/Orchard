@@ -897,6 +897,9 @@
       ],
       "sent": true
     },
+    "mergeHistory": [
+      "Pull request #4 merged."
+    ],
     "merging": "The merge is in progress.",
     "namesChanges": {
       "changes": [
