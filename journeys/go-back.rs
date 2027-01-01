@@ -1408,7 +1408,7 @@ fn going_back_lets_nothing_act_that_the_owner_only_allowed_before() {
         "a tool that was taken away can read again"
     );
 
-    // Agreeing to the kind again is no yes to the rule.
+    // Agreeing to the artifact type again is no yes to the rule.
     agree(&orchard);
     look(&orchard, &artifact);
     std::thread::sleep(std::time::Duration::from_millis(900));

@@ -57,14 +57,14 @@ pub struct NewSending {
     pub draft: bool,
     /// Who opens pull requests of this project, as the owner had chosen it in the settings then.
     pub chose: Option<String>,
-    /// The kind that opens it. Without one, `gh` does.
+    /// The artifact type that opens it. Without one, `gh` does.
     pub opens: Option<String>,
-    /// Stands for how that kind opened a new one there when the owner agreed. It does nothing else.
+    /// Stands for how that artifact type opened a new one there when the owner agreed. It does nothing else.
     pub shown: Option<String>,
-    /// The kind that the owner saw it become an artifact of. Their yes confirms that link, if the
+    /// The artifact type that the owner saw it become an artifact of. Their yes confirms that link, if the
     /// pull request is what they agreed to. A later commit has it from the one before.
     pub confirms: Option<String>,
-    /// What that kind can recognize a second try by.
+    /// What that artifact type can recognize a second try by.
     pub operation: String,
 }
 
@@ -74,11 +74,11 @@ pub enum LinkedSending {
     Linked,
     /// There is nothing to link any more, or the owner took it off the task.
     Over,
-    /// The ID belongs to an artifact with another address, so nobody knows which one the kind means.
+    /// The ID belongs to an artifact with another address, so nobody knows which one the artifact type means.
     Another,
 }
 
-/// An opened one that no kind follows yet.
+/// An opened one that no artifact type follows yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unlinked {
     pub id: String,
@@ -88,7 +88,7 @@ pub struct Unlinked {
     pub confirms: Option<String>,
 }
 
-/// What a kind says that an opened one is.
+/// What an artifact type says that an opened one is.
 #[derive(Clone, Copy, Debug)]
 pub struct FoundSending<'a> {
     pub kind: &'a str,
@@ -199,7 +199,7 @@ pub struct SendingView {
     /// The change of the task whose work it is.
     pub line: String,
     pub what: NewSending,
-    /// The kind that the owner's yes names, as long as the pull request is what they agreed to.
+    /// The artifact type that the owner's yes names, as long as the pull request is what they agreed to.
     pub named: Option<String>,
     pub state: SendingState,
     pub there: There,
@@ -321,7 +321,7 @@ pub struct Arrived {
     pub merged_as: Option<String>,
 }
 
-/// The kind that the owner's yes still names.
+/// The artifact type that the owner's yes still names.
 fn named(row: &SqliteRow) -> Result<Option<String>> {
     let (state, verified): (String, bool) = (row.try_get("state")?, row.try_get("verified")?);
     let confirms: Option<String> = row.try_get("confirms")?;
@@ -676,7 +676,7 @@ async fn follow(
         .await?;
     }
     // It is linked, or was taken off the task, as the pull request that this goes onto. One that
-    // no kind has found yet keeps the yes that opened it.
+    // no artifact type has found yet keeps the yes that opened it.
     let (artifact, confirms): (Option<String>, Option<String>) = match new.onto {
         None => (None, new.confirms.clone()),
         Some(number) => {
@@ -1525,7 +1525,7 @@ impl Store {
         .await
     }
 
-    /// Those of tasks that somebody still works with. One from before kinds could open any counts as
+    /// Those of tasks that somebody still works with. One from before artifact types could open any counts as
     /// long as it is open.
     pub async fn unlinked_sendings(&self, space: &str) -> Result<Vec<Unlinked>> {
         let all = sqlx::query(&format!(
@@ -1552,8 +1552,8 @@ impl Store {
         all.iter().map(one).collect()
     }
 
-    /// Links what a kind found for the opened one `id` to its task, once. If the owner's yes did not name
-    /// this kind, or Orchard saw something else there than they agreed to, or knew it at another place,
+    /// Links what an artifact type found for the opened one `id` to its task, once. If the owner's yes did not name
+    /// this artifact type, or Orchard saw something else there than they agreed to, or knew it at another place,
     /// they have to confirm the link, so that no rule acts.
     pub async fn link_sending(
         &self,

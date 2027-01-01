@@ -179,7 +179,7 @@ fn begins_there(creates: &Effective) -> Begins {
     }
 }
 
-/// Each right that fits this place. What the owner fixed at the kind is no choice here, and one that
+/// Each right that fits this place. What the owner fixed at the artifact type is no choice here, and one that
 /// begins as a draft there is one.
 fn choices(bound: &Bound, creates: &Effective) -> Vec<Right> {
     let fixed = |name| begins(Some(creates), name).filter(|(_, fixed)| *fixed);
@@ -227,7 +227,7 @@ impl Drafts {
     }
 }
 
-/// How a kind opens a new one in a project now, with everything that a right is bound to.
+/// How an artifact type opens a new one in a project now, with everything that a right is bound to.
 struct Opens {
     kind: String,
     digest: String,
@@ -700,8 +700,8 @@ impl Orchard {
         let Some((known, _)) = new else {
             return Err(blocked(match to.opens.as_deref() {
                 Some(GH) => {
-                    "GitHub's program gh opens pull requests here, as you chose it. Only a kind of \
-                     artifact can do it without your tap, because you agreed to what its program does."
+                    "GitHub's program gh opens pull requests here, as you chose it. Only an artifact type \
+                     can do it without your tap, because you agreed to what its program does."
                 }
                 _ => {
                     "No artifact type opens pull requests here. Only one that you agreed to can do \
@@ -1146,7 +1146,7 @@ impl Orchard {
             return self.draft_one(one, &rule, &view).await;
         }
         let project = self.project_view(&one.project).await?;
-        // They hid it, or have to agree to the kind again. Both say so elsewhere.
+        // They hid it, or have to agree to the artifact type again. Both say so elsewhere.
         let Ok((how, _)) = self.how_now(&project).await else {
             return Ok(());
         };
@@ -1289,7 +1289,7 @@ impl Orchard {
     }
 
     /// The same right before Orchard asks for the pull request, because the push can have taken minutes too.
-    /// Gives what the owner set for the kind that opens it.
+    /// Gives what the owner set for the artifact type that opens it.
     pub(super) async fn may_ask_for(
         &self,
         project: &str,

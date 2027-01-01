@@ -60,7 +60,7 @@ function useActGuard(artifact: Artifact, kind: Kind, action: KindAction, sent: I
       version: (_, is) => `there is a newer version, ${versionSaid(is)}`,
       done: "this was done or asked for meanwhile",
       state: "whether Orchard can read it",
-      files: "the action itself, or the files of its kind",
+      files: "the action itself, or the files of its artifact type",
       says: "somebody answered this draft already",
       // Another one is the owner's own choice.
       about: (was, is) => (is.some((one) => was.some(({ id, text }) => id === one.id && text !== one.text)) ? "somebody edited what this is about" : undefined),

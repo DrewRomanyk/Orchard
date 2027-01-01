@@ -86,7 +86,7 @@ impl Action {
     }
 }
 
-/// An action of a kind, as it is here with everything that the owner changed about it.
+/// An action of an artifact type, as it is here with everything that the owner changed about it.
 #[derive(Clone, Copy, Debug)]
 pub struct Does<'a> {
     pub kind: &'a str,
@@ -96,7 +96,7 @@ pub struct Does<'a> {
     pub runs: &'a str,
     /// How to tell the outcome, if it only asks for something.
     pub later: Option<&'a Later>,
-    /// If the kind gives something to a share of the people, as a flag does.
+    /// If the artifact type gives something to a share of the people, as a flag does.
     pub share: Option<&'a ByShare>,
     /// What the owner fixed, and what is said besides that as far as anybody knows it yet.
     pub said: [&'a Values; 2],
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(of(FLAG, "set_share"), [Action::Flag]);
         assert_eq!(of("orchard/jira-ticket", "comment"), [Action::Outside]);
         assert_eq!(of("mine/other", "something new"), [Action::Outside]);
-        // Nobody can say what a merge is at a kind that Orchard does not know.
+        // Nobody can say what a merge is at an artifact type that Orchard does not know.
         let both = [Action::Merge, Action::Outside];
         assert_eq!(of("mine/other-host", "merge"), both);
         assert_eq!(of("mine/other-host", "squash_and_merge"), both);

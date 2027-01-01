@@ -262,7 +262,7 @@ pub struct ProposedToTry {
     pub title: String,
 }
 
-/// GitHub's own program. No kind has this name, because each has a slash in it.
+/// GitHub's own program. No artifact type has this name, because each has a slash in it.
 pub const GH: &str = "gh";
 
 /// A branch on GitHub, or on a GitHub of a company.
@@ -272,7 +272,7 @@ pub struct UpstreamView {
     /// The owner and the name, such as `tide/timer`.
     pub repository: String,
     pub branch: String,
-    /// Who opens its pull requests, if the owner chose that: the name of a kind, or [`GH`].
+    /// Who opens its pull requests, if the owner chose that: the name of an artifact type, or [`GH`].
     pub opens: Option<String>,
 }
 

@@ -302,7 +302,7 @@ test("the owner can save an unchanged rule again from the card after agreeing to
   const { artifacts } = orchard.mock;
   const rules = artifacts.rules.bind(artifacts);
   const shown = artifacts.shown.bind(artifacts);
-  const rests = "The files of this kind changed. Save it again.";
+  const rests = "The files of this artifact type changed. Save it again.";
   artifacts.rules = (project) => {
     const current = rules(project);
     const rule = current.rules.find((one) => one.action === "comment");

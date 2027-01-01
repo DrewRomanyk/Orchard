@@ -678,7 +678,7 @@ async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
 }
 
 /// Its agent waited for news when the owner switched the step off. Switched on again, it asks them, whenever the
-/// news came, and the next agent reads it once. The kind says of "longer" that a task only observes it, so without
+/// news came, and the next agent reads it once. The artifact type says of "longer" that a task only observes it, so without
 /// the wait nobody would get it.
 #[tokio::test]
 async fn a_step_that_is_on_again_starts_no_agent_and_loses_no_news() -> Result<()> {

@@ -50,7 +50,7 @@ sent! {
         missing: Vec<String>,
         clean_up: String,
         ;
-        /// Stands for what the kind of the flag does for it. It is there once nothing is missing, and
+        /// Stands for what the artifact type of the flag does for it. It is there once nothing is missing, and
         /// `ReadPlan` sends it back.
         shown: String,
         /// Stands for the last right for this flag in the task: how it ended, the pause, the newest step,
@@ -211,7 +211,7 @@ sent! {
         says: String,
     }
 
-    /// What deleting does, in the words of its kind.
+    /// What deleting does, in the words of its artifact type.
     struct DeleteFlag {
         title: String,
         changes: String,

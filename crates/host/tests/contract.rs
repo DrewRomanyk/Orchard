@@ -854,9 +854,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     samples
 }
 
-/// Kinds of artifacts and everything around them.
+/// Artifact types and everything around them.
 fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let new_kind = Kind {
+        rename: Some("Rename kind.json to artifact-type.json.".into()),
         icon: None,
         token: None,
         agreed_at: None,

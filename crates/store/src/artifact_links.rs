@@ -69,7 +69,7 @@ pub struct LinkView {
     pub task: String,
     /// In the words of who linked it.
     pub role: String,
-    /// The events that come otherwise than the kind suggests.
+    /// The events that come otherwise than the artifact type suggests.
     pub wants: Vec<(String, How)>,
     /// Only this phase gets its news.
     pub phase: Option<String>,
@@ -91,7 +91,7 @@ pub struct MadeBy {
     pub action: String,
 }
 
-/// Something that a kind found, and what it is for the task.
+/// Something that an artifact type found, and what it is for the task.
 #[derive(Clone, Copy, Debug)]
 pub struct NewLink<'a> {
     pub kind: &'a str,
@@ -625,7 +625,7 @@ impl Store {
     }
 
     /// End each wait whose news came, whose time is over or for which nobody can look any more.
-    /// `usable` are the kinds whose programs may run now. Says for which phases it ended one.
+    /// `usable` are the artifact types whose programs may run now. Says for which phases it ended one.
     pub async fn end_waits(
         &self,
         space: &str,
@@ -771,7 +771,7 @@ pub type Clock<'a> = &'a (dyn Fn() -> i64 + Sync);
 /// Which waits may end.
 #[derive(Clone, Copy)]
 pub(crate) enum Over<'a> {
-    /// Each one that is over. These are the kinds whose programs may run now.
+    /// Each one that is over. These are the artifact types whose programs may run now.
     Any(&'a BTreeSet<String>),
     /// Only those of agents on this account whose news came.
     CameOn(&'a str),
@@ -1082,7 +1082,7 @@ pub(crate) struct Link {
 }
 
 impl Link {
-    /// What this task does with an event for which its kind, or Orchard, suggests that.
+    /// What this task does with an event for which its artifact type, or Orchard, suggests that.
     pub fn how(&self, event: &str, suggests: How) -> How {
         // A wait changes delivery. Only that wait can turn the delivery into a wake.
         match self.wants.get(event).copied().unwrap_or(suggests) {
@@ -1720,7 +1720,7 @@ async fn why_over(
         } else if row.try_get("gone")? {
             "is gone"
         } else if !usable.contains(row.try_get::<&str, _>("kind")?) {
-            "is of a kind that may not run now"
+            "is of an artifact type that may not run now"
         } else if since.is_some_and(|since| since + UNREADABLE <= now) {
             "could not be read for an hour"
         } else {

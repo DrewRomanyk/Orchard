@@ -811,7 +811,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Push, Action::Open]),
         &["send_by_rule", "send_on_by_rule", "may_push", "may_ask"],
     ),
-    // What it is follows from the kind and the action.
+    // What it is follows from the artifact type and the action.
     (
         ByItself::Asks(&[Action::Answer, Action::Merge, Action::Flag, Action::Outside]),
         &["begin_by_rule", "prepare_action", "send_prepared"],

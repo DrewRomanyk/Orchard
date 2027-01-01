@@ -1,5 +1,5 @@
 // The demo's GitHub: pull requests in a file, branches in real repositories beside it, and nobody is asked over the network.
-// It takes the place of the github.mjs of kinds/pull-request, and everything else of that kind is the real one.
+// It takes the place of the github.mjs of artifact-types/pull-request, and everything else of that kind is the real one.
 // Orchard's own questions to `gh` come here too, from gh.mjs beside the scripts.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";

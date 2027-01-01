@@ -792,7 +792,7 @@ impl Orchard {
         Ok(shown)
     }
 
-    /// What only the Host can say about one change, because the store knows no kinds.
+    /// What only the Host can say about one change, because the store knows no artifact types.
     async fn finish_facts(
         &self,
         view: &store::OneChange,

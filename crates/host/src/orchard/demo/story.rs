@@ -238,7 +238,7 @@ struct Visitor {
 impl Orchard {
     /// The small world that tests begin with: one project with a task in each state that waits for the
     /// owner. Without the things outside, because whoever goes on with the data elsewhere has other
-    /// files of their kinds. Some still work when it returns.
+    /// files of their artifact types. Some still work when it returns.
     pub async fn play(&self, demo: &Demo, owner: &str) -> Reply<()> {
         let visitor = Visitor {
             orchard: self.clone(),
@@ -1135,7 +1135,7 @@ impl Visitor {
             let mut actions = kind.actions.iter();
             Some((kind, actions.find(|one| one.name == "advance")?))
         });
-        let (kind, steps) = steps.expect("the demo has this kind");
+        let (kind, steps) = steps.expect("the demo has this artifact type");
         let limit = |name: &str| InputLimit {
             name: name.into(),
             is: None,

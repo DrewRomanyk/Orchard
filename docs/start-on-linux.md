@@ -175,7 +175,7 @@ Until then, start no older program with this data, also not one that still reads
 - accounts that start work by themselves, and their budget
 - what follows when the limit of an account is reached
 - people whose comments go to an agent
-- kinds, with what you set differently there, and any plugin accounts in the older copy
+- artifact types, with what you set differently there, and any plugin accounts in the older copy
 - connected tools: connect each of them again
 - flags that open step by step. Whoever has one keeps it, and nobody watches its numbers or turns it off until you say yes to it again. Look at each open flag now. An Orchard from after 2026-12-29 also asks you about each one that somebody can have
 

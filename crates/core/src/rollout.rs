@@ -40,7 +40,7 @@ pub struct Schedule {
     pub text: String,
     /// As the design names it, such as the path of a file and a name in it.
     pub flag: String,
-    /// What its kind has to know besides the share, such as which variant people get.
+    /// What its artifact type has to know besides the share, such as which variant people get.
     pub with: Vec<(String, String)>,
     /// The changes that have to run before it opens.
     pub needs: Vec<String>,
@@ -549,7 +549,7 @@ pub enum Hold {
     NewerDesign,
     /// The task was dropped, or its initiative or project is over.
     TaskIsOver,
-    /// Another version of the kind can do something else with the same words.
+    /// Another version of the artifact type can do something else with the same words.
     KindChanged,
     LinkEnded,
     /// The owner said that a person always opens flags here. So it does not stand still: it goes on
@@ -637,9 +637,9 @@ pub struct Now<'a> {
 pub enum Off {
     /// It does what the owner agreed to, or the owner said off since.
     Agreed,
-    /// The kind does something else for it now.
+    /// The artifact type does something else for it now.
     Changed,
-    /// The kind is gone, has no yes any more, or cannot do it.
+    /// The artifact type is gone, has no yes any more, or cannot do it.
     Impossible,
 }
 
@@ -721,7 +721,7 @@ pub enum Ask {
     CannotMove,
     /// It has to be off, and what turns it off is another thing than the owner agreed to.
     MayTurnOff(Option<Crossed>),
-    /// It has to be off, and nothing of its kind can do that any more.
+    /// It has to be off, and nothing of its artifact type can do that any more.
     CannotTurnOff(Option<Crossed>),
 }
 

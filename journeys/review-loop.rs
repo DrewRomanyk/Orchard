@@ -68,13 +68,13 @@ impl Service {
     fn new(place: &Place) -> Self {
         let (there, folder) = made_up_github(place);
         follows_its_branch(&there, &folder);
-        let kind = place.data().join("kinds/review");
+        let kind = place.data().join("artifact-types/review");
         fs::create_dir_all(&kind).unwrap();
-        for private in [place.data(), place.data().join("kinds")] {
+        for private in [place.data(), place.data().join("artifact-types")] {
             fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
         }
         let ours = concat!(env!("CARGO_MANIFEST_DIR"), "/../../journeys/review-service");
-        for file in ["kind.json", "main.mjs"] {
+        for file in ["artifact-type.json", "main.mjs"] {
             fs::copy(format!("{ours}/{file}"), kind.join(file)).unwrap();
         }
         fs::write(kind.join("where"), folder.to_str().unwrap()).unwrap();
