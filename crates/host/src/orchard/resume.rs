@@ -104,6 +104,7 @@ impl Orchard {
                 reader,
             });
         }
+        super::fault::point("flags for resume");
         let then = self
             .store
             .after_pause(SPACE, &project.id, project.pause.number, &places, now())

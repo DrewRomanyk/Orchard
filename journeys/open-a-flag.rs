@@ -57,6 +57,70 @@ fn resume_names_a_flag_waiting_for_its_release() {
 }
 
 #[test]
+fn a_look_between_the_two_reads_of_resume_cannot_hide_a_flag() {
+    let shop = Shop::new();
+    let (at, hold) = Hold::at(&shop.place, "flags for resume");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.place.merged(&task, "c1");
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| {
+        text(&one["now"]).contains("does not run there yet")
+    });
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let turn = || shop.place.number("SELECT turn FROM rollouts").unwrap();
+    let between = |looks| {
+        std::thread::scope(|scope| {
+            hold.on();
+            let page = scope.spawn(|| host.get(&pause));
+            for n in 1..=looks {
+                hold.until_there();
+                let before = turn();
+                shop.passes(HOUR, 0.01);
+                let end = Instant::now() + Duration::from_secs(15);
+                while turn() == before && Instant::now() < end {
+                    sleep(Duration::from_millis(50));
+                }
+                if n < looks {
+                    hold.on();
+                }
+                hold.go_on();
+                assert!(turn() > before, "the schedule did not advance");
+            }
+            page.join().unwrap()
+        })
+    };
+    let page = between(1);
+    let line = &page["actions"][0];
+    assert_eq!(line["taskId"], task, "{page}");
+    assert!(
+        text(&line["says"]).contains("10% once the change is live"),
+        "{page}"
+    );
+    let page = between(3);
+    let line = &page["actions"][0];
+    assert_eq!(line["taskId"], task, "{page}");
+    assert!(
+        text(&line["says"]).contains("can't be checked")
+            && text(&line["says"]).contains("may go on"),
+        "{page}"
+    );
+    assert_eq!(shop.flag().1, 0);
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
+    shop.runs(&["c1"]);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    host.stop();
+}
+
+#[test]
 fn resume_only_lists_a_flag_that_can_go_ahead() {
     for stop in [
         "newer design",

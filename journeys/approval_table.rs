@@ -1344,15 +1344,21 @@ fn unavailable_opening(named: bool, when: Return, following: Option<&str>) {
         go_on(&host, &project);
         assert!(desk.asked("create").is_empty());
     }
-    fs::write(&file, &was).unwrap();
-    until("the same type again", agreed);
-    let host = if matches!(when, Return::Resume | Return::Interrupted) {
-        forecast(false);
-        go_on(&host, &project);
-        host
-    } else {
+    let host = if when == Return::ResumeBeforeRestart {
         host.stop();
+        fs::write(&file, &was).unwrap();
         Orchard::start(&desk.place)
+    } else {
+        fs::write(&file, &was).unwrap();
+        until("the same type again", agreed);
+        if when == Return::Restart {
+            host.stop();
+            Orchard::start(&desk.place)
+        } else {
+            forecast(false);
+            go_on(&host, &project);
+            host
+        }
     };
     until("the opening", || !desk.asked("create").is_empty());
     if following == Some("merge") {
