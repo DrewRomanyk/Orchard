@@ -3235,6 +3235,7 @@ pub fn full_task() -> Task {
                 reviewers: vec![s("github.com/102")],
                 starts: 2,
                 rounds: 1,
+                repair: Some(true),
                 answer: true,
             }),
             number: 1,

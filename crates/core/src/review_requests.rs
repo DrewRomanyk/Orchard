@@ -26,6 +26,7 @@ pub enum Owner {
     Starts,
     Interrupted,
     UncertainSend,
+    Tries,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +34,7 @@ pub enum Next {
     Quiet,
     Wait,
     Evaluate,
+    Repair,
     Reply,
     Ask(Owner),
 }
@@ -43,6 +45,8 @@ pub enum Progress {
     Evaluating,
     Interrupted,
     Read(Opinion),
+    /// Freshly accepted work on the same draft, still answering the same request.
+    Repaired,
     Sending,
     Unknown,
     Answered,
@@ -63,6 +67,10 @@ pub struct Standing {
     /// Each right is for this task, publication, builder and draft.
     pub evaluate: bool,
     pub reply: bool,
+    pub repair: bool,
+    pub tries_left: i64,
+    /// Reservation of a merge wins until its outcome is known.
+    pub merging: bool,
     /// The approval bounds all starts across threads, even if an evaluation never answers.
     pub starts_left: i64,
     pub rounds: i64,
@@ -95,7 +103,13 @@ pub fn next(now: Standing) -> Next {
         New => Evaluate,
         Read(Opinion::Outside) => Ask(Owner::Wider),
         Read(Opinion::Unsure) => Ask(Owner::Unsure),
-        Read(Opinion::Inside) => Ask(Owner::Repair),
+        Read(Opinion::Inside) if !now.repair => Ask(Owner::Repair),
+        Read(Opinion::Inside) if now.merging => Wait,
+        Read(Opinion::Inside) if now.tries_left <= 0 => Ask(Owner::Tries),
+        Read(Opinion::Inside) => Repair,
+        Repaired if !now.repair => Quiet,
+        Repaired if !now.reply => Ask(Owner::NoAnswer),
+        Repaired => Reply,
         Read(Opinion::Disagree) if now.disagreed => Ask(Owner::Again),
         Read(_) if !now.reply => Ask(Owner::NoAnswer),
         Read(_) => Reply,
@@ -118,6 +132,9 @@ mod tests {
         wait: false,
         evaluate: true,
         reply: true,
+        repair: false,
+        tries_left: 1,
+        merging: false,
         starts_left: 1,
         rounds: MOST,
         answered: 0,
@@ -161,6 +178,106 @@ mod tests {
                 }),
                 Ask(reason)
             );
+        }
+    }
+
+    #[test]
+    fn the_builder_cannot_grant_itself_a_repair_or_a_reply() {
+        let one = Standing {
+            progress: Read(Opinion::Inside),
+            ..NEW
+        };
+        assert_eq!(next(one), Ask(Owner::Repair));
+        let yes = Standing {
+            repair: true,
+            reply: false,
+            ..one
+        };
+        assert_eq!(next(yes), Repair);
+        for (alternative, expected) in [
+            (
+                Standing {
+                    progress: New,
+                    ..yes
+                },
+                Evaluate,
+            ),
+            (
+                Standing {
+                    progress: Read(Opinion::Unsure),
+                    ..yes
+                },
+                Ask(Owner::Unsure),
+            ),
+            (
+                Standing {
+                    progress: Read(Opinion::Outside),
+                    ..yes
+                },
+                Ask(Owner::Wider),
+            ),
+            (
+                Standing {
+                    merging: true,
+                    ..yes
+                },
+                Wait,
+            ),
+            (
+                Standing {
+                    tries_left: 0,
+                    ..yes
+                },
+                Ask(Owner::Tries),
+            ),
+            (
+                Standing {
+                    answered: MOST,
+                    ..yes
+                },
+                Ask(Owner::Rounds),
+            ),
+            (Standing { own: false, ..yes }, Quiet),
+            (
+                Standing {
+                    current: false,
+                    ..yes
+                },
+                Quiet,
+            ),
+            (
+                Standing {
+                    chosen: false,
+                    ..yes
+                },
+                Quiet,
+            ),
+            (Standing { wait: true, ..yes }, Wait),
+            (
+                Standing {
+                    progress: Repaired,
+                    ..yes
+                },
+                Ask(Owner::NoAnswer),
+            ),
+            (
+                Standing {
+                    progress: Repaired,
+                    reply: true,
+                    tries_left: 0,
+                    ..yes
+                },
+                Reply,
+            ),
+            (
+                Standing {
+                    progress: Repaired,
+                    ..one
+                },
+                Quiet,
+            ),
+        ] {
+            assert_eq!(next(alternative), expected);
         }
     }
 

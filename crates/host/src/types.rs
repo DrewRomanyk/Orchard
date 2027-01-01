@@ -4090,6 +4090,8 @@ received! {
         starts: i64,
         /// Answered rounds per conversation, from 1 to 3.
         rounds: i64,
+        /// May reopen accepted work for small requests inside the approved design, using the task’s tries.
+        repair: Option<bool>,
         /// May post the builder’s answers to this draft.
         answer: bool,
     }

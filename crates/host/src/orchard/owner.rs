@@ -835,6 +835,7 @@ impl Orchard {
                 reviewers: right.reviewers,
                 starts: right.starts,
                 rounds: right.rounds,
+                repair: right.repair,
                 answer: right.answer,
             }),
             number: one.number,
@@ -3476,6 +3477,7 @@ impl OwnerDesk for Orchard {
             reviewers: choice.reviewers,
             starts: choice.starts,
             rounds: choice.rounds,
+            repair: choice.repair,
             answer: choice.answer,
         });
         let seen = approval.effects.unwrap_or_default();

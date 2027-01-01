@@ -179,6 +179,8 @@ pub struct ReviewPermission {
     pub starts: i64,
     pub rounds: i64,
     pub answer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repair: Option<bool>,
 }
 
 /// Only a fresh approval can join these two receipts. A later yes to the same design,
@@ -207,7 +209,8 @@ pub(crate) async fn approve(
         return Ok(false);
     };
     let bound = draft.bound;
-    if choice.reviewers.is_empty()
+    if (choice.repair == Some(true) && starts.tries <= 0)
+        || choice.reviewers.is_empty()
         || choice.reviewers.len() > 100
         || !(1..=MOST).contains(&choice.rounds)
         || !(1..=10).contains(&choice.starts)
@@ -264,8 +267,17 @@ pub(crate) async fn approve(
     )
     .bind(space).bind(task).bind(&choice.builder).bind(&choice.account)
     .bind(json(&choice.reviewers)).bind(choice.starts).bind(choice.rounds).bind(choice.answer)
-    .bind(tap.owner).bind(&choice.known_as).execute(tx).await?;
-    Ok(saved.rows_affected() == 1)
+    .bind(tap.owner).bind(&choice.known_as).execute(&mut *tx).await?;
+    if saved.rows_affected() != 1 {
+        return Ok(false);
+    }
+    if choice.repair == Some(true) {
+        sqlx::query("INSERT INTO repair_rights(number) VALUES (?)")
+            .bind(saved.last_insert_rowid())
+            .execute(tx)
+            .await?;
+    }
+    Ok(true)
 }
 
 use crate::{
@@ -413,6 +425,9 @@ async fn pending(
             evaluate: true,
             wait: row.try_get("working")? || now.saturating_sub(seen) < 30_000 || read < seen,
             reply: can_reply,
+            repair: false,
+            tries_left: 0,
+            merging: false,
             starts_left: row.try_get("left")?,
             rounds: row.try_get("rounds")?,
             answered,
@@ -692,6 +707,7 @@ impl Store {
         }
         let says = match reason {
             Owner::Wider => "This change goes beyond the design.",
+            Owner::Tries => "No tries remain for this repair.",
             Owner::Repair => "The builder recommends a repair.",
             Owner::Unsure => "The builder needs your decision.",
             Owner::Again => "The builder disagreed again.",

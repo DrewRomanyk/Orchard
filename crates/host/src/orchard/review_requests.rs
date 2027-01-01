@@ -198,6 +198,7 @@ impl Orchard {
                     self.refer_review(one, Owner::NoStart).await?;
                 }
             }
+            Next::Repair => self.refer_review(one, Owner::Repair).await?,
             Next::Ask(reason) => self.refer_review(one, reason).await?,
             Next::Reply => self.reply_to_review(one, &all, turn).await?,
             Next::Wait | Next::Quiet => {}

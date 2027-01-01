@@ -3426,6 +3426,11 @@ CREATE TABLE IF NOT EXISTS review_rights (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_review_right ON review_rights(space, task) WHERE ended IS NULL;
 
+-- Even a right to both read and reply from before this table allows no repair.
+CREATE TABLE IF NOT EXISTS repair_rights (
+    number INTEGER PRIMARY KEY REFERENCES review_rights(number)
+) STRICT;
+
 -- One read-only run for the entries waiting on the same draft when the quiet period ends.
 -- The result names the builder generation. Sending and link are both needed: a later link to
 -- the same pull request does not receive the right of an earlier one.
@@ -3473,6 +3478,24 @@ CREATE TABLE IF NOT EXISTS review_questions (
     FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id),
     CHECK ((opinion IS NULL) = (words IS NULL)),
     CHECK (action IS NULL OR (opinion IS NOT NULL AND opinion IN ('question','disagree')))
+) STRICT;
+
+-- One reservation per exact request, kept across a change of head. The original question
+-- and acceptance remain history. An answer here is about a different, newly accepted commit.
+CREATE TABLE IF NOT EXISTS review_repairs (
+    space TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    action TEXT,
+    PRIMARY KEY (space, seq),
+    UNIQUE (space, phase, generation),
+    UNIQUE (space, action),
+    FOREIGN KEY (space, seq) REFERENCES review_questions(space, seq),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers(space, phase, generation),
+    FOREIGN KEY (space, action) REFERENCES artifact_actions(space, id)
 ) STRICT;
 
 -- A conversation passed to the owner can no longer cause a start under this approval.
