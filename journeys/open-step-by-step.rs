@@ -1252,22 +1252,28 @@ async fn merge_first_two(menu: &mut Menu) -> Result<()> {
     Ok(())
 }
 
-async fn starts_as_shown(menu: &mut Menu, merged: bool) -> Result<()> {
+async fn starts_as_shown(menu: &mut Menu, merged: Contains) -> Result<()> {
     let shown = menu
         .desk
         .store
         .merged_for_flags("home", &menu.task, 1)
         .await?;
-    assert_eq!(shown.contains("data"), merged, "before the tap");
+    assert_eq!(
+        shown.contains("data"),
+        merged == Contains::Yes,
+        "before the tap"
+    );
     let next = menu.tick().await?;
-    if merged {
+    if merged == Contains::Yes {
         assert_eq!(next, watching(0, DAY));
         assert_eq!(menu.wrote, [10.0]);
     } else {
-        assert!(
-            matches!(&next, Next::Stands(Why::NotLive(why)) if why.contains("data is not merged")),
-            "{next:?}"
-        );
+        let why = if merged == Contains::No {
+            Why::NotLive("data is not merged.".into())
+        } else {
+            Why::CannotTellLive("nobody can tell whether data is merged.".into())
+        };
+        assert_eq!(next, Next::Stands(why));
         assert!(menu.wrote.is_empty());
     }
     Ok(())
@@ -1290,7 +1296,15 @@ async fn the_flag_approval_counts_only_a_confirmed_merge() -> Result<()> {
         }
         menu.runs = Contains::Yes;
         menu.look_at_place().await?;
-        starts_as_shown(&mut menu, as_sent).await?;
+        starts_as_shown(
+            &mut menu,
+            if as_sent {
+                Contains::Yes
+            } else {
+                Contains::CannotTell
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1311,7 +1325,15 @@ async fn a_review_after_the_merge_counts_only_for_the_work_that_was_merged() -> 
         desk.store.lease(&handed.worker, order().policy).await?;
         let result = desk.propose_files(&handed, files).await?;
         done(desk.decide_files(tap(), &result, files).await?);
-        assert!(matches!(menu.tick().await?, Next::Stands(Why::NotLive(_))));
+        starts_as_shown(
+            &mut menu,
+            if files == "base" {
+                Contains::CannotTell
+            } else {
+                Contains::No
+            },
+        )
+        .await?;
         let desk = &menu.desk;
         if owner {
             let plan = desk.plan(&menu.task).await?;
@@ -1329,7 +1351,15 @@ async fn a_review_after_the_merge_counts_only_for_the_work_that_was_merged() -> 
                 .report(repository(&menu.task, &result, true))
                 .await?;
         }
-        starts_as_shown(&mut menu, files == "base").await?;
+        starts_as_shown(
+            &mut menu,
+            if files == "base" {
+                Contains::Yes
+            } else {
+                Contains::No
+            },
+        )
+        .await?;
     }
     Ok(())
 }

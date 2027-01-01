@@ -589,6 +589,8 @@ impl At {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Live {
     NotMerged,
+    /// There is no deployment reading that can settle a missing merge confirmation.
+    MergeUnknown(String),
     /// With what the source says.
     Not(String),
     /// Also if nobody looked.
@@ -909,7 +911,12 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         Live::Yes => None,
         Live::NotMerged => Some(Next::Stands(Why::NotMerged)),
         Live::Not(says) => Some(Next::Stands(Why::NotLive(says.clone()))),
-        Live::CannotTell(says) => Some(Next::Stands(Why::CannotTellLive(says.clone()))),
+        Live::MergeUnknown(_) if schedule.needs == [THIS_CHANGE] => {
+            Some(Next::Stands(Why::NotMerged))
+        }
+        Live::MergeUnknown(says) | Live::CannotTell(says) => {
+            Some(Next::Stands(Why::CannotTellLive(says.clone())))
+        }
         Live::OwnerSays(change) => Some(Next::Asks(Ask::IsLive(change.clone()))),
     });
     if let Some(ask) = ask {

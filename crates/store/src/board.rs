@@ -875,15 +875,15 @@ impl Board {
         };
         let current = crate::rollouts::current(tx, space, &board).await?;
         for task in &mut board.tasks {
-            task.rollout = current.get(&task.id).copied().flatten();
+            task.rollout = current.get(&task.id).copied();
             for heard in &mut task.heard {
                 let word = &mut heard.view;
                 if matches!(&word.by, Speaker::Connector(name) if name == crate::rollouts::CONNECTOR)
                 {
                     word.fresh &= task.rollout.is_some_and(|reach| {
                         let reached = match word.point {
-                            Point::FlagEveryone => reach.everyone,
-                            Point::FlagSome => Some(reach.share > 0.0),
+                            Point::FlagEveryone => reach.everyone.report(),
+                            Point::FlagSome => reach.share.map(|share| share > 0.0),
                             _ => return false,
                         };
                         reached == Some(word.reached)
