@@ -40,7 +40,7 @@ const MOST_FILES = 300;
 // Rules of the owner rest on whether it ever was a draft. filteredCount is about the whole history, whatever
 // part of it is asked for. totalCount would be wrong: it counts entries of every type.
 const ALL = `query($id: ID!) {
-  viewer { login id }
+  viewer { login id ... on User { databaseId } }
   node(id: $id) { ... on PullRequest {
     number title url body state isDraft createdAt updatedAt headRefOid headRefName baseRefName isCrossRepository
     additions deletions changedFiles mergeable mergeStateStatus reviewDecision isInMergeQueue
@@ -130,7 +130,7 @@ export function methods({ squashMergeAllowed, mergeCommitAllowed, rebaseMergeAll
 export const marked = (text, operation) => `${text}\n\n<!-- orchard:${operation} -->`;
 /** Until version 1.1.0 it stood before the comment. */
 export const isMarked = (body, operation) => body.startsWith(`<!-- orchard:${operation} -->\n`) || body.trimEnd().endsWith(`\n<!-- orchard:${operation} -->`);
-const unmark = (body) => body.replace(/^<!-- orchard:[\w.-]+ -->\n/, "").replace(/(?:\r?\n){2}<!-- orchard:[\w.-]+ -->\s*$/, "");
+export const unmark = (body) => body.replace(/^<!-- orchard:[\w.-]+ -->\n/, "").replace(/(?:\r?\n){2}<!-- orchard:[\w.-]+ -->\s*$/, "");
 
 const REVIEWS = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", COMMENTED: "Reviewed", DISMISSED: "This review was dismissed" };
 
@@ -247,7 +247,8 @@ function drafts(pr, known) {
 
 // The association on a comment can outlive write access. Only the review supplies the current
 // permission, and only for its own author. Compare the stable IDs, never a display name.
-function requestOn(host, thread) {
+export function requestOn(host, thread, viewer) {
+  if (!Number.isSafeInteger(viewer?.databaseId) || viewer.databaseId <= 0) return;
   if (thread.isResolved !== false || thread.isOutdated !== false || thread.comments.pageInfo.hasPreviousPage !== false) return;
   const comment = thread.comments.nodes.findLast(({ state }) => state !== "PENDING");
   const review = comment?.pullRequestReview;
@@ -256,7 +257,7 @@ function requestOn(host, thread) {
     || !Number.isSafeInteger(by.databaseId) || by.databaseId <= 0 || review.author.databaseId !== by.databaseId
     || comment.isMinimized !== false || !comment.updatedAt || !comment.fullDatabaseId
     || comment.body.length > 16_000 || unmark(comment.body) !== comment.body) return;
-  return { entry: `line-${comment.fullDatabaseId}`, writer: `${host}/${by.databaseId}`, updated: comment.updatedAt };
+  return { viewer: `${host}/${viewer.databaseId}`, entry: `line-${comment.fullDatabaseId}`, writer: `${host}/${by.databaseId}`, updated: comment.updatedAt };
 }
 
 /** `room` is how many bytes Orchard takes for this one. `why` is whether somebody wants to read what the failed checks said. */
@@ -307,7 +308,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     awaited: (pr.reviewRequests?.nodes ?? []).map(({ asCodeOwner, requestedReviewer }) => ({ name: name(requestedReviewer), code_owner: asCodeOwner })),
     conversations: threads.map((thread) => ({
       id: thread.id, partial: thread.comments.pageInfo.hasPreviousPage,
-      request: requestOn(host, thread),
+      request: requestOn(host, thread, viewer),
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
       comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
     })).sort((one, other) => one.resolved - other.resolved),

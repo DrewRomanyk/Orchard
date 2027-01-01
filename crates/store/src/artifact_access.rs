@@ -662,13 +662,16 @@ pub struct LinkChoice {
 
 #[derive(Default)]
 pub struct ApprovalLinks {
+    pub reviews: Option<crate::ReviewPermission>,
     pub choices: Vec<LinkChoice>,
     pub kinds: BTreeMap<String, OfKind>,
 }
 
 impl ApprovalLinks {
     pub(crate) fn told(&self) -> String {
-        if self.choices.is_empty() {
+        if let Some(reviews) = &self.reviews {
+            json(&("links", &self.choices, "reviews", reviews))
+        } else if self.choices.is_empty() {
             String::new()
         } else {
             json(&("links", &self.choices))

@@ -1,7 +1,7 @@
 // Changes something at GitHub. Each action looks first, and has GitHub compare what GitHub can compare.
 import { graphql, Refused, send } from "./github.mjs";
 import { heldBy, LABELS } from "./labels.mjs";
-import { isMarked, look, marked, methods } from "./look.mjs";
+import { isMarked, look, marked, methods, requestOn, unmark } from "./look.mjs";
 
 const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled mergeStateStatus
   repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }`;
@@ -73,18 +73,57 @@ function checkHold({ on, by }, commit) {
   if (on === null) no("GitHub does not show all of its labels, so nobody can tell whether it is on hold. Nothing was merged.");
 }
 
+// A delayed answer belongs to the last visible revision of one conversation on this draft.
+// GitHub does not compare it on POST. Check again just before asking Orchard to release the write.
+async function conversation(host, proof) {
+  const { viewer, node } = await graphql(host, `query($id: ID!) {
+    viewer { id databaseId }
+    node(id: $id) { ... on PullRequestReviewThread {
+      id isResolved isOutdated comments(last: 50) { pageInfo { hasPreviousPage } nodes {
+        fullDatabaseId state isMinimized body updatedAt viewerDidAuthor replyTo { fullDatabaseId }
+        author { __typename login ... on User { databaseId } }
+        pullRequestReview { authorCanPushToRepository author { __typename ... on User { databaseId } } }
+        pullRequest { id state isDraft headRefOid baseRefName headRefName repository { nameWithOwner } }
+      } }
+    } }
+  }`, { id: proof.thread });
+  if (!node || node.id !== proof.thread || viewer?.id !== proof.account || `${host}/${viewer.databaseId}` !== proof.viewer) no("The conversation or sign-in changed.");
+  return { thread: node, viewer, comments: node.comments.nodes.filter(({ state }) => state !== "PENDING") };
+}
+
+async function stillWaiting(host, pr, entry, root, proof) {
+  const { thread, viewer, comments } = await conversation(host, proof);
+  const request = requestOn(host, thread, viewer);
+  const current = comments.at(-1)?.pullRequest;
+  if (!request || request.entry !== entry || request.writer !== proof.writer || request.updated !== proof.updated
+    || current?.id !== pr.id || current.state !== "OPEN" || !current.isDraft || current.headRefOid !== pr.headRefOid
+    || current.repository.nameWithOwner !== proof.repository || current.baseRefName !== proof.base || current.headRefName !== proof.branch
+    || String(comments[0].fullDatabaseId) !== String(root) || comments.length !== proof.comments.length
+    || comments.some((one, i) => one.isMinimized !== false || one.author?.login !== proof.comments[i][0]
+      || unmark(one.body) !== proof.comments[i][1])) no("The conversation or draft changed.");
+}
+
 const actions = {
   async comment({ host, pr, path, text, operation }) {
     const { id } = await write(host, "POST", `${path}/issues/${pr.number}/comments`, { body: marked(text, operation) });
     return { says: "The comment is there.", entry: `comment-${id}` };
   },
 
-  async answer({ host, pr, path, comment, text, operation }) {
+  async answer({ host, pr, path, comment, text, operation, settings }) {
     const number = comment.match(/^line-(\d+)$/)?.[1] ?? no("Only a comment on a line of a file can be answered here. Its ID begins with line-.");
     const first = await send(host, "GET", `${path}/pulls/comments/${number}`);
     if (!first.pull_request_url.endsWith(`/pulls/${pr.number}`)) no("This comment belongs to another pull request.");
     // GitHub takes no answer to an answer, only one to the first comment.
-    const { id } = await write(host, "POST", `${path}/pulls/${pr.number}/comments/${first.in_reply_to_id ?? first.id}/replies`, { body: marked(text, operation) });
+    const root = first.in_reply_to_id ?? first.id;
+    const proof = operation.startsWith("review-orchard-") && JSON.parse(settings.orchardReview);
+    if (proof) {
+      if (String(first.id) !== number) no("The line changed.");
+      await stillWaiting(host, pr, comment, root, proof);
+      await notHeld(host, pr.id, pr.headRefOid, settings);
+    }
+    const body = marked(text, operation);
+    const { id, in_reply_to_id: reply, user, body: received } = await write(host, "POST", `${path}/pulls/${pr.number}/comments/${root}/replies`, { body });
+    if (proof && (!id || String(reply) !== String(root) || received !== body || `${host}/${user?.id}` !== proof.viewer)) throw new Error("GitHub did not confirm this answer.");
     return { says: "The answer is there.", entry: `line-${id}` };
   },
 
@@ -195,6 +234,15 @@ const traces = {
 
 export async function didIt(host, id, asked) {
   try {
+    if (asked.action === "answer" && asked.operation.startsWith("review-orchard-")) {
+      const proof = JSON.parse(asked.settings.orchardReview);
+      const { thread, comments } = await conversation(host, proof);
+      const mine = !thread.comments.pageInfo.hasPreviousPage && comments.find((one) => one.viewerDidAuthor
+        && one.fullDatabaseId && one.pullRequest.id === id && one.replyTo?.fullDatabaseId === comments[0].fullDatabaseId
+        && one.body === marked(asked.input.text, asked.operation));
+      return mine ? { did: { says: "The answer is there.", entry: `line-${mine.fullDatabaseId}` } }
+        : { unsure: "GitHub did not confirm this answer." };
+    }
     const pr = await ask(host, id, TRACES);
     const other = pr.headRefOid !== asked.artifact.version;
     const words = asked.action === "comment" || asked.action === "answer" || asked.action === "ask_review";

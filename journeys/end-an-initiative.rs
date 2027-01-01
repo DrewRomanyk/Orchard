@@ -1028,6 +1028,21 @@ impl Desk {
 
 /// What can still happen while a task is dropped, and why.
 const STILL: &[(&str, &str)] = &[
+    (
+        "begin_review",
+        "only on a live task with the same accepted work",
+    ),
+    (
+        "may_read_reviews",
+        "a dropped task loses the approval to start",
+    ),
+    ("reviews_to_read", "no brief after the drop"),
+    ("assess_reviews", "no assessment after the drop"),
+    (
+        "send_review_answer",
+        "a dropped task loses the permission to answer",
+    ),
+    ("refer_review", "only about work that is still open"),
     ("offer_result", "refused, see lead-accepts.rs"),
     ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),

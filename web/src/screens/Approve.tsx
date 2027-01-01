@@ -1,3 +1,4 @@
+import { ReviewRequests, useReviewRequests } from "./ReviewRequests.tsx";
 import { useApprovalLinks } from "./TaskAccess.tsx";
 import { useLayoutEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
@@ -151,6 +152,9 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const selected = steps.filter(({ id }) => selectedIds.has(id));
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
   const itself = useStarting(view, phases.filter(({ id }) => selectedIds.has(id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, open, copies, plan });
+  const builder = selected.findLast((step) => "readOnly" in step && !step.readOnly);
+  const step = itself.chosen.all.find((one) => one.phaseId === builder?.id && itself.chosen.phaseIds.includes(one.phaseId));
+  const reviews = useReviewRequests(!later && !again && !copies.length && lines.length === 1 && drafts.on && !drafts.kept ? drafts.can : undefined, project?.upstream, step, accounts);
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   // The Host says it of the newest text, which can be a brief.
@@ -171,7 +175,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     // Freeze the possible endings. Which ones the owner switches to here is their choice, not news.
     effects: lines.flatMap(({ afterEnding }) => afterEnding ? [{ result: afterEnding.endsWith, facts: endingFacts(afterEnding) }] : []), leftOut: leftOut(task), names,
     skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision), unread: designing?.needsReview,
-    drafts: drafts.facts,
+    drafts: drafts.facts, reviews: reviews?.reviews.reviewers.length ? reviews.reviews : undefined,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
@@ -191,7 +195,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(publication && { checkCommands: () => undefined }), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
     ...links.names,
-    effects: "what approving does", drafts: draftsChanged,
+    effects: "what approving does", drafts: draftsChanged, reviews: () => undefined,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
@@ -220,6 +224,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       // It can be about a version before, and the page says so.
       ...(was.found && { review: was.found.review.resultId }),
       ...(was.unread && { withoutReview: true }),
+      ...(startsItself && was.reviews && { reviews: was.reviews }),
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts, was.readers) }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
@@ -277,6 +282,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={selected} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
+      <ReviewRequests of={reviews} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
       <Decide showNext={endings.length > 0} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={endings.length > 0 ? endings.map(({ after, change }) => <Effects key={after.endsWith} after={after} tap="accept" title={change ? "After you approve · " + change.title : "After you approve"} />) : !again && <Follows view={view} begins={follows} />}
          above={(running.length > 0 || ticked.length > 0 || (begins && (chosen.checksAccept || chosen.requestChecks))) && <>

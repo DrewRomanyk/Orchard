@@ -793,6 +793,8 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         &[
             "start_is_kept",
             "start_approved",
+            "begin_review",
+            "may_read_reviews",
             "continue_awaited",
             "go_on_after_limit",
             "start_lead",
@@ -819,6 +821,12 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     (
         ByItself::Asks(&[Action::Merge, Action::Outside]),
         &["may_still_merge"],
+    ),
+    (ByItself::Asks(&[Action::Answer]), &["send_review_answer"]),
+    (GIVES, &["refer_review"]),
+    (
+        ByItself::No("only the assessment, never an action"),
+        &["reviews_to_read", "assess_reviews"],
     ),
     (ByItself::Asks(&[Action::Flag]), &["may_still_move"]),
     (ByItself::Asks(&[Action::Flag, Action::Start]), &["move_on"]),

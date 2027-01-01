@@ -28,6 +28,7 @@ use crate::{secret, types::*};
 
 /// One yes, on its way to the program.
 pub(super) enum Last {
+    Review(Box<(store::PendingReview, store::ActionWords)>),
     Rule(Arc<store::PreparedAction>),
     Tap(Box<store::OfKind>),
     Rollout,
@@ -355,6 +356,14 @@ impl Orchard {
                             let saved = saved?;
                             id = Some(begun.get_or_init(|| saved).clone());
                             fault::point("a rule began");
+                        }
+                        Last::Review(plan) => {
+                            let answer=store::ReviewAnswer{
+                                input:&asked.input,settings:&asked.settings,operation:&asked.operation,words:&plan.1,
+                            };
+                            let saved=host.block_on(orchard.store.send_review_answer(SPACE,&plan.0,answer,now()))
+                                .map_err(|_| "Orchard could not save the answer.".to_owned())?;
+                            id=Some(saved.ok_or("The review or its permission changed.")?);
                         }
                         Last::Tap(of_kind) => {
                             if !host

@@ -3374,8 +3374,10 @@ CREATE TABLE IF NOT EXISTS review_rights (
     builder TEXT NOT NULL,
     revision INTEGER NOT NULL,
     pause INTEGER NOT NULL,
-    agent TEXT NOT NULL CHECK (json_valid(agent)),
-    destination TEXT NOT NULL CHECK (json_valid(destination)),
+    starts_with INTEGER NOT NULL REFERENCES beforehand(number),
+    draft INTEGER NOT NULL REFERENCES draft_rights(number),
+    kind_yes INTEGER NOT NULL,
+    overrides INTEGER NOT NULL DEFAULT 0,
     reviewers TEXT NOT NULL CHECK (json_type(reviewers) = 'array' AND json_array_length(reviewers) > 0),
     since INTEGER NOT NULL,
     starts INTEGER NOT NULL CHECK (starts BETWEEN 1 AND 10),
@@ -3424,10 +3426,10 @@ CREATE TABLE IF NOT EXISTS review_questions (
     seq INTEGER NOT NULL,
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 10),
     conversation TEXT NOT NULL CHECK (json_type(conversation)='array'),
+    updated TEXT NOT NULL,
     opinion TEXT CHECK (opinion IN ('question','disagree','inside','outside','unsure')),
     words TEXT,
     action TEXT,
-    referred TEXT,
     ended INTEGER,
     PRIMARY KEY (space, batch, thread),
     UNIQUE (space, batch, position),
@@ -3439,6 +3441,28 @@ CREATE TABLE IF NOT EXISTS review_questions (
     CHECK ((opinion IS NULL) = (words IS NULL)),
     CHECK (action IS NULL OR (opinion IS NOT NULL AND opinion IN ('question','disagree')))
 ) STRICT;
+
+-- A conversation passed to the owner can no longer cause a start under this approval.
+-- The allowance can run out before there is a batch.
+CREATE TABLE IF NOT EXISTS review_referrals (
+    space TEXT NOT NULL,
+    allowed_by INTEGER NOT NULL,
+    thread TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (space, allowed_by, thread),
+    FOREIGN KEY (space, allowed_by) REFERENCES review_rights(space,number),
+    FOREIGN KEY (space, seq) REFERENCES artifact_news(space,seq)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS end_reviews_after_removing_a_writer AFTER DELETE ON news_people
+WHEN NOT old.everyone BEGIN
+    UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER)
+    WHERE space=old.space AND ended IS NULL AND draft IN
+        (SELECT number FROM draft_rights WHERE space=old.space AND kind=old.kind)
+    AND EXISTS (SELECT 1 FROM json_each(reviewers) WHERE value=old.person);
+END;
 
 -- Somebody besides the owner wants to open something for the work of a task. It is about what the run
 -- `generation` of `phase` hands in, and only the owner or a rule of theirs makes anything of it. `by`

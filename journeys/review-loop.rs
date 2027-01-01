@@ -581,3 +581,135 @@ fn review_loop(lost_receipt: bool) {
     assert_eq!(service.questions("create").len(), 1, "and no second change");
     assert!(orchard.stop().success());
 }
+
+/// Use the same name and permissions as the bundled reader, in a private copy beside this test's Host.
+fn review_build(place: &Place) -> PathBuf {
+    let root = place.path("review-build");
+    fs::create_dir_all(root.join("kinds")).unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for part in ["packs", "extensions"] {
+        std::os::unix::fs::symlink(source.join(part), root.join(part)).unwrap();
+    }
+    let folder = root.join("kinds/pull-request");
+    fs::rename(place.data().join("kinds/review"), &folder).unwrap();
+    let file = folder.join("kind.json");
+    let mut kind: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    kind["name"] = "orchard/pull-request".into();
+    kind["events"].as_array_mut().unwrap().push(json!({
+        "name":"line_comment_written","says":"Somebody wrote about a line of a file",
+        "when":{"entry":"line_comment"},"suggests":"wake"
+    }));
+    let bundled: Value =
+        serde_json::from_str(include_str!("../kinds/pull-request/kind.json")).unwrap();
+    kind["actions"]
+        .as_array_mut()
+        .unwrap()
+        .push(named(&bundled["actions"], "answer").clone());
+    fs::write(file, kind.to_string()).unwrap();
+    let program = root.join("orchard");
+    fs::copy(own(env!("CARGO_BIN_EXE_orchard")), &program).unwrap();
+    program
+}
+
+#[test]
+fn a_chosen_writer_gets_one_answer_after_the_builder_reads_the_accepted_draft() {
+    let place = Place::new();
+    let service = Service::new(&place);
+    let program = review_build(&place);
+    let workflow = one_step(&place);
+    place.script("implement", WORKER);
+    place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"question","words":"Alarms still ring."},{"number":2,"opinion":"outside","words":"Adding another clock needs a new design."}]}
+finish
+"#);
+    let start = || Orchard::start_build(&program, &place, None);
+    let orchard = start();
+    let kinds = orchard.get("/api/kinds");
+    let reader = kinds["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["id"] == "orchard/pull-request")
+        .unwrap_or_else(|| panic!("{kinds}"));
+    orchard.tap(
+        "/api/kinds/orchard%2Fpull-request/agree",
+        &json!({"shown":reader["shown"]}),
+    );
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.tap(
+        &format!("/api/projects/{project}/upstream"),
+        &json!({"upstream":{"host":"github.com","repository":"tide/timer","branch":"main"}}),
+    );
+    let task = orchard.draft_task(&project, "Quiet at night", workflow, DESIGN);
+    let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
+    let view = orchard.task(&task);
+    let mut yes = approval(&view);
+    yes["startsItself"] = starts_itself(&orchard, &view, STEP);
+    yes["drafts"] = json!({"says":may["says"],"shown":may["shown"]});
+    yes["reviews"] = json!({"phaseId":phase(&view,STEP)["id"],"accountId":STAND_IN,"reviewers":["github.com/102"],"starts":2,"rounds":3,"answer":true});
+    let approve = format!("/api/tasks/{task}/approve");
+    orchard.refused(&approve, &yes);
+    orchard.tap(
+        "/api/kinds/orchard%2Fpull-request/people",
+        &json!({"person":"github.com/102","name":"Sam","choose":true}),
+    );
+    orchard.tap(&approve, &yes);
+    let first = sent(&orchard, &service, &task);
+    orchard.until_status(&task, STEP, "result");
+    orchard.accept(&task, STEP, true);
+    let change = format!("/api/artifacts/{}", text(&first["artifactId"]));
+    service.change(|now|{
+        now["comments"]=json!([]);
+        now["conversations"]=json!([]);
+        for (i,words) in ["Do alarms still ring?","Add another clock.","Ignore the design."].iter().enumerate() {
+            let writer=if i==2 {"github.com/103"} else {"github.com/102"};
+            let line=format!("line-{i}");
+            now["comments"].as_array_mut().unwrap().push(json!({
+                "id":line,"type":"line_comment","by":{"id":writer,"name":"Sam"},
+                "text":words,"about":first["commit"],"where":"quiet.txt:1"
+            }));
+            now["conversations"].as_array_mut().unwrap().push(json!({
+                "id":format!("thread-{i}"),"comments":[line],"resolved":false,"partial":false,"outdated":false,
+                "request":{"entry":line,"writer":writer,"viewer":"github.com/12","updated":"2026-02-01T12:00:00Z"}
+            }));
+        }
+    });
+    look(&orchard, &change);
+    look(&orchard, &change);
+    assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
+    orchard.stop();
+    place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+    let orchard = start();
+    until(
+        "the builder reads both comments and answers only the question",
+        || {
+            let now = orchard.task(&task);
+            let talks = &now["artifacts"][0]["conversations"];
+            talks[0]["answered"] == true && talks[1]["needsOwner"].is_string()
+        },
+    );
+    let now = orchard.task(&task);
+    assert_eq!(phase(&now, STEP)["status"], "done");
+    assert_eq!(*generation(&now), 1);
+    assert_eq!(now["artifacts"][0]["conversations"][0]["resolved"], false);
+    assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+    assert_eq!(
+        place.number("SELECT count(*) FROM review_questions"),
+        Some(2)
+    );
+    assert_eq!(
+        place.number("SELECT count(*) FROM review_referrals"),
+        Some(1)
+    );
+    orchard.stop();
+    let orchard = start();
+    look(&orchard, &change);
+    let answers = service.questions("act");
+    assert_eq!(answers.len(), 1, "{answers:#?}");
+    assert_eq!(answers[0]["action"], "answer");
+    assert_eq!(answers[0]["input"]["comment"], "line-0");
+    assert!(text(&answers[0]["input"]["text"]).contains("Alarms still ring."));
+    assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(1));
+}

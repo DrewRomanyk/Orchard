@@ -28,12 +28,13 @@ function reading(one, version) {
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";
   const commits = execFileSync("git", ["--git-dir", read("reviews.json").repository, "rev-list", "--count", version], { encoding: "utf8" });
   const changedAt = new Date(Number(commits) * 60_000).toISOString();
-  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, on_hold: false, held_by: null, against: 0, ...its, merge }, entries, data: { conversations } };
+  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, on_hold: false, held_by: null, against: 0, ...its, merge }, entries, data: { conversations, account: "viewer" } };
 }
 
 function act({ artifact, action }) {
   const one = change(artifact.id), now = reading(one, one.head.sha);
   if (artifact.version !== now.version) return { refused: "It has another commit now." };
+  if (action === "answer") return { did: { says: "Answered.", entry: "line-77" } };
   if (action === "make_ready") write("all", JSON.stringify([{ ...one, draft: false }]));
   if (action === "merge") {
     if (now.fields.merge !== "ready") return { refused: "The repository does not allow that yet." };

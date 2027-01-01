@@ -492,13 +492,14 @@ assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name 
   const [thread] = step.outside[0].body.data.node.threads.nodes;
   const comment = thread.comments.nodes[0];
   thread.comments.nodes = [comment];
+  step.outside[0].body.data.viewer.databaseId = 101;
   comment.updatedAt = comment.publishedAt;
   comment.pullRequestReview = { authorCanPushToRepository: true, author: { ...comment.author } };
   async function request() {
     const [{ reading }] = await play(step);
     return reading.data.conversations.find(({ id }) => id === thread.id)?.request;
   }
-  assert.deepEqual(await request(), { entry: "line-501", writer: "github.com/102", updated: comment.updatedAt });
+  assert.deepEqual(await request(), { viewer: "github.com/101", entry: "line-501", writer: "github.com/102", updated: comment.updatedAt });
   for (const [item, field, changed] of [
     [comment.pullRequestReview, "authorCanPushToRepository", false],
     [comment.pullRequestReview.author, "databaseId", 103],
@@ -636,3 +637,57 @@ names();
 await strangers();
 merges();
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);
+
+// Permission to post an assessment goes with one exact thread, draft and signed-in account.
+{
+  const [step] = read("answer.json").steps;
+  const [initial, , post] = step.outside;
+  const { node: pr } = initial.body.data;
+  const viewer = { id: "signed", databaseId: 101 };
+  initial.body.data.viewer = viewer;
+  Object.assign(pr, { isDraft: true, headRefName: "topic" });
+  const author = { __typename: "User", databaseId: 102, login: "sam" };
+  const review = { authorCanPushToRepository: true, author };
+  const updatedAt = "2026-01-01T10:00:00Z";
+  const line = (fullDatabaseId, body, replyTo = null) => ({
+    fullDatabaseId, body, replyTo, updatedAt, state: "SUBMITTED", isMinimized: false, viewerDidAuthor: false,
+    author, pullRequestReview: review, pullRequest: pr,
+  });
+  const root = { fullDatabaseId: "501" };
+  const nodes = [line("501", "Is the order right?"), line("502", "Which comes first?", root)];
+  const thread = { id: "PRRT_1", isResolved: false, isOutdated: false, comments: { pageInfo: { hasPreviousPage: false }, nodes } };
+  const readThread = { ...initial, sends: { variables: { id: thread.id } }, body: { data: { viewer, node: thread } } };
+  const labels = { ...initial, body: { data: { node: { headRefOid: pr.headRefOid, labels: { totalCount: 0, nodes: [] }, labeled: { nodes: [] } } } } };
+  step.ask.account = viewer.id;
+  step.ask.operation = "review-orchard-01";
+  step.ask.settings.orchardReview = JSON.stringify({
+    thread: thread.id, writer: "github.com/102", updated: updatedAt, viewer: "github.com/101", account: viewer.id,
+    repository: pr.repository.nameWithOwner, branch: pr.headRefName, base: pr.baseRefName, comments: nodes.map(({ body }) => [author.login, body]),
+  });
+  post.sends.body = post.sends.body.replace("op-7", step.ask.operation);
+  Object.assign(post.body, { in_reply_to_id: 501, body: post.sends.body, user: { id: viewer.databaseId } });
+  step.outside.splice(2, 0, readThread, labels);
+  assert.deepEqual(await play(step), step.answers);
+  for (const [item, field, other] of [
+    [pr, "isDraft", false], [pr, "state", "MERGED"], [pr, "baseRefName", "other"], [pr, "headRefName", "other"],
+    [thread, "isResolved", true], [thread, "isOutdated", true], [nodes[1], "body", "Edited"],
+    [nodes[0], "isMinimized", true], [nodes[1], "updatedAt", "later"], [review, "authorCanPushToRepository", false],
+    [viewer, "databaseId", 105],
+  ]) {
+    const was = item[field];
+    item[field] = other;
+    const [answer] = await play({ ...step, outside: step.outside.slice(0, 3) });
+    assert(answer.refused, field);
+    item[field] = was;
+  }
+  const received = { ...line("590", post.body.body, root), viewerDidAuthor: true };
+  nodes.push(received);
+  const lost = { ask: { ...step.ask, question: "did_it" }, outside: [readThread] };
+  assert.deepEqual(await play(lost), step.answers);
+  for (const [field, value] of [["body", "different"], ["viewerDidAuthor", false], ["replyTo", null]]) {
+    const was = received[field];
+    received[field] = value;
+    assert((await play(lost))[0].unsure);
+    received[field] = was;
+  }
+}

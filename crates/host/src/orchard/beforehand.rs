@@ -109,6 +109,9 @@ impl Orchard {
                 }
             }
             self.start_approved().await;
+            if let Err(why) = Box::pin(self.handle_reviews()).await {
+                eprintln!("Orchard could not read reviews: {}", why.message);
+            }
             let settles = |since: &Instant| since.elapsed() < SETTLES;
             let again = match lock(&self.unconfirmed).values().any(settles) {
                 true => SETTLES,

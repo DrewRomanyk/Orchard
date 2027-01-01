@@ -61,7 +61,7 @@ pub struct HeldElsewhere {
 
 /// The last word of everything else that knows the same change, a hold first. **One that knows holds and
 /// did not say anything yet cannot tell either.**
-async fn elsewhere(
+pub(crate) async fn elsewhere(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -81,7 +81,7 @@ async fn elsewhere(
 }
 
 /// The hold of the owner that counts here, first the one on exactly this artifact.
-async fn hold_on(
+pub(crate) async fn hold_on(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,

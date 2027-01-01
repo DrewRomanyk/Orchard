@@ -200,9 +200,11 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
       </ul>
       {conversations?.length ? (
         <div className="px-4">
-          <More title={count(conversations.length, "review conversation")}>{() => conversations.map(({ id, resolved, outdated, partial, comments }) => (
+          <More title={count(conversations.length, "review conversation")}>{() => conversations.map(({ id, resolved, outdated, partial, comments, assessment, needsOwner, answered }) => (
             <section key={id} className="grid min-w-0 gap-2">
-              <h4 className="font-semibold">{resolved ? "Resolved" : "Open"}{outdated && " · Line changed"}{partial && " · Some comments missing"}</h4>
+              <h4 className="font-semibold">{resolved ? "Resolved" : "Open"}{outdated && " · Line changed"}{answered && " · Answered"}{partial && " · Some comments missing"}</h4>
+              {needsOwner && <p className="note"><b>Needs you</b> · <Inert text={needsOwner} /></p>}
+              {assessment && !answered && <p><b>Builder</b> · <Inert text={assessment} /></p>}
               {comments.map((comment) => <Entry key={comment.id} entry={comment} outside />)}
             </section>
           ))}</More>

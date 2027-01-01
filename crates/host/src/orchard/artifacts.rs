@@ -1216,6 +1216,8 @@ impl Orchard {
 
     async fn review_conversations(
         &self,
+        task: &str,
+        open: bool,
         artifact: &ArtifactView,
         known: Option<&Arc<Known>>,
     ) -> Reply<Option<Vec<ReviewConversation>>> {
@@ -1255,6 +1257,7 @@ impl Orchard {
             .map(|one| (&*one.id, one))
             .collect();
         let mut seen = BTreeSet::new();
+        let notes = self.store.review_notes(SPACE, task, &artifact.id).await?;
         let mut conversations = vec![];
         for thread in panel.conversations {
             if thread.id.is_empty() || !seen.insert(thread.id.clone()) {
@@ -1267,7 +1270,12 @@ impl Orchard {
                 .map(|one| entry(known, &artifact.version, one))
                 .collect();
             if !comments.is_empty() {
+                let note = notes.iter().find(|one| one.thread == thread.id);
+                let needs = open && !thread.resolved && !thread.outdated;
                 conversations.push(ReviewConversation {
+                    assessment: note.and_then(|one| one.words.clone()),
+                    needs_owner: note.filter(|_| needs).and_then(|one| one.reason.clone()),
+                    answered: note.filter(|one| one.answered).map(|_| true),
                     id: thread.id,
                     resolved: thread.resolved,
                     outdated: thread.outdated,
@@ -1358,7 +1366,15 @@ impl Orchard {
                 .filter_map(|facts| facts.pull_request.as_ref())
                 .any(|sent| sent.artifact_id.as_ref() == Some(&artifact.id));
             let conversations = if sent && one.link.confirmed {
-                self.review_conversations(artifact, known).await?
+                self.review_conversations(
+                    id,
+                    !over
+                        && artifact.fields.get("state")
+                            == Some(&orchard_core::artifact::Value::Text("open".into())),
+                    artifact,
+                    known,
+                )
+                .await?
             } else {
                 None
             };

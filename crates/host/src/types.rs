@@ -4048,7 +4048,22 @@ received! {
         starts_itself: Option<ByItself>,
     }
 
+    /// A separate permission for this builder to read reviews on the draft approved with it.
+    struct HandleReviews {
+        phase_id: Id,
+        account_id: Id,
+        /// Individually chosen writers. Never everyone.
+        reviewers: Vec<Id>,
+        /// Across all conversations on this draft, from 1 to 10.
+        starts: i64,
+        /// Answered rounds per conversation, from 1 to 3.
+        rounds: i64,
+        /// May post the builder’s answers to this draft.
+        answer: bool,
+    }
+
     struct Approval {
+        reviews: Option<HandleReviews>,
         request_id: RequestId,
         access: Option<Vec<LinkChoice>>,
         effects: Option<Vec<AcceptanceFact>>,

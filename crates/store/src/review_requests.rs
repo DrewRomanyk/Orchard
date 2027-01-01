@@ -65,11 +65,19 @@ async fn reading(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Re
     .bind(&worker.space)
     .bind(&worker.phase)
     .bind(worker.generation)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let Some(first) = rows.first() else {
         return Ok(None);
     };
+    let still = pending(tx, &worker.space, None, 0)
+        .await?
+        .into_iter()
+        .filter(|one| one.reader.as_ref() == Some(&worker.phase))
+        .count();
+    if still != rows.len() {
+        return Ok(None);
+    }
     let mut requests = Vec::new();
     for row in &rows {
         requests.push(ReviewToAssess {
@@ -150,5 +158,546 @@ impl Store {
         .bind(worker.generation)
         .fetch_one(&self.0)
         .await
+    }
+}
+
+use crate::{ByItself, DraftRight, commands::Tap, pauses::For, projects::dispatch, values::json};
+use orchard_core::{Disposition, Trigger, review_requests::MOST};
+
+#[derive(serde::Serialize, Debug)]
+pub struct ReviewPermission {
+    pub builder: String,
+    pub account: String,
+    pub reviewers: Vec<String>,
+    pub starts: i64,
+    pub rounds: i64,
+    pub answer: bool,
+}
+
+/// Only a fresh approval can join these two receipts. A later yes to the same design,
+/// even with identical choices, cannot inherit this permission.
+pub(crate) async fn approve(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    task: &str,
+    choice: Option<&ReviewPermission>,
+    starts: Option<ByItself<'_>>,
+    draft: Option<DraftRight<'_>>,
+) -> Result<bool> {
+    let space = tap.space;
+    sqlx::query(
+        "UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER)
+        WHERE space=? AND task=? AND ended IS NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .execute(&mut *tx)
+    .await?;
+    let Some(choice) = choice else {
+        return Ok(true);
+    };
+    let (Some(starts), Some(draft)) = (starts, draft) else {
+        return Ok(false);
+    };
+    let bound = draft.bound;
+    if choice.reviewers.is_empty()
+        || choice.reviewers.len() > 100
+        || !(1..=MOST).contains(&choice.rounds)
+        || !(1..=10).contains(&choice.starts)
+        || draft.kind != "orchard/pull-request"
+        || bound.account.is_empty()
+        || !starts.phases.iter().any(|(id, _)| id == &choice.builder)
+        || choice.reviewers.iter().any(|id| {
+            id == &bound.account
+                || !matches!(id.split_once('/'),
+            Some((host, uid)) if host == bound.host && uid.parse::<u64>().is_ok_and(|n| n>0))
+        })
+    {
+        return Ok(false);
+    }
+    let policy = starts
+        .agents
+        .iter()
+        .find(|step| step.phase == choice.builder)
+        .map_or(starts.policy, |step| step.policy);
+    if dispatch(
+        tx,
+        space,
+        &choice.account,
+        policy,
+        Trigger::ReviewRequest,
+        For::Phase(&choice.builder),
+    )
+    .await?
+        != Some(Disposition::EligibleForDispatch)
+    {
+        return Ok(false);
+    }
+    let saved = sqlx::query(
+        "INSERT INTO review_rights(space,task,publication,builder,revision,pause,starts_with,draft,
+            kind_yes,overrides,reviewers,since,starts,rounds,answer,owner,at)
+        SELECT d.space,d.task,d.publication,p.id,d.revision,d.pause,b.number,d.number,y.number,
+            (SELECT coalesce(max(number),0) FROM kind_overrides WHERE space=d.space AND kind=d.kind),?5,
+            (SELECT coalesce(max(seq),0) FROM events),?6,?7,?8,?9,CAST(unixepoch('subsec')*1000 AS INTEGER)
+        FROM draft_rights d JOIN kind_yes y ON y.space=d.space AND y.kind=d.kind AND y.ended_at IS NULL
+        JOIN beforehand b ON b.space=d.space AND b.task=d.task AND b.publication=d.publication
+            AND b.revision=d.revision AND b.ended IS NULL AND b.answers IS NULL AND NOT b.designs
+        JOIN beforehand_phases h ON h.number=b.number AND h.space=b.space AND coalesce(h.agent,b.account)=?4
+        JOIN phases p ON p.space=b.space AND p.task=b.task AND p.id=h.phase AND p.id=?3
+            AND p.line IS NOT NULL AND NOT p.read_only AND NOT p.designs
+        WHERE d.space=?1 AND d.task=?2 AND d.ended_at IS NULL
+        AND d.number=(SELECT max(number) FROM draft_rights WHERE space=?1 AND task=?2)
+        AND b.number=(SELECT max(number) FROM beforehand WHERE space=?1 AND task=?2 AND answers IS NULL)
+        AND (SELECT count(*) FROM lines WHERE space=?1 AND task=?2 AND out_by IS NULL)=1
+        AND (SELECT count(*) FROM news_people WHERE space=?1 AND kind=d.kind AND NOT everyone
+             AND person IN (SELECT value FROM json_each(?5)))=json_array_length(?5)",
+    )
+    .bind(space).bind(task).bind(&choice.builder).bind(&choice.account)
+    .bind(json(&choice.reviewers)).bind(choice.starts).bind(choice.rounds).bind(choice.answer)
+    .bind(tap.owner).execute(tx).await?;
+    Ok(saved.rows_affected() == 1)
+}
+
+use crate::{
+    Asks, MayStart, Order, commands::Touches, leads::next_run, pauses::PauseShown, read::limits,
+    values::new_id,
+};
+use orchard_core::review_requests::{Next, Progress, Standing, next};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingReview {
+    pub task: String,
+    pub artifact: String,
+    pub builder: String,
+    pub account: String,
+    pub person: Option<String>,
+    pub asks: Asks,
+    pub permission: i64,
+    pub link: String,
+    pub head: String,
+    pub result: String,
+    pub sending: String,
+    pub digest: String,
+    pub viewer: String,
+    pub posting: String,
+    pub base: String,
+    pub branch: String,
+    pub repository: String,
+    pub thread: String,
+    pub seq: i64,
+    pub entry: String,
+    pub writer: String,
+    pub updated: String,
+    pub comments: Vec<(String, String)>,
+    pub words: Option<String>,
+    pub next: Next,
+    reader: Option<String>,
+    action: Option<String>,
+    reading: i64,
+}
+
+fn opinion(value: &str) -> Opinion {
+    match value {
+        "question" => Opinion::Question,
+        "disagree" => Opinion::Disagree,
+        "inside" => Opinion::Inside,
+        "outside" => Opinion::Outside,
+        _ => Opinion::Unsure,
+    }
+}
+
+async fn pending(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    now: i64,
+) -> Result<Vec<PendingReview>> {
+    let mut found = vec![];
+    let rows = sqlx::query(include_str!("reviews_due.sql"))
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+    for row in rows {
+        let task: String = row.try_get("task")?;
+        if Touches::Task(&task).refused(tx, space).await?.is_some() {
+            continue;
+        }
+        let artifact: String = row.try_get("artifact")?;
+        let entries: &str = row.try_get("entries")?;
+        let comments: Vec<(String, String)> = sqlx::query_as(
+            "SELECT coalesce(e.by_name,''), e.text FROM json_each(?1) i
+            JOIN artifact_entries e ON e.space=?2 AND e.artifact=?3 AND e.id=i.value
+                AND e.sort='line_comment' AND e.here ORDER BY i.key",
+        )
+        .bind(entries)
+        .bind(space)
+        .bind(&artifact)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ids: Vec<String> = from_json(entries)?;
+        if comments.len() != ids.len() || comments.is_empty() || comments.len() > 50 {
+            continue;
+        }
+        let thread: String = row.try_get("thread")?;
+        let permission: i64 = row.try_get("permission")?;
+        let (answered, disagreed):(i64,bool)=sqlx::query_as(
+            "SELECT count(*) FILTER(WHERE x.state='did'),coalesce(max(x.state='did' AND q.opinion='disagree'),0) FROM review_questions q
+            JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+            LEFT JOIN artifact_actions x ON x.space=q.space AND x.id=q.action
+            WHERE q.space=? AND b.allowed_by=? AND q.thread=?")
+            .bind(space).bind(permission).bind(&thread).fetch_one(&mut *tx).await?;
+        let link: String = row.try_get("link")?;
+        let result: String = row.try_get("result")?;
+        let sending: String = row.try_get("sending")?;
+        let head: String = row.try_get("commit_id")?;
+        let updated: String = row.try_get("updated")?;
+        let reader: Option<String> = row.try_get("reader")?;
+        if reader.is_some()
+            && (row.try_get::<&str, _>("read_head")? != head
+                || row.try_get::<&str, _>("read_link")? != link
+                || row.try_get::<&str, _>("read_result")? != result
+                || row.try_get::<&str, _>("read_sending")? != sending
+                || row.try_get::<&str, _>("was")? != updated
+                || row.try_get::<&str, _>("conversation")? != json(&comments))
+        {
+            continue;
+        }
+        let progress = if let Some(sent) = row.try_get::<Option<&str>, _>("sent")? {
+            match sent {
+                "running" => Progress::Sending,
+                "did" => Progress::Answered,
+                _ => Progress::Unknown,
+            }
+        } else if let Some(said) = row.try_get::<Option<&str>, _>("opinion")? {
+            Progress::Read(opinion(said))
+        } else if reader.is_none() {
+            Progress::New
+        } else if row.try_get("active")? {
+            Progress::Evaluating
+        } else {
+            Progress::Interrupted
+        };
+        let seen: i64 = row.try_get("at")?;
+        let read: i64 = row.try_get("read_at")?;
+        let next = next(Standing {
+            own: true,
+            current: true,
+            chosen: true,
+            evaluate: true,
+            wait: row.try_get("working")? || now.saturating_sub(seen) < 30_000 || read < seen,
+            reply: row.try_get("answer")?,
+            starts_left: row.try_get("left")?,
+            rounds: row.try_get("rounds")?,
+            answered,
+            disagreed,
+            progress,
+        });
+        found.push(PendingReview {
+            task,
+            artifact,
+            permission,
+            link,
+            result,
+            head,
+            sending,
+            thread,
+            updated,
+            reader,
+            comments,
+            next,
+            builder: row.try_get("builder")?,
+            account: row.try_get("account")?,
+            person: row.try_get("person")?,
+            asks: Asks {
+                model: row.try_get("model")?,
+                effort: row.try_get("effort")?,
+            },
+            digest: row.try_get("digest")?,
+            viewer: row.try_get("viewer")?,
+            posting: row.try_get("posting")?,
+            base: row.try_get("base")?,
+            branch: row.try_get("branch")?,
+            repository: row.try_get("repository")?,
+            seq: row.try_get("seq")?,
+            entry: row.try_get("entry")?,
+            writer: row.try_get("by_id")?,
+            words: row.try_get("words")?,
+            action: row.try_get("action")?,
+            reading: row.try_get("reading")?,
+        });
+    }
+    Ok(found)
+}
+
+async fn may_start(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &PendingReview,
+    policy: orchard_core::RoutePolicy,
+) -> Result<bool> {
+    let allowed = dispatch(
+        tx,
+        space,
+        &one.account,
+        policy,
+        Trigger::ReviewRequest,
+        For::Phase(&one.builder),
+    )
+    .await?;
+    Ok(allowed == Some(Disposition::EligibleForDispatch)
+        && !limits(tx, space, 0)
+            .await?
+            .holds(&one.account, None, one.asks.model.as_deref()))
+}
+
+impl Store {
+    pub async fn pending_reviews(
+        &self,
+        space: &str,
+        task: Option<&str>,
+        now: i64,
+    ) -> Result<Vec<PendingReview>> {
+        let mut tx = self.0.begin().await?;
+        let mut found = pending(&mut tx, space, task, now).await?;
+        found.retain(|item| !matches!(item.next, Next::Wait | Next::Quiet));
+        Ok(found)
+    }
+
+    /// The right is spent with the worker, before the Host can launch it. A failed run still counts.
+    pub async fn begin_review(
+        &self,
+        space: &str,
+        one: &PendingReview,
+        agent: MayStart<'_>,
+        now: i64,
+    ) -> Result<Option<Worker>> {
+        let mut tx = self.write().await?;
+        let group: Vec<_> = pending(&mut tx, space, Some(&one.task), now)
+            .await?
+            .into_iter()
+            .filter(|q| {
+                q.next == Next::Evaluate
+                    && q.permission == one.permission
+                    && q.sending == one.sending
+                    && q.link == one.link
+            })
+            .take(10)
+            .collect();
+        if group.first() != Some(one) || !may_start(&mut tx, space, one, agent.policy).await? {
+            return Ok(None);
+        }
+        let phase = new_id(&mut tx, "p").await?;
+        sqlx::query(
+            "INSERT INTO phases(space,id,review_task,position,name,purpose,proof,read_only,skills)
+            VALUES (?,?,?,0,'Read the review','','',1,'[]')",
+        )
+        .bind(space)
+        .bind(&phase)
+        .bind(&one.task)
+        .execute(&mut *tx)
+        .await?;
+        let order = Order {
+            account: &one.account,
+            publication: 0,
+            plan: 0,
+            pause: PauseShown::default(),
+            policy: agent.policy,
+            reach: agent.reach,
+            asks: &one.asks,
+        };
+        let worker = next_run(&mut tx, space, &phase, None, agent.base, &order, true)
+            .await?
+            .worker;
+        sqlx::query(
+            "INSERT INTO run_deadlines(space,phase,generation,at) VALUES (?,?,1,unixepoch()+900)",
+        )
+        .bind(space)
+        .bind(&phase)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO review_batches(space,id,allowed_by,sending,link,reading,head,result,phase,generation,at)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?2,1,?9)")
+            .bind(space).bind(&phase).bind(one.permission).bind(&one.sending).bind(&one.link)
+            .bind(one.reading).bind(&one.head).bind(&one.result).bind(now).execute(&mut *tx).await?;
+        for (position, q) in (1_i64..).zip(group) {
+            sqlx::query(
+                "INSERT INTO review_questions(space,batch,thread,seq,position,conversation,updated)
+                VALUES (?,?,?,?,?,?,?)",
+            )
+            .bind(space)
+            .bind(&phase)
+            .bind(q.thread)
+            .bind(q.seq)
+            .bind(position)
+            .bind(json(&q.comments))
+            .bind(q.updated)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(Some(worker))
+    }
+}
+
+impl Store {
+    /// A pause, revoked permission or changed conversation can arrive while the process is prepared.
+    pub async fn may_read_reviews(
+        &self,
+        worker: &Worker,
+        policy: orchard_core::RoutePolicy,
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let Some(brief) = reading(&mut tx, worker).await? else {
+            return Ok(false);
+        };
+        let current = pending(&mut tx, &worker.space, None, 0).await?;
+        let Some(one) = current
+            .iter()
+            .find(|q| q.reader.as_ref() == Some(&worker.phase))
+        else {
+            return Ok(false);
+        };
+        let allowed =
+            !brief.requests.is_empty() && may_start(&mut tx, &worker.space, one, policy).await?;
+        tx.commit().await?;
+        Ok(allowed)
+    }
+}
+
+use crate::{
+    ActionWords,
+    artifacts::values_json,
+    board::{tell, tick},
+    needs_person::{About, held},
+};
+use orchard_core::{artifact::Values, needs_person::Action, review_requests::Owner};
+
+pub struct ReviewAnswer<'a> {
+    pub input: &'a Values,
+    pub settings: &'a Values,
+    pub operation: &'a str,
+    pub words: &'a ActionWords,
+}
+
+pub struct ReviewNote {
+    pub thread: String,
+    pub reason: Option<String>,
+    pub words: Option<String>,
+    pub answered: bool,
+}
+
+impl Store {
+    /// The program asks just before its one write. The permission and its consumption are atomic.
+    pub async fn send_review_answer(
+        &self,
+        space: &str,
+        one: &PendingReview,
+        answer: ReviewAnswer<'_>,
+        now: i64,
+    ) -> Result<Option<String>> {
+        let mut tx = self.write().await?;
+        let about = About::Artifact {
+            artifact: &one.artifact,
+            task: &one.task,
+        };
+        if one.next != Next::Reply
+            || !pending(&mut tx, space, Some(&one.task), now)
+                .await?
+                .contains(one)
+            || held(&mut tx, space, Action::Answer, about).await?.is_some()
+            || crate::holds::hold_on(&mut tx, space, &one.artifact)
+                .await?
+                .is_some()
+            || crate::holds::elsewhere(&mut tx, space, &one.artifact)
+                .await?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let id = new_id(&mut tx, "x").await?;
+        sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,operation,
+            state,by,task,at,decided_by,rule,decided_at,reading,settings,does)
+            VALUES (?1,?2,?3,'answer',?4,?5,?6,?7,?8,'running','rule',?9,?10,'rule',
+            'Answer reviews on this draft',?10,?11,?12,'[\"answer\"]')")
+            .bind(space).bind(&id).bind(&one.artifact).bind(values_json(answer.input))
+            .bind(&one.head).bind(&one.digest).bind(json(answer.words)).bind(answer.operation)
+            .bind(&one.task).bind(now).bind(one.reading).bind(values_json(answer.settings)).execute(&mut *tx).await?;
+        let saved = sqlx::query(
+            "UPDATE review_questions SET action=? WHERE space=? AND seq=? AND action IS NULL",
+        )
+        .bind(&id)
+        .bind(space)
+        .bind(one.seq)
+        .execute(&mut *tx)
+        .await?;
+        if saved.rows_affected() != 1 {
+            return Ok(None);
+        }
+        tx.commit().await?;
+        Ok(Some(id))
+    }
+
+    pub async fn refer_review(
+        &self,
+        space: &str,
+        one: &PendingReview,
+        reason: Owner,
+        now: i64,
+    ) -> Result<bool> {
+        let mut tx = self.write().await?;
+        if !pending(&mut tx, space, Some(&one.task), now)
+            .await?
+            .contains(one)
+        {
+            return Ok(false);
+        }
+        let says = match reason {
+            Owner::Wider => "This change goes beyond the design.",
+            Owner::Repair => "The builder recommends a repair.",
+            Owner::Unsure => "The builder needs your decision.",
+            Owner::Again => "The builder disagreed again.",
+            Owner::NoAnswer => "An answer needs you.",
+            Owner::Rounds => "The conversation reached its last round.",
+            Owner::Starts => "The builder reached the review limit.",
+            Owner::Interrupted => "The review stopped before the builder answered.",
+            Owner::UncertainSend => "Check whether the answer reached the pull request.",
+        };
+        let at = tick(&mut tx).await?;
+        sqlx::query("INSERT INTO review_referrals(space,allowed_by,thread,seq,reason,at) VALUES(?,?,?,?,?,?)")
+            .bind(space).bind(one.permission).bind(&one.thread).bind(one.seq).bind(says).bind(at)
+            .execute(&mut *tx).await?;
+        tell(&mut tx, space, says, at, std::slice::from_ref(&one.task)).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    pub async fn review_notes(
+        &self,
+        space: &str,
+        task: &str,
+        artifact: &str,
+    ) -> Result<Vec<ReviewNote>> {
+        let rows=sqlx::query("WITH notes AS (
+            SELECT b.allowed_by,q.thread,q.seq,q.words,q.action FROM review_batches b
+                JOIN review_questions q ON q.space=b.space AND q.batch=b.id WHERE b.space=?1
+            UNION ALL SELECT allowed_by,thread,seq,NULL,NULL FROM review_referrals WHERE space=?1)
+            SELECT n.thread,o.reason,n.words,x.state='did' AND x.entry IS NOT NULL AS answered
+            FROM notes n JOIN review_rights a ON a.number=n.allowed_by AND a.space=?1 AND a.task=?2
+            JOIN artifact_news e ON e.space=a.space AND e.seq=n.seq AND e.artifact=?3
+            LEFT JOIN review_referrals o ON o.space=a.space AND o.allowed_by=a.number AND o.seq=n.seq
+            LEFT JOIN artifact_actions x ON x.space=a.space AND x.id=n.action
+            ORDER BY n.seq DESC,n.words IS NULL")
+            .bind(space).bind(task).bind(artifact).fetch_all(&self.0).await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(ReviewNote {
+                    thread: row.try_get("thread")?,
+                    reason: row.try_get("reason")?,
+                    words: row.try_get("words")?,
+                    answered: row.try_get::<Option<bool>, _>("answered")?.unwrap_or(false),
+                })
+            })
+            .collect()
     }
 }

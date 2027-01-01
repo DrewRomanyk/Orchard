@@ -1083,6 +1083,7 @@ impl Orchard {
             model: assignment.model.clone(),
             effort: assignment.effort.clone(),
         };
+        let assignment_isolated = assignment.only_orchard;
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1157,6 +1158,19 @@ impl Orchard {
             .await?;
         self.is_as_agreed_at_limit(worker, account).await?;
         self.needs_no_tap(worker).await?;
+        if assignment_isolated && !self.reads_logs.has(worker) {
+            let current = self.account(account).await?;
+            if !self
+                .store
+                .may_read_reviews(worker, self.tools.policy(&current))
+                .await?
+            {
+                return Err(Refusal::new(
+                    Problem::Blocked,
+                    "The review or its permission changed.",
+                ));
+            }
+        }
         fault::point("asked again");
         self.live.can_hear_soon(worker);
         let last = told.clone();

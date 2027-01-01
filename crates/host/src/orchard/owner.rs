@@ -778,6 +778,7 @@ impl Orchard {
             })
             .collect();
         Ok(store::ApprovalLinks {
+            reviews: None,
             choices,
             kinds: self.linked().await?.for_access(),
         })
@@ -3327,7 +3328,15 @@ impl OwnerDesk for Orchard {
             rollouts: &rights.given(),
             changes: changes.shown(),
         };
-        let links = self.approval_links(approval.access).await?;
+        let mut links = self.approval_links(approval.access).await?;
+        links.reviews = approval.reviews.map(|choice| store::ReviewPermission {
+            builder: choice.phase_id,
+            account: choice.account_id,
+            reviewers: choice.reviewers,
+            starts: choice.starts,
+            rounds: choice.rounds,
+            answer: choice.answer,
+        });
         let seen = approval.effects.unwrap_or_default();
         let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
         let done = did(self

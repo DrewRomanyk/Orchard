@@ -167,7 +167,9 @@ pub use results::{
     Attached, CheckShown, Decide, FileShown, Finding, Finished, MOST_EVIDENCE, MOST_SHOWN,
     NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
-pub use review_requests::{ReviewReading, ReviewToAssess};
+pub use review_requests::{
+    PendingReview, ReviewAnswer, ReviewNote, ReviewPermission, ReviewReading, ReviewToAssess,
+};
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,

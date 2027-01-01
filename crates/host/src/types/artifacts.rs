@@ -761,6 +761,13 @@ sent! {
         outdated: bool,
         partial: bool,
         comments: Vec<ArtifactEntry>,
+        ;
+        /// The latest assessment that belongs to this task and conversation.
+        assessment: String,
+        /// Why this conversation needs the owner. Closed work never asks.
+        needs_owner: String,
+        /// A confirmed reply, independent of the source's resolution.
+        answered: bool,
     }
 
     /// The same, for the page of the task.

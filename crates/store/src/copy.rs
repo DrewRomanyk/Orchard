@@ -187,12 +187,17 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 24] = [
+const ALLOWED: [Allowed; 25] = [
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
         columns: &["ended"],
         ends: "UPDATE limit_choices SET ended='taken_back' WHERE ended IS NULL",
+    },
+    Allowed {
+        table: "review_rights",
+        columns: &["ended"],
+        ends: "UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
     },
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
@@ -532,7 +537,12 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 23] = [
+    const COUNTS: [(&str, &str); 24] = [
+        (
+            "INSERT INTO review_rights(space,task,publication,builder,revision,pause,starts_with,draft,kind_yes,reviewers,since,starts,rounds,answer,owner,at)
+            VALUES ('s','t',1,'p',1,0,1,1,1,'[\"writer\"]',0,1,1,0,'owner',1)",
+            "SELECT count(*) FROM review_rights WHERE ended IS NULL",
+        ),
         (
             "INSERT INTO link_access(space,link,action,scope,owner,at) VALUES ('s','l','change','was','owner',1)",
             "SELECT count(*) FROM link_access",
