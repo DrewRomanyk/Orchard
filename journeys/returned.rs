@@ -79,6 +79,21 @@ pub fn back(host: &Orchard, task: &str, design: &str) -> Value {
     page
 }
 
+pub fn plan(host: &Orchard, task: &str, page: &Value) -> Vec<Value> {
+    let body = yes(page);
+    let choices = json!({"revision":body["revision"], "access":body.get("access").cloned().unwrap_or(json!([])), "optional":[]});
+    let query: String = choices
+        .to_string()
+        .bytes()
+        .map(|b| format!("%{b:02x}"))
+        .collect();
+    let plan = host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"));
+    plan["effects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{plan}"))
+        .clone()
+}
+
 /// The browser plays the same rows. Each one must reach the Host intact.
 pub fn checked(host: &Orchard, task: &str, page: &Value, case: &str) -> Value {
     let cases: Value = serde_json::from_str(include_str!("../web/tests/merge-cases.json")).unwrap();
@@ -87,6 +102,13 @@ pub fn checked(host: &Orchard, task: &str, page: &Value, case: &str) -> Value {
     let list = after["accept"].as_array().unwrap();
     assert_eq!(list.len(), 1, "{case}: {list:?}");
     let fact = &list[0]["fact"];
+    let sent = plan(host, task, page);
+    assert_eq!(sent.len(), 1, "{case}: {sent:?}");
+    assert_eq!(sent[0]["fact"], *fact, "{case}");
+    assert!(
+        text(&sent[0]["says"]).contains(text(&row["says"])),
+        "{case}"
+    );
     assert_eq!(fact["kind"], row["kind"], "{case}: {list:?}");
     assert!(
         text(&list[0]["says"]).contains(text(&row["says"])),

@@ -905,7 +905,7 @@ impl Orchard {
             let optional = view
                 .optional
                 .iter()
-                .map(|one| store::Choice {
+                .map(|one| store::Chosen {
                     part: one.part,
                     name: one.name.clone(),
                     on: one.on.unwrap_or(false),

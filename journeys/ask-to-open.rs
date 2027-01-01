@@ -5,12 +5,17 @@
 //! for it, Orchard opens it once, and everything that they did not say yes to waits for them. A folder
 //! stands in for GitHub.
 
+mod approval_table;
+mod automatic_writes;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
+mod places;
 mod program;
 mod returned;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
+mod shop;
+mod start_paths;
 
 use std::fs;
 

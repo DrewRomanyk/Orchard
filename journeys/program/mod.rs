@@ -1356,7 +1356,13 @@ pub fn read_changes(task: &Value) -> Value {
     let named =
         named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
     let out = names["out"].as_array().unwrap().iter();
-    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
+    let out = out.map(|one| {
+        let mut seen = json!({ "id": one["id"], "pullRequest": one["pullRequest"] });
+        if let Some(unfinished) = one.get("unfinished") {
+            seen["unfinished"] = unfinished.clone();
+        }
+        seen
+    });
     json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
 }
 
