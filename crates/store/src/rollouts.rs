@@ -1458,6 +1458,7 @@ async fn live(
     let place: Option<String> = row.try_get("place")?;
     let mut missing = vec![];
     let mut merges = Yes(());
+    let mut lost_confirmation = false;
     let mut commits = vec![];
     let mut for_owner = vec![];
     let asks = if let Some(proof) = proof {
@@ -1497,7 +1498,20 @@ async fn live(
                 }
                 Unknown(()) => {
                     merges = merges.both(Unknown(()));
-                    missing.push(format!("nobody can tell whether {} is merged", line.name));
+                    // The repository's first negative reading leaves no word. That is
+                    // an ordinary wait unless this very result had a confirmation before.
+                    let known = board.find(task).ok_or(Error::RowNotFound)?;
+                    let words = (known.words(), known.also());
+                    let work = known.task(&words);
+                    if known
+                        .result_of(&line.id)
+                        .is_some_and(|result| work.is_merged(result))
+                    {
+                        lost_confirmation = true;
+                        missing.push(format!("nobody can tell whether {} is merged", line.name));
+                    } else {
+                        missing.push(format!("{} is not merged", line.name));
+                    }
                 }
             }
         }
@@ -1511,9 +1525,10 @@ async fn live(
             Yes(merged) => merged,
             No(()) => return Ok(Live::NotMerged),
             Unknown(()) => {
-                return Ok(Live::MergeUnknown(
-                    "nobody can tell whether this change is merged.".into(),
-                ));
+                return Ok(Live::MergeUnknown {
+                    why: "nobody can tell whether this change is merged.".into(),
+                    lost_confirmation: false,
+                });
             }
         };
         for one in merged {
@@ -1582,7 +1597,12 @@ async fn live(
     match merges.both(deployed) {
         Yes(()) => {}
         No(()) => return Ok(Live::Not(why())),
-        Unknown(()) if deployed == Yes(()) => return Ok(Live::MergeUnknown(why())),
+        Unknown(()) if deployed == Yes(()) => {
+            return Ok(Live::MergeUnknown {
+                why: why(),
+                lost_confirmation,
+            });
+        }
         Unknown(()) => return Ok(Live::CannotTell(why())),
     }
     let said: Option<String> = row.try_get("is_live")?;
@@ -1844,7 +1864,14 @@ async fn unread_place(
         format!("Orchard could not read “{title}”.")
     } else {
         match live_now(tx, row, true).await? {
-            Live::MergeUnknown(why) => {
+            Live::MergeUnknown {
+                lost_confirmation: false,
+                ..
+            } => return Ok(None),
+            Live::MergeUnknown {
+                why,
+                lost_confirmation: true,
+            } => {
                 return Ok(Some((format!("Orchard waits because {why}"), None)));
             }
             Live::CannotTell(why) => format!("In “{title}”, {why}"),
@@ -2109,7 +2136,7 @@ pub(crate) async fn current(
             let ready = match live(tx, row, true, board).await? {
                 Live::Yes => Yes(()),
                 Live::NotMerged | Live::Not(_) => No(()),
-                Live::MergeUnknown(_) | Live::CannotTell(_) | Live::OwnerSays(_) => Unknown(()),
+                Live::MergeUnknown { .. } | Live::CannotTell(_) | Live::OwnerSays(_) => Unknown(()),
             };
             reach.everyone = reach.everyone.both(ready);
         }
