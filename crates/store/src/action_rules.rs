@@ -93,8 +93,6 @@ pub struct RuleHere {
     pub standing: Standing,
     /// What this rule can start now, and what the same reading promises after a hold.
     pub may: Result<Values, No>,
-    /// Whether the same reading permits this once the project goes on.
-    pub may_on_resume: bool,
     pub merges_by_itself: bool,
     pub merges_after_lower: bool,
     /// What is known now, so nothing if nobody could read it.
@@ -193,6 +191,15 @@ impl RuleHere {
             return None;
         }
         let choice = &self.rule.choice;
+        if !choice.after_wait(
+            Standing {
+                merging: Merging::Free,
+                ..self.standing
+            },
+            &self.fields,
+        ) {
+            return None;
+        }
         let part = kind
             .later("merge")
             .and_then(|one| one.later.part.as_deref());
@@ -210,7 +217,7 @@ impl RuleHere {
         let checks = self.fields.get("checks");
         let by_rule = match may {
             Ok(_) => MergeWhen::Now,
-            Err(No::Pause | No::TooSoon) => MergeWhen::Retry,
+            Err(No::Pause | No::TooSoon | No::AtWork) => MergeWhen::Retry,
             Err(No::Condition(_)) => {
                 if matches!(checks, Some(Value::Text(value)) if value == "none")
                     && choice.conditions.iter().any(|condition| {
@@ -890,25 +897,18 @@ impl Store {
                 );
                 let asks = for_question(standing, access);
                 let may = answer(asks);
-                let may_on_resume = matches!(may, Err(No::Paused))
-                    && answer(Standing {
-                        paused: false,
-                        ..asks
-                    })
-                    .is_ok();
                 let after_hold = if merges
                     && access == RuleAccess::Allowed
                     && standing.interrupted != Some(true)
                     && questions.always.is_none()
                     && came_back.is_none()
                     && !needs_answer
-                    && matches!(
-                        answer(Standing {
+                    && rule.choice.after_wait(
+                        Standing {
                             merging: Merging::Free,
-                            paused: false,
                             ..standing
-                        }),
-                        Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
+                        },
+                        fields,
                     ) {
                     crate::holds::after_hold(tx, space, artifact, &there.reading.version).await?
                 } else {
@@ -917,7 +917,6 @@ impl Store {
                 all.push(RuleHere {
                     access,
                     may,
-                    may_on_resume,
                     merges_by_itself: after_hold == Some(MergePlace::Free),
                     merges_after_lower: after_hold == Some(MergePlace::OnOpen),
                     asked_owner: needs_answer,

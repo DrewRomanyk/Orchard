@@ -900,6 +900,23 @@ impl Choice {
         self.input.iter().filter_map(is).collect()
     }
 
+    /// Only for the warning before a hold ends. Time can pass, work can
+    /// finish and conditions can change. None of that grants a new try.
+    pub fn after_wait(&self, mut standing: Standing, now: &Values) -> bool {
+        standing.paused = false;
+        standing.at_work = false;
+        standing.last_ago = None;
+        standing.interrupted = standing.interrupted.filter(|owner| *owner);
+        if let Some(last) = &mut standing.last {
+            last.next_in = last.next_in.map(|_| 0);
+        }
+        let mut choice = self.clone();
+        choice.conditions.clear();
+        choice
+            .allows(Asker::Orchard, &Values::new(), now, standing, None)
+            .is_ok()
+    }
+
     /// The exact input that may go now. `wants` is what an agent asked for. By itself there is none.
     /// `part` is the one that tells how its request went.
     pub fn allows(

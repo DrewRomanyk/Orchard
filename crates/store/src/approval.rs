@@ -6,7 +6,7 @@ use orchard_core::merging::{
     Merging,
     confirmed::{Next, Step},
 };
-use sqlx::{Result, SqliteConnection};
+use sqlx::{Connection, Result, SqliteConnection};
 
 use crate::{
     ActionProgress, ApprovalLinks, ArtifactView, ReviewAt, RuleHere, SendingView, Store, ToCreate,
@@ -19,7 +19,7 @@ pub struct AtApproval {
     pub rules: Vec<RuleHere>,
     pub lower: Option<(Merging, String)>,
     pub progress: Option<ActionProgress>,
-    pub confirmed: Option<(i64, Step)>,
+    pub confirmed: Option<(i64, Step, bool)>,
 }
 
 #[derive(Default)]
@@ -47,10 +47,53 @@ impl ApprovalState {
         task: &str,
         links: &ApprovalLinks,
     ) -> Result<Self> {
+        // A pause delays every queue. Compare both sides after the same resume,
+        // then discard even the change notices before the real publication proceeds.
+        let paused: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT t.id FROM tasks t JOIN pauses p USING(space,project)
+             WHERE t.space=? AND p.ended_at IS NULL",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+        if paused.is_empty() {
+            return Box::pin(Self::queues(tx, space, task, links, &paused)).await;
+        }
+        let held: BTreeSet<String> =
+            sqlx::query_scalar("SELECT task FROM held_tasks WHERE space=?")
+                .bind(space)
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .collect();
+        let mut save = tx.begin().await?;
+        sqlx::query(
+            "UPDATE pauses SET ended_by='preview', ended_at=at WHERE space=? AND ended_at IS NULL",
+        )
+        .bind(space)
+        .execute(&mut *save)
+        .await?;
+        let mut state = Box::pin(Self::queues(&mut save, space, task, links, &paused)).await?;
+        save.rollback().await?;
+        for start in &mut state.starts {
+            start.paused = held.contains(&start.task);
+        }
+        Ok(state)
+    }
+
+    async fn queues(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+        links: &ApprovalLinks,
+        paused: &BTreeSet<String>,
+    ) -> Result<Self> {
         let mut state = Self {
             whole: wishes::whole(tx, space, task).await?,
             openings: wishes::due(tx, space, Some(task), None).await?,
-            starts: beforehand::ready_or_paused(tx, space).await?,
+            starts: beforehand::ready(tx, space, None, None).await?,
             ..Self::default()
         };
         for (of, sending) in Store::half_in(tx, space).await? {
@@ -73,7 +116,10 @@ impl ApprovalState {
             let Some(kind) = links.kinds.get(id) else {
                 continue;
             };
-            let rules = Store::rules_here_in(tx, space, id, kind, links.now).await?;
+            let mut rules = Store::rules_here_in(tx, space, id, kind, links.now).await?;
+            for one in &mut rules {
+                one.standing.paused = paused.contains(&one.task);
+            }
             let lower = if rules
                 .iter()
                 .any(|one| one.standing.merging == Merging::OnOpen)
@@ -97,7 +143,7 @@ impl ApprovalState {
                     places: links.places.get(id).map_or(&[], Vec::as_slice),
                 };
                 if let Next::Start(step) = yes.next(tx, space, &at, yes.progress).await? {
-                    confirmed = Some((yes.number, step));
+                    confirmed = Some((yes.number, step, paused.contains(&yes.task)));
                 }
             }
             state.linked.push(AtApproval {

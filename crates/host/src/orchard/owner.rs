@@ -1190,8 +1190,13 @@ impl Orchard {
                 None if what.draft => (AcceptanceKind::Draft, "open a draft".into()),
                 None => (AcceptanceKind::Open, "open a pull request".into()),
             };
+            let when = if project.pause.now.is_some() {
+                "When the project goes on, "
+            } else {
+                ""
+            };
             let mut says = format!(
-                "Orchard may resume sending to {} and {name}",
+                "{when}Orchard may resume sending to {} and {name}",
                 what.repository
             );
             let mut then = vec![];

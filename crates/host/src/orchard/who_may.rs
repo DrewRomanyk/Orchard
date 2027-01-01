@@ -1708,7 +1708,12 @@ impl AllKinds {
                 rules: None,
             });
         }
-        if let Some((number, step)) = at.confirmed {
+        if let Some((number, step, paused)) = at.confirmed {
+            let when = if paused {
+                "when the project goes on"
+            } else {
+                "now"
+            };
             let what = match step {
                 Step::MakeReady => "make the draft ready and merge it",
                 Step::Merge => "merge it",
@@ -1716,12 +1721,12 @@ impl AllKinds {
             list.push(AcceptanceEffect {
                 says: super::artifacts::merge_words(
                     there,
-                    &format!("Your earlier confirmation may now {what}."),
+                    &format!("Your earlier confirmation may {what} {when}."),
                 ),
                 fact: AcceptanceFact {
                     kind: AcceptanceKind::Action,
                     target: format!("{target}@yes{number}@{step:?}"),
-                    later: false,
+                    later: paused,
                     then: vec![],
                 },
                 rules: None,
@@ -1759,11 +1764,16 @@ impl AllKinds {
                     follows,
                 )
             } else {
-                if !one.without_owner() || one.may.is_err() && !one.may_on_resume {
+                if !one.without_owner() || !rule.choice.after_wait(one.standing, &one.fields) {
                     continue;
                 }
                 let follows = follows_rule(rule, &action.title, &fields);
-                let says = format!("“{}” · Orchard may {}.", there.title, follows.title);
+                let when = if one.standing.paused {
+                    "When the project goes on, "
+                } else {
+                    ""
+                };
+                let says = format!("“{}” · {when}Orchard may {}.", there.title, follows.title);
                 (AcceptanceKind::Action, says, follows)
             };
             let target = format!(
@@ -1862,7 +1872,6 @@ mod tests {
         store::RuleHere {
             access: store::RuleAccess::Allowed,
             may: Ok(Values::new()),
-            may_on_resume: false,
             merges_by_itself: true,
             merges_after_lower: false,
             task: "t".into(),
