@@ -10,7 +10,7 @@ What may start an agent. The parts that name a date were accepted by Drew then. 
 
 ## Who can start work automatically
 
-Accepted on 2026-12-21, for two things only: sending comments and reviews of a pull request to an agent, and one automatic revive of a failed worker. Neither is built.
+Accepted on 2026-12-21, for two things only: sending comments and reviews of a pull request to an agent, and one automatic revive of a failed worker. The first now includes [reviews of a draft](014-publishing.md#answering-a-review-of-an-accepted-change).
 
 | Account doing the work | Default | Can the owner change it? |
 |---|---|---|

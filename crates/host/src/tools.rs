@@ -389,7 +389,7 @@ impl Tool {
             Self::AssessReview => About {
                 name: "assess_review",
                 roles: &[Role::ReviewRequest],
-                description: "Give one opinion per review conversation. This ends your run. Stop after success.",
+                description: "Give one opinion per review conversation. THIS ENDS YOUR RUN. Stop after success.",
                 schema: contract!("worker-tools/assess_review.schema.json"),
             },
             Self::AnswerLogs => About {

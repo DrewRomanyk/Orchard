@@ -619,20 +619,27 @@ fn review_build(place: &Place) -> PathBuf {
 
 #[test]
 fn a_chosen_writer_gets_one_answer_after_the_builder_reads_the_accepted_draft() {
-    review_permissions(Some(true));
+    review_permissions(Some(true), None);
 }
 
 #[test]
 fn reading_without_a_right_to_answer_leaves_the_question_with_the_owner() {
-    review_permissions(Some(false));
+    review_permissions(Some(false), None);
 }
 
 #[test]
 fn an_approval_without_review_permissions_starts_nothing_for_a_chosen_writer() {
-    review_permissions(None);
+    review_permissions(None, None);
 }
 
-fn review_permissions(answer: Option<bool>) {
+#[test]
+fn lifting_a_personal_hold_neither_posts_a_waiting_answer_nor_starts_a_reader() {
+    for action in ["answer", "start"] {
+        review_permissions(Some(true), Some(action));
+    }
+}
+
+fn review_permissions(answer: Option<bool>, lift: Option<&str>) {
     let place = Place::new();
     let service = Service::new(&place);
     let program = review_build(&place);
@@ -709,18 +716,42 @@ finish
     look(&orchard, &change);
     look(&orchard, &change);
     assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
+    if let Some(action) = lift {
+        let path = format!("/api/projects/{project}/needs-person");
+        let held = orchard.tap(&path, &json!({"action":action}));
+        let choice = held
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["action"] == action)
+            .unwrap();
+        orchard.tap(
+            &format!("{path}/end"),
+            &json!({"number":choice["here"]["number"],"shown":[],"lets":[]}),
+        );
+        let now = orchard.task(&task);
+        assert_eq!(now["drafts"]["number"], 1);
+        if action == "answer" {
+            assert_eq!(now["drafts"]["reviews"]["answer"], false);
+        } else {
+            assert!(now["drafts"].get("reviews").is_none());
+        }
+    }
     orchard.stop();
     place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
     let orchard = start();
-    if answer.is_none() {
+    if answer.is_none() || lift == Some("start") {
         look(&orchard, &change);
         assert!(orchard.task(&task)["drafts"].get("reviews").is_none());
-        assert_eq!(place.number("SELECT count(*) FROM review_rights"), Some(0));
+        assert_eq!(
+            place.number("SELECT count(*) FROM review_rights WHERE ended IS NULL"),
+            Some(0)
+        );
         assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
         assert!(service.questions("act").is_empty());
         return;
     }
-    if answer == Some(false) {
+    if answer == Some(false) || lift == Some("answer") {
         until("both questions reach the owner", || {
             place.number("SELECT count(*) FROM review_referrals") == Some(2)
         });
