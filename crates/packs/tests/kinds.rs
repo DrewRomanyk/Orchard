@@ -177,6 +177,47 @@ fn the_way_to_delete_it_is_no_action_and_no_action_can_take_its_name() {
 }
 
 #[test]
+fn only_a_program_that_checks_the_comparison_can_act_on_it() {
+    let folder = example();
+    let here = contract().join("../../kinds/pull-request/kind.json");
+    let file = folder.path().join("kind.json");
+    fs::copy(here, &file).unwrap();
+    let head = "ab".repeat(20);
+    let answer = json!({"comparison":{"number":1,"repository":"a/b","base":"main","head":head,"tip":"cd".repeat(20),"from":"ef".repeat(20),"queue":false}});
+    fs::write(
+        folder.path().join("main.mjs"),
+        format!(r#"console.log('{answer}\n{{"done":true}}')"#),
+    )
+    .unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let read =
+        |kind: &Kind, at: &str| asked(|ask| kind.comparison(ask, "github.com/pr", at, "one"));
+    let seen = read(&kind, &head).unwrap();
+    assert!(read(&kind, &"ff".repeat(20)).is_err());
+    change(&folder, "kind.json", |value| {
+        value.as_object_mut().unwrap().remove("comparison");
+    });
+    let older = Kind::load(folder.path()).unwrap();
+    assert!(read(&older, &head).is_err());
+    let act = Act {
+        artifact: "github.com/pr",
+        version: &head,
+        action: "merge",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+        merges: true,
+    };
+    let (acted, _, refused) = asked(|ask| {
+        older.act_observed(ask, &act, Some("one"), Some(&seen), &mut |_| {
+            panic!("never asks")
+        })
+    });
+    assert!(!refused);
+    assert!(matches!(acted, Acted::Refused(why) if why.contains("cannot check")));
+}
+
+#[test]
 fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
     let folder = example();
     let merge = json!({"hold": "held", "heldBy": "by",
@@ -1624,7 +1665,7 @@ fn the_same_words_only_count_as_a_refusal_when_the_program_refused() {
         fs::write(folder.path().join("main.mjs"), program).unwrap();
         let kind = Kind::load(folder.path()).unwrap();
         let (acted, _, refused) = asked(|ask| {
-            kind.act_observed(ask, &act, None, &mut |_| {
+            kind.act_observed(ask, &act, None, None, &mut |_| {
                 Err("The last check failed.".into())
             })
         });

@@ -37,7 +37,7 @@ pub struct HoldView {
 }
 
 /// The card and the cards at its current address. Prior addresses never connect two changes.
-const SAME: &str =
+pub(crate) const SAME: &str =
     "(SELECT ?2 AS id UNION SELECT s.other FROM same_changes s WHERE s.space=?1 AND s.artifact=?2)";
 
 /// With this in a query, `o` is an artifact that still says something about a hold. Nobody looks any more
@@ -758,7 +758,7 @@ pub(crate) async fn after_hold(
             Work::LinkedOnly | Work::Accepted
         ),
         Place::OnOpen => work_at(tx, space, artifact, version).await?.0 == Work::Accepted,
-        Place::Out | Place::OnAnother => false,
+        Place::Out | Place::OnAnother | Place::Unread => false,
     };
     Ok(possible.then_some(place))
 }
@@ -876,7 +876,7 @@ async fn sending_state(
 }
 
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
-async fn in_orchard(
+pub(crate) async fn in_orchard(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
     version: &str,
@@ -980,6 +980,7 @@ pub(crate) enum MergeBy {
         ends_draft: bool,
     },
     Running,
+    Confirmed,
     Rule,
 }
 
@@ -1000,7 +1001,7 @@ pub(crate) async fn merge_gate(
     {
         return Ok(Some(Refusal::Outdated));
     }
-    if !merges(kind, action, says) {
+    if !matches!(by, MergeBy::Confirmed) && !merges(kind, action, says) {
         return Ok(None);
     }
     if hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await? {
@@ -1101,7 +1102,9 @@ impl Store {
     ) -> Result<bool> {
         let rules = self.rules_here(space, &there.id, kind, now).await?;
         let progress = self.action_progress(space, there, "merge").await?;
-        if !crate::RuleHere::owner_next(&rules, kind, progress) {
+        if !crate::RuleHere::owner_next(&rules, kind, progress)
+            || self.confirmation_pending(space, &there.id).await?
+        {
             return Ok(false);
         }
         let mut tx = self.0.begin().await?;

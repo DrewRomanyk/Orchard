@@ -1368,7 +1368,9 @@ async fn last_permission(
         "SELECT a.id,a.kind,x.action,x.input,x.version,x.rule IS NOT NULL,x.task
             FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running' AND x.digest=?
-            AND x.version=a.version AND a.gone=0 AND x.merge_send='waiting'",
+            AND x.version=a.version AND a.gone=0 AND x.merge_send='waiting'
+            AND NOT EXISTS (SELECT 1 FROM merge_yes y WHERE y.space=x.space
+                AND (y.ready_action=x.id OR y.merge_action=x.id))",
     )
     .bind(space)
     .bind(id)

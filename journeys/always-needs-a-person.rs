@@ -827,6 +827,10 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         &["replace"],
     ),
     (
+        ByItself::No("the owner confirmed both actions for this one change"),
+        &["begin_confirmed", "send_confirmed"],
+    ),
+    (
         ByItself::No("the owner's own tap, a moment later"),
         &["send_tapped", "start_interrupted", "may_still_delete"],
     ),

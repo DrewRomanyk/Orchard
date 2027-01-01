@@ -234,6 +234,24 @@ Some things take the work of somebody in, and nobody can take that back. With `m
 - If one of `underWay` holds, the source goes on without Orchard, and the page says that a hold there stops nothing.
 - Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind. Without `asksBefore` it counts only until the program starts.
 
+### One reviewed pull request
+
+Only `orchard/pull-request` can set `comparison` to true. It must declare `draft`
+and `merge` and ask before both `make_ready` and `merge`. Omitting the field or
+setting it to false gives the Host no way to confirm a comparison. For an opened change the Host asks
+`{"question":"comparison","artifact":{"id":"…","version":"…"},"account":"…"}`.
+The program answers with `unknown` and a reason or with `comparison` giving
+`repository`, `number`, the target branch `base`, its current commit `tip`, the
+merge base `from`, the reviewed commit `head` and whether the repository uses a
+merge `queue`. The Host compares the files from `from` to `head`. A new tip on
+the same branch may leave those changes untouched.
+
+With that comparison in an `act` question the program checks the same account,
+pull request, head, target branch and tip, queue and holds again before it asks
+`mayI`. For a merge it checks the reviews, checks and method too. A changed tip
+needs a fresh reading. GitHub compares only the head at the write, so a target
+can still change between the last reading and the write.
+
 ## Whether it contains a change
 
 Merged is not live. Some artifacts carry the changes of others: a deployment, a release, a package, an image. Whoever waits for a change to be there needs an answer about **this** change, and no field can give it, because a field says one thing for everybody. So Orchard names the changes, and the kind answers for each.

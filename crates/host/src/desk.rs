@@ -96,6 +96,9 @@ desk! {
         /// It was a draft, and the owner did not end that themselves, or it is another version since.
         /// Their rules act at exactly this one from then on.
         yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
+        merge_review(artifact: &str) -> MergeReview;
+        confirm_merge(owner: &str, artifact: &str, yes: ConfirmMerge) -> Artifact;
+        withdraw_merge(owner: &str, artifact: &str, end: WithdrawMerge) -> Artifact;
         /// Nothing merges it until `end_hold`, also no tap.
         hold_merge(owner: &str, artifact: &str, new: HoldMerge) -> Artifact;
         /// This merges nothing.

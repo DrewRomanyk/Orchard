@@ -24,9 +24,10 @@ pub use bundle::{Bundle, Later, Part, load_bundle, load_bundles};
 pub use check::{Fits, Misfit, check_kind_of_artifact};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use kind::{
-    Act, Acted, Ask, AtMoment, CREATE, Create, END, Find, Finds, Follow, Kind, KindAction,
-    KindEvent, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED, Moment, Named, Parts, PlaceOfKind,
-    Proposed, Seen, ToLook, Tone, is_kind_link, is_plain, json_of, load_kinds, to_json, value_of,
+    Act, Acted, Ask, AtMoment, CREATE, Comparison, Create, END, Find, Finds, Follow, Kind,
+    KindAction, KindEvent, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED, Moment, Named, Parts,
+    PlaceOfKind, Proposed, Seen, ToLook, Tone, is_kind_link, is_plain, json_of, load_kinds,
+    to_json, value_of,
 };
 pub use r#override::{NoFit, parse_override, read_override, rests};
 pub use pack::copy as workflow_copy;

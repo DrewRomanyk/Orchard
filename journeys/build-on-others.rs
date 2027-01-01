@@ -1081,7 +1081,8 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
 }
 
 /// The data as version 16 had it, when a task could have only one pull request.
-const ONE_FOR_EACH_TASK: &str = "DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out;
+const ONE_FOR_EACH_TASK: &str = "DROP TRIGGER merge_yes_new_sending;
+    DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out;
     DROP TRIGGER drafts_insert; DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
     DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design; DROP TRIGGER draft_yes_brought_back;

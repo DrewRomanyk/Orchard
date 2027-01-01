@@ -1426,6 +1426,28 @@ impl OwnerDesk for Orchard {
         self.say_yes_after_draft(owner, artifact, yes).await
     }
 
+    async fn merge_review(&self, artifact: &str) -> Reply<MergeReview> {
+        self.open_merge(artifact).await
+    }
+
+    async fn confirm_merge(
+        &self,
+        owner: &str,
+        artifact: &str,
+        yes: ConfirmMerge,
+    ) -> Reply<Artifact> {
+        self.accept_and_merge(owner, artifact, yes).await
+    }
+
+    async fn withdraw_merge(
+        &self,
+        owner: &str,
+        artifact: &str,
+        end: WithdrawMerge,
+    ) -> Reply<Artifact> {
+        self.take_back_merge(owner, artifact, end).await
+    }
+
     async fn hold_merge(&self, owner: &str, artifact: &str, new: HoldMerge) -> Reply<Artifact> {
         self.hold_by_owner(owner, artifact, new).await
     }

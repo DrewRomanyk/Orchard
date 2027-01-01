@@ -1,5 +1,7 @@
 //! What a merge needs that nobody taps for, and what stops every merge of one change. See decision 023.
 
+pub mod confirmed;
+
 use crate::artifact::{Condition, Value, Values};
 
 /// How a kind says what stands at its source about a merge of one of its artifacts.
@@ -67,16 +69,19 @@ pub enum Place {
     /// The one that it stands on was merged as something else than this one was built on. So nobody
     /// checked or reviewed both together.
     OnAnother,
+    /// The branch contains the lower work, but the pull request has not confirmed the head.
+    Unread,
     /// The design does not name it any more.
     Out,
 }
 
 impl Place {
-    /// Check the current dependency and any commit already brought along. None means there is no such dependency.
+    /// Check the current dependency and any commit already brought along. A settled dependency can still have an unknown head.
     pub fn of(out: bool, below_merged: Option<bool>, same_commit: Option<bool>) -> Self {
         match (out, below_merged, same_commit) {
             (_, Some(false), _) => Self::OnOpen,
             (true, _, _) => Self::Out,
+            (_, Some(true), None) => Self::Unread,
             (_, _, Some(false)) => Self::OnAnother,
             _ => Self::Free,
         }
@@ -185,7 +190,7 @@ impl Merging {
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
         }
-        if here.place == Place::OnAnother {
+        if matches!(here.place, Place::OnAnother | Place::Unread) {
             return Self::OnAnother;
         }
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
@@ -284,6 +289,7 @@ mod tests {
             (false, Some(false), Some(true), Place::OnOpen),
             (true, Some(false), Some(false), Place::OnOpen),
             (true, Some(true), Some(true), Place::Out),
+            (false, Some(true), None, Place::Unread),
             (false, Some(true), Some(false), Place::OnAnother),
             (false, None, Some(false), Place::OnAnother),
         ] {
@@ -295,6 +301,7 @@ mod tests {
             (Place::Free, Merging::Free),
             (Place::OnOpen, Merging::OnOpen),
             (Place::Out, Merging::Out),
+            (Place::Unread, Merging::OnAnother),
             (Place::OnAnother, Merging::OnAnother),
         ] {
             assert_eq!(Merging::of(Some(&kind), &good(), at(place, false)), why);

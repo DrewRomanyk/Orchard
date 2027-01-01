@@ -1,6 +1,6 @@
 // One question on standard input, one JSON line for each answer, and `done` at the end.
 import { createInterface } from "node:readline";
-import { act, didIt, propose } from "./act.mjs";
+import { act, comparison, didIt, propose } from "./act.mjs";
 import { create } from "./create.mjs";
 import { graphql, signedIn, signIn } from "./github.mjs";
 import { look } from "./look.mjs";
@@ -64,6 +64,9 @@ switch (asked.question) {
         say({ id: artifact.id, unknown: message, ...(notBefore && { notBefore }) });
       }
     }
+    break;
+  case "comparison":
+    say(await comparison(...place(asked.artifact), asked));
     break;
   case "act":
     say(await act(...place(asked.artifact), asked, permission));

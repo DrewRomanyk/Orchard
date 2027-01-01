@@ -1,7 +1,8 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.5.0",
+  "version": "1.6.0",
+  "comparison": true,
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
@@ -105,6 +106,7 @@
   "actions": [
     {
       "name": "comment",
+      "effect": "comment",
       "title": "Write a comment",
       "says": "Adds a comment that everybody there can read.",
       "input": [
@@ -121,6 +123,7 @@
     },
     {
       "name": "answer",
+      "effect": "comment",
       "title": "Answer a comment on a line",
       "says": "Adds an answer below a comment on a line of a file, and leaves the conversation open.",
       "input": [
@@ -138,6 +141,7 @@
     },
     {
       "name": "ask_review",
+      "effect": "change",
       "title": "Ask for a review",
       "says": "Asks one person or one team to look at it, also if they did before.",
       "input": [
@@ -155,6 +159,7 @@
     },
     {
       "name": "merge",
+      "effect": "merge",
       "title": "Merge",
       "says": "Takes its changes into the target branch, or puts it in line if the repository merges one after another.",
       "input": [
@@ -204,6 +209,7 @@
     },
     {
       "name": "close",
+      "effect": "change",
       "title": "Close without a merge",
       "says": "Closes it and keeps its branch.",
       "input": [],
@@ -219,6 +225,7 @@
     },
     {
       "name": "make_ready",
+      "effect": "change",
       "title": "Make ready for review",
       "says": "Says that it is no draft any more, and then GitHub can ask reviewers by itself.",
       "input": [],
