@@ -1168,6 +1168,23 @@ fn stored_rule(case: &str) {
             assert_eq!(row["task"], "Can't tell", "{case}: {row}");
         }
     }
+    if case.starts_with("place") {
+        let back = format!("only if the artifact returns to “{at}”");
+        assert!(says.contains(&back), "{case}: {says}");
+        pause(&host, &project);
+        let plan = host.get(&format!("/api/projects/{project}/pause"));
+        assert!(
+            plan["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| text(&a["says"]).contains(&back)),
+            "{case}: {plan}"
+        );
+        go_on(&host, &project);
+        look();
+        assert!(acted().is_empty(), "{case}");
+    }
     if case == "merged" {
         let plan = host.get(&format!("/api/projects/{project}/pause"));
         assert!(plan["actions"].is_null(), "{plan}");

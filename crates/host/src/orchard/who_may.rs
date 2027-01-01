@@ -256,15 +256,27 @@ pub(super) fn unchecked_opening(then: &[Following]) -> String {
     says
 }
 
-pub(super) fn unchecked_rules<'a>(actions: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn unchecked_rules<'a>(
+    actions: impl Iterator<Item = &'a str>,
+    return_to: Option<&str>,
+) -> String {
     let names = actions.collect::<std::collections::BTreeSet<_>>();
     let single = names.len() == 1;
     let names = names.into_iter().collect::<Vec<_>>().join(", ");
-    if single {
-        format!("Your rule for {names} can't be checked now. It may act later.")
+    let (subject, who) = if single {
+        ("rule", "It")
     } else {
-        format!("Your rules for {names} can't be checked now. They may act later.")
+        ("rules", "They")
+    };
+    let mut says = format!("Your {subject} for {names} can't be checked now. {who} may act");
+    if let Some(place) = return_to {
+        says.push_str(&format!(
+            " without another tap only if the artifact returns to “{place}”."
+        ));
+    } else {
+        says.push_str(" later.");
     }
+    says
 }
 
 pub(super) fn follows_rule(rule: &RuleView, title: &str, fields: &[Titled]) -> Following {
@@ -1979,9 +1991,16 @@ impl AllKinds {
             }
         }
         let unchecked = (!unknown.is_empty()).then(|| {
-            let says = unchecked_rules(unknown.iter().map(|r| r.action.as_str()));
+            let says = unchecked_rules(
+                unknown.iter().map(|r| r.action.as_str()),
+                there.place.before.as_deref(),
+            );
             let keys: Vec<_> = unknown.iter().map(|r| &r.identity).collect();
-            let key = crate::hash(&serde_json::to_string(&keys).expect("rule identities are text"));
+            let mut identity = serde_json::to_string(&keys).expect("rule identities are text");
+            if let Some(place) = &there.place.before {
+                identity.push_str(place);
+            }
+            let key = crate::hash(&identity);
             AcceptanceEffect {
                 says,
                 fact: AcceptanceFact {

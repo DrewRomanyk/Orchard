@@ -50,6 +50,7 @@ pub enum StartAfterPause {
 }
 
 pub struct UncheckedRule {
+    pub return_to: Option<String>,
     pub artifact: String,
     pub title: String,
     pub task: String,
@@ -165,6 +166,7 @@ impl AfterPause {
         }
         for &(task, action) in &unchecked {
             self.unchecked.push(UncheckedRule {
+                return_to: there.place.before.clone(),
                 artifact: there.id.clone(),
                 title: there.title.clone(),
                 task: task.into(),
@@ -186,6 +188,7 @@ impl AfterPause {
                 if scheduled {
                     // HasSchedule blocks the rule only until the schedule ends.
                     self.unchecked.push(UncheckedRule {
+                        return_to: None,
                         artifact: there.id.clone(),
                         title: there.title.clone(),
                         task: one.task,
@@ -440,9 +443,7 @@ impl Store {
                 .collect();
         crate::rollouts::after_pause(&mut tx, space, project, artifacts, &mut all).await?;
         for there in crate::artifacts::views(&mut tx, space, None).await? {
-            if crate::place_rest(&there.place).is_some()
-                || !there.links.iter().any(|link| tasks.contains(&link.task))
-            {
+            if !there.links.iter().any(|link| tasks.contains(&link.task)) {
                 continue;
             }
             let id = &there.id;
@@ -452,7 +453,8 @@ impl Store {
                 crate::ApprovalRules::read(&mut tx, space, &there, known.map(|one| &one.kind), now)
                     .await?;
             all.rules_for(&there, &tasks, known.map(|one| &one.kind), rules, scheduled);
-            if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
+            if crate::place_rest(&there.place).is_none()
+                && let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
                 && yes.ended.is_none()
                 && tasks.contains(&yes.task)
             {

@@ -258,7 +258,7 @@ impl ApprovalRules {
         there: &ArtifactView,
     ) -> RuleOutcome<Option<&RuleHere>> {
         use RuleOutcome::*;
-        if row.owner_only || crate::place_rest(&there.place).is_some() {
+        if row.owner_only {
             return OwnerOnly;
         }
         // A merged pull request cannot reopen. A merely closed one can.

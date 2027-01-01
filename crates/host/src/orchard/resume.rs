@@ -186,7 +186,10 @@ impl Orchard {
                 .ok_or_else(|| super::owner::outdated("the project"))
         };
         for one in unchecked {
-            let words = super::who_may::unchecked_rules(std::iter::once(one.action.as_str()));
+            let words = super::who_may::unchecked_rules(
+                std::iter::once(one.action.as_str()),
+                one.return_to.as_deref(),
+            );
             add(
                 one.artifact,
                 one.action,
@@ -200,8 +203,10 @@ impl Orchard {
                 .named(&there.kind)
                 .expect("only approved kinds supplied");
             let Some(action) = known.action_at(there, &one.rule.action) else {
-                let words =
-                    super::who_may::unchecked_rules(std::iter::once(one.rule.action.as_str()));
+                let words = super::who_may::unchecked_rules(
+                    std::iter::once(one.rule.action.as_str()),
+                    there.place.before.as_deref(),
+                );
                 add(
                     id,
                     one.rule.action,
