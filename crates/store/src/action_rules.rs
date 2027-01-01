@@ -173,34 +173,33 @@ impl RuleHere {
         decision.reasons.is_empty()
     }
 
-    pub fn decision(&self, kind: &OfKind, merging: Merging) -> Decision {
+    fn at_stop(&self, kind: &OfKind, merging: Merging) -> Decision {
         let part = kind
             .later(&self.rule.action)
             .and_then(|one| one.later.part.as_deref());
-        // The first stop alone cannot tell whose hold it is. Only a hypothetical
-        // standing (for example, after release) supersedes the current reading.
-        let source = self
-            .source
-            .as_ref()
-            .zip(kind.merge.as_ref())
-            .filter(|_| merging == self.standing.merging);
         let mut decision = self.rule.choice.decision(
             Standing {
-                merging: if source.is_some() {
-                    Merging::Free
-                } else {
-                    merging
-                },
+                merging,
                 ..self.standing
             },
             &self.fields,
             part,
         );
-        if let Some(((here, _), of)) = source {
-            decision.at_source(of, &self.fields, *here);
-        }
         self.rights(&mut decision);
         decision
+    }
+
+    pub fn decision(&self, kind: &OfKind, merging: Merging) -> Decision {
+        // The first stop alone cannot tell whose hold it is.
+        if merging == self.standing.merging
+            && let Some((here, _)) = &self.source
+            && let Some(of) = &kind.merge
+        {
+            let mut decision = self.at_stop(kind, Merging::Free);
+            decision.at_source(of, &self.fields, *here);
+            return decision;
+        }
+        self.at_stop(kind, merging)
     }
 
     /// Both the task and an approval count every wait that can clear without a tap.
@@ -314,7 +313,9 @@ impl RuleHere {
         {
             return None;
         }
-        let decision = self.decision(kind, after);
+        // Home asks for the next step. During a push, only the next reading
+        // can tell what will still stand in the way of the new commit.
+        let decision = self.at_stop(kind, after);
         if !decision
             .reasons
             .iter()
