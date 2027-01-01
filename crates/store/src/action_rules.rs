@@ -115,6 +115,8 @@ pub enum MergeWhen {
     Now,
     Retry,
     Conditions,
+    /// The rule can merge on approvals, but nobody has asked for them. Home still asks the owner.
+    Unrequested,
     Checks,
     Review,
     Push,
@@ -126,7 +128,10 @@ impl RuleHere {
         kind: &OfKind,
         progress: Option<crate::ActionProgress>,
     ) -> bool {
-        progress.is_none() && rules.iter().all(|one| one.merge_when(kind).is_none())
+        progress.is_none()
+            && rules
+                .iter()
+                .all(|one| matches!(one.merge_when(kind), None | Some(MergeWhen::Unrequested)))
     }
 
     pub fn merge_when(&self, kind: &OfKind) -> Option<MergeWhen> {
@@ -166,6 +171,7 @@ impl RuleHere {
             Ok(_) => MergeWhen::Now,
             Err(No::Pause | No::TooSoon) => MergeWhen::Retry,
             Err(No::Condition(_)) => {
+                let mut wait = MergeWhen::Conditions;
                 for condition in choice
                     .conditions
                     .iter()
@@ -176,11 +182,11 @@ impl RuleHere {
                         {
                             return None;
                         }
-                        "approvals" if !requested => return None,
+                        "approvals" if !requested => wait = MergeWhen::Unrequested,
                         _ => {}
                     }
                 }
-                MergeWhen::Conditions
+                wait
             }
             _ => return None,
         };
@@ -189,6 +195,7 @@ impl RuleHere {
             Merging::Sending => Some(MergeWhen::Push),
             Merging::Unchecked => matches!(checks, Some(Value::Text(value)) if value == "waiting")
                 .then_some(MergeWhen::Checks),
+            Merging::Unreviewed if by_rule == MergeWhen::Unrequested => Some(by_rule),
             Merging::Unreviewed => requested.then_some(MergeWhen::Review),
             Merging::OnOpen
             | Merging::Out

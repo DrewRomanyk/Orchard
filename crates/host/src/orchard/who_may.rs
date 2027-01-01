@@ -222,7 +222,7 @@ fn merge_by_rule(
         {
             "Orchard is waiting for a review before it can merge.".into()
         }
-        MergeWhen::Review | MergeWhen::Conditions => {
+        MergeWhen::Review | MergeWhen::Conditions | MergeWhen::Unrequested => {
             let mut why = vec![];
             for condition in one
                 .rule
@@ -1612,6 +1612,30 @@ mod tests {
                 one.standing.interrupted = None;
                 one.standing.last_ago = None;
                 assert!(acts(&one), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rule_can_merge_even_if_nobody_requested_the_approval() {
+        let kind = store::OfKind::default();
+        for merging in [Merging::Free, Merging::Unreviewed] {
+            for (asked, owner) in [(0., true), (1., false)] {
+                let mut one = merge_rule();
+                one.standing.merging = merging;
+                one.fields
+                    .insert("reviews_awaited".into(), Value::Number(asked));
+                let preview = merge_by_rule(&one, &kind, &[], merging, None)
+                    .expect("the rule can still merge");
+                assert!(preview.rule.is_some());
+                assert_eq!(
+                    preview.says,
+                    "It merges by itself once a reviewer approves."
+                );
+                assert_eq!(
+                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, None),
+                    owner
+                );
             }
         }
     }

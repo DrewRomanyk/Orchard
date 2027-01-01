@@ -2765,7 +2765,7 @@ fn linked_request(
 
 #[test]
 fn only_accept_names_each_independent_merge_even_during_a_pause() {
-    for state in ["waiting", "paused", "queued", "uncertain"] {
+    for state in ["unrequested", "waiting", "paused", "queued", "uncertain"] {
         let desk = Desk::new();
         follows_its_branch(&desk.there, &desk.github);
         works(&desk, "", None);
@@ -2780,7 +2780,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
             &orchard,
             &task,
             state == "queued",
-            u32::from(!waiting),
+            u32::from(!waiting && state != "unrequested"),
             u32::from(waiting),
         );
         if state != "queued" {
@@ -2807,7 +2807,7 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         let after = &shown["afterAcceptance"];
         assert_eq!(after["accept"], after["onlyAccept"]);
         let kind = match state {
-            "waiting" | "paused" => "merge",
+            "unrequested" | "waiting" | "paused" => "merge",
             _ => state,
         };
         let one = &after["accept"][0];
@@ -2828,6 +2828,22 @@ fn only_accept_names_each_independent_merge_even_during_a_pause() {
         assert_eq!(orchard.refused(&path, &stale).0, 409);
         orchard.tap(&path, &tap);
         assert_eq!(desk.merges(), usize::from(state == "uncertain"));
+        if state == "unrequested" {
+            assert!(text(&one["says"]).contains("tide/timer#42"), "{one}");
+            assert_eq!(one["fact"]["then"], json!([]), "independent of acceptance");
+            let file = desk.github.join("all");
+            let mut all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            all[0]["extra"]["approvals"] = 1.into();
+            fs::write(file, all.to_string()).unwrap();
+            orchard.tap(
+                &format!("/api/artifacts/{}/look", text(&there["id"])),
+                &json!({}),
+            );
+            until(
+                "the announced rule merges without a request for review",
+                || desk.merges() == 1,
+            );
+        }
         assert!(desk.asked("create").is_empty());
         orchard.stop();
     }
