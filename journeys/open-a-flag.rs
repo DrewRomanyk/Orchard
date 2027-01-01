@@ -41,6 +41,9 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
+    let flag = host.action_row(&task, "flag");
+    assert_eq!(flag["task"], "By itself", "{flag}");
+    assert_eq!(flag["source"], "Flag schedule");
     shop.passes(DAY, 0.01);
     until_share(&shop, &host, &task, 100);
     assert_eq!(waits_for_owner(&host), [""; 0]);
@@ -48,6 +51,7 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     shop.passes(HOUR, 0.4);
     let asks = until_state(&host, &task, "asks");
     assert!(!shop.flag().0, "it is off");
+    assert_eq!(host.action_row(&task, "flag")["task"], "Ask me");
     let now = text(&asks["now"]);
     assert!(now.contains("was 0.4"), "{asks}");
     assert_eq!(waits_for_owner(&host).len(), 1);
@@ -1984,6 +1988,17 @@ fn a_copied_workflow_waits_for_the_approved_changes_of_its_flag() {
             && !why.contains("help"),
         "{why}"
     );
+    assert_eq!(shop.flag(), (false, 0));
+    let row = host.action_row(id, "flag");
+    assert_eq!(row["task"], "By itself", "{row}");
+    assert_eq!(row["source"], "Flag schedule · Waiting for changes");
+    host.tap(
+        &format!("/api/projects/{project}/needs-person"),
+        &json!({"action":"flag"}),
+    );
+    let held = host.action_row(id, "flag");
+    assert_eq!(held["task"], "Ask me", "{held}");
+    assert_eq!(held["source"], "Project");
     assert_eq!(shop.flag(), (false, 0));
     host.stop();
 }

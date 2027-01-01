@@ -2671,10 +2671,26 @@ fn what_the_rule_says_before_approval_matches_what_it_does_after() {
         );
         assert_eq!(desk.says("second")["column"], "Open");
         assert!(desk.comments("second").is_empty());
+        let path = format!("/api/tasks/{task}/approve");
         let mut yes = approval(&host.task(&task));
-        yes["access"][0]["comment"] = comment.into();
-        yes["access"][0]["change"] = change.into();
-        host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+        if kept == "outside" {
+            assert!(yes.get("access").is_none(), "{yes}");
+            assert!(!before.contains("allow Comment"), "{before}");
+        } else {
+            let choice = &mut yes["access"][0];
+            assert_eq!(choice["change"], false, "{choice}");
+            choice["change"] = change.into();
+            if kept == "flag" {
+                assert!(choice.get("comment").is_none(), "{choice}");
+                let mut extra = yes.clone();
+                extra["access"][0]["comment"] = comment.into();
+                assert_eq!(host.refused(&path, &extra).0, 409);
+            } else {
+                assert_eq!(choice["comment"], false, "{choice}");
+                choice["comment"] = comment.into();
+            }
+        }
+        host.tap(&path, &yes);
         let now = desk.waits(&ticket);
         let after = &now["rules"][0];
         assert!(

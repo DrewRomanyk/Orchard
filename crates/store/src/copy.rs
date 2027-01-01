@@ -187,7 +187,12 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 25] = [
+const ALLOWED: [Allowed; 26] = [
+    Allowed {
+        table: "task_limits",
+        columns: &["changed", "revision"],
+        ends: "UPDATE task_limits SET changed='An older copy was restored.', revision=lower(hex(randomblob(16)))",
+    },
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
@@ -537,7 +542,11 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 24] = [
+    const COUNTS: [(&str, &str); 25] = [
+        (
+            "INSERT INTO task_limits(space,task,workflow) VALUES ('s','t','[]')",
+            "SELECT count(*) FROM task_limits WHERE changed IS NULL",
+        ),
         (
             "INSERT INTO link_access(space,link,action,scope,owner,at) VALUES ('s','l','change','was','owner',1)",
             "SELECT count(*) FROM link_access",

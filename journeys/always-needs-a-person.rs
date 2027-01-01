@@ -1000,9 +1000,17 @@ fn every_way_by_itself_is_known() {
     let all: BTreeSet<_> = all.map(|(name, _)| name).collect();
     assert_eq!(known, all);
     assert_eq!(
-        Vec::from_iter(asked),
+        Vec::from_iter(asked.iter().copied()),
         Action::ALL,
         "each one stops something"
+    );
+    // The two choices at a link split Outside. Only the owner can end a draft.
+    assert!(asked.remove(&Action::Outside));
+    asked.extend([Action::Comment, Action::Change, Action::Ready]);
+    assert_eq!(
+        asked,
+        BTreeSet::from(Action::TASK),
+        "each write needs a task row"
     );
 }
 
@@ -1206,6 +1214,81 @@ async fn allowing_an_account_names_nothing_that_a_person_starts() -> Result<()> 
     assert_eq!(shown.len(), 1);
     desk.ends(desk.here(), number, &shown).await?;
     assert_eq!(desk.free().await?, [task]);
+    Ok(())
+}
+
+async fn limited_task(desk: &Desk, title: &str) -> Result<String> {
+    let task = desk.approved(title).await?;
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&task).execute(&desk.raw).await?;
+    Ok(task)
+}
+
+#[tokio::test]
+async fn ending_a_limit_lists_only_the_starts_that_can_follow() -> Result<()> {
+    let desk = Desk::open().await?;
+    let at = desk.here();
+    let number = desk.keeps(at, Action::Start).await?;
+    let held = limited_task(&desk, "Ask again").await?;
+    let free = desk.approved("Start").await?;
+    let then = desk.store.goes_on_then("home", number).await?.unwrap();
+    assert_eq!(then.asks_again, BTreeSet::from([held.clone()]));
+    assert_eq!(then.starts.len(), 1);
+    assert_eq!(then.starts[0].task, free);
+    let shown = then.shown();
+    assert_eq!(
+        desk.store
+            .needs_no_person(tap(), at, number, (&shown, &shown))
+            .await?,
+        OLD
+    );
+    desk.ends(at, number, &shown[..1]).await?;
+    assert_eq!(desk.free().await?, [free.as_str()]);
+    assert_eq!(desk.starts(&free, 0).await?, None);
+    assert_eq!(desk.starts(&held, 0).await?, Some(HELD));
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_sign_in_invalidates_the_task_choice() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = limited_task(&desk, "One payer").await?;
+    desk.store
+        .observed_person(
+            "home",
+            "codex",
+            orchard_store::SignIn::In(Some("another".into())),
+        )
+        .await?;
+    assert_eq!(
+        desk.store
+            .task_limits("home", &task)
+            .await?
+            .changed
+            .as_deref(),
+        Some("An account changed.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn moving_between_initiatives_requires_a_new_choice() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (first, second) = (desk.initiative().await?, desk.initiative().await?);
+    let task = desk.approved("Move").await?;
+    desk.moves(&task, None, Some(&first)).await?;
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&task).execute(&desk.raw).await?;
+    desk.moves(&task, Some(&first), Some(&second)).await?;
+    assert_eq!(
+        desk.store
+            .task_limits("home", &task)
+            .await?
+            .changed
+            .as_deref(),
+        Some("The initiative changed.")
+    );
+    assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
     Ok(())
 }
 

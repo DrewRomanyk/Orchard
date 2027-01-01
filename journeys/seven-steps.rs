@@ -2029,6 +2029,9 @@ fn the_lead_accepts_a_result_where_the_owner_lets_it() {
         let lead = json!({ "accountId": STAND_IN, "startsItself": itself, "was": was });
         orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
         assert_eq!(rules() == checked, itself);
+        let row = orchard.action_row(&task, "accept");
+        assert_eq!(row["task"] == "By itself", itself, "{row}");
+        assert_eq!(row["source"] == "Lead", itself, "{row}");
     }
     let in_inbox = |task: &str| {
         let inbox = orchard.get("/api/inbox");

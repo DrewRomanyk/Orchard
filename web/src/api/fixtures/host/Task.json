@@ -23,6 +23,18 @@
     "kept": [
       {
         "action": "merge",
+        "id": "pr-1",
+        "level": "workflow",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "task",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
         "level": "space",
         "says": "Merging a pull request always needs a person in “Shop”."
       },
@@ -856,6 +868,18 @@
     "kept": [
       {
         "action": "merge",
+        "id": "pr-1",
+        "level": "workflow",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "task",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
         "level": "space",
         "says": "Merging a pull request always needs a person in “Shop”."
       },
@@ -883,6 +907,19 @@
         "p-2"
       ],
       "sent": true
+    },
+    "limits": {
+      "rows": [
+        {
+          "action": "answer",
+          "source": "This task",
+          "step": "Build",
+          "task": "Ask me",
+          "title": "Reply",
+          "workflow": "No limit"
+        }
+      ],
+      "shown": "shown"
     },
     "mergeHistory": [
       "Pull request #4 merged."

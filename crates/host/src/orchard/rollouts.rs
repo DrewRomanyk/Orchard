@@ -1099,6 +1099,25 @@ pub(super) fn asks_although_put_away(
     ))
 }
 
+fn schedule_source(one: &RolloutView) -> Option<&'static str> {
+    if one.unwatched || one.paused || one.ended.is_some() || one.needs.is_some() {
+        return None;
+    }
+    match &one.stands {
+        Some((Next::Asks(_) | Next::Off(_) | Next::Done | Next::Stands(Why::Hold(_)), _)) => None,
+        None
+        | Some((Next::Stands(Why::NotMerged | Why::NotLive(_) | Why::CannotTellLive(_)), _)) => {
+            one.schedule.runs_in.as_ref()?;
+            if one.schedule.needs != [rule::THIS_CHANGE] {
+                Some("Flag schedule · Waiting for changes")
+            } else {
+                Some("Flag schedule")
+            }
+        }
+        _ => Some("Flag schedule"),
+    }
+}
+
 impl Orchard {
     /// The time that counts for a rollout. A demo and a test can turn it forward by the milliseconds in
     /// this file, because nobody waits for days there. Without stand-ins there is no such file.
@@ -1502,7 +1521,11 @@ impl Orchard {
     }
 
     /// The part of a task about its flags.
-    pub(super) async fn with_rollouts(&self, mut task: Task) -> Reply<Task> {
+    pub(super) async fn with_rollouts(
+        &self,
+        mut task: Task,
+        grants: &mut super::needs_person::Grants,
+    ) -> Reply<Task> {
         let id = task.summary.id.clone();
         let all = self.store.rollouts_of(SPACE, &id).await?;
         // A brief that an agent designs from opens no flag, whatever it says.
@@ -1543,6 +1566,9 @@ impl Orchard {
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
             for one in &all {
+                if let Some(source) = schedule_source(one) {
+                    grants.schedule(source);
+                }
                 let mut shown = shown(one, &titles);
                 if one.ended.is_none()
                     && let Some(why) = lock(&self.log_model_waits).get(&one.id)
@@ -1829,6 +1855,20 @@ mod tests {
 
     fn asks(one: &RolloutView) -> Option<String> {
         asks_owner(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn a_named_flag_waiting_for_the_owner_has_no_automatic_step() {
+        let mut one = at(0.0, Next::Stands(Why::NotLive("page is not merged".into())));
+        one.schedule.needs = vec!["page".into()];
+        assert_eq!(schedule_source(&one), None);
+        one.schedule.runs_in = Some("production".into());
+        assert_eq!(
+            schedule_source(&one),
+            Some("Flag schedule · Waiting for changes")
+        );
+        one.stands = Some((Next::Asks(Ask::IsLive("page".into())), 0));
+        assert_eq!(schedule_source(&one), None);
     }
 
     #[test]

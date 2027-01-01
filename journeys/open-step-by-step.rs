@@ -4543,6 +4543,35 @@ async fn a_failed_place_during_a_step_does_not_call_the_flag_back() -> Result<()
 }
 
 #[tokio::test]
+async fn ending_a_limit_leaves_a_flag_that_needs_another_yes_with_the_owner() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let project = menu.desk.project.clone();
+    let here = NeedsAt::Project(&project);
+    let number = done(
+        menu.desk
+            .store
+            .always_needs_person(tap(), here, Action::Flag)
+            .await?,
+    );
+    sqlx::query(r#"INSERT INTO task_limits(space,task,workflow,asks) VALUES ('home',?,'[]','["answer:Implement"]')"#)
+        .bind(&menu.task).execute(&menu.desk.raw).await?;
+    let first = Next::Asks(Ask::NextStep(10.0));
+    assert_eq!(menu.tick().await?, first);
+    let store = &menu.desk.store;
+    let then = store.goes_on_then("home", number).await?.unwrap();
+    assert!(then.flags.is_empty());
+    assert!(then.asks_again.contains(&menu.task));
+    done(
+        store
+            .needs_no_person(tap(), here, number, (&then.shown(), &[]))
+            .await?,
+    );
+    assert_eq!(menu.tick().await?, first);
+    assert!(menu.wrote.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn upgrading_a_schedule_that_said_this_change_still_waits_for_every_line() -> Result<()> {
     let mut menu = Menu::open().await?;
     menu.desk.another_change(&menu.task).await?;
@@ -4632,6 +4661,48 @@ async fn a_named_flag_stops_if_a_dependency_changes_before_launch() -> Result<()
             .may_still_move("home", &id, menu.now)
             .await?
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_task_limit_holds_a_named_flag_after_the_changes_arrive_and_at_launch() -> Result<()> {
+    for at_launch in [false, true] {
+        let mut menu = named_menu("page", "production", &block(STEPS)).await?;
+        let limit = r#"INSERT INTO task_limits(space,task,workflow,asks)
+            VALUES ('home',?,'[]','["flag:Implement"]')"#;
+        if !at_launch {
+            sqlx::query(limit)
+                .bind(&menu.task)
+                .execute(&menu.desk.raw)
+                .await?;
+        }
+        assert!(matches!(
+            menu.tick().await?,
+            Next::Stands(Why::NotLive(_) | Why::CannotTellLive(_))
+        ));
+        merge_first_two(&mut menu).await?;
+        if at_launch {
+            let FlagMove::Now { id, .. } = menu.begins().await? else {
+                unreachable!()
+            };
+            sqlx::query(limit)
+                .bind(&menu.task)
+                .execute(&menu.desk.raw)
+                .await?;
+            assert!(
+                !menu
+                    .desk
+                    .store
+                    .may_still_move("home", &id, menu.now)
+                    .await?
+            );
+        } else {
+            assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(10.0)));
+        }
+        let why = menu.view().await?.needs.unwrap();
+        assert_eq!(why.level, orchard_core::needs_person::Level::Task);
+        assert!(menu.wrote.is_empty());
+    }
     Ok(())
 }
 

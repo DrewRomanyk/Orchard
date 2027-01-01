@@ -463,6 +463,18 @@ impl Store {
             rule: None,
         };
         if let Some(draft) = new.proposal {
+            let stale: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions
+                WHERE space=? AND id=? AND kept AND reading>?)",
+            )
+            .bind(tap.space)
+            .bind(draft)
+            .bind(new.reading)
+            .fetch_one(&mut *tx)
+            .await?;
+            if stale {
+                return Ok(Refusal::Outdated.into());
+            }
             is_answered(&mut tx, tap.space, draft, now).await?;
         }
         let id = match start.begin(&mut tx, by, now).await? {

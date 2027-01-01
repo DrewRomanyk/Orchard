@@ -107,6 +107,11 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     let yes = yes(&orchard, &task);
     let now = orchard.tap(&approve(&task), &yes);
     assert_eq!(now["drafts"]["says"], says);
+    for action in ["push", "open"] {
+        let row = orchard.action_row(&task, action);
+        assert_eq!(row["task"], "By itself", "{row}");
+        assert_eq!(row["source"], "Approved design");
+    }
     // The same tap again, after an answer that got lost.
     orchard.tap(&approve(&task), &yes);
     assert_eq!(
@@ -411,6 +416,9 @@ fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
     orchard.tap(&format!("{at}/look"), &json!({}));
     sleep(Duration::from_millis(1500));
     assert_eq!((desk.read("readys"), desk.merges()), (String::new(), 0));
+    for action in ["ready", "merge"] {
+        assert_eq!(orchard.action_row(&task, action)["task"], "Ask me");
+    }
     let now = orchard.get(&at);
     let mut rules = now["rules"].as_array().unwrap().iter();
     let old = rules.find(|one| one["action"] == "ready").unwrap();

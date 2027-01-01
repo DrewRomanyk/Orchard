@@ -109,6 +109,8 @@ words! {
     }
 
     enum KeptAt {
+        Workflow,
+        Task,
         Space,
         Project,
         Initiative,
@@ -510,6 +512,8 @@ sent! {
         /// Of the task.
         title: String,
         says: String,
+        ;
+        asks_again: bool,
     }
 
     /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
@@ -1042,6 +1046,7 @@ sent! {
         /// and whenever what they approved to start by itself is saved or ends.
         pace: i64,
         ;
+        limits: ActionComparison,
         workflow_version: String,
         /// The Lead may accept these steps if started by hand, including those already underway.
         lead_by_hand: Vec<String>,
@@ -2700,6 +2705,23 @@ sent! {
         at: String,
     }
 
+    struct ActionComparison {
+        rows: Vec<ActionRow>,
+        ;
+        shown: String,
+        changed: String,
+    }
+
+    struct ActionRow {
+        step: String,
+        action: String,
+        title: String,
+        workflow: String,
+        task: String,
+        ;
+        source: String,
+    }
+
     struct ProposalLine {
         /// Its name inside the list.
         key: String,
@@ -2712,6 +2734,7 @@ sent! {
         approves: bool,
         waits: Vec<ProposalWait>,
         ;
+        limits: ActionComparison,
         /// Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
         /// steps for that.
         is_brief: bool,
@@ -3111,6 +3134,7 @@ sent! {
         read_only: bool,
         skills: Vec<String>,
         ;
+        actions: Vec<ActionRow>,
         /// The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
         /// the workflow is a flat list.
         part_of: String,
@@ -4057,6 +4081,7 @@ received! {
 
     /// The owner lets agents design from a brief. It approves nothing.
     struct AcceptBrief {
+        limits: Option<String>,
         request_id: RequestId,
         /// `Designing.brief.number` on screen.
         revision: i64,
@@ -4078,6 +4103,7 @@ received! {
     }
 
     struct Approval {
+        limits: Option<String>,
         request_id: RequestId,
         access: Option<Vec<LinkChoice>>,
         effects: Option<Vec<AcceptanceFact>>,
@@ -4848,6 +4874,7 @@ received! {
 
     /// All tasks of the list on screen but those that the owner leaves out, or nothing.
     struct AcceptProposal {
+        limits: Option<Vec<String>>,
         request_id: RequestId,
         proposal: i64,
         /// The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
@@ -5066,6 +5093,8 @@ received! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EditedStep {
+    #[cfg_attr(test, ts(optional, rename = "askMe"))]
+    pub ask_me: Option<Vec<String>>,
     #[cfg_attr(test, ts(optional))]
     pub id: Option<String>,
     pub name: String,
@@ -5079,6 +5108,8 @@ impl<'de> Deserialize<'de> for EditedStep {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Fields {
+            #[serde(rename = "askMe")]
+            ask_me: Option<Vec<String>>,
             id: Option<String>,
             name: String,
             lane: String,
@@ -5088,6 +5119,7 @@ impl<'de> Deserialize<'de> for EditedStep {
             other: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
         }
         let Fields {
+            ask_me,
             id,
             name,
             lane,
@@ -5101,6 +5133,7 @@ impl<'de> Deserialize<'de> for EditedStep {
             )));
         }
         Ok(Self {
+            ask_me,
             id,
             name,
             lane,

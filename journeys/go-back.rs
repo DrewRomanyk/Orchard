@@ -1281,6 +1281,7 @@ fn going_back_starts_nothing_that_was_kept_for_a_person() {
     for change in [
         "DROP TABLE needs_person",
         "DROP TABLE opening_needed_person",
+        "DROP TRIGGER limits_revoke",
         "ALTER TABLE artifact_actions DROP COLUMN kept",
         "ALTER TABLE artifact_actions DROP COLUMN does",
         "ALTER TABLE beforehand_phases DROP COLUMN rested",
@@ -1536,6 +1537,7 @@ fn an_older_copy_without_approvals_goes_back_as_before() {
     let place = Place::new();
     let orchard = Orchard::start(&place);
     orchard.stop();
+    place.rows("DROP TRIGGER limits_account");
     place.rows("DROP VIEW task_paces; DROP TABLE beforehand_phases; DROP TABLE beforehand");
     let number = make_older(&place);
     Orchard::start(&place).stop();
@@ -2016,6 +2018,7 @@ fn a_single_agent_approval_upgrades_and_going_back_restores_no_right() {
     let (path, body) = by_itself(&host, &host.task(&task), STAND_IN, &[PART, "Verify"]);
     let approved = host.tap(&path, &body)["startsItself"].clone();
     host.stop();
+    place.rows("DROP TRIGGER limits_account");
     for column in [
         "agent",
         "person",

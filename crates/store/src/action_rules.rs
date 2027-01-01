@@ -85,6 +85,25 @@ pub struct RuleView {
     pub at: i64,
 }
 
+impl OfKind {
+    /// The rows this artifact can affect, including actions with no rule.
+    pub fn task_actions(&self, name: &str) -> impl Iterator<Item = Action> {
+        self.acts
+            .keys()
+            .flat_map(move |action| what_it_is((name, self), action, &Values::new()))
+    }
+}
+
+impl RuleView {
+    pub fn actions(&self, kind: &OfKind) -> Vec<Action> {
+        what_it_is(
+            (&self.kind, kind),
+            &self.action,
+            &self.choice.says_already(),
+        )
+    }
+}
+
 /// A rule, and how things stand for it at one artifact that is linked to one task.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuleHere {
@@ -126,6 +145,55 @@ pub enum MergeWhen {
 }
 
 impl RuleHere {
+    pub fn without_owner(&self) -> bool {
+        self.came_back.is_none()
+            && self.needs.is_none()
+            && (!self.asked_owner || self.asks_anew)
+            && self.access == RuleAccess::Allowed
+    }
+
+    /// What can act without another yes. A rule still applies after it has
+    /// acted on this version or while it waits for its conditions.
+    pub fn actions_without_owner(&self, kind: &OfKind) -> Vec<Action> {
+        if !self.without_owner() {
+            return vec![];
+        }
+        let choice = &self.rule.choice;
+        let says = choice.says_already();
+        let may = match choice.who {
+            Who::Owner => return vec![],
+            Who::ByItself => self.may.as_ref().map(|_| ()).map_err(Clone::clone),
+            who => choice
+                .allows(
+                    if who == Who::Lead {
+                        Asker::Lead
+                    } else {
+                        Asker::Worker
+                    },
+                    &says,
+                    &self.fields,
+                    self.standing,
+                    None,
+                )
+                .map(|_| ()),
+        };
+        match may {
+            Ok(())
+            | Err(
+                No::Already
+                | No::AtWork
+                | No::Condition(_)
+                | No::TooSoon
+                | No::Pause
+                | No::Input(_),
+            ) => {}
+            Err(No::Merging(_)) if matches!(self.merge_when(kind), Some(when) if when != MergeWhen::Owner) =>
+                {}
+            Err(_) => return vec![],
+        }
+        self.rule.actions(kind)
+    }
+
     pub fn owner_next(
         rules: &[Self],
         kind: &OfKind,
@@ -177,11 +245,8 @@ impl RuleHere {
 
     /// A preview does not change the standing that permits the act.
     pub fn merge_when_after(&self, kind: &OfKind, after: Merging) -> Option<MergeWhen> {
-        if self.access != RuleAccess::Allowed
+        if !self.without_owner()
             || self.rule.action != "merge"
-            || self.needs.is_some()
-            || self.came_back.is_some()
-            || self.asked_owner && !self.asks_anew
             || after == self.standing.merging && after != Merging::Free && !self.merges_by_itself
         {
             return None;
@@ -2168,6 +2233,19 @@ fn effects(
     if act.is_some_and(|one| one.effect == Effect::Merge) && !all.contains(&Action::Merge) {
         all.push(Action::Merge);
     }
+    if !all.is_empty()
+        && let Some(act) = act
+    {
+        if kind.ends_draft(&act.runs) {
+            all.push(Action::Ready);
+        } else if act.effect != Effect::Merge && !all.contains(&Action::Flag) {
+            all.push(if crate::artifact_access::plain_words(kind, action, says) {
+                Action::Comment
+            } else {
+                Action::Change
+            });
+        }
+    }
     all
 }
 
@@ -2191,7 +2269,7 @@ pub(crate) async fn rule_questions(
     })
 }
 
-async fn needs_at(
+pub(crate) async fn needs_at(
     tx: &mut SqliteConnection,
     space: &str,
     about: About<'_>,
@@ -2853,6 +2931,31 @@ async fn end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_on_the_supplied_pull_request_also_counts_as_a_reply() {
+        let mut kind = OfKind::default();
+        let comment = crate::CanAct {
+            effect: Effect::Comment,
+            accepts_words: true,
+            digest: String::new(),
+            runs: "comment".into(),
+            fixed: Values::new(),
+            who: None,
+            later: None,
+            may_differ: false,
+        };
+        kind.acts.insert("comment".into(), comment);
+        for (name, other) in [
+            ("orchard/pull-request", Action::Answer),
+            ("cafe/pull", Action::Outside),
+        ] {
+            assert_eq!(
+                what_it_is((name, &kind), "comment", &Values::new()),
+                [other, Action::Comment]
+            );
+        }
+    }
 
     #[test]
     fn a_rule_from_before_reads_and_writes_as_it_was() -> Result<()> {
