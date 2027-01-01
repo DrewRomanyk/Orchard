@@ -1759,12 +1759,7 @@ impl AllKinds {
                     follows,
                 )
             } else {
-                if !one.without_owner()
-                    || !matches!(
-                        one.may,
-                        Ok(_) | Err(No::Paused | No::Pause | No::TooSoon | No::Condition(_))
-                    )
-                {
+                if !one.without_owner() || one.may.is_err() && !one.may_on_resume {
                     continue;
                 }
                 let follows = follows_rule(rule, &action.title, &fields);
@@ -1773,7 +1768,10 @@ impl AllKinds {
             };
             let target = format!(
                 "{target}@{}@{}@{}@{}",
-                one.task, rule.number, rule.action, says
+                one.task,
+                rule.number,
+                rule.action,
+                crate::hash(&says)
             );
             list.push(AcceptanceEffect {
                 fact: AcceptanceFact {
@@ -1864,6 +1862,7 @@ mod tests {
         store::RuleHere {
             access: store::RuleAccess::Allowed,
             may: Ok(Values::new()),
+            may_on_resume: false,
             merges_by_itself: true,
             merges_after_lower: false,
             task: "t".into(),

@@ -977,17 +977,12 @@ impl Orchard {
         {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, project, due.as_ref()).await?;
-            if !view.line.is_out {
-                let merges = self.consequences(view, &result, None).await?;
-                let after = after_acceptance(view, &result, project, openings, merges);
-                if facts.after_approval.is_none()
-                    && !view.optional.is_empty()
-                    && after.accept.is_empty()
-                {
-                    facts.after_approval = Some(Box::new(after.clone().for_approval(&result)));
-                }
-                facts.after_ending = Some(Box::new(after));
+            let merges = self.consequences(view, &result, None).await?;
+            let after = after_acceptance(view, &result, project, openings, merges);
+            if !view.optional.is_empty() && after.accept.is_empty() {
+                facts.after_approval = Some(Box::new(after.clone().for_approval(&result)));
             }
+            facts.after_ending = Some(Box::new(after));
         }
         if let Some(result) = final_result(view) {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
@@ -1135,6 +1130,7 @@ impl Orchard {
             };
             rows.insert(line.id.clone(), vec![]);
         }
+        let mut changing = BTreeSet::new();
         if !effects.after.is_empty() {
             let kinds = self.all_kinds().await?;
             for at in &effects.after {
@@ -1154,6 +1150,9 @@ impl Orchard {
                             && effect.fact.then.is_empty())
                     {
                         continue;
+                    }
+                    if effect.fact.kind == AcceptanceKind::Action {
+                        changing.insert(at.artifact.id.clone());
                     }
                     let dest = line
                         .as_ref()
@@ -1245,20 +1244,10 @@ impl Orchard {
             let openings = self.openings(task, &project, due.as_ref()).await?;
             let mut linked = rows.remove(&line.id).unwrap_or_default();
             linked.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
-            let mut audience = self.audience(&one, &result, Some(revision)).await?;
-            if linked
-                .iter()
-                .chain(&card.other)
-                .any(|one| one.fact.kind == AcceptanceKind::Action)
-            {
-                for exposure in &mut audience {
-                    exposure.says = exposure.says.replace(
-                        "Off for everyone.",
-                        "Off now. A rule may change who gets it.",
-                    );
-                }
-            }
-            linked.extend(audience);
+            linked.extend(
+                self.audience(&one, &result, Some(revision), &changing)
+                    .await?,
+            );
             let mut after =
                 after_acceptance(&one, &result, &project, openings, linked).for_approval(&result);
             after.only_accept.clear();

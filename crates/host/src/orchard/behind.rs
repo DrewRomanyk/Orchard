@@ -1,5 +1,7 @@
 // Decides: rights, start
 //! What accepting this change means for people who already have its flag.
+use std::collections::BTreeSet;
+
 use super::{
     Orchard, Reply, SPACE,
     rollouts::{inside_quotes, quoted},
@@ -84,7 +86,10 @@ impl Orchard {
         revision: Option<i64>,
     ) -> Reply<Vec<AcceptanceEffect>> {
         let mut effects = self.linked_merges(view, &result.id).await?;
-        effects.extend(self.audience(view, result, revision).await?);
+        effects.extend(
+            self.audience(view, result, revision, &BTreeSet::new())
+                .await?,
+        );
         Ok(effects)
     }
 
@@ -93,6 +98,7 @@ impl Orchard {
         view: &OneChange,
         result: &FinishedStep,
         revision: Option<i64>,
+        changing: &BTreeSet<String>,
     ) -> Reply<Vec<AcceptanceEffect>> {
         let mut effects = vec![];
         let Some(approved) = self.binding_for(view, revision).await? else {
@@ -108,6 +114,9 @@ impl Orchard {
             Some(view.line.title.as_deref().unwrap_or(&view.summary.title)),
         );
         let reach = match now.reach {
+            _ if changing.contains(&now.binding.flag.id) => {
+                "A rule may change who gets it. Orchard cannot tell who will get it."
+            }
             Reach::Off => "Off for everyone.",
             Reach::SomePeople => "This change may reach people as soon as it goes live.",
             Reach::Unknown => "Cannot tell who would get this change.",

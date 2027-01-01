@@ -205,6 +205,15 @@ fn comments() {
 }
 
 fn flag() {
+    linked_flag(false);
+}
+
+#[test]
+fn a_resting_rule_can_move_the_same_flag_the_design_names() {
+    linked_flag(true);
+}
+
+fn linked_flag(bound: bool) {
     use crate::{
         places::PLACE,
         shop::{self, FLAG, Shop},
@@ -257,7 +266,28 @@ fn flag() {
     let rule = json!({"kindId":FLAG,"artifactId":flag,"action":"switch","who":"by_itself","input":[{"name":"state","is":"on"}],"conditions":[{"field":"state","is":"off"}],"shown":action["shown"],"number":0});
     host.tap(&format!("/api/projects/{project}/rules"), &rule);
     host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-    let page = returned::back(&host, &task, TWO_CHANGES);
+    let design = if bound {
+        format!(
+            "{TWO_CHANGES}\n```behind\nchange: data\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
+            shop.path("flags.json").display(),
+            shop.path("shop.json").display()
+        )
+    } else {
+        TWO_CHANGES.into()
+    };
+    let page = returned::back(&host, &task, &design);
+    if bound {
+        let lines = returned::plan(&host, &task, &page);
+        let exposure = lines
+            .iter()
+            .find(|line| line["fact"]["kind"] == "exposure")
+            .unwrap();
+        assert!(
+            text(&exposure["says"]).contains("may change who gets it"),
+            "{exposure}"
+        );
+        assert!(!text(&exposure["says"]).contains("Off for everyone"));
+    }
     assert!(!shop.flag().0);
     assert_eq!(
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
@@ -349,11 +379,11 @@ fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
     until("the draft", || {
         let now = data();
         let work = phase(&now, "Implement");
-        now["pullRequest"]["state"] == "opened"
+        now["changes"][0]["pullRequest"]["state"] == "opened"
             && checks_ended(work)
             && work.get("handoffBlocked").is_none()
     });
-    let first = data()["pullRequest"].clone();
+    let first = data()["changes"][0]["pullRequest"].clone();
     let (path, mut body) = decide(&data(), "Implement", "send_back");
     body["note"] = "Quieter.".into();
     host.tap(&path, &body);
@@ -364,9 +394,9 @@ fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
     pause(&host, &project);
     hold.go_on();
     until("interrupted draft update", || {
-        data()["pullRequest"]["state"] == "half"
+        data()["changes"][0]["pullRequest"]["state"] == "half"
     });
-    assert_eq!(data()["pullRequest"]["onto"], true);
+    assert_eq!(data()["changes"][0]["pullRequest"]["onto"], true);
     returned::leave_out(&host, &task);
     go_on(&host, &project);
     let page = host.tap(

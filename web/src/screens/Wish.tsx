@@ -113,18 +113,18 @@ export function Theirs({ task, wish: { id, by, gave, why, problem }, own, busy, 
 export const endingFacts = (after: AfterAcceptance | undefined) => after?.accept.map(({ fact }) => fact) ?? [];
 
 export const EffectList = ({ title, items }: { title: string; items: AfterAcceptance["accept"] }) => (
-    <div>
-      <div className="font-medium text-foreground">{title}</div>
-      <ul aria-label={title} className="list-disc space-y-1 pl-4">
-        {items.map(({ fact, says, rules }) => (
-          <li key={fact.kind + fact.target} className="wrap-anywhere">
-            <Inert text={says} />
-            {rules && <More title={<span className="link">{rules.length === 1 ? "View rule" : "View rules"}</span>}>{() => rules.map((rule, i) => <p key={i}><Inert text={rule} /></p>)}</More>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  <div>
+    <div className="font-medium text-foreground">{title}</div>
+    <ul aria-label={title} className="list-disc space-y-1 pl-4">
+      {items.map(({ fact, says, rules }) => (
+        <li key={fact.kind + fact.target} className="wrap-anywhere">
+          <Inert text={says} />
+          {rules && <More title={<span className="link">{rules.length === 1 ? "View rule" : "View rules"}</span>}>{() => rules.map((rule, i) => <p key={i}><Inert text={rule} /></p>)}</More>}
+        </li>
+      ))}
+    </ul>
+  </div>
+);
 
 export function Effects({ after, tap, title = "After you accept" }: { title?: string; after: AfterAcceptance; tap: "accept" | "onlyAccept" | "send" | "sendDraft" }) {
   const exposure = after[tap].find(({ fact }) => fact.kind === "exposure");

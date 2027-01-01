@@ -25,7 +25,7 @@ pub struct Binding {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Source {
-    id: String,
+    pub id: String,
     link: String,
     pub name: String,
     pub title: String,

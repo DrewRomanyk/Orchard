@@ -93,6 +93,8 @@ pub struct RuleHere {
     pub standing: Standing,
     /// What this rule can start now, and what the same reading promises after a hold.
     pub may: Result<Values, No>,
+    /// Whether the same reading permits this once the project goes on.
+    pub may_on_resume: bool,
     pub merges_by_itself: bool,
     pub merges_after_lower: bool,
     /// What is known now, so nothing if nobody could read it.
@@ -886,7 +888,14 @@ impl Store {
                     access.as_ref(),
                     None,
                 );
-                let may = answer(for_question(standing, access));
+                let asks = for_question(standing, access);
+                let may = answer(asks);
+                let may_on_resume = matches!(may, Err(No::Paused))
+                    && answer(Standing {
+                        paused: false,
+                        ..asks
+                    })
+                    .is_ok();
                 let after_hold = if merges
                     && access == RuleAccess::Allowed
                     && standing.interrupted != Some(true)
@@ -908,6 +917,7 @@ impl Store {
                 all.push(RuleHere {
                     access,
                     may,
+                    may_on_resume,
                     merges_by_itself: after_hold == Some(MergePlace::Free),
                     merges_after_lower: after_hold == Some(MergePlace::OnOpen),
                     asked_owner: needs_answer,

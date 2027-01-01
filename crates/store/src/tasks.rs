@@ -625,10 +625,9 @@ impl Store {
         } else {
             vec![]
         };
-        let access = links
-            .checked(&mut tx, space, task)
-            .await?
-            .unwrap_or_default();
+        let Some(access) = links.checked(&mut tx, space, task).await? else {
+            return Ok(None);
+        };
         let before = Box::pin(crate::ApprovalState::read(&mut tx, space, task, links)).await?;
         let change = Publication {
             revision,
