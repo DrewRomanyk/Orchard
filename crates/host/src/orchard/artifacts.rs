@@ -1142,11 +1142,13 @@ impl Orchard {
         all: &AllKinds,
         artifact: &ArtifactView,
         accepting: Option<&str>,
+        restoring: Option<(&str, i64)>,
     ) -> Reply<Option<(String, AcceptanceEffect)>> {
         if let Some(known) = all.named(&artifact.kind)
-            && known.kind.icon.as_deref() == Some("pull_request")
+            && (known.kind.icon.as_deref() == Some("pull_request")
+                || restoring.is_some() && known.kind.merge.is_some())
             && super::show::is_open_for(id, artifact)
-            && let Some(merge) = self.merging(known, artifact, accepting).await?
+            && let Some(merge) = self.merging(known, artifact, accepting, restoring).await?
         {
             let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
             let name = at
@@ -1179,6 +1181,7 @@ impl Orchard {
         &self,
         view: &store::OneChange,
         result: &str,
+        revision: Option<i64>,
     ) -> Reply<Vec<AcceptanceEffect>> {
         let id = &view.summary.id;
         let mut linked = self
@@ -1202,10 +1205,15 @@ impl Orchard {
         }
         let all = self.all_kinds().await?;
         let there = self.store.artifacts(SPACE).await?;
+        let restoring = revision
+            .filter(|_| view.line.is_out)
+            .map(|n| (id.as_str(), n));
         let mut merges = vec![];
         for one in linked {
             if let Some(artifact) = there.iter().find(|a| a.id == one.link.artifact)
-                && let Some((_, effect)) = self.merge_on(id, &all, artifact, Some(result)).await?
+                && let Some((_, effect)) = self
+                    .merge_on(id, &all, artifact, Some(result), restoring)
+                    .await?
             {
                 merges.push(effect);
             }
@@ -1269,7 +1277,7 @@ impl Orchard {
                         .as_ref()
                         .and_then(|sent| sent.artifact_id.as_ref())
                         == Some(&artifact.id))
-                && let Some((says, _)) = self.merge_on(id, &all, artifact, None).await?
+                && let Some((says, _)) = self.merge_on(id, &all, artifact, None, None).await?
             {
                 if let Some(all) = &mut task.changes {
                     let linked = self.store.linked_changes(SPACE, &[&artifact.id]).await?;

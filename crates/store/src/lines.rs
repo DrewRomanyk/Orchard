@@ -91,6 +91,13 @@ async fn by_owner(
     .bind(space).bind(line).bind(commit).fetch_one(tx).await
 }
 
+/// Only a forecast for the design that restores this line. Work already sent still
+/// carries the commit it was built on, even if the new design removes a dependency.
+pub(crate) struct Returning<'a> {
+    pub line: &'a str,
+    pub below: Option<&'a str>,
+}
+
 type Ground = (String, bool, Option<String>, Option<String>, Option<String>);
 
 /// The design can add a dependency after sending, but cannot remove a commit already brought along.
@@ -99,6 +106,7 @@ async fn ground(
     (space, artifact): (&str, &str),
     version: &str,
     line: Option<&str>,
+    back: Option<&Returning<'_>>,
 ) -> Result<Vec<Ground>> {
     sqlx::query_as(
         "WITH own AS (SELECT ?4 AS line WHERE ?4 IS NOT NULL
@@ -109,12 +117,14 @@ async fn ground(
         it AS (SELECT l.*, (SELECT s.stands_on FROM sendings s WHERE s.space=l.space AND s.line=l.id
                 ORDER BY s.commit_id=?3 DESC, s.rowid DESC LIMIT 1) AS built_on
             FROM own JOIN lines l ON l.space=?1 AND l.id=own.line)
-        SELECT it.task, it.out_by IS NOT NULL, b.id, b.title, it.built_on
+        SELECT it.task, it.out_by IS NOT NULL AND it.id IS NOT ?5, b.id, b.title, it.built_on
         FROM it LEFT JOIN lines b ON b.space=it.space AND b.task=it.task AND b.id<>it.id
-            AND (b.id=it.stands_on OR EXISTS (SELECT 1 FROM sendings lower
+            AND (b.id=CASE WHEN it.id=?5 THEN ?6 ELSE it.stands_on END OR EXISTS (SELECT 1 FROM sendings lower
                 WHERE lower.space=it.space AND lower.line=b.id AND lower.commit_id=it.built_on))"
     )
-    .bind(space).bind(artifact).bind(version).bind(line).fetch_all(tx).await
+    .bind(space).bind(artifact).bind(version).bind(line)
+    .bind(back.map(|one| one.line)).bind(back.and_then(|one| one.below))
+    .fetch_all(tx).await
 }
 
 /// Where the change of this pull request is among those of its task, and the title of the one that it
@@ -124,7 +134,16 @@ pub(crate) async fn place(
     here: (&str, &str),
     version: &str,
 ) -> Result<(Place, String)> {
-    let rows = ground(tx, here, version, None).await?;
+    place_when(tx, here, version, None).await
+}
+
+pub(crate) async fn place_when(
+    tx: &mut SqliteConnection,
+    here: (&str, &str),
+    version: &str,
+    back: Option<&Returning<'_>>,
+) -> Result<(Place, String)> {
+    let rows = ground(tx, here, version, None, back).await?;
     let board = match rows.iter().any(|(_, _, below, ..)| below.is_some()) {
         true => Some(Board::read(tx, here.0).await?),
         false => None,
@@ -153,7 +172,7 @@ pub(crate) async fn place(
             && !by_owner(tx, here.0, &line, commit).await?
         {
             rows.extend(
-                ground(tx, here, commit, Some(&line))
+                ground(tx, here, commit, Some(&line), None)
                     .await?
                     .into_iter()
                     .map(|row| (false, row)),

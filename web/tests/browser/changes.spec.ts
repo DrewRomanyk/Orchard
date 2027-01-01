@@ -1,5 +1,7 @@
 // Guards tap, rights: what a tap on one change of a task is about, and that no other change is touched
 import type { Page } from "@playwright/test";
+import cases from "../merge-cases.json" with { type: "json" };
+import type { AcceptanceKind } from "../../src/api/types.ts";
 import { several } from "../../mock/changes.ts";
 import { audit, dock, expect, more, startLater, test, type Orchard } from "./orchard.ts";
 
@@ -364,3 +366,37 @@ test("bringing back a finished change shows its audience and what will open with
   await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [finish.fact, ...accept.map(({ fact }) => fact)] });
 });
+
+for (const [name, row] of Object.entries(cases.returning)) {
+  test(`returning change shows and sends exactly what the Host checks (${name})`, async ({ page, orchard }) => {
+    const task = takesOut(orchard);
+    const change = task.changes![1]!;
+    task.phaseDetails = task.phaseDetails.filter((s) => !change.phaseIds.includes(s.id));
+    task.phases = task.phases.filter((s) => !change.phaseIds.includes(s.id));
+    change.phaseIds = [];
+    change.out = true;
+    change.state = "merged" in row ? "merged" : "out";
+    const fact = {
+      kind: row.kind as AcceptanceKind, target: "returned", later: "later" in row && row.later,
+      then: "then" in row ? [{ action: row.then, shown: "merge rule", conditions: [] }] : [],
+    };
+    const accept = [{ fact, says: row.says }];
+    change.afterApproval = {
+      endsWith: "returned", accept, onlyAccept: ["exposure", "merge"].includes(row.kind) ? accept : [],
+      send: [], sendDraft: [], hasWork: false, nothing: "",
+    };
+    const names = task.namesChanges!;
+    const state = "merged" in row ? { merged: true, says: "Merged already" }
+      : { anew: true, says: "Comes back", acceptedSteps: task.phaseDetails.map((s) => s.name) };
+    names.changes[2] = { name: "page", title: change.title, id: change.id, ...state };
+    names.out = [];
+    await orchard.open("tasks/t-late?show=design");
+    const card = dock(page);
+    await expect(card.getByText(row.says, { exact: true })).toBeVisible();
+    if ("then" in row) await expect(card.getByRole("list", { name: /After you approve/ })).toContainText(row.says);
+    if (name === "previousYes") await expect(card.getByRole("list", { name: "Happens anyway" })).toContainText(row.says);
+    await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+    await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
+    expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
+  });
+}

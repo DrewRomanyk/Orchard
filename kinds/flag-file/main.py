@@ -143,8 +143,8 @@ def read(text, key):
     mode = "fractional" if shares else "static" if "targeting" not in flag or rule == {} else "more_complex"
     # The panel may abbreviate labels. A decision needs complete, unambiguous names.
     weights = dict(shares)
-    # A rule can give no answer. Its default can then reach people even at zero weight.
-    fallback = default if state == "on" and shares and not weights.get(default) else None
+    # People without a rule answer also get the default. Only 100% is exact for it.
+    fallback = default if state == "on" and shares and weights.get(default) != 100 else None
     portions = {}
     for name, value in variants.items():
         if name == "off" and value is False:

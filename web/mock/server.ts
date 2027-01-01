@@ -1203,7 +1203,8 @@ export class Mock {
     const workflow = new Map<string, typeof steps[number]>();
     for (const s of steps) if (!workflow.has(s.name) || available.includes(s)) workflow.set(s.name, s);
     const groups = [...Map.groupBy(open, (s) => task.changes?.find((one) => one.phaseIds.includes(s.id) || ("after" in s && s.changeId === one.id))?.id).values()];
-    const returning: string[] = [];
+    const returning = (names?.changes ?? []).flatMap(({ id, merged }) =>
+      merged && id && task.changes?.some((one) => one.id === id && one.out) ? [id] : []);
     const copies = (names?.changes ?? []).filter((c) => c.anew).flatMap(({ title, id, acceptedSteps }) => {
       const candidates = [...workflow.values()].filter((s) => !acceptedSteps?.includes(s.name));
       for (const s of candidates) if (!available.includes(s)) available.push(s);
@@ -2791,10 +2792,10 @@ export class Mock {
     const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: [] };
     if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
-    if (body.effects || names?.changes.some((one) => one.anew && one.id)) {
+    if (body.effects || names?.changes.some((one) => (one.anew || one.merged) && one.id)) {
       const off = everyStep(task).filter((s) => !isOn(body.optional ?? [], s)).map((s) => s.id);
       const plan = this.#approvalPlan(task, new URLSearchParams({ off: off.join(",") }));
-      const ids = task.changes && names ? names.changes.flatMap((c) => c.id && !c.merged ? [c.id] : []) : task.changes?.map((c) => c.id) ?? [undefined];
+      const ids = task.changes && names ? names.changes.flatMap((c) => c.id && (!c.merged || plan.returning?.includes(c.id)) ? [c.id] : []) : task.changes?.map((c) => c.id) ?? [undefined];
       const endings = ids.map((id) => ofChange(task, id)).flatMap((one) => {
         const last = everyStep(one).findLast((step) => isOn(body.optional ?? [], step));
         const after = one.afterApproval ?? one.afterEnding;

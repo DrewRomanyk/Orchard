@@ -767,7 +767,18 @@ impl Store {
         now: i64,
     ) -> Result<Vec<RuleHere>> {
         let mut tx = self.0.begin().await?;
-        let Some(there) = known(&mut tx, space, artifact).await? else {
+        Self::rules_here_when(&mut tx, space, artifact, kind, now, None).await
+    }
+
+    pub(crate) async fn rules_here_when(
+        tx: &mut SqliteConnection,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+        returning: Option<&str>,
+    ) -> Result<Vec<RuleHere>> {
+        let Some(there) = known(tx, space, artifact).await? else {
             return Ok(vec![]);
         };
         let tasks: Vec<(String, String)> = sqlx::query_as(
@@ -781,7 +792,7 @@ impl Store {
         .await?;
         let mut all = Vec::new();
         for (task, project) in &tasks {
-            let access = crate::artifact_access::read(&mut tx, space, artifact, task, kind).await?;
+            let access = crate::artifact_access::read(tx, space, artifact, task, kind).await?;
             for action in kind.acts.keys() {
                 let place = Place {
                     space,
@@ -790,33 +801,31 @@ impl Store {
                     artifact,
                     action,
                 };
-                let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
+                let Some(rule) = counts(tx, place, &there.kind, kind).await? else {
                     continue;
                 };
-                if is_over(&mut tx, space, (task, artifact), rule.choice.who).await? {
+                if over_when(tx, space, (task, artifact), rule.choice.who, returning).await? {
                     continue;
                 }
                 let says = rule.choice.says_already();
                 let of = (&rule, &says);
-                let standing = standing(&mut tx, place, of, &there, kind, now).await?;
+                let standing = standing(tx, place, of, &there, kind, now).await?;
                 let next_try = match standing.last.and_then(|last| last.next_in) {
-                    Some(0) => {
-                        requests_outside::due(&mut tx, (space, artifact, action), now).await?
-                    }
+                    Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
                     _ => None,
                 };
                 let came_back = match rule.choice.who {
                     Who::ByItself => {
                         let what = (ByItself::Act(artifact, action), rule.number);
-                        still_asks(&mut tx, space, task, what).await?
+                        still_asks(tx, space, task, what).await?
                     }
-                    _ => came_back(&mut tx, space, task).await?,
+                    _ => came_back(tx, space, task).await?,
                 };
                 let here = (space, artifact, action.as_str());
                 let of = (&**task, &*rule.says);
-                let asked = asked_owner(&mut tx, here, &there.reading.version, of).await?;
+                let asked = asked_owner(tx, here, &there.reading.version, of).await?;
                 let questions = rule_questions(
-                    &mut tx,
+                    tx,
                     space,
                     About::Artifact { artifact, task },
                     (&there.kind, kind),
@@ -832,7 +841,7 @@ impl Store {
                 };
                 let merges = crate::holds::merges((&there.kind, kind), action, &says);
                 let needs_answer = !asked.is_empty()
-                    || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
+                    || merges && took_it_back(tx, here, &there.reading.version).await?;
                 // A rest or an unanswered push can end without another tap. The
                 // warning at release must cover what the rule can do then.
                 let access = decide(
@@ -857,8 +866,7 @@ impl Store {
                         }),
                         Ok(_) | Err(No::Condition(_) | No::Pause | No::TooSoon | No::AtWork)
                     ) {
-                    crate::holds::after_hold(&mut tx, space, artifact, &there.reading.version)
-                        .await?
+                    crate::holds::after_hold(tx, space, artifact, &there.reading.version).await?
                 } else {
                     None
                 };
@@ -2400,11 +2408,21 @@ async fn is_over(
     (task, artifact): (&str, &str),
     who: Who,
 ) -> Result<bool> {
+    over_when(tx, space, (task, artifact), who, None).await
+}
+
+async fn over_when(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, artifact): (&str, &str),
+    who: Who,
+    returning: Option<&str>,
+) -> Result<bool> {
     if Touches::Task(task)
         .stops_request(tx, space)
         .await?
         .is_some()
-        || is_of_what_is_out(tx, space, artifact).await?
+        || is_of_what_is_out(tx, space, artifact, returning).await?
     {
         return Ok(true);
     }
@@ -2413,14 +2431,20 @@ async fn is_over(
 
 /// Whether nobody works any more on whatever this is the pull request of. If Orchard did not open it, the steps
 /// where the owner has it say that. Without one nobody can tell, and then it is of the whole task.
-async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+async fn is_of_what_is_out(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    returning: Option<&str>,
+) -> Result<bool> {
     sqlx::query_scalar(
         "WITH its AS (SELECT line FROM changes_of_artifacts WHERE space=?1 AND artifact=?2
             UNION ALL SELECT line FROM linked_changes WHERE space=?1 AND artifact=?2)
-        SELECT count(*)>0 AND count(*)=count(l.out_by) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
+        SELECT count(*)>0 AND count(*)=count(l.out_by) FILTER (WHERE l.id IS NOT ?3) FROM its JOIN lines l ON l.space=?1 AND l.id=its.line",
     )
     .bind(space)
     .bind(artifact)
+    .bind(returning)
     .fetch_one(tx)
     .await
 }

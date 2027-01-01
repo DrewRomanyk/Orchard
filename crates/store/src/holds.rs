@@ -20,7 +20,7 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{mark_of_id, mark_of_link},
-    lines::place,
+    lines::{self, Returning, place},
     values::json,
 };
 
@@ -666,7 +666,7 @@ pub(crate) async fn merging(
     if !merges(kind, action, says) {
         return Ok(Merging::Free);
     }
-    let (here, _) = in_orchard(tx, (space, artifact), version, None).await?;
+    let (here, _) = in_orchard(tx, (space, artifact), version, None, None).await?;
     Ok(Merging::of(kind.1.merge.as_ref(), now, here))
 }
 
@@ -686,7 +686,7 @@ pub(crate) async fn work_at(
     artifact: &str,
     version: &str,
 ) -> Result<(Work, Option<(String, String)>)> {
-    work_when(tx, space, artifact, version, None).await
+    work_when(tx, space, artifact, version, None, None).await
 }
 
 /// Only the preview supplies the final result. It can become the result of this sending
@@ -697,13 +697,14 @@ async fn work_when(
     artifact: &str,
     version: &str,
     accepting: Option<&str>,
+    back: Option<&Returning<'_>>,
 ) -> Result<(Work, Option<(String, String)>)> {
     type Sent = (String, String, bool, bool, Option<String>);
     let rows: Vec<Sent> = sqlx::query_as(&format!(
         "SELECT s.id, s.line, s.commit_id=?3 AND ?3<>'', {AS_SENT},
             coalesce(t.result, (SELECT r.id FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
                 WHERE r.space=s.space AND r.id=?4 AND p.line=s.line AND r.files=s.files AND NOT r.superseded
-                AND NOT EXISTS (SELECT 1 FROM lines n WHERE n.space=p.space AND n.id=p.line AND n.out_by IS NOT NULL)
+                AND (p.line=?5 OR NOT EXISTS (SELECT 1 FROM lines n WHERE n.space=p.space AND n.id=p.line AND n.out_by IS NOT NULL))
                 AND (r.decision IS NULL OR r.decision='accepted')
                 AND (s.result=r.id OR s.by_design IS NOT NULL OR EXISTS (SELECT 1 FROM sending_results h
                     WHERE h.space=s.space AND h.sending=s.id AND h.commit_id=s.commit_id AND h.result=r.id)
@@ -719,6 +720,7 @@ async fn work_when(
     .bind(artifact)
     .bind(version)
     .bind(accepting)
+    .bind(back.map(|one| one.line))
     .fetch_all(tx)
     .await?;
     let Some(first) = rows.first() else {
@@ -881,6 +883,7 @@ async fn in_orchard(
     (space, artifact): (&str, &str),
     version: &str,
     accepting: Option<&str>,
+    back: Option<&Returning<'_>>,
 ) -> Result<(InOrchard, String)> {
     let own =
         hold_on(tx, space, artifact).await?.is_some() || at_source(tx, space, artifact).await?;
@@ -929,15 +932,15 @@ async fn in_orchard(
     .bind(accepting)
     .fetch_one(&mut *tx)
     .await?;
-    let (work, pair) = work_when(tx, space, artifact, version, accepting).await?;
+    let (work, pair) = work_when(tx, space, artifact, version, accepting, back).await?;
     let preview = pair
         .as_ref()
         .filter(|(_, result)| Some(result.as_str()) == accepting);
-    let (back, sending) = sending_state(tx, space, artifact, version, preview).await?;
-    let (place, below) = place(tx, (space, artifact), version).await?;
+    let (taken_back, sending) = sending_state(tx, space, artifact, version, preview).await?;
+    let (place, below) = lines::place_when(tx, (space, artifact), version, back).await?;
     Ok((
         InOrchard {
-            taken_back: back.is_some(),
+            taken_back: taken_back.is_some(),
             work,
             sending,
             held: own || other.as_ref().is_some_and(|one| one.held),
@@ -1063,9 +1066,72 @@ impl Store {
         result: &str,
     ) -> Result<Merging> {
         let mut tx = self.0.begin().await?;
-        let (here, _) =
-            in_orchard(&mut tx, (space, &there.id), &there.version, Some(result)).await?;
+        let (here, _) = in_orchard(
+            &mut tx,
+            (space, &there.id),
+            &there.version,
+            Some(result),
+            None,
+        )
+        .await?;
         Ok(Merging::of(kind.merge.as_ref(), &there.fields, here))
+    }
+
+    /// Only an approval naming the omitted change may preview it as present.
+    pub async fn merge_rules_on_return(
+        &self,
+        space: &str,
+        there: &crate::ArtifactView,
+        kind: &OfKind,
+        result: &str,
+        design: (&str, i64),
+        now: i64,
+    ) -> Result<Option<(Vec<crate::RuleHere>, Merging, Option<String>)>> {
+        use orchard_core::merging::Place;
+        let mut tx = self.0.begin().await?;
+        let Some(line) = lines::of_result(&mut tx, space, result).await? else {
+            return Ok(None);
+        };
+        let Ok(named) = lines::named(&mut tx, space, design).await? else {
+            return Ok(None);
+        };
+        let mut changes = named.changes.iter().zip(&named.lines);
+        let Some((change, _)) = changes.clone().find(|(_, id)| id.as_ref() == Some(&line)) else {
+            return Ok(None);
+        };
+        let lower = changes.find(|(one, _)| Some(&one.name) == change.stands_on.as_ref());
+        let back = Returning {
+            line: &line,
+            below: lower.and_then(|(_, id)| id.as_deref()),
+        };
+        let (mut here, title) = in_orchard(
+            &mut tx,
+            (space, &there.id),
+            &there.version,
+            Some(result),
+            Some(&back),
+        )
+        .await?;
+        let below = match lower {
+            Some((new, None)) => Some(new.title.clone()),
+            _ if here.place == Place::OnOpen => Some(title),
+            _ => None,
+        };
+        if below.is_some() {
+            if !(here.sending || here.work == Work::Accepted) {
+                return Ok(None);
+            }
+            if here.place == Place::OnOpen {
+                here.place = Place::Free;
+            }
+        }
+        let rules =
+            Self::rules_here_when(&mut tx, space, &there.id, kind, now, Some(&line)).await?;
+        Ok(Some((
+            rules,
+            Merging::of(kind.merge.as_ref(), &there.fields, here),
+            below,
+        )))
     }
 
     /// A forecast only. The change below still stops a real merge.
@@ -1079,7 +1145,7 @@ impl Store {
         use orchard_core::merging::Place;
         let mut tx = self.0.begin().await?;
         let (mut here, below) =
-            in_orchard(&mut tx, (space, &there.id), &there.version, accepting).await?;
+            in_orchard(&mut tx, (space, &there.id), &there.version, accepting, None).await?;
         if here.place != Place::OnOpen || !(here.sending || here.work == Work::Accepted) {
             return Ok(None);
         }

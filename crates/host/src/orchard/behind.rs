@@ -83,7 +83,7 @@ impl Orchard {
         result: &FinishedStep,
         revision: Option<i64>,
     ) -> Reply<Vec<AcceptanceEffect>> {
-        let mut effects = self.linked_merges(view, &result.id).await?;
+        let mut effects = self.linked_merges(view, &result.id, revision).await?;
         let Some(approved) = self.binding_for(view, revision).await? else {
             return Ok(effects);
         };

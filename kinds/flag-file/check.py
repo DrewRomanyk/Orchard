@@ -236,6 +236,17 @@ def targeting():
         assert json.loads(fields["variant_shares"]) == {"new": None, "classic": 100}
         assert fields["percent"] == (None if pairs[0][0] == "new" else 100)
         assert reading["data"]["shares"] == pairs
+    for weight in [1, 50, 100]:
+        pairs = [["new", weight], ["classic", 100 - weight]]
+        for order in [pairs, pairs[::-1]]:
+            flag = dict(state="ENABLED", variants={"new": True, "classic": False}, defaultVariant="new",
+                        targeting={"fractional": [{"var": "email"}, *order]})
+            reading = main.read(json.dumps({"flags": {"k": flag}}), "k")[2]
+            fields = reading["fields"]
+            known = 100 if weight == 100 else None
+            assert json.loads(fields["variant_shares"]) == {"new": known, "classic": 100 - weight}
+            assert fields["percent"] == (known if order[0][0] == "new" else 100 - weight)
+            assert reading["data"]["shares"] == order
     for inputs in [dict(variant="blue", percent=55), dict(variant="red", percent=40)]:
         try:
             main.change(*args, "advance", inputs)

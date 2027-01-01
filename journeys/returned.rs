@@ -16,6 +16,11 @@ pub fn yes(page: &Value) -> Value {
 }
 
 pub fn leave_data_out(host: &Orchard, task: &str, before_last: impl Fn()) {
+    finish_data(host, task, before_last);
+    leave_out(host, task);
+}
+
+pub fn finish_data(host: &Orchard, task: &str, before_last: impl Fn()) {
     let path = format!("/api/tasks/{task}/approve");
     host.tap(&path, &yes(&host.task(task)));
     let data = || of(&host.task(task), 0);
@@ -42,6 +47,10 @@ pub fn leave_data_out(host: &Orchard, task: &str, before_last: impl Fn()) {
         body["despiteChecks"] = true.into();
         host.tap(&to, &body);
     }
+}
+
+pub fn leave_out(host: &Orchard, task: &str) {
+    let path = format!("/api/tasks/{task}/approve");
     let page_only = TWO_CHANGES
         .replace(
             "```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n",
@@ -68,4 +77,36 @@ pub fn back(host: &Orchard, task: &str, design: &str) -> Value {
         "{plan}"
     );
     page
+}
+
+/// The browser plays the same rows. Each one must reach the Host intact.
+pub fn checked(host: &Orchard, task: &str, page: &Value, case: &str) -> Value {
+    let cases: Value = serde_json::from_str(include_str!("../web/tests/merge-cases.json")).unwrap();
+    let row = &cases["returning"][case];
+    let after = &page["changes"][1]["afterApproval"];
+    let list = after["accept"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{case}: {list:?}");
+    let fact = &list[0]["fact"];
+    assert_eq!(fact["kind"], row["kind"], "{case}: {list:?}");
+    assert!(
+        text(&list[0]["says"]).contains(text(&row["says"])),
+        "{case}: {list:?}"
+    );
+    assert_eq!(fact["later"], row["later"] == true);
+    assert_eq!(fact["then"][0]["action"], row["then"]);
+    let data = page["namesChanges"]["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == page["changes"][1]["id"])
+        .unwrap();
+    assert_eq!(data["merged"], row["merged"]);
+    let path = format!("/api/tasks/{task}/approve");
+    let mut body = yes(page);
+    assert_eq!(host.refused(&path, &body).0, 409);
+    body["effects"] = json!([fact]);
+    body["effects"][0]["target"] = "another".into();
+    assert_eq!(host.refused(&path, &body).0, 409);
+    body["effects"] = json!([fact]);
+    body
 }

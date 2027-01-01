@@ -2218,20 +2218,30 @@ fn a_missing_variant_never_takes_the_first_percentage() {
     host.stop();
 }
 
-fn default_menu(shop: &Shop) {
+fn default_menu(shop: &Shop, weight: u32) {
     let file = shop.path("flags.json");
     let mut flags: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let menu = &mut flags["flags"]["menu"];
     menu["state"] = "ENABLED".into();
     menu["defaultVariant"] = "new".into();
-    menu["targeting"]["fractional"] = json!([{"var":"email"},["new",0],["classic",100]]);
+    menu["targeting"]["fractional"] =
+        json!([{"var":"email"},["new",weight],["classic",100-weight]]);
     fs::write(file, flags.to_string()).unwrap();
 }
 
 #[test]
 fn the_default_can_reach_people_even_at_zero() {
+    default_audience(0);
+}
+
+#[test]
+fn the_default_also_reaches_people_without_an_answer_from_the_rule() {
+    default_audience(1);
+}
+
+fn default_audience(weight: u32) {
     let (shop, host, task) = before_last_step(true, Some("variant: new\n"));
-    default_menu(&shop);
+    default_menu(&shop, weight);
     let id = shop
         .place
         .rows("SELECT id FROM artifacts WHERE kind='orchard/flag-file'")
@@ -2240,7 +2250,7 @@ fn the_default_can_reach_people_even_at_zero() {
     let page = host.task(&task);
     let words = text(&page["afterEnding"]["accept"][0]["says"]);
     assert!(
-        words.contains("may reach people") && !words.contains("0%"),
+        words.contains("may reach people") && !words.contains('%'),
         "{words}"
     );
     host.stop();
@@ -2254,7 +2264,7 @@ fn the_default_at_zero_still_needs_somebody_to_watch_the_rollout() {
     shop.link_all(&host, &task);
     approve(&host, &task);
     until_state(&host, &task, "waits");
-    default_menu(&shop);
+    default_menu(&shop, 0);
     let (status, why) = host
         .try_tap(
             &format!("/api/tasks/{task}/drop"),
@@ -2267,8 +2277,7 @@ fn the_default_at_zero_still_needs_somebody_to_watch_the_rollout() {
     host.stop();
 }
 
-#[test]
-fn bringing_back_a_finished_change_shows_who_gets_it_now() {
+fn data_out(flagged: bool) -> (Shop, Orchard, String, String) {
     let shop = Shop::new();
     shop.place.script(
         "implement",
@@ -2286,10 +2295,21 @@ fn bringing_back_a_finished_change_shows_who_gets_it_now() {
         shop.path("flags.json").display(),
         shop.path("shop.json").display()
     );
+    let design = if flagged {
+        design
+    } else {
+        TWO_CHANGES.to_owned()
+    };
     let task = host.draft_task(&project, "Menu", SMALL_CHANGE, &design);
     shop.link(&host, FLAG, "flags.json#menu", &task);
     shop.link(&host, PLACE, "shop.json", &task);
     returned::leave_data_out(&host, &task, || {});
+    (shop, host, task, design)
+}
+
+#[test]
+fn bringing_back_a_finished_change_shows_who_gets_it_now() {
+    let (shop, host, task, design) = data_out(true);
     open_menu(&shop, "flags.json");
     let page = returned::back(&host, &task, &design);
     let path = format!("/api/tasks/{task}/approve");
@@ -2302,10 +2322,50 @@ fn bringing_back_a_finished_change_shows_who_gets_it_now() {
     let now = host.task(&task);
     let fresh = &now["changes"][1]["afterApproval"]["accept"][0];
     assert!(text(&fresh["says"]).contains("“100%”"), "{fresh}");
-    let mut yes = returned::yes(&now);
-    yes["effects"] = json!([fresh["fact"]]);
+    let yes = returned::checked(&host, &task, &now, "flag");
+    assert_eq!(yes["effects"], json!([fresh["fact"]]));
     let done = host.tap(&path, &yes);
     assert_ne!(done["changes"][0]["out"], true);
     assert!(shop.moves().is_empty());
     host.stop();
+}
+
+#[test]
+fn returning_after_a_merge_while_out_keeps_the_ending_without_starting_work() {
+    for (flagged, case) in [(false, "merged"), (true, "mergedFlag")] {
+        let (shop, host, task, design) = data_out(flagged);
+        host.stop();
+        let commit = shop
+            .place
+            .rows("SELECT files FROM task_results WHERE is_out")
+            .remove(0);
+        shop.place.git(&["update-ref", "refs/heads/main", &commit]);
+        let host = shop.host();
+        host.tap(
+            &format!("/api/tasks/{task}/design"),
+            &json!({"after":2,"text":design}),
+        );
+        let began = Instant::now();
+        let page = loop {
+            let page = host.task(&task);
+            if page["namesChanges"]["changes"][0]["merged"] == true {
+                break page;
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "{}",
+                page["namesChanges"]
+            );
+            sleep(Duration::from_millis(50));
+        };
+        let plan = host.get(&format!("/api/tasks/{task}/approval-plan"));
+        assert_eq!(plan["returning"], json!([page["changes"][1]["id"]]));
+        assert!(plan["copies"].as_array().unwrap().is_empty());
+        let yes = returned::checked(&host, &task, &page, case);
+        let done = host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+        assert_eq!(done["changes"][0]["state"], "merged");
+        assert_ne!(done["changes"][0]["out"], true);
+        assert!(shop.moves().is_empty());
+        host.stop();
+    }
 }

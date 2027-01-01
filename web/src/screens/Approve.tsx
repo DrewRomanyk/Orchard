@@ -133,12 +133,14 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const named = new Set(names?.changes.flatMap(({ id, merged }) => (id === undefined || merged ? [] : [id])));
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
-  // The Host compares the effects in the order of the design being approved.
-  const ids = task.changes && names ? [...named] : task.changes?.map(({ id }) => id) ?? [undefined];
-  const lines = ids.map((id) => ofChange(task, id)).map((one) =>
-    isNewest && one.afterApproval ? { ...one, afterEnding: one.afterApproval } : one);
   const preview = useRead(paths.read.approvalPlan(task.id, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
   const plan = preview.value;
+  // The Host compares the effects in the order of the design being approved.
+  const ids = task.changes && names
+    ? names.changes.flatMap(({ id }) => id && (named.has(id) || plan?.returning?.includes(id)) ? [id] : [])
+    : task.changes?.map(({ id }) => id) ?? [undefined];
+  const lines = ids.map((id) => ofChange(task, id)).map((one) =>
+    isNewest && one.afterApproval ? { ...one, afterEnding: one.afterApproval } : one);
   const open = plan?.open ?? [];
   const endings = lines.flatMap((one) => {
     const after = one.afterEnding;

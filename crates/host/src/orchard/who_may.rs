@@ -444,7 +444,7 @@ fn merge_by_rule(
     } else if before != after {
         if before == Merging::TakenBack {
             says.insert_str(0, "You are accepting the same files again. ");
-        } else if after == Merging::Free {
+        } else if after == Merging::Free && !matches!(before, Merging::Out | Merging::OnOpen) {
             says.insert_str(0, "Your acceptance counts as the review. ");
         }
     }
@@ -479,6 +479,7 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
         accepting: Option<&str>,
+        restoring: Option<(&str, i64)>,
     ) -> Reply<Option<Merge>> {
         let automatic = if there.why.is_some() {
             // A failed refresh cannot disprove a receipt, or establish that a rule can still act.
@@ -488,7 +489,8 @@ impl Orchard {
         } else if there.fields.get("auto_merge") == Some(&Value::YesNo(true)) {
             Some(Merge::new("GitHub can merge it automatically."))
         } else {
-            self.merge_rule_for(known, there, accepting).await?
+            self.merge_rule_for(known, there, accepting, restoring)
+                .await?
         };
         // Look last. A tap or a rule can have started since the rules were read.
         let pending = self.store.action_progress(SPACE, there, "merge").await?;
@@ -500,6 +502,7 @@ impl Orchard {
         known: &Known,
         there: &ArtifactView,
         accepting: Option<&str>,
+        restoring: Option<(&str, i64)>,
     ) -> Reply<Option<Merge>> {
         let mut automatic = None;
         if known.may_run()
@@ -507,14 +510,28 @@ impl Orchard {
             && action.rests.is_none()
         {
             let kind = known.of_kind(there);
-            let here = self
-                .store
-                .rules_here(SPACE, &there.id, &kind, now())
-                .await?;
+            let (here, on_return) = if let (Some(result), Some(design)) = (accepting, restoring) {
+                let Some((rules, after, below)) = self
+                    .store
+                    .merge_rules_on_return(SPACE, there, &kind, result, design, now())
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                (rules, Some((after, below)))
+            } else {
+                (
+                    self.store
+                        .rules_here(SPACE, &there.id, &kind, now())
+                        .await?,
+                    None,
+                )
+            };
             for one in here.into_iter().filter(|one| one.rule.action == "merge") {
                 if action.impossible(&one.fields).is_none() {
-                    let (after, below) = match (one.standing.merging, accepting) {
-                        (Merging::OnOpen, _) => {
+                    let (after, below) = match (one.standing.merging, accepting, &on_return) {
+                        (_, _, Some(preview)) => preview.clone(),
+                        (Merging::OnOpen, _, _) => {
                             let Some((after, title)) = self
                                 .store
                                 .merge_after_lower(SPACE, there, &kind, accepting)
@@ -524,13 +541,13 @@ impl Orchard {
                             };
                             (after, Some(title))
                         }
-                        (_, Some(result)) => (
+                        (_, Some(result), _) => (
                             self.store
                                 .merge_after_acceptance(SPACE, there, &kind, result)
                                 .await?,
                             None,
                         ),
-                        (now, None) => (now, None),
+                        (now, None, _) => (now, None),
                     };
                     automatic = merge_by_rule(
                         &one,

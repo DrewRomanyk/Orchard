@@ -258,6 +258,13 @@ pub(super) fn approval_plan(
     if let Some(named) = named {
         for (change, line) in named.changes.iter().zip(&named.lines) {
             if !named.starts_anew(line.as_ref()) {
+                // A merge keeps the steps closed, but restoring the result can still have effects.
+                if let Some(id) = line
+                    && named.merged.contains(id)
+                    && view.line(id).is_some_and(|one| one.is_out)
+                {
+                    returning.push(id.clone());
+                }
                 continue;
             }
             let accepted = line.as_ref().and_then(|id| named.accepted.get(id));
