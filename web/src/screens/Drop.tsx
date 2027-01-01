@@ -12,7 +12,7 @@ import { isFinished, isRunning, list } from "../ui/words.ts";
 import { approved, designChanged, undecided } from "./facts.ts";
 
 /** The accepted result of the whole task, if every phase has one or was left out. */
-export const delivered = ({ phaseDetails }: Task) => (phaseDetails.every(isFinished) ? phaseDetails.findLast((p) => p.status === "done")?.result?.id : undefined);
+export const delivered = ({ phaseDetails, acceptedResult }: Task) => (phaseDetails.every(isFinished) ? acceptedResult ?? phaseDetails.findLast((p) => p.status === "done")?.result?.id : undefined);
 
 /** The phase whose accepted result is in the open pull request. More work there begins with opening it again. */
 export function inPull(task: Task) {

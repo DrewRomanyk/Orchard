@@ -2,6 +2,15 @@
 
 use crate::{document::Mentions, review::Word, touched::Touched};
 
+/// Among the steps still in the change, this acceptance must close its only open step.
+/// Reviewers may finish in either order.
+pub fn finishes<'a>(phase: &str, steps: impl IntoIterator<Item = (&'a str, bool)>) -> bool {
+    let mut open = steps
+        .into_iter()
+        .filter_map(|(id, over)| (!over).then_some(id));
+    open.next() == Some(phase) && open.next().is_none()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Owner,

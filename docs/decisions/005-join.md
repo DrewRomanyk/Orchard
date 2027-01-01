@@ -86,7 +86,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, `interrupt`, which only ends an agent that was at work on screen and still is, and `steer`, which only tells an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/notes/interrupt` | `message` `was` `generation` `publication` | |
-| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `effects` (the whole list for this choice, including what can follow) `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `finishes` (whether this acceptance finishes the change) `effects` (the whole list for this choice, including what can follow) `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
 | `POST /api/previews/stop` | `previewId` | |

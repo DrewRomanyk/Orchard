@@ -771,6 +771,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
 fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
     let sent = line.sending.as_ref();
     ChangeFacts {
+        accepted_result: line.result.clone(),
         pull_request: sent.map(|one| self::sent(one, around.unasked.get(&one.id))),
         left_out: line.left_out.as_ref().map(|one| LeftOut {
             id: one.id.clone(),

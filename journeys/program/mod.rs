@@ -1487,11 +1487,22 @@ pub fn effects(task: &Value, choice: &str) -> Value {
 
 pub fn decide(task: &Value, name: &str, decision: &str) -> (String, Value) {
     let phase = phase(task, name);
+    let task = task["changes"]
+        .as_array()
+        .and_then(|changes| {
+            changes.iter().find(|line| {
+                line["phaseIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&phase["id"]))
+            })
+        })
+        .unwrap_or(task);
     let body = json!({
         "resultId": phase["result"]["id"],
         "commit": phase["result"]["commit"],
         "publication": phase["result"]["publication"],
         "checks": seen_checks(phase),
+        "finishes": task["afterAcceptance"]["endsWith"] == phase["result"]["id"],
         "effects": effects(task, if decision == "only_accept" { "onlyAccept" } else { decision }),
         "decision": decision,
     });

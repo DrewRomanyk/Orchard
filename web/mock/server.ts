@@ -2022,8 +2022,8 @@ export class Mock {
   #proposed(task: T.Task, accepting?: string): T.PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
     const { upstream } = this.project(task.projectId);
-    const waits = accepting === undefined ? undefined : task.phaseDetails.at(-1);
-    if (waits && (waits.result?.id !== accepting || waits.status !== "result" || task.phaseDetails.some((p) => p !== waits && !isFinished(p)))) throw outdated("This is not the last result of the task any more.");
+    const waits = accepting === undefined ? undefined : task.phaseDetails.find((p) => p.result?.id === accepting);
+    if (accepting !== undefined && (!waits || waits.status !== "result" || task.phaseDetails.some((p) => p !== waits && !isFinished(p)))) throw outdated("This is not the last result of the task any more.");
     const last = waits ?? task.phaseDetails.findLast((p) => p.status === "done")!;
     if (!upstream || !last.result) throw new Refused("blocked", "Name the repository in the project’s settings first.");
     const { host, repository, branch } = upstream;
@@ -3528,8 +3528,11 @@ export class Mock {
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
     const checksTogether = task.leadByHand ? {} : { checksTogether: phaseDetails.filter((p) => !p.designs && !p.review).map((p) => p.name) };
+    const open = phaseDetails.filter((phase) => !phase.designs && !isFinished(phase));
+    const endsWith = !task.changes && !task.review && !task.onlyReads && open.length === 1 && open[0]?.status === "result" ? open[0].result?.id : undefined;
     const afterAcceptance = task.afterAcceptance?.hasWork && task.pullRequest?.draft && task.pullRequest.state === "opened"
-      ? { ...task.afterAcceptance, nothing: "The draft on GitHub has this work already. Accepting sends nothing." } : task.afterAcceptance;
+      ? { ...task.afterAcceptance, nothing: "The draft on GitHub has this work already. Accepting sends nothing." }
+      : task.afterAcceptance ?? (endsWith && { endsWith, hasWork: false, accept: [], onlyAccept: [], sendDraft: [], send: [], nothing: "Accepting sends nothing." });
     return { ...checksTogether, ...task, ...(afterAcceptance && { afterAcceptance }), ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...(task.changes ? { changes: this.#lines(task) } : this.#rest(task)), ...this.reviews.of(task, isReview) };
   }
 

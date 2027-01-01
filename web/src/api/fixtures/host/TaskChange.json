@@ -11,6 +11,7 @@
     "title": "Quiet hours on the phone"
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -155,6 +156,7 @@
     }
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -299,6 +301,7 @@
     }
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -443,6 +446,7 @@
     }
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -587,6 +591,7 @@
     }
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
@@ -731,6 +736,7 @@
     }
   },
   {
+    "acceptedResult": "r",
     "afterAcceptance": {
       "accept": [
         {
