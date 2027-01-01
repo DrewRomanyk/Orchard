@@ -1316,6 +1316,7 @@ async fn an_open_pull_request_is_a_wait_for_a_merge_without_a_warning() -> Resul
             assert!(menu.desk.plan(&menu.task).await?.done.is_none());
             menu.second_runs = None;
             menu.look_at_place().await?;
+            menu.look_at_flag().await?;
             let (warning, _) = menu.view().await?.unread_place.unwrap();
             assert!(
                 warning.contains(
