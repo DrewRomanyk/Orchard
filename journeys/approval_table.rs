@@ -21,8 +21,57 @@ enum Case {
     Lower,
 }
 
-#[test]
-fn each_effect_of_an_approval_matches_what_happens() {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Hold {
+    Now,
+    Paused,
+    Condition,
+}
+
+impl Hold {
+    pub(super) fn pause(self, host: &Orchard, project: &str) {
+        if self == Self::Paused {
+            pause(host, project);
+        }
+    }
+
+    pub(super) fn rule(self, host: &Orchard, action: &str) -> Value {
+        let mut rule = rule_by_itself(host, action);
+        if self == Self::Condition {
+            rule["conditions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"field":"approvals","atLeast":2}));
+        }
+        rule
+    }
+
+    pub(super) fn release(self, host: &Orchard, project: &str) {
+        if self == Self::Paused {
+            let page = host.get(&format!("/api/projects/{project}/pause"));
+            let starts: Vec<_> = page["starts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|one| json!({"phaseId":one["phaseId"],"approval":one["approval"]}))
+                .collect();
+            host.tap(
+                &format!("/api/projects/{project}/go-on"),
+                &json!({"pause":page["newest"],"starts":starts}),
+            );
+        }
+    }
+
+    pub(super) fn release_pull(self, host: &Orchard, project: &str, desk: &Desk, look: &str) {
+        if self == Self::Condition {
+            at_github(desk, |one| one["extra"]["approvals"] = 2.into());
+        }
+        self.release(host, project);
+        host.tap(look, &json!({}));
+    }
+}
+
+fn inventory(writes: &[(ByItself, &[&str])]) -> BTreeSet<Case> {
     use Case::*;
     let mut rows = BTreeSet::new();
     for (path, way) in WAYS {
@@ -59,12 +108,133 @@ fn each_effect_of_an_approval_matches_what_happens() {
             Way::Tap | Way::Helps | Way::Demo | Way::Unrelated => {}
         }
     }
-    for (right, writers) in BY_ITSELF {
+    for (right, writers) in writes {
         if let ByItself::No(why) = right {
             assert!(!why.is_empty());
-            if writers.contains(&"begin_confirmed") {
-                rows.insert(Ready);
-                rows.insert(Earlier);
+            for writer in *writers {
+                match *writer {
+                    "begin_confirmed" | "send_confirmed" => {
+                        rows.insert(Ready);
+                        rows.insert(Earlier);
+                    }
+                    // The quiet approval must leave all outside receipts and starts unchanged.
+                    "prior_reply"
+                    | "replace"
+                    | "send_tapped"
+                    | "start_interrupted"
+                    | "may_still_delete"
+                    | "next_check"
+                    | "start_check"
+                    | "end_check"
+                    | "record_given"
+                    | "advance_design"
+                    | "approve_implementation"
+                    | "acknowledge"
+                    | "ask_no_more"
+                    | "limit_choice_is_over"
+                    | "runs_known_as"
+                    | "rule_ended"
+                    | "stopped_sending"
+                    | "forget_by_use"
+                    | "person_is_unknown"
+                    | "end_interrupt"
+                    | "observe_merge"
+                    | "ask"
+                    | "wait_for"
+                    | "end_waits"
+                    | "next_try_waits"
+                    | "wait_for_request_checks"
+                    | "offer_result"
+                    | "plan"
+                    | "interpret"
+                    | "keep_look"
+                    | "wake_threads"
+                    | "news_for_lead"
+                    | "talk_for_lead"
+                    | "give_unreadable"
+                    | "hand_up_result"
+                    | "hand_up_overdue"
+                    | "pass_up"
+                    | "lead_does_not_start"
+                    | "start_no_lead"
+                    | "wait_for_owner"
+                    | "ask_what_is_left"
+                    | "wish_to_create"
+                    | "propose"
+                    | "write_design"
+                    | "propose_action"
+                    | "keep_proposals"
+                    | "leave_draft"
+                    | "reply_to_owner"
+                    | "interrupt_is_over"
+                    | "begin_look"
+                    | "read_again"
+                    | "end_first_look"
+                    | "deployment_kinds"
+                    | "forget_reads"
+                    | "renew_reader"
+                    | "looked"
+                    | "saw_flag"
+                    | "watch_flag_end"
+                    | "report_flags"
+                    | "stands"
+                    | "report"
+                    | "cannot_read"
+                    | "link_sending"
+                    | "found_elsewhere"
+                    | "begin_moment"
+                    | "forget_moments"
+                    | "moment_failed"
+                    | "moment_was_not_told"
+                    | "lease"
+                    | "save"
+                    | "fence"
+                    | "confirm_stopped"
+                    | "admit"
+                    | "begins_now"
+                    | "begin_call"
+                    | "repeat_save"
+                    | "keep_feedback"
+                    | "attach"
+                    | "finish_review"
+                    | "finish_lead"
+                    | "link_for_agent"
+                    | "decide_agent"
+                    | "begin_anew"
+                    | "rule_did_not_start"
+                    | "merge_interrupted"
+                    | "answer_logs"
+                    | "end_action"
+                    | "cut_off_actions"
+                    | "sent"
+                    | "see_news"
+                    | "see_thread"
+                    | "deleted"
+                    | "end_old_drafts"
+                    | "know_account"
+                    | "observed_person"
+                    | "save_account"
+                    | "name_conversation"
+                    | "conversation_asks_for"
+                    | "read_its_brief"
+                    | "brief_arrived"
+                    | "brief_may_be_gone"
+                    | "finished_conversations"
+                    | "conversation_gone"
+                    | "keep_left_running"
+                    | "reach"
+                    | "record_kept"
+                    | "name_model"
+                    | "runs_for"
+                    | "record_process"
+                    | "end_run_for"
+                    | "add_to_end"
+                    | "set_aside"
+                    | "log_steps" => {
+                        rows.insert(Finish);
+                    }
+                    new => panic!("Which comparison proves {new} leaves no receipt?"),
+                }
             }
             continue;
         }
@@ -94,26 +264,43 @@ fn each_effect_of_an_approval_matches_what_happens() {
         }
     }
     rows.insert(Lower);
+    rows
+}
+
+#[test]
+#[should_panic(expected = "Which comparison proves invented_quiet leaves no receipt?")]
+fn a_new_writer_cannot_skip_the_table_by_claiming_it_does_nothing() {
+    inventory(&[(ByItself::No("nothing happens by it"), &["invented_quiet"])]);
+}
+
+#[test]
+fn each_effect_of_an_approval_matches_what_happens() {
+    use Case::*;
     let mut failures = vec![];
-    for row in rows {
-        if std::panic::catch_unwind(|| match row {
-            Start => waiting(),
-            Finish => restored_change(false),
-            Open => restored_change(true),
-            Resume => resumes(),
-            Flag => flag(),
-            Merge => returning_request("rule"),
-            Ready => returning_request("draft"),
-            Earlier => {
-                returning_request("previousYes");
-                returning_request("afterDraft");
+    for row in inventory(BY_ITSELF) {
+        for hold in [Hold::Now, Hold::Paused, Hold::Condition] {
+            if hold == Hold::Condition && !matches!(row, Comment | Flag | Merge | Lower | Ready) {
+                continue;
             }
-            Comment => comments(),
-            Lower => removed_dependency(),
-        })
-        .is_err()
-        {
-            failures.push(row);
+            if std::panic::catch_unwind(|| match row {
+                Start => waiting(hold),
+                Finish => restored_under(false, hold),
+                Open => restored_under(true, hold),
+                Resume => resumes(hold),
+                Flag => linked_flag(true, hold),
+                Merge => request_under("rule", hold),
+                Ready => request_under("draft", hold),
+                Earlier => {
+                    request_under("previousYes", hold);
+                    request_under("afterDraft", hold);
+                }
+                Comment => comments(hold),
+                Lower => removed_dependency(hold),
+            })
+            .is_err()
+            {
+                failures.push((row, hold));
+            }
         }
     }
     assert!(
@@ -136,6 +323,7 @@ pub(super) fn compare(
     task: &str,
     page: &Value,
     expected: &[&str],
+    hold: Hold,
     wait: impl FnOnce(),
 ) -> Value {
     let before = receipts(place);
@@ -154,6 +342,22 @@ pub(super) fn compare(
     }
     names.sort();
     assert_eq!(names, expected, "card: {lines:?}");
+    if !names.is_empty() {
+        let words = lines
+            .iter()
+            .map(|line| text(&line["says"]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if hold == Hold::Paused {
+            assert!(words.contains("project goes on"), "{words}");
+            assert!(
+                lines.iter().any(|line| line["fact"]["later"] == true),
+                "{words}"
+            );
+        } else if hold == Hold::Condition && names != ["switch"] {
+            assert!(words.contains("2 people have approved"), "{words}");
+        }
+    }
     let path = format!("/api/tasks/{task}/approve");
     let mut yes = returned::yes(page);
     let facts: Vec<_> = lines.iter().map(|line| line["fact"].clone()).collect();
@@ -166,6 +370,10 @@ pub(super) fn compare(
     assert_eq!(receipts(place), before);
     yes["effects"] = facts.into();
     let published = host.tap(&path, &yes);
+    if hold != Hold::Now {
+        sleep(Duration::from_millis(800));
+        assert_eq!(receipts(place), before, "acted before {hold:?} ended");
+    }
     wait();
     sleep(Duration::from_millis(1200));
     let mut actual = receipts(place);
@@ -177,7 +385,7 @@ pub(super) fn compare(
     published
 }
 
-fn resumes() {
+fn resumes(state: Hold) {
     let (desk, host, project, hold) = held_by_right("create opens");
     let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
     returned::finish_data(&host, &task, || hold.on());
@@ -188,7 +396,9 @@ fn resumes() {
         host.task(&task)["changes"][0]["pullRequest"]["state"] == "half"
     });
     returned::leave_out(&host, &task);
-    go_on(&host, &project);
+    if state != Hold::Paused {
+        go_on(&host, &project);
+    }
     let page = returned::back(&host, &task, TWO_CHANGES);
     assert!(desk.asked("create").is_empty());
     let after = &page["changes"][1]["afterApproval"]["accept"];
@@ -196,13 +406,14 @@ fn resumes() {
         text(&after[0]["says"]).contains("resume sending"),
         "{after}"
     );
-    compare(&desk.place, &host, &task, &page, &["open"], || {
+    compare(&desk.place, &host, &task, &page, &["open"], state, || {
+        state.release(&host, &project);
         until("resumed once", || desk.asked("create").len() == 1);
     });
     host.stop();
 }
 
-fn comments() {
+fn comments(state: Hold) {
     let (desk, host, project) = begun(None);
     works(&desk, "", None);
     allow(&host, &project, ("by_itself", false, false));
@@ -213,9 +424,10 @@ fn comments() {
     });
     let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
     returned::leave_out(&host, &task);
-    let mut rule = rule_by_itself(&host, "comment");
+    let mut rule = state.rule(&host, "comment");
     rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
     host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    state.pause(&host, &project);
     let path = format!("/api/artifacts/{artifact}");
     host.tap(&format!("{path}/look"), &json!({}));
     let page = returned::back(&host, &task, TWO_CHANGES);
@@ -224,24 +436,36 @@ fn comments() {
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
         "comment"
     );
-    compare(&desk.place, &host, &task, &page, &["comment"], || {
-        until("a comment", || {
-            host.get(&path)["actions"][0]["action"] == "comment"
-        });
-    });
+    compare(
+        &desk.place,
+        &host,
+        &task,
+        &page,
+        &["comment"],
+        state,
+        || {
+            state.release_pull(&host, &project, &desk, &format!("{path}/look"));
+            until("a comment", || {
+                host.get(&path)["actions"][0]["action"] == "comment"
+            });
+        },
+    );
     host.stop();
 }
 
-fn flag() {
-    linked_flag(false);
+#[test]
+fn a_flag_linked_only_to_the_step_can_wait_for_a_condition() {
+    linked_flag(false, Hold::Now);
+    linked_flag(false, Hold::Paused);
+    linked_flag(false, Hold::Condition);
 }
 
 #[test]
 fn a_resting_rule_can_move_the_same_flag_the_design_names() {
-    linked_flag(true);
+    linked_flag(true, Hold::Now);
 }
 
-fn linked_flag(bound: bool) {
+fn linked_flag(bound: bool, state: Hold) {
     use crate::{
         places::PLACE,
         shop::{self, FLAG, Shop},
@@ -291,8 +515,15 @@ fn linked_flag(bound: bool) {
         .iter()
         .find(|a| a["name"] == "switch")
         .unwrap();
-    let rule = json!({"kindId":FLAG,"artifactId":flag,"action":"switch","who":"by_itself","input":[{"name":"state","is":"on"}],"conditions":[{"field":"state","is":"off"}],"shown":action["shown"],"number":0});
+    let mut rule = json!({"kindId":FLAG,"artifactId":flag,"action":"switch","who":"by_itself","input":[{"name":"state","is":"on"}],"conditions":[{"field":"state","is":"off"}],"shown":action["shown"],"number":0});
+    if state == Hold::Condition {
+        rule["conditions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"field":"percent","atLeast":5}));
+    }
     host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    state.pause(&host, &project);
     host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
     let design = if bound {
         format!(
@@ -321,13 +552,22 @@ fn linked_flag(bound: bool) {
         page["changes"][1]["afterApproval"]["accept"][0]["fact"]["then"][0]["action"],
         "switch"
     );
-    compare(&shop.place, &host, &task, &page, &["switch"], || {
+    compare(&shop.place, &host, &task, &page, &["switch"], state, || {
+        if state == Hold::Condition {
+            let path = shop.path("flags.json");
+            let mut all: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            all["flags"]["menu"]["targeting"]["fractional"] =
+                json!([{"var":"targetingKey"},["new",5],["classic",95]]);
+            fs::write(path, all.to_string()).unwrap();
+        }
+        state.release(&host, &project);
+        host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
         until("switched", || shop.flag().0)
     });
     host.stop();
 }
 
-fn waiting() {
+fn waiting(state: Hold) {
     let (desk, host, project) = begun(None);
     works(&desk, "", None);
     let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
@@ -343,16 +583,18 @@ fn waiting() {
     host.allow_spending();
     let (path, body) = by_itself(&host, &waiting, STAND_IN, &["Implement"]);
     host.tap(&path, &body);
+    state.pause(&host, &project);
     let only = TWO_CHANGES.split("```change\nname: page").next().unwrap();
     let page = returned::back(&host, &task, only);
     assert_eq!(phase(&host.task(&next), "Implement")["status"], "blocked");
-    compare(&desk.place, &host, &task, &page, &["start"], || {
+    compare(&desk.place, &host, &task, &page, &["start"], state, || {
+        state.release(&host, &project);
         host.until_status(&next, "Implement", "result");
     });
     host.stop();
 }
 
-fn removed_dependency() {
+fn removed_dependency(state: Hold) {
     let (desk, host, project) = begun(None);
     works(&desk, "", None);
     allow(&host, &project, ("by_itself", false, false));
@@ -363,24 +605,34 @@ fn removed_dependency() {
     });
     let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
     returned::leave_out(&host, &task);
-    merges_by_itself(&host, &project);
+    host.tap(
+        &format!("/api/projects/{project}/rules"),
+        &state.rule(&host, "merge"),
+    );
     let at = format!("/api/artifacts/{artifact}/look");
     host.tap(&at, &json!({}));
     let design = TWO_CHANGES.replace("```change\nname: data", "```change\nname: first\ntitle: A new base\nstands on: nothing\n```\n\n```change\nname: data")
         .replace("in the data\nstands on: nothing", "in the data\nstands on: first");
     let page = returned::back(&host, &task, &design);
-    host.tap(
-        &format!("/api/tasks/{task}/approve"),
-        &returned::checked(&host, &task, &page, "lower"),
-    );
+    let yes = if state == Hold::Condition {
+        let mut yes = returned::yes(&page);
+        let lines = returned::plan(&host, &task, &page);
+        assert!(text(&lines[0]["says"]).contains("A new base"));
+        yes["effects"] = json!([lines[0]["fact"]]);
+        yes
+    } else {
+        returned::checked(&host, &task, &page, "lower")
+    };
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    state.pause(&host, &project);
     host.tap(&at, &json!({}));
     let page = host.tap(
         &format!("/api/tasks/{task}/design"),
         &json!({"after":3,"text":TWO_CHANGES}),
     );
     assert_eq!(desk.merges(), 0);
-    compare(&desk.place, &host, &task, &page, &["merge"], || {
-        host.tap(&at, &json!({}));
+    compare(&desk.place, &host, &task, &page, &["merge"], state, || {
+        state.release_pull(&host, &project, &desk, &at);
         until("one merge", || desk.merges() == 1);
     });
     host.stop();
@@ -431,290 +683,8 @@ fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
         &format!("/api/tasks/{task}/design"),
         &json!({"after":2,"text":TWO_CHANGES}),
     );
-    compare(&desk.place, &host, &task, &page, &[], || {});
+    compare(&desk.place, &host, &task, &page, &[], Hold::Now, || {});
     assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
     assert_eq!(desk.asked("create").len(), 1);
     host.stop();
-}
-
-fn probe7_later(bound: bool) {
-    use crate::{
-        places::PLACE,
-        shop::{self, FLAG, Shop},
-    };
-    let shop = Shop::new();
-    shop.place.script(
-        "implement",
-        "write bells.txt Loud\ncall finish_phase {\"summary\":\"Built\",\"gaps\":[]}\nfinish\n",
-    );
-    shop.place.script("verify","call take_messages {}\ncall finish_phase {\"summary\":\"Read\",\"gaps\":[],\"handled\":\"$ids\"}\nfinish\n");
-    shop.place.script("review", CLEAR);
-    let host = shop.host();
-    for kind in [FLAG, PLACE] {
-        shop::agree(&host, kind);
-    }
-    let project = host.add_project_with(&shop.place, &json!([]));
-    let task = host.draft_task(&project, "Menu", SMALL_CHANGE, TWO_CHANGES);
-    shop.link(&host, PLACE, "shop.json", &task);
-    returned::finish_data(&host, &task, || {});
-    let step = phase(&of(&host.task(&task), 0), "Review")["id"].clone();
-    let name = shop
-        .path("flags.json#menu")
-        .display()
-        .to_string()
-        .replace('#', "%23");
-    let found = host.get(&format!("/api/artifacts/find?text={name}"));
-    host.tap("/api/artifacts", &json!({"kindId":FLAG,"theirs":found["found"][0]["theirs"],"taskId":task,"phaseId":step,"role":"Its flag","wants":[]}));
-    let flag = shop
-        .place
-        .rows("SELECT id FROM artifacts WHERE kind='orchard/flag-file'")
-        .remove(0);
-    let link = &host.get(&format!("/api/artifacts/{flag}"))["links"][0];
-    if link["access"]["change"] != true {
-        host.tap(&format!("/api/links/{}/access", text(&link["id"])), &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":true}));
-    }
-    returned::leave_out(&host, &task);
-    let kinds = host.get("/api/kinds");
-    let kind = kinds["attached"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|k| k["id"] == FLAG)
-        .unwrap();
-    let action = kind["actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["name"] == "switch")
-        .unwrap();
-    let rule = json!({"kindId":FLAG,"artifactId":flag,"action":"switch","who":"by_itself","input":[{"name":"state","is":"on"}],"conditions":[{"field":"state","is":"off"},{"field":"percent","atLeast":5}],"shown":action["shown"],"number":0});
-    host.tap(&format!("/api/projects/{project}/rules"), &rule);
-    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-    let design = if bound {
-        format!(
-            "{TWO_CHANGES}\n```behind\nchange: data\nflag: {}#menu\nvariant: new\nruns in: {}\n```",
-            shop.path("flags.json").display(),
-            shop.path("shop.json").display()
-        )
-    } else {
-        TWO_CHANGES.into()
-    };
-    let page = returned::back(&host, &task, &design);
-    let cards = || {
-        returned::plan(&host, &task, &page)
-            .iter()
-            .map(|l| text(&l["says"]).to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert!(
-        returned::plan(&host, &task, &page)
-            .iter()
-            .any(|one| one["fact"]["then"][0]["action"] == "switch"),
-        "{:?}",
-        cards()
-    );
-    if bound {
-        assert!(
-            cards()
-                .iter()
-                .any(|line| line.contains("may change who gets it")),
-            "{:?}",
-            cards()
-        );
-    }
-    // Something harmless in the same file moves between the card and the tap.
-    let mut yes = returned::yes(&page);
-    yes["effects"] = returned::plan(&host, &task, &page)
-        .iter()
-        .map(|l| l["fact"].clone())
-        .collect::<Vec<_>>()
-        .into();
-    let edit = |what: &dyn Fn(&mut Value)| {
-        let at = shop.path("flags.json");
-        let mut all: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
-        what(&mut all);
-        std::fs::write(at, all.to_string()).unwrap();
-    };
-    edit(&|all| all["flags"]["banner"]["state"] = "ENABLED".into());
-    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-    let (status, said) = host
-        .try_tap(&format!("/api/tasks/{task}/approve"), &yes)
-        .unwrap();
-    eprintln!(
-        "PROBE7 later bound={bound}: approve after another flag moved {status} {}",
-        said["message"]
-    );
-    sleep(Duration::from_secs(2));
-    assert_eq!(status, 200);
-    assert!(!shop.flag().0);
-    edit(&|all| {
-        all["flags"]["menu"]["targeting"]["fractional"] =
-            json!([{"var":"targetingKey"},["new",5],["classic",95]])
-    });
-    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
-    let began = std::time::Instant::now();
-    while !shop.flag().0 && began.elapsed().as_secs() < 10 {
-        sleep(Duration::from_millis(100));
-    }
-    assert!(shop.flag().0);
-    host.stop();
-}
-
-#[test]
-fn probe7_a_rule_that_waits_for_a_condition() {
-    probe7_later(false);
-    probe7_later(true);
-}
-
-fn probe7_tap(host: &Orchard, task: &str, page: &Value, what: &str) {
-    let lines = returned::plan(host, task, page);
-    eprintln!(
-        "PROBE7 {what}: card {:?} nothing={}",
-        lines
-            .iter()
-            .map(|l| text(&l["says"]).to_owned())
-            .collect::<Vec<_>>(),
-        page["changes"][1]["afterApproval"]["nothing"]
-    );
-    let mut yes = returned::yes(page);
-    yes["effects"] = lines
-        .iter()
-        .map(|l| l["fact"].clone())
-        .collect::<Vec<_>>()
-        .into();
-    let (status, said) = host
-        .try_tap(&format!("/api/tasks/{task}/approve"), &yes)
-        .unwrap();
-    assert_eq!(status, 200, "{what}: {}", said["message"]);
-}
-
-/// The sending was cut short, and the project still rests at the approval.
-#[test]
-fn probe7_cut_short_and_still_paused() {
-    for still in [false, true] {
-        let (desk, host, project, hold) = held_by_right("create opens");
-        let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
-        returned::finish_data(&host, &task, || hold.on());
-        hold.until_there();
-        pause(&host, &project);
-        hold.go_on();
-        until("interrupted", || {
-            host.task(&task)["changes"][0]["pullRequest"]["state"] == "half"
-        });
-        returned::leave_out(&host, &task);
-        if !still {
-            go_on(&host, &project);
-            sleep(Duration::from_secs(2));
-        }
-        let page = returned::back(&host, &task, TWO_CHANGES);
-        let lines = returned::plan(&host, &task, &page);
-        assert!(
-            lines
-                .iter()
-                .any(|line| text(&line["says"]).contains("resume sending")
-                    && line["fact"]["later"] == still)
-        );
-        probe7_tap(
-            &host,
-            &task,
-            &page,
-            &format!("cut short, still paused {still}"),
-        );
-        sleep(Duration::from_secs(2));
-        eprintln!(
-            "PROBE7 cut short, still paused {still}: creates after the approval {}",
-            desk.asked("create").len()
-        );
-        if still {
-            let list = host.get(&format!("/api/projects/{project}/pause"));
-            eprintln!("PROBE7 cut short: the pause says {list}");
-            go_on(&host, &project);
-        }
-        let began = std::time::Instant::now();
-        while desk.asked("create").is_empty() && began.elapsed().as_secs() < 12 {
-            sleep(Duration::from_millis(100));
-        }
-        assert_eq!(desk.asked("create").len(), 1);
-        host.stop();
-    }
-}
-
-fn probe7_dump(place: &Place) -> BTreeSet<String> {
-    let db = place.path("").canonicalize().unwrap();
-    let out = std::process::Command::new("sh").arg("-c")
-        .arg(format!("find '{0}' -name '*.db' -o -name '*.sqlite*' | grep -v -e -wal -e -shm | head -1 | while read f; do echo \"FILE $f\"; sqlite3 -readonly \"$f\" .dump; done", db.display())).output().unwrap();
-    let mut all: BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(Into::into)
-        .collect();
-    let out = std::process::Command::new("sh").arg("-c").arg(format!("cd '{}' && find . -type f | grep -v -e -wal -e -shm | sort | xargs ls -ln | awk '{{print \"LS\",$5,$9}}'", db.display())).output().unwrap();
-    all.extend(String::from_utf8_lossy(&out.stdout).lines().map(Into::into));
-    all
-}
-
-/// Reading the card many times leaves nothing. Then something harmless moves at the pull request.
-#[test]
-fn probe7_reading_leaves_nothing_and_harmless_news() {
-    let (desk, host, project) = begun(None);
-    works(&desk, "", None);
-    allow(&host, &project, ("by_itself", false, false));
-    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
-    returned::finish_data(&host, &task, || {});
-    until("linked", || {
-        host.task(&task)["changes"][0]["pullRequest"]["artifactId"].is_string()
-    });
-    let artifact = text(&host.task(&task)["changes"][0]["pullRequest"]["artifactId"]).to_owned();
-    returned::leave_out(&host, &task);
-    let mut rule = rule_by_itself(&host, "comment");
-    rule["input"] = json!([{"name":"text","is":"Ready to read"}]);
-    host.tap(&format!("/api/projects/{project}/rules"), &rule);
-    let look = format!("/api/artifacts/{artifact}/look");
-    host.tap(&look, &json!({}));
-    let page = returned::back(&host, &task, TWO_CHANGES);
-    sleep(Duration::from_secs(2));
-    let before = probe7_dump(&desk.place);
-    let began = std::time::Instant::now();
-    for _ in 0..40 {
-        returned::plan(&host, &task, &page);
-    }
-    let plans = began.elapsed();
-    let began = std::time::Instant::now();
-    for _ in 0..40 {
-        host.task(&task);
-    }
-    eprintln!(
-        "PROBE7 reading: 40 plans {plans:?}, 40 tasks {:?}",
-        began.elapsed()
-    );
-    let after = probe7_dump(&desk.place);
-    assert!(before == after);
-    eprintln!(
-        "PROBE7 reading: actions {} workers {:?}",
-        host.get(&format!("/api/artifacts/{artifact}"))["actions"],
-        receipts(&desk.place)
-    );
-    let lines = returned::plan(&host, &task, &page);
-    at_github(&desk, |one| one["title"] = "Other words".into());
-    host.tap(&look, &json!({}));
-    let mut yes = returned::yes(&page);
-    yes["effects"] = lines
-        .iter()
-        .map(|l| l["fact"].clone())
-        .collect::<Vec<_>>()
-        .into();
-    let (status, said) = host
-        .try_tap(&format!("/api/tasks/{task}/approve"), &yes)
-        .unwrap();
-    eprintln!("PROBE7 news: another title {status} {}", said["message"]);
-    if status != 200 {
-        probe7_tap(&host, &task, &page, "news, read again");
-    }
-    host.stop();
-}
-
-/// A row in the inventories that nobody gave a case. Run alone.
-#[test]
-fn probe7_inventory() {
-    let source = include_str!("automatic_writes.rs");
-    assert!(!source.contains("invented_quiet"));
 }

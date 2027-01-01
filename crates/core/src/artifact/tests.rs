@@ -1117,3 +1117,70 @@ fn a_change_arrives_and_leaves_only_with_a_clear_answer() {
         "The last look could not read it. The last answer was yes."
     );
 }
+
+#[test]
+fn looking_past_a_wait_never_gives_a_rule_a_new_right() {
+    let fields = of([("test", word("waiting")), ("percent", number(20.0))]);
+    let choice = steps(Who::ByItself, Some(24));
+    let waiting = Standing {
+        at_work: true,
+        interrupted: Some(false),
+        paused: true,
+        last_ago: Some(0),
+        ..GOOD
+    };
+    assert!(choice.after_wait(waiting, &fields));
+    assert_eq!(
+        choice.allows(Asker::Orchard, &Values::new(), &fields, waiting, None),
+        Err(No::Paused)
+    );
+    let retry = |next_in| Standing {
+        last: Some(Last {
+            failed: true,
+            same_version: true,
+            tries: 1,
+            next_in,
+        }),
+        ..waiting
+    };
+    assert!(choice.after_wait(retry(Some(100)), &fields));
+    for blocked in [
+        retry(None),
+        Standing {
+            interrupted: Some(true),
+            ..waiting
+        },
+        Standing {
+            confirmed: false,
+            ..waiting
+        },
+        Standing {
+            acted_on_version: true,
+            ..waiting
+        },
+        Standing {
+            ends_draft: true,
+            ..waiting
+        },
+        Standing {
+            in_a_row: IN_A_ROW,
+            ..waiting
+        },
+        Standing {
+            rests: true,
+            ..waiting
+        },
+        Standing {
+            unplaced: true,
+            ..waiting
+        },
+        Standing {
+            merging: Merging::Held,
+            ..waiting
+        },
+    ] {
+        assert!(!choice.after_wait(blocked, &fields), "{blocked:?}");
+    }
+    assert!(!steps(Who::Owner, None).after_wait(waiting, &fields));
+    assert!(!choice.after_wait(waiting, &of([("percent", number(50.0))])));
+}

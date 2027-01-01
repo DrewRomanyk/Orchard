@@ -3352,6 +3352,10 @@ fn bringing_back_a_finished_change_without_a_rule_still_names_the_result() {
 }
 
 fn restored_change(opens: bool) {
+    restored_under(opens, approval_table::Hold::Paused);
+}
+
+fn restored_under(opens: bool, state: approval_table::Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
@@ -3366,24 +3370,31 @@ fn restored_change(opens: bool) {
     returned::leave_data_out(&host, &task, || {
         host.tap(&pause, &json!({"newest":host.get(&pause)["newest"]}));
     });
+    if state == approval_table::Hold::Now {
+        go_on(&host, &project);
+    }
     let page = returned::back(&host, &task, TWO_CHANGES);
-    returned::checked(&host, &task, &page, if opens { "open" } else { "finish" });
+    if state == approval_table::Hold::Paused || !opens {
+        returned::checked(&host, &task, &page, if opens { "open" } else { "finish" });
+    }
     let after = &page["changes"][1]["afterApproval"];
     let effect = &after["accept"][0];
     if opens {
         assert_eq!(effect["fact"]["kind"], "open", "{effect}");
-        assert_eq!(effect["fact"]["later"], true);
+        assert_eq!(
+            effect["fact"]["later"],
+            state == approval_table::Hold::Paused
+        );
     } else {
         assert_eq!(effect["fact"]["kind"], "finish", "{effect}");
         assert_eq!(effect["fact"]["target"], after["endsWith"]);
     }
     let expected: &[&str] = if opens { &["open"] } else { &[] };
-    approval_table::compare(&desk.place, &host, &task, &page, expected, || {
-        assert!(desk.asked("create").is_empty());
-        host.tap(
-            &format!("/api/projects/{project}/go-on"),
-            &json!({"pause":host.get(&pause)["newest"],"starts":[]}),
-        );
+    approval_table::compare(&desk.place, &host, &task, &page, expected, state, || {
+        if state == approval_table::Hold::Paused {
+            assert!(desk.asked("create").is_empty());
+            state.release(&host, &project);
+        }
         if opens {
             until("the one pull request", || desk.asked("create").len() == 1);
         } else {
@@ -3451,6 +3462,10 @@ fn returning_with_a_new_dependency_shows_what_the_merge_waits_for() {
 }
 
 fn returning_request(case: &str) {
+    request_under(case, approval_table::Hold::Now);
+}
+
+fn request_under(case: &str, state: approval_table::Hold) {
     let desk = Desk::new();
     follows_its_branch(&desk.there, &desk.github);
     works(&desk, "", None);
@@ -3498,9 +3513,15 @@ fn returning_request(case: &str) {
     match case {
         "previousYes" => at_github(&desk, |one| one["extra"] = json!({"auto_merge":true})),
         "afterDraft" => go_on(&host, &project),
-        _ => merges_by_itself(&host, &project),
+        _ => {
+            host.tap(
+                &format!("/api/projects/{project}/rules"),
+                &state.rule(&host, "merge"),
+            );
+        }
     }
     host.tap(&at, &json!({}));
+    state.pause(&host, &project);
     let design = if case == "lower" {
         TWO_CHANGES.replace("```change\nname: data", "```change\nname: first\ntitle: A new base\nstands on: nothing\n```\n\n```change\nname: data")
             .replace("in the data\nstands on: nothing", "in the data\nstands on: first")
@@ -3508,7 +3529,15 @@ fn returning_request(case: &str) {
         TWO_CHANGES.to_owned()
     };
     let page = returned::back(&host, &task, &design);
-    let mut yes = returned::checked(&host, &task, &page, case);
+    let mut yes = if case == "rule" && state != approval_table::Hold::Now {
+        let mut yes = returned::yes(&page);
+        let lines = returned::plan(&host, &task, &page);
+        assert_eq!(lines[0]["fact"]["then"][0]["action"], "merge", "{lines:?}");
+        yes["effects"] = json!([lines[0]["fact"]]);
+        yes
+    } else {
+        returned::checked(&host, &task, &page, case)
+    };
     if case == "rule" {
         let mut old = yes.clone();
         old["effects"][0]["then"] = json!([]);
@@ -3523,7 +3552,7 @@ fn returning_request(case: &str) {
         yes["effects"][0]["then"] = json!([]);
     }
     let check = || {
-        host.tap(&at, &json!({}));
+        state.release_pull(&host, &project, &desk, &at);
         if case == "rule" {
             until("one merge", || desk.merges() == 1);
         } else {
@@ -3537,7 +3566,7 @@ fn returning_request(case: &str) {
         done
     } else {
         let expected: &[&str] = if case == "rule" { &["merge"] } else { &[] };
-        approval_table::compare(&desk.place, &host, &task, &page, expected, check)
+        approval_table::compare(&desk.place, &host, &task, &page, expected, state, check)
     };
     if case == "afterDraft" {
         assert_eq!(host.get(&artifact)["afterDraft"]["still"], false);
