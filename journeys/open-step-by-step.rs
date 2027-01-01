@@ -1271,10 +1271,52 @@ async fn starts_as_shown(menu: &mut Menu, merged: Contains) -> Result<()> {
         let why = if merged == Contains::No {
             Why::NotLive("data is not merged.".into())
         } else {
-            Why::CannotTellLive("nobody can tell whether data is merged.".into())
+            Why::CannotTellLive("data is not merged.".into())
         };
         assert_eq!(next, Next::Stands(why));
         assert!(menu.wrote.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_open_pull_request_is_a_wait_for_a_merge_without_a_warning() -> Result<()> {
+    for everyone in [false, true] {
+        let mut menu = if everyone {
+            three_changes("page").await?
+        } else {
+            named_menu("data", "production", &block(STEPS)).await?
+        };
+        let line = if everyone { 3 } else { 1 };
+        let mut result = String::new();
+        for phase in 0..PHASES.len() {
+            result = menu
+                .desk
+                .accept(&menu.task, (line - 1) * PHASES.len() + phase)
+                .await?;
+        }
+        menu.merge_of_change(line as i64, &result, "open").await?;
+        sqlx::query("UPDATE sendings SET stood='open', merged_as=NULL, merge=NULL WHERE id='open'")
+            .execute(&menu.desk.raw)
+            .await?;
+        menu.desk
+            .store
+            .report(repository(&menu.task, &result, false))
+            .await?;
+        if everyone {
+            menu.tick().await?;
+            menu.later(DAY).await?;
+            menu.later(2 * DAY).await?;
+            assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+            assert_eq!(
+                menu.later(DAY).await?,
+                Next::Stands(Why::CannotTellLive("help is not merged.".into()))
+            );
+            assert_eq!(menu.view().await?.unread_place, None);
+            assert!(menu.desk.plan(&menu.task).await?.done.is_none());
+        } else {
+            starts_as_shown(&mut menu, Contains::CannotTell).await?;
+        }
     }
     Ok(())
 }
@@ -1373,7 +1415,12 @@ async fn everyone_using(input: Input) -> Result<(Menu, String)> {
         "14 days after everyone has it",
         "stays, because support needs it",
     );
-    let mut menu = named_menu("page", "production", &stays).await?;
+    let place = if input == Input::OwnerLive {
+        "ask me"
+    } else {
+        "production"
+    };
+    let mut menu = named_menu("page", place, &stays).await?;
     merge_first_two(&mut menu).await?;
     let help = menu.desk.accept_all(&menu.task).await?;
     if input == Input::Review {
@@ -1397,6 +1444,13 @@ async fn everyone_using(input: Input) -> Result<(Menu, String)> {
             .unwrap(),
     );
     done(menu.desk.by_itself(&wait, &[0]).await?);
+    if input == Input::OwnerLive {
+        let Next::Asks(Ask::IsLive(proof)) = menu.tick().await? else {
+            panic!("the first step needs the owner's answer")
+        };
+        assert_eq!(RolloutView::asked_changes(&proof), ["data", "page"]);
+        done(menu.yes(&menu.asked().await?).await?);
+    }
     menu.tick().await?;
     menu.later(DAY).await?;
     menu.later(2 * DAY).await?;
@@ -1412,6 +1466,89 @@ enum Input {
     Deployment,
     Flag,
     Hold,
+    OwnerLive,
+    OwnerMerge,
+}
+
+#[tokio::test]
+async fn only_the_owner_can_answer_for_the_place_or_take_back_a_merge() -> Result<()> {
+    for input in [Input::OwnerLive, Input::OwnerMerge] {
+        for restart in [false, true] {
+            let (mut menu, wait) = everyone_using(input).await?;
+            let task = menu.task.clone();
+            menu.third_runs = Some(Contains::Yes);
+            menu.look_at_place().await?;
+            menu.tick().await?;
+            let mut after = 0;
+            menu.desk.news(&mut after).await?;
+            if restart {
+                menu.desk.restart().await?;
+                let phases = menu.desk.phases(&task).await?;
+                for change in phases.chunks_exact(PHASES.len()) {
+                    let result = change.last().unwrap().3.as_deref().unwrap();
+                    menu.desk
+                        .store
+                        .report(repository(&task, result, true))
+                        .await?;
+                }
+                menu.look_at_place().await?;
+            }
+            menu.look_at_flag().await?;
+            let case = format!("{input:?} restart={restart}");
+            let starts = async |menu: &Menu| -> Result<bool> {
+                Ok(menu
+                    .desk
+                    .store
+                    .to_start("home")
+                    .await?
+                    .iter()
+                    .any(|one| one.task == wait))
+            };
+            if input == Input::OwnerLive {
+                let Next::Asks(Ask::IsLive(proof)) = menu.tick().await? else {
+                    panic!("{case}: the third change needs its own confirmation")
+                };
+                assert_eq!(RolloutView::asked_changes(&proof), ["data", "page", "help"]);
+                let plan = menu.desk.plan(&task).await?;
+                assert!(!starts(&menu).await?, "{case}");
+                assert!(plan.done.is_none(), "{case}");
+                assert!(
+                    !plan
+                        .words
+                        .iter()
+                        .any(|w| w.point == Point::FlagEveryone && w.fresh),
+                    "{case}"
+                );
+                assert!(menu.desk.news(&mut after).await?.is_empty(), "{case}");
+                done(menu.yes(&menu.asked().await?).await?);
+                menu.tick().await?;
+                menu.look_at_flag().await?;
+            } else {
+                assert!(starts(&menu).await?, "{case}");
+                assert!(menu.desk.plan(&task).await?.done.is_some(), "{case}");
+                done(menu.desk.say(&task, Point::Merged, false).await?.unwrap());
+                menu.look_at_flag().await?;
+                assert!(!starts(&menu).await?, "{case}");
+                assert!(menu.desk.plan(&task).await?.done.is_none(), "{case}");
+                let news = menu.desk.news(&mut after).await?;
+                assert!(
+                    news.iter().any(|one| one.contains("waits again")),
+                    "{case} {news:?}"
+                );
+                done(menu.desk.say(&task, Point::Merged, true).await?.unwrap());
+                menu.look_at_flag().await?;
+            }
+            assert!(starts(&menu).await?, "{case}");
+            let finished = menu.desk.plan(&task).await?.done;
+            assert!(finished.is_some(), "{case}");
+            menu.desk.news(&mut after).await?;
+            menu.desk.restart().await?;
+            menu.look_at_flag().await?;
+            assert_eq!(menu.desk.plan(&task).await?.done, finished, "{case}");
+            assert!(menu.desk.news(&mut after).await?.is_empty(), "{case}");
+        }
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -1513,6 +1650,16 @@ async fn each_flag_input_distinguishes_a_no_from_a_failed_read_even_after_restar
                     }
                 }
                 menu.look_at_flag().await?;
+                if answer == CannotTell && matches!(input, Repository | Review) {
+                    assert_eq!(
+                        menu.view().await?.unread_place,
+                        Some((
+                            "Orchard waits because nobody can tell whether help is merged.".into(),
+                            None
+                        )),
+                        "{case}"
+                    );
+                }
                 let starts = menu
                     .desk
                     .store
