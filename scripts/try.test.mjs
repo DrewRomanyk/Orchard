@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { SHARES } from "./github/mac.mjs";
 import { FLOW, joined, macBusy, placeFor, request, summary } from "./github/whole.mjs";
 import { available, issue } from "./nightly.mjs";
-import { ALONE, BEHIND, EACH, MACS, slots, WHOLES } from "./places.mjs";
+import { ALONE, BEHIND, EACH, slots, WHOLES } from "./places.mjs";
 import { askerOf } from "./github/asks.mjs";
 import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, MOST_MACS, OF_A_CHECK, OF_A_MACS_PART, ofMacs, readWhat, sayEnd, sayWaits, unmetOf, wants, watch } from "./try.mjs";
 
@@ -167,11 +168,12 @@ test("single and whole tries count each other and leave room for a group even be
   assert.equal(placeFor([group(1), ...singles(12)], false), undefined);
   assert.equal(placeFor([group(1), both[0], ...singles(2)], false, "2"), undefined);
   assert.deepEqual(freePlace([group(1), ...both], [[]]), { place: "1" });
-  assert.equal(freePlace([group(1), ...both, tried(4, 1)], [[]]).by, "checks");
+  assert.deepEqual(freePlace([group(1), ...both, ...singles(3)], [[]]), { place: "4" });
+  assert.equal(freePlace([group(1), ...both, ...singles(4)], [[]]).by, "checks");
   assert.equal(freePlace([group(1), group(2)], [[], []]).by, "checks");
-  assert.equal(ofMacs([whole(2, 1, true)]), 5);
+  assert.equal(ofMacs([whole(2, 1, true)]), 2);
   assert.equal(ofMacs(both), 0);
-  assert.equal(ofMacs([group(1), whole(2, 1, true)]), 5);
+  assert.equal(ofMacs([group(1), whole(2, 1, true)]), 4);
 });
 
 test("only the youngest tries needed go together, and only if a job of a check waits longer than a moment", () => {
@@ -227,16 +229,16 @@ test("what the whole of main holds back by itself lacks no computer, and what it
 const flow = readFileSync(join(ROOT, ".github/workflows/try.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
 test("the Macs that play count among the places, and never as more than GitHub gives", () => {
   const mac = (id, status = "in_progress") => ({ id, status, path: ".github/workflows/mac.yml", display_title: "x" });
-  assert.deepEqual([[], [mac(1)], [mac(1), mac(2, "queued")], [mac(1), mac(2), mac(3)], [mac(1, "completed")]].map(ofMacs), [0, 5, 5, 5, 0]);
+  assert.deepEqual([[], [mac(1)], [mac(1), mac(2, "queued")], [mac(1), mac(2), mac(3)], [mac(1, "completed")]].map(ofMacs), [0, 2, 4, 5, 0]);
   const begins = [job("Plan")];
   assert.deepEqual(freePlace([check(1), mac(2)], [begins]), { place: "1" });
   // 11 of a check and 42 of another one that ended its build leave three.
   const others = playingAtOnce(42), both = [check(1), check(2)];
   assert.deepEqual(freePlace(both, [begins, others]), { place: "1" });
-  assert.match(freePlace([...both, mac(3)], [begins, others]).why, /^2 checks and 5 Macs may want 58 of GitHub's 56 computers$/);
-  assert.equal(freePlace([...both, mac(3)], [Array(11).fill(job("a")), others]).isFull, true, "none is free now");
-  const flow = readFileSync(join(ROOT, ".github/workflows/mac.yml"), "utf8");
-  assert.equal(JSON.parse(/share: .*\|\| '(\[.+\])'/.exec(flow)[1]).length, OF_A_MACS_PART);
+  assert.deepEqual(freePlace([...both, mac(3)], [begins, others]), { place: "1" });
+  assert.match(freePlace([...both, mac(3), mac(4)], [begins, others]).why, /^2 checks and 4 Macs may want 57 of GitHub's 56 computers$/);
+  assert.equal(freePlace([...both, mac(3)], [Array(11).fill(job("a")), playingAtOnce(43)]).isFull, true, "none is free now");
+  assert.equal(OF_A_MACS_PART, SHARES.length);
   assert(MOST_MACS <= 5);
 });
 
@@ -859,7 +861,7 @@ test("a whole try reserves room for the queue and yields every Mac, including on
   assert.equal(placeFor([], false, "3"), undefined);
   assert.equal(placeFor([{ path: ".github/workflows/github.yml", event: "push" }], false), undefined);
   assert.equal(placeFor([{ path: ".github/workflows/mac.yml" }], true), undefined);
-  for (const name of ["Group on Mac / others", "Group on Mac again / rust:1/3", "Group on Mac"]) {
+  for (const name of ["Group on Mac / others", "Group on Mac again / rust:1/3", "Group on Mac again / rust", "Group on Mac"]) {
     const busy = (status, job = name) => macBusy(path => path.includes("/jobs") ? { jobs: [{ name: job, status }] } : { workflow_runs: [{ id: 1 }] });
     assert(busy("queued") && busy("in_progress"));
     assert(!busy("completed") && !busy("queued", "Group on Linux / others"));
@@ -904,7 +906,7 @@ test("a whole try has two places, cannot publish and only runs Macs on request",
     assert(file.includes(`      ${part}Limit: \${{ steps.join.outputs.${part}Limit }}\n`));
     assert(file.includes(`      max-parallel: \${{ fromJSON(needs.plan.outputs.${part}Limit) }}\n      matrix:\n        part: \${{ fromJSON(needs.plan.outputs.${part}) }}`));
   }
-  assert.equal(/share: \[(.*)\]/.exec(file)[1].split(", ").length, MACS);
+  assert.deepEqual(/share: \[(.*)\]/.exec(file)[1].split(", "), SHARES);
   assert.match(file, /apples:\n    needs: plan\n    if: inputs.mac/);
   assert.match(file, /env -u GH_TOKEN .*mac.mjs" play/);
   assert.match(file, /while kill -0[^]*free \|\| \{ kill "\$pid"/);

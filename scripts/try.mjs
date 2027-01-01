@@ -211,8 +211,8 @@ function headline(end, code) {
 
 export { OF_A_CHECK };
 export const MOST = SINGLES;
-/** GitHub gives at most five Macs at once for everybody, and they are among those places. One change uses all five. */
-export const MOST_MACS = MACS, OF_A_MACS_PART = MACS;
+/** GitHub gives at most five Macs at once for everybody, and they are among those places. A pair plays each change. */
+export const MOST_MACS = MACS, OF_A_MACS_PART = 2;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
@@ -235,7 +235,7 @@ const isLinux = job => !job.labels?.some(label => label.startsWith("macos-"));
 const isCheck = run => isGroup(run) || isOf("github")(run);
 const waiting = (checks, now) => checks.flat().filter(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000).length;
 /** A group can start its Macs after review. They share the same five places with all other Mac jobs. */
-export const ofMacs = runs => runs.some(run => isGroup(run) || isOf("mac")(run) || isOf("whole")(run) && run.display_title?.includes(" with Mac in place ")) ? MOST_MACS : 0;
+export const ofMacs = runs => Math.min(MOST_MACS, OF_A_MACS_PART * runs.filter(run => isGroup(run) || isOf("mac")(run) || isOf("whole")(run) && run.display_title?.includes(" with Mac in place ")).length);
 /** Which place a new try may take, or why there is none. `checks` has the Linux jobs of each check in run order. */
 export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   if (waiting(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
@@ -245,7 +245,7 @@ export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   const need = checks.reduce((sum, jobs, at) => sum + wants(jobs, !!open[at] && isGroup(open[at])), ofMain + macs + whole);
   if (need + tries.length < PLACES) return { place };
   // A whole try's limit is not evidence that it has that many computers.
-  const isFull = checks.flat().filter(isPlaying).length + ofMain + (runs.some(isOf("mac")) ? MOST_MACS : 0) + tries.length >= PLACES;
+  const isFull = checks.flat().filter(isPlaying).length + ofMain + ofMacs(runs.filter(isOf("mac"))) + tries.length >= PLACES;
   return { by: "checks", isFull, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${whole > 0 ? " and whole tries" : ""}${macs > 0 ? ` and ${macs} Macs` : ""} may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** Yield one batch, youngest singles first. Give GitHub a moment to reassign places already released, without holding up the rest. */

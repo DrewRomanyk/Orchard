@@ -29,7 +29,7 @@ const stepOf = (told, part) => told.find(one => one.part === part).steps.at(-1);
 const FAILED = { is: "FAIL", said: "test a_guard ... FAILED\n\nfailures:\n    a_guard\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored" };
 
 test("what all Macs say together passes in the words that merge.mjs reads, and names GitHub's Macs", () => {
-  assert.deepEqual(says(good()), ["success", "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs"]);
+  assert.deepEqual(says(good()), ["success", "Passed the Mac's part: 28 tests, 1 skipped, in 12 min, on GitHub's Macs"]);
 });
 
 test("without any part, or with one that was cut, came twice, ran something else or that nobody asked for, there is no result", () => {
@@ -46,31 +46,29 @@ test("without any part, or with one that was cut, came twice, ran something else
   assert.equal(says(good(), { ...plan, commit: OLD })[0], "error");
   assert.deepEqual(says([], null), ["error", "No result: no Mac said anything, on GitHub's Macs"]);
   const lost = good();
-  stepOf(lost, "rust:2/3").share.ran.pop();
+  stepOf(lost, "rust").share.ran.pop();
   assert.match(says(lost)[1], /^No result: no part ran 1 of 10 tests of "Rust: the Mac's part", such as /);
   // GitHub refuses a status with more letters, and then nobody would read why.
   const long = good();
   for (const { steps } of long) for (const { share } of steps) if (share) [share.all, share.ran] = [share.all, share.ran].map(tests => tests.map(one => `${one}${"_long".repeat(20)}`));
-  stepOf(long, "rust:2/3").share.ran.pop();
+  stepOf(long, "rust").share.ran.pop();
   const [state, why] = says(long);
   assert.deepEqual([state, why.length, why.endsWith("…, on GitHub's Macs")], ["error", 139, true], why);
 });
 
 test("a test that GitHub's Mac cannot try is named with the pass, so that somebody can play it elsewhere", () => {
   const told = good(), [one, two] = UNPROTECTED, lineOf = (test, why = WITHOUT) => `${RUST}, ${test.split(" ")[1]}. ${why}`;
-  for (const [part, ...its] of [["rust:1/3", one, two], ["rust:3/3", one]]) {
-    stepOf(told, part).share.untried.push(...its);
-    told.find(one => one.part === part).leftOut.push(...its.map(test => lineOf(test)));
-  }
-  assert.deepEqual(says(told), ["success", "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs. Not tried there: 2 of them"]);
+  stepOf(told, "rust").share.untried.push(one, two, one);
+  told.find(one => one.part === "rust").leftOut.push(...[one, two].map(test => lineOf(test)));
+  assert.deepEqual(says(told), ["success", "Passed the Mac's part: 28 tests, 1 skipped, in 12 min, on GitHub's Macs. Not tried there: 2 of them"]);
   const { status, stdout, asked, summary } = runs(["say"], { told });
   assert.equal(status, 0);
   for (const text of [stdout, summary]) assert.match(text, /^Not tried there\..*owner's Mac:\n {2}killed-host what_hides_\w+\n {2}process hidden::what_surely_\w+\nCommit a{40}$/m);
   assert.match(asked.at(-1), /Not tried there: 2 of them"/);
   // Whatever else could not be tried is no pass, and neither is one of these for another reason, or a step that is none of Rust.
   for (const [spoil, name] of [
-    [its => stepOf(its, "rust:2/3").share.untried.push("claude_commands a_guard"), "claude_commands a_guard"],
-    [its => stepOf(its, "rust:2/3").share.untried.push("process a_guard"), "process a_guard"], [its => its[1].leftOut.push(lineOf("process a_guard")), `${RUST}, a_guard`],
+    [its => stepOf(its, "rust").share.untried.push("claude_commands a_guard"), "claude_commands a_guard"],
+    [its => stepOf(its, "rust").share.untried.push("process a_guard"), "process a_guard"], [its => its[1].leftOut.push(lineOf("process a_guard")), `${RUST}, a_guard`],
     [its => its[1].leftOut.push(lineOf(one, "Not tried: there is no network")), `${RUST}, ${one.split(" ")[1]}`], [its => its.at(-1).leftOut.push(`Script: what a Mac does otherwise. ${WITHOUT}`), "Script: what a Mac does otherwise"],
     [its => its.find(one => one.part === "small").steps[0].said += "\nskipped 'NOT TRIED: there is no tmux'", "Repository"],
   ]) {
@@ -79,29 +77,29 @@ test("a test that GitHub's Mac cannot try is named with the pass, so that somebo
     const [state, why] = says(its), whole = `No result: not tried there: ${name}`;
     assert.deepEqual([state, why], ["error", `${whole.length <= 118 ? whole : `${whole.slice(0, 118)}…`}, on GitHub's Macs`]);
   }
-  Object.assign(stepOf(told, "rust:2/3"), FAILED);
+  Object.assign(stepOf(told, "rust"), FAILED);
   assert.deepEqual(says(told), ["failure", "Failed: a_guard, on GitHub's Macs"]);
 });
 
 test("a red one names its test, also beside a part that is missing or was cut", () => {
   for (const spoil of [told => told, told => told.filter(one => one.part !== "pages"), (told) => { told[0].isStopped = true; return told; }]) {
     const told = good();
-    Object.assign(stepOf(told, "rust:2/3"), FAILED);
+    Object.assign(stepOf(told, "rust"), FAILED);
     assert.deepEqual(says(spoil(told)), ["failure", "Failed: a_guard, on GitHub's Macs"]);
   }
   // A step that was cut says nothing of the commit, but a test that failed before that does.
-  const cut = good(), its = cut.find(one => one.part === "rust:2/3");
+  const cut = good(), its = cut.find(one => one.part === "rust");
   its.isStopped = true;
   Object.assign(its.steps[0], { is: "FAIL", said: "it was cut" });
-  assert.deepEqual(says(cut), ["error", "No result: rust:2/3 was stopped, on GitHub's Macs"]);
+  assert.deepEqual(says(cut), ["error", "No result: rust was stopped, on GitHub's Macs"]);
   Object.assign(its.steps[0], FAILED);
   assert.equal(says(cut)[0], "failure");
   // Beside it something of the network broke, and neither says anything of the commit.
-  const both = good(), lost = both.find(one => one.part === "rust:2/3");
+  const both = good(), lost = both.find(one => one.part === "rust");
   lost.isStopped = true;
   Object.assign(lost.steps[0], { is: "FAIL", said: "it was cut" });
   Object.assign(stepOf(both, "lint"), { is: "FAIL", said: "error: failed to download `a`" });
-  assert.deepEqual(says(both), ["error", "No result: rust:2/3 was stopped, on GitHub's Macs"]);
+  assert.deepEqual(says(both), ["error", "No result: rust was stopped, on GitHub's Macs"]);
   // A step without tests that failed in a part of its own did fail.
   Object.assign(stepOf(both, "lint"), { is: "FAIL", said: "error: it is wrong" });
   assert.deepEqual(says(both), ["failure", "Failed: Rust: lint, on GitHub's Macs"]);
@@ -118,37 +116,37 @@ test("a test that may leave something out there and is gone, or gives another re
 });
 
 test("what a test failed with counts also if its Mac ended before the part could say how it went", () => {
-  const LINE = `So far: ${RUST} failed, first with process a_guard. The rest still runs.`, begun = [{ commit: SHA, part: "rust:2/3", line: LINE }], without = good().filter(one => one.part !== "rust:2/3");
+  const LINE = `So far: ${RUST} failed, first with process a_guard. The rest still runs.`, begun = [{ commit: SHA, part: "rust", line: LINE }], without = good().filter(one => one.part !== "rust");
   const ends = (told, soFar) => (({ state, says }) => [state, says])(end(told, plan, soFar)), RED = ["failure", "Failed: process a_guard, on GitHub's Macs"];
   assert.deepEqual(ends(without, begun), RED);
-  assert.deepEqual(ends(without, []), ["error", "No result: rust:2/3 is missing, on GitHub's Macs"]);
-  assert.deepEqual(ends(without, [{ ...begun[0], commit: OLD }]), ["error", "No result: rust:2/3 is missing, on GitHub's Macs"]);
+  assert.deepEqual(ends(without, []), ["error", "No result: rust is missing, on GitHub's Macs"]);
+  assert.deepEqual(ends(without, [{ ...begun[0], commit: OLD }]), ["error", "No result: rust is missing, on GitHub's Macs"]);
   // One that was stopped can lack what it had seen. One that came to its end lacks nothing.
   const stopped = good();
-  stopped.find(one => one.part === "rust:2/3").isStopped = true;
+  stopped.find(one => one.part === "rust").isStopped = true;
   assert.deepEqual(ends(stopped, begun), RED);
   assert.equal(ends(good(), begun)[0], "success");
   assert.deepEqual(ends(good().filter(one => one.part !== "pages"), begun), ["error", "No result: pages is missing, on GitHub's Macs"]);
   assert.equal(JSON.parse(runs(["say"], { told: without, begun }).asked.at(-1)).state, "failure");
 });
 
-test("a build that failed on any Mac is told, and one without room on the disk is no result", () => {
-  for (const at of [0, 1, 2]) {
-    const share = SHARES[at], told = good().filter(one => one.part !== share), build = { ...told.find(one => one.part === "build") };
+test("a failed build counts even alongside a duplicate report, and one without room on the disk is no result", () => {
+  for (const duplicate of [false, true]) {
+    const told = good().filter(one => one.part !== "rust"), build = { ...told.find(one => one.part === "build") };
     build.steps = [{ ...build.steps[0], is: "FAIL", said: "error: it does not compile" }];
-    const its = at === 0 ? told.map(one => one.part === "build" ? build : one) : [...told, build];
-    assert.deepEqual(says(its), ["failure", "Failed: Rust: build the Mac's part, on GitHub's Macs"], share);
+    const its = duplicate ? [...told, build] : told.map(one => one.part === "build" ? build : one);
+    assert.deepEqual(says(its), ["failure", "Failed: Rust: build the Mac's part, on GitHub's Macs"]);
     build.steps[0].said = "error: No space left on device (os error 28)";
     assert.equal(says(its)[0], "failure", "some tests play a full disk");
     build.isFull = true;
-    assert.deepEqual(says(its), ["error", "No result: the disk was full, on GitHub's Macs"], share);
+    assert.deepEqual(says(its), ["error", "No result: the disk was full, on GitHub's Macs"]);
     // It excuses nothing on another Mac, not even a test that plays a full disk.
     Object.assign(stepOf(its, "pages"), { ...FAILED, said: `No space left on device\n${FAILED.said}` });
-    assert.deepEqual(says(its), ["failure", "Failed: a_guard, on GitHub's Macs"], share);
+    assert.deepEqual(says(its), ["failure", "Failed: a_guard, on GitHub's Macs"]);
   }
   // Two builds broke, and only one of them by the network.
   for (const order of [[0, 1], [1, 0]]) {
-    const told = good().filter(one => !["build", "rust:1/3", "rust:2/3"].includes(one.part)), build = good().find(one => one.part === "build");
+    const told = good().filter(one => !["build", "rust"].includes(one.part)), build = good().find(one => one.part === "build");
     const both = ["error: failed to download `a`", "error: it does not compile"].map(said => ({ ...build, steps: [{ ...build.steps[0], is: "FAIL", said }] }));
     const { state, bad } = end([...told, ...order.map(at => both[at])]);
     assert.deepEqual([state, bad.map(one => one.said.includes("compile"))], ["failure", [true, false]]);
@@ -156,8 +154,9 @@ test("a build that failed on any Mac is told, and one without room on the disk i
   }
 });
 
-test("the Macs of a change play all kinds of steps that there are, and each builds what it tests", () => {
-  assert.deepEqual(SHARES.map(one => partsOf(one, plan)), [["build", "rust:1/3"], ["build", "rust:2/3"], ["build", "rust:3/3"], ["small", "pages"], ["lint"]]);
+test("two Macs play every step with a single Rust build", () => {
+  assert.deepEqual(SHARES, ["rust", "others"]);
+  assert.deepEqual(SHARES.map(one => partsOf(one, plan)), [["build", "rust"], ["small", "lint", "pages"]]);
   assert.deepEqual(partsOf("others", planOf([...NAMES, "Rust: Orchard as a service"])).at(-1), "service", "one that comes later is there too");
 });
 
@@ -166,7 +165,7 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   assert.match(head, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}commit:\n/m);
   assert.doesNotMatch(flow, /pull_request|push:|schedule|secrets\.|write-all/);
   assert.match(head, /^permissions:\n {2}contents: read\n(?=\S)/m);
-  assert.match(head, /^  workflow_call:\n    inputs:\n      division:\n        type: string\n      round:/m);
+  assert.match(head, /^  workflow_call:\n    inputs:\n      mac_pair:\n        type: string\n      division:\n        type: string\n      round:/m);
   assert.match(head, /^  BASE: \$\{\{ inputs.parent \|\| github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
   assert.match(head, /^  JUDGE: \$\{\{ inputs.judge \|\| github.event.merge_group.base_sha \|\| github.sha \}\}$/m);
   assert.match(head, /^  COMMIT: \$\{\{ github.event.merge_group.head_sha \|\| inputs.commit \}\}$/m);
@@ -187,10 +186,18 @@ test("only main's own workflow says it, begun by hand, and what runs a commit ca
   assert.match(play, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/github\/mac\.mjs" play "\$SHARE"\n/);
   assert.match(play, /git worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$JUDGE"\n/);
   const matrix = /share: \$\{\{ fromJSON\((.+)\) \}\}/.exec(play)[1];
-  const shares = (event_name, division) => JSON.parse(new Function("github", "inputs", `return ${matrix}`)({ event_name }, { division }));
+  const shares = (event_name, division, mac_pair) => JSON.parse(new Function("github", "inputs", `return ${matrix}`)({ event_name }, { division, mac_pair }));
   assert.deepEqual(shares("workflow_dispatch"), SHARES);
-  assert.deepEqual(shares("merge_group", "group"), SHARES);
-  assert.deepEqual(shares("merge_group", ""), SHARES.slice(0, 4));
+  assert.deepEqual(shares("merge_group", "group", "yes"), SHARES);
+  const old = ["rust:1/3", "rust:2/3", "rust:3/3", "others"];
+  for (const marker of [undefined, "", "no"]) assert.deepEqual(shares("merge_group", "group", marker), [...old, "lint"]);
+  assert.deepEqual(shares("merge_group", ""), old);
+  const queue = readFileSync(new URL("../../.github/workflows/queue.yml", import.meta.url), "utf8");
+  assert(queue.includes("      mac_pair: ${{ steps.ask.outputs.mac_pair }}\n"));
+  for (const job of ["mac", "second"]) {
+    const block = queue.split(`\n  ${job}:\n`)[1].split(/\n  \w+:/)[0];
+    assert(block.includes("      mac_pair: ${{ needs.review.outputs.mac_pair }}\n"));
+  }
 });
 
 test("each attempt only reads what it wrote itself, and no job of a change stands behind five Macs for ever", () => {
@@ -249,9 +256,9 @@ test("the last job writes one status to exactly this commit, with its own addres
   const { status, asked, output } = runs(["say"], { told: good() });
   assert.deepEqual([status, output], [0, "said=yes\n"]);
   assert.deepEqual([asked.slice(0, 6), asked.length, JSON.parse(asked[7])], [["api", `repos/a/b/statuses/${SHA}`, "--silent", "--method", "POST", "--input"], 8,
-    { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
+    { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 1 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
   const red = good();
-  Object.assign(stepOf(red, "rust:1/3"), FAILED);
+  Object.assign(stepOf(red, "rust"), FAILED);
   const base = "b".repeat(40), branch = "c".repeat(40), env = { GITHUB_EVENT_NAME: "merge_group", BASE: base, JUDGE: base };
   const group = runs(["say"], { told: red, env, gh: `case "$2" in */git/commits/*) echo '{"parents":[{"sha":"${base}"},{"sha":"${branch}"}]}' ;; esac` });
   assert.deepEqual(group.asked.filter(one => one.includes("/statuses/")), [`repos/a/b/statuses/${SHA}`, `repos/a/b/statuses/${branch}`]);
@@ -278,9 +285,9 @@ test("the last job writes one status to exactly this commit, with its own addres
   for (const [half, state] of [["lint.json", "failure"], ["plan-others.json", "error"]]) assert.equal(runs(["say"], { told: red, half }).state, state);
   assert.match(runs(["say"], { told: good(), half: "lint.json" }).asked[7], /No result: lint is missing/);
   // What failed stands at the end of the log, however much the others said.
-  Object.assign(stepOf(red, "rust:3/3"), { said: `${"x".repeat(300_000)}\n${stepOf(red, "rust:3/3").said}` });
-  stepOf(red, "rust:1/3").said = stepOf(red, "rust:1/3").said.replace("\n\nfailures", "\nleft is not right\n\nfailures");
-  assert.match(runs(["say"], { told: red }).stdout.slice(-3_000), /\nWhat ran: the Mac's part, [^]*\nFAIL .* {2}Rust: the Mac's part, 1 of 3\n[^]*left is not right/);
+  stepOf(red, "pages").said += "x".repeat(300_000);
+  stepOf(red, "rust").said = stepOf(red, "rust").said.replace("\n\nfailures", "\nleft is not right\n\nfailures");
+  assert.match(runs(["say"], { told: red }).stdout.slice(-3_000), /\nWhat ran: the Mac's part, [^]*\nFAIL .* {2}Rust: the Mac's part\n[^]*left is not right/);
   // If GitHub does not take it, it hears the same again, and after that from the next step of the workflow. So a red one does not become one that may run again.
   const lost = runs(["say"], { told: red, gh: "exit 1" }), late = runs(["say"], { told: red, gh: '[ -e tried ] || { touch tried; exit 1; }' });
   assert.deepEqual([lost.status, lost.output, lost.asked.length / 8, JSON.parse(lost.left), lost.stdout.match(/^waits \d+$/gm)], [1, "", 4, JSON.parse(lost.asked[7]), ["waits 5", "waits 20", "waits 60", "waits 0"]]);
@@ -303,21 +310,22 @@ test("the last job writes one status to exactly this commit, with its own addres
 
 test("a Mac plays its share of the commit without the job's token, and tells the plan and one build that is good", () => {
   const partsPlayed = one => one.played.slice(1).map(({ args }) => args[args.indexOf("--part") + 1]);
-  const [first, second, , others, lint] = SHARES.map(one => runs(["play", one], { its: null, env: { SHARE: one } }));
-  assert.deepEqual([first, second, others, lint].map(one => [one.status, partsPlayed(one), one.told]), [
-    [0, ["build", "rust:1/3"], ["build-rust-1-3.json", "plan-rust-1-3.json", "rust-1-3.json"]], [0, ["build", "rust:2/3"], ["plan-rust-2-3.json", "rust-2-3.json"]], [0, ["small", "pages"], ["pages.json", "plan-others.json", "small.json"]], [0, ["lint"], ["lint.json", "plan-lint.json"]]]);
+  const [first, others] = SHARES.map(one => runs(["play", one], { its: null, env: { SHARE: one } }));
+  assert.deepEqual([first, others].map(one => [one.status, partsPlayed(one), one.told]), [
+    [0, ["build", "rust"], ["build.json", "plan-rust.json", "rust.json"]],
+    [0, ["small", "lint", "pages"], ["lint.json", "pages.json", "plan-others.json", "small.json"]]]);
   assert(others.plan.began > plan.began);
-  for (const { args, env } of [...first.played, ...others.played, ...lint.played]) {
+  for (const { args, env } of [...first.played, ...others.played]) {
     assert(args.includes("--mac"));
     assert.deepEqual(env.filter(name => /^(GITHUB_|GH_|RUNNER_|CI$|COMMIT$|SHARE$)/.test(name)), []);
   }
   // What did not build is not tested, and a red share hides no other.
   const unbuilt = runs(["play", SHARES[0]], { its: null, check: 'if (value("--part") === "build") process.exitCode = 1;' }), red = runs(["play", "others"], { its: null, check: 'if (value("--part") === "small") process.exitCode = 1;' });
-  assert.deepEqual(runs(["play", SHARES[1]], { its: null, check: 'if (value("--part") === "build") process.exitCode = 1;' }).told, ["build-rust-2-3.json", "plan-rust-2-3.json"]);
+  assert.deepEqual(unbuilt.told, ["build.json", "plan-rust.json"]);
   // Where it ends the disk can be full, and only that Mac knows it.
   const full = changed("fs", "it.statfsSync = () => ({ bavail: 0, bsize: 1 })");
   const fails = 'if (value("--part") === "small") process.exitCode = 1;', isFull = env => runs(["play", "others"], { its: null, check: fails, env }).small.isFull;
   assert.deepEqual([isFull(full), isFull({})], [true, undefined]);
-  assert.deepEqual([unbuilt, red].map(one => [one.status, partsPlayed(one)]), [[1, ["build"]], [1, ["small", "pages"]]]);
+  assert.deepEqual([unbuilt, red].map(one => [one.status, partsPlayed(one)]), [[1, ["build"]], [1, ["small", "lint", "pages"]]]);
   assert.deepEqual([runs(["play", "rust:1/4"])].map(one => [one.status, one.played]), [[1, []]]);
 });

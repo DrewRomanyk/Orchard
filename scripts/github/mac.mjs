@@ -1,13 +1,13 @@
 // Plays the Mac's part of a commit on GitHub's own Macs, for .github/workflows/mac.yml. `node scripts/merge.mjs mac <number> --at-github` starts it.
 //
-//   node scripts/github/mac.mjs play <share>    on one of the Macs, in the copy of the commit: a share of the tests in Rust such as rust:1/3, or the others
+//   node scripts/github/mac.mjs play <share>    on one of the Macs, in the copy of the commit: all tests in Rust, or all other checks
 //   node scripts/github/mac.mjs say             in the last job: joins what all of them say, and writes the status `Mac` to that commit
 //
 // Both are always the scripts of `main`, whatever the commit has. `say` runs nothing of the commit, and what the Macs left is only data to it.
 // A part that is missing, was cut or ran another commit is no pass, see `gaps`, and a red one names its tests, see macs-part.mjs.
 // docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as path } from "node:path";
 import { createInterface } from "node:readline";
@@ -19,10 +19,10 @@ import { failedByThemselves, failedSoFar, whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
 const OTHERS = "others";
-/** What each Mac of a change plays. Each builds the tests of Rust itself, because the others would only wait for the one that does it. */
-export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS, "lint"];
-/** Which parts of check.mjs these are, in this order. The plan names what there is beside Rust. */
-export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust", "lint"].includes(kind)) : share === "lint" ? ["lint"] : ["build", share];
+/** One build for all Rust tests leaves room for two changes at once on GitHub's five Macs. */
+export const SHARES = ["rust", OTHERS];
+/** The plan names everything besides the Rust build and tests, including lint. */
+export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust"].includes(kind)) : ["build", "rust"];
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
 /**
@@ -47,8 +47,7 @@ const notAllowed = (told, untried) => untried.find(one => !UNPROTECTED.includes(
 /** How all of it ended, in the words of the owner's Mac. `told` has what each part put down, and `soFar` what one had seen fail before it ended. */
 export function result({ plan, told, soFar = [], commit, seconds }) {
   if (!plan) return { state: "error", says: `No result: no Mac said anything${WHERE}`, bad: [], untried: [], log: "" };
-  // The build stands once in it, and each Mac needs its own.
-  const wanted = [...new Set(SHARES.flatMap(share => partsOf(share, plan)))], [wrong] = gaps({ plan, told, commit, wanted });
+  const wanted = SHARES.flatMap(share => partsOf(share, plan)), [wrong] = gaps({ plan, told, commit, wanted });
   // What only broke did so on one Mac, by what stopped, filled or cut off that one. It excuses nothing on another.
   const broken = [], its = told.filter(one => one.commit === commit).map(one => ({ ...one, steps: one.steps.map((step) => {
     const why = step.is === "FAIL" && whyBroke(step, { isFull: one.isFull, cut: one.isStopped ? `${one.part} was stopped` : undefined });
@@ -104,19 +103,17 @@ async function play(share) {
   writeFileSync(plan, JSON.stringify({ ...read(plan), began }));
   for (const part of partsOf(share, read(plan))) {
     // Right to its place, because GitHub ends this too if the time is over.
-    const isBuild = part === "build", tell = path(TOLD, named(part, ...(isBuild ? [share] : [])));
+    const tell = path(TOLD, named(part));
     // At once, because this Mac can end before the part writes its result, and what failed by then did fail. On a full disk nobody knows that.
     const lines = [], isGood = await check(["--verbose", "--part", part, "--tell", tell], (said) => {
       lines.push(said);
       const line = SO_FAR.test(said) ? said : firstOf(lines);
       if (line && hasRoom(TOLD)) writeFileSync(path(TOLD, named("so-far", part)), JSON.stringify({ commit, part, line }));
     }) === 0;
-    // The build of the first one speaks for all, but one that failed speaks for itself.
-    if (isBuild && isGood && share !== SHARES[0]) rmSync(tell);
     if (isGood) continue;
     process.exitCode = 1;
     if (!hasRoom(TOLD)) for (const has of whole(tell)) writeFileSync(tell, JSON.stringify({ ...has, isFull: true }));
-    if (isBuild) return;
+    if (part === "build") return;
   }
 }
 

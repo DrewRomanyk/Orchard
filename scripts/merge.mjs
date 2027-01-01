@@ -513,7 +513,7 @@ function gate(when) {
   }
   if (when === "before") {
     confirm(chain);
-    return appendFileSync(process.env.GITHUB_OUTPUT, `mac=${needsMac ? "yes" : "no"}\ndivision=group\njudge=${chain.judge}\nparent=${parent}\nchain=${JSON.stringify(chain)}\n`);
+    return appendFileSync(process.env.GITHUB_OUTPUT, `mac=${needsMac ? "yes" : "no"}\nmac_pair=yes\ndivision=group\njudge=${chain.judge}\nparent=${parent}\nchain=${JSON.stringify(chain)}\n`);
   }
   const played = (first, next) => {
     const last = !first.outputs.state || first.outputs.state === "error" ? next : first;
