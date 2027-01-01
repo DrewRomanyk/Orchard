@@ -1908,7 +1908,8 @@ async fn forecast(
         tried: last.map(|(_, tried)| tried),
         off: may_turn_off(row, &flag.digest)?,
     };
-    let step = match orchard_core::rollout::after_pause(&schedule, &given) {
+    let live_confirmed = row.try_get::<Option<&str>, _>("is_live")?.is_some();
+    let step = match orchard_core::rollout::after_pause(&schedule, &given, live_confirmed) {
         Ok(step) => step,
         Err(PauseStop::Owner) => return Ok(FlagForecast::Owner),
         Err(PauseStop::Ended) => return Ok(FlagForecast::Ended),

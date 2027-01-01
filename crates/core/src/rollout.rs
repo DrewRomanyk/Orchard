@@ -1008,16 +1008,25 @@ impl Why {
 
 /// A forecast only. A retry or an unread flag can mask an independent hold in
 /// `next`, so check that hold before looking past a temporary wait.
-pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Result<AfterPause, PauseStop> {
+pub fn after_pause(
+    schedule: &Schedule,
+    given: &Now<'_>,
+    live_confirmed: bool,
+) -> Result<AfterPause, PauseStop> {
     let (at, outcome) = next(schedule, given);
     if let Some(hold) = given.hold {
         Why::Hold(hold).after_pause()?;
     }
-    if at.off
-        || matches!(given.live, Live::OwnerSays(_))
-        || (schedule.runs_in.is_none() && !matches!(given.live, Live::Yes))
-    {
+    if at.off || matches!(given.live, Live::OwnerSays(_)) {
         return Err(PauseStop::Owner);
+    }
+    // A missing merge reading can hide a release the owner already confirmed.
+    if schedule.runs_in.is_none() && !matches!(given.live, Live::Yes) {
+        return Err(if live_confirmed {
+            PauseStop::Unchecked
+        } else {
+            PauseStop::Owner
+        });
     }
     let waits = match outcome {
         Next::Asks(why) => return Err(ask_after_pause(why)),
@@ -1055,13 +1064,15 @@ fn ask_after_pause(why: Ask) -> PauseStop {
         Ask::IsLive(_)
         | Ask::NextStep(_)
         | Ask::LogsFound(_)
-        | Ask::LogsUnknown(_)
         | Ask::Again(_)
-        | Ask::CannotMove
         | Ask::MayTurnOff(_)
         | Ask::CannotTurnOff(_) => PauseStop::Owner,
         // A subsequent observation can clear these without another tap.
-        Ask::Unsure | Ask::MovedByHand(_) | Ask::ChangedByHand => PauseStop::Unchecked,
+        Ask::LogsUnknown(_)
+        | Ask::CannotMove
+        | Ask::Unsure
+        | Ask::MovedByHand(_)
+        | Ask::ChangedByHand => PauseStop::Unchecked,
     }
 }
 

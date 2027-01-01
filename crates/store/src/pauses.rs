@@ -110,7 +110,7 @@ impl AfterPause {
              WHERE w.space=? AND h.project=? AND (w.ended IS NULL OR w.by_news=1)
              AND NOT EXISTS (SELECT 1 FROM workers n WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)")
              .bind(space).bind(project).fetch_all(&mut *tx).await?;
-        let limits = crate::limits::waiting_after_pause(tx, space, project).await?;
+        let limits = crate::limits::waiting_after_pause(tx, space, &tasks).await?;
         for (rows, trigger, cause) in [
             (news, Trigger::Awaited, StartAfterPause::News),
             (limits, Trigger::AfterLimit, StartAfterPause::Limit),

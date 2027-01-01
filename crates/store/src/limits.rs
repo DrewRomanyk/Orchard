@@ -1149,16 +1149,20 @@ async fn read(
     Ok(all)
 }
 
-/// A temporarily unavailable phase is still waiting for its reset.
+/// A sign-in can return after Resume. Only dispatch needs it now.
 pub(crate) async fn waiting_after_pause(
     tx: &mut SqliteConnection,
     space: &str,
-    project: &str,
+    tasks: &BTreeSet<String>,
 ) -> Result<Vec<(String, String, String)>> {
     let mut waits = vec![];
-    for one in follows(tx, space, false).await? {
-        if one.pause_of.as_deref() == Some(project) {
-            waits.push((one.one.task, one.one.phase, one.one.account));
+    for one in read(tx, space, None, None).await? {
+        if !tasks.contains(&one.task) {
+            continue;
+        }
+        match one.next() {
+            NextAfterLimit::GoesOn(_) => waits.push((one.task, one.phase, one.account)),
+            NextAfterLimit::Asks(_) | NextAfterLimit::Taps => continue,
         }
     }
     Ok(waits)

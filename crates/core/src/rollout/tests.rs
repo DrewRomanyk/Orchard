@@ -690,7 +690,7 @@ fn it_goes_nowhere_unless_its_change_runs() {
             let mut ask_me = schedule();
             ask_me.runs_in = None;
             assert!(matches!(
-                after_pause(&ask_me, &given),
+                after_pause(&ask_me, &given, false),
                 Err(PauseStop::Owner)
             ));
             let retry = Now {
@@ -709,9 +709,17 @@ fn it_goes_nowhere_unless_its_change_runs() {
                 Next::Stands(Why::TriesAt(_))
             ));
             assert!(matches!(
-                after_pause(&ask_me, &retry),
+                after_pause(&ask_me, &retry, false),
                 Err(PauseStop::Owner)
             ));
+            for reading in [&given, &retry] {
+                let stop = after_pause(&ask_me, reading, true);
+                if matches!(live, Live::OwnerSays(_)) {
+                    assert!(matches!(stop, Err(PauseStop::Owner)));
+                } else {
+                    assert!(matches!(stop, Err(PauseStop::Unchecked)));
+                }
+            }
             // It was not there, so the time until now does not count.
             assert_eq!((then.share, then.since), (share, NOW));
         }

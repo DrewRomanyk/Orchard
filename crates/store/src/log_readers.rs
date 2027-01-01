@@ -341,7 +341,7 @@ impl Reader {
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
-            return Ok(Err(Stop::Owner(why.into())));
+            return Ok(Err(Stop::Blocked(why.into())));
         }
         if let Some(notice) = self.sign_in_notice {
             return Ok(Err(Stop::Owner(format!(
