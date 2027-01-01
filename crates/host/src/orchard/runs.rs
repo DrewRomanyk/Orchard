@@ -1153,6 +1153,21 @@ impl Orchard {
         self.is_as_agreed_at_limit(worker, account).await?;
         self.needs_no_tap(worker).await?;
         fault::point("asked again");
+        // No newer observation can pass the last check before the guard releases the agent.
+        let observation = self
+            .tools
+            .observation(account)
+            .ok_or_else(not_listening)?
+            .lock()
+            .await;
+        if observation.is_some()
+            || !self.store.still_signed_in(worker).await?
+            || self.tools.who(account).as_ref() != who
+            || self.tools.why_not_start(account).is_some()
+        {
+            let name = self.account(account).await?.name;
+            return Err(Refusal::new(Problem::Blocked, super::check_sign_in(&name)));
+        }
         self.live.can_hear_soon(worker);
         let last = told.clone();
         let go = move || {
@@ -1163,6 +1178,7 @@ impl Orchard {
         let Some((run, events)) = runner(go).await? else {
             return Ok(Started::Stopped);
         };
+        drop(observation);
         fault::point("agent runs");
         if talk.goes_on
             && talk.model.is_none()

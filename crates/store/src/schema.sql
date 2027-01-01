@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
     by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
     choice INTEGER NOT NULL DEFAULT 0,
+    sign_outs INTEGER NOT NULL DEFAULT 0,
+    signed_out INTEGER CHECK (signed_out IN (0, 1)),
+    observed_person TEXT,
     keeps INTEGER CHECK (keeps BETWEEN 1 AND 99),
     PRIMARY KEY (space, id)
 ) STRICT;
@@ -1645,6 +1648,8 @@ CREATE TABLE IF NOT EXISTS runs (
     asked_model TEXT,
     asked_effort TEXT,
     approved_by INTEGER,
+    -- Missing on older runs. Only a matching identity can confirm those.
+    sign_outs INTEGER,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
     -- Why it ended without what it was for, see `Reason` in runs.rs. NULL if the owner or Orchard's

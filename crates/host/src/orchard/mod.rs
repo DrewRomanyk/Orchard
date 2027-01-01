@@ -337,6 +337,10 @@ fn sentence(text: &str) -> String {
     }
 }
 
+fn check_sign_in(name: &str) -> String {
+    format!("{name} signed out. Check who is signed in and tap Continue.")
+}
+
 impl Orchard {
     /// Opens the data and makes the tools known. Nothing runs yet. The caller holds the lock on the
     /// data folder, so there is no other Host.
@@ -717,6 +721,22 @@ impl Orchard {
     }
 
     async fn ask_and_tell(&self, id: &str, when: Ask) -> Reply<()> {
+        let Some(observation) = self.tools.observation(id) else {
+            return Ok(());
+        };
+        let mut pending = match when {
+            Ask::Now => observation.lock().await,
+            _ => match observation.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => return Ok(()),
+            },
+        };
+        if let Some(earlier) = pending.clone() {
+            self.store.observed_person(SPACE, id, earlier).await?;
+            *pending = None;
+            self.everything_changed();
+            self.maybe_free.notify_one();
+        }
         let (orchard, tool, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
         let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
@@ -724,7 +744,9 @@ impl Orchard {
             || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(_))))
         {
             if let Some(sign_in) = sign_in {
+                *pending = Some(sign_in.clone());
                 self.store.observed_person(SPACE, id, sign_in).await?;
+                *pending = None;
             }
             self.everything_changed();
             // The owner may have signed in again.

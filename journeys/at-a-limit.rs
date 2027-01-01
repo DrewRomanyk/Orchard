@@ -3079,3 +3079,25 @@ async fn a_reset_read_for_one_worker_says_nothing_about_its_replacement() -> Res
     assert_eq!(waits.ask(&now.summary.phases[0]), None);
     Ok(())
 }
+
+#[tokio::test]
+async fn waiting_for_a_reset_keeps_the_chosen_sign_in() -> Result<()> {
+    use orchard_store::SignIn;
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    desk.time_goes_by().await?;
+    let found = desk.store.to_go_on("home").await?.remove(0);
+    desk.store
+        .observed_person("home", "codex", SignIn::Out)
+        .await?;
+    assert!(desk.store.to_go_on("home").await?.is_empty());
+    assert!(desk.go_on_as(&found, BOTH).await?.is_err());
+    desk.store
+        .observed_person("home", "codex", SignIn::In(Some("drew".into())))
+        .await?;
+    assert_eq!(desk.go_on().await?.len(), 1);
+    Ok(())
+}

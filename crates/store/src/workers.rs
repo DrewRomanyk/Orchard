@@ -926,6 +926,27 @@ pub(crate) enum Next {
     Refused(Refusal),
 }
 
+async fn same_sign_in(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    sqlx::query_scalar(concat!(
+        "SELECT EXISTS(SELECT 1 FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+        WHERE r.space=? AND r.phase=? AND r.generation=? AND ",
+        crate::beforehand::confirmed_sign_in!("a", "r.signed_in", "r.sign_outs"),
+        ")"
+    ))
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(tx)
+    .await
+}
+
+impl Store {
+    /// A worker can have waited for room since the decision to start it.
+    pub async fn still_signed_in(&self, worker: &Worker) -> Result<bool> {
+        same_sign_in(&mut *self.0.acquire().await?, worker).await
+    }
+}
+
 pub(crate) async fn hand_over(
     tx: &mut SqliteConnection,
     old: &Worker,
@@ -969,6 +990,10 @@ pub(crate) async fn hand_over(
         facts.status,
         Status::Stopped | Status::Continue | Status::Waits
     ) {
+        return Ok(Next::Refused(Refusal::Outdated));
+    }
+    // An approval has its own choice for this step. News and a limit continue the old run.
+    if matches!(asker, Asker::News | Asker::Limit) && !same_sign_in(tx, old).await? {
         return Ok(Next::Refused(Refusal::Outdated));
     }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
@@ -1051,8 +1076,8 @@ pub(crate) async fn insert_worker(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO runs(space,phase,generation,account,publication,base,asked_model,asked_effort)
-        VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO runs(space,phase,generation,account,publication,base,asked_model,asked_effort,sign_outs)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,(SELECT sign_outs FROM accounts WHERE space=?1 AND id=?4))",
     )
     .bind(space)
     .bind(phase)

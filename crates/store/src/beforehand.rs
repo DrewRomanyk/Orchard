@@ -1601,15 +1601,42 @@ async fn select(
 }
 
 /// Only a definite answer. Some tools can confirm sign-in without identifying the person.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignIn {
     Uncertain,
     Out,
     In(Option<String>),
 }
 
+// A matching person proves a return. Without names only the uninterrupted sign-in
+// counts. Scripts have no observations, and older permissions have no count.
+macro_rules! confirmed_sign_in {
+    ($account:literal, $person:literal, $count:literal) => {
+        concat!(
+            "(",
+            $account,
+            ".signed_out IS NOT 1 AND (",
+            $person,
+            "=",
+            $account,
+            ".observed_person OR ",
+            $count,
+            "=",
+            $account,
+            ".sign_outs AND (",
+            $account,
+            ".signed_out IS NULL OR ",
+            $person,
+            " IS ",
+            $account,
+            ".observed_person))) IS TRUE"
+        )
+    };
+}
+pub(crate) use confirmed_sign_in;
+
 impl Store {
-    /// Only accounts holding up a current approval, also when no page is open.
+    /// Accounts whose return can release work, also when no page is open.
     pub async fn waiting_for_sign_in(&self, space: &str) -> Result<BTreeSet<String>> {
         let mut tx = self.0.begin().await?;
         let any: bool = sqlx::query_scalar(
@@ -1633,6 +1660,21 @@ impl Store {
                 }
             }
         }
+        let returning: Vec<String> = sqlx::query_scalar(concat!(
+            "SELECT DISTINCT r.account FROM runs r JOIN accounts a ON a.space=r.space AND a.id=r.account
+            WHERE r.space=? AND r.signed_in IS NOT NULL AND r.generation=(
+                SELECT max(w.generation) FROM workers w WHERE w.space=r.space AND w.phase=r.phase)
+            AND NOT ", confirmed_sign_in!("a", "r.signed_in", "r.sign_outs"),
+            " AND (EXISTS (SELECT 1 FROM news_waits n WHERE n.space=r.space AND n.phase=r.phase
+                AND n.generation=r.generation AND n.by_news=1)
+            OR EXISTS (SELECT 1 FROM after_limits l JOIN limit_choices c ON c.number=l.choice
+                WHERE l.space=r.space AND l.phase=r.phase AND l.generation=r.generation
+                AND l.next IS NULL AND c.ended IS NULL))"
+        ))
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        accounts.extend(returning);
         Ok(accounts)
     }
 
@@ -1640,6 +1682,37 @@ impl Store {
     /// waits. A tool without identities cannot prove a return to the same account.
     pub async fn observed_person(&self, space: &str, account: &str, sign_in: SignIn) -> Result<()> {
         let mut tx = self.write().await?;
+        match &sign_in {
+            SignIn::Uncertain => {}
+            SignIn::Out => {
+                sqlx::query(
+                    "UPDATE accounts SET sign_outs=sign_outs+1, signed_out=1, observed_person=NULL
+                    WHERE space=? AND id=? AND signed_out IS NOT 1",
+                )
+                .bind(space)
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL
+                    AND (account=?2 AND person IS NULL OR onto=?2 AND onto_person IS NULL)",
+                )
+                .bind(space)
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+            }
+            SignIn::In(who) => {
+                sqlx::query(
+                    "UPDATE accounts SET signed_out=0, observed_person=? WHERE space=? AND id=?",
+                )
+                .bind(who)
+                .bind(space)
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
         if let SignIn::In(Some(who)) = &sign_in {
             lost_choice(&mut tx, space, account, Loss::Person(who)).await?;
             sqlx::query(

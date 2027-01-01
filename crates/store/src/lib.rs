@@ -259,7 +259,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 105; // reviews of one commit together
+pub const VERSION: i64 = 111; // continued work and sign-ins
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -576,7 +576,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     let mut older_waits = false;
+    let mut earlier_sign_ins = false;
     let additions = [
+        ("accounts", "sign_outs", "INTEGER NOT NULL DEFAULT 0"),
+        ("accounts", "signed_out", "INTEGER CHECK (signed_out IN (0, 1))"),
+        ("accounts", "observed_person", "TEXT"),
+        ("runs", "sign_outs", "INTEGER"),
         (
             "workers",
             "paused_since_start",
@@ -998,6 +1003,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 own_words::given_before(&mut tx, table).await?;
             }
             older_waits |= column == "paused_since_start";
+            earlier_sign_ins |= (table, column) == ("runs", "sign_outs");
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             never_said_what_was_found |= (table, column) == ("artifacts", "newest_sent");
             if (table, column) == ("sendings", "merge") {
@@ -1228,6 +1234,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "UPDATE plans SET done=done WHERE (space,task) IN (
                 SELECT l.space,l.task FROM artifact_links l JOIN link_access a
                 ON a.space=l.space AND a.link=l.id WHERE a.active)",
+        )
+        .await?;
+    }
+    if earlier_sign_ins {
+        // No earlier record proves continuity for a tool that did not name the person.
+        tx.execute(
+            "UPDATE beforehand_phases AS s SET unidentified=1 FROM beforehand b
+            WHERE b.number=s.number AND b.ended IS NULL AND s.retired=0
+            AND iif(s.agent IS NULL,b.signed_in,s.person) IS NULL",
+        )
+        .await?;
+        tx.execute(
+            "UPDATE limit_choices SET ended='person' WHERE ended IS NULL
+            AND (person IS NULL OR onto_person IS NULL)",
         )
         .await?;
     }

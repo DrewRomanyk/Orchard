@@ -1014,7 +1014,10 @@ async fn read(
 ) -> Result<Vec<Waiting>> {
     let rows = sqlx::query(concat!(
         "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
-            c.ended, c.known_as, c.onto_known_as, c.onto_person,
+            coalesce(c.ended, iif(",
+        crate::beforehand::confirmed_sign_in!("sign", "r.signed_in", "r.sign_outs"),
+        ",NULL,'person')) AS ended,
+            c.known_as, c.onto_known_as, c.onto_person,
             coalesce(a.asks, iif(c.step='lighter' AND ",
         same_model!(),
         ", 'same_model', NULL)) AS asks,
@@ -1043,6 +1046,7 @@ async fn read(
                 WHERE o.space=p.space AND o.task=p.task AND h.line=p.line AND o.at>a.at) AS changed
         FROM after_limits a JOIN limit_choices c ON c.number=a.choice
         JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation
+        JOIN accounts sign ON sign.space=r.space AND sign.id=r.account
         JOIN phases p ON p.space=a.space AND p.id=a.phase
         WHERE a.space=?1 AND a.next IS NULL AND (?2 IS NULL OR p.task=?2)
         AND (?3 IS NULL OR p.id=?3) AND NOT EXISTS (SELECT 1 FROM workers n
