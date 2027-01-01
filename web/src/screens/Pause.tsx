@@ -183,12 +183,12 @@ function Starts({ list }: { list: Then[] }) {
 }
 
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
-function Ends({ project, paused, starts, goesOn, sendings = [] }: { project: Project; paused: Paused } & Pausing) {
+function Ends({ project, paused, starts, goesOn, sendings = [], actions = [] }: { project: Project; paused: Paused } & Pausing) {
   const change = useChange(PLACE);
   // The lists name the accounts, so no tap before those are here.
   const accounts = useAccounts().value;
-  const shown = useShown(accounts && { pause: paused.number, starts, goesOn, sendings }, {
-    pause: "the pause", ...newStarts, sendings: "what Orchard will try to send",
+  const shown = useShown(accounts && { pause: paused.number, starts, goesOn, sendings, actions }, {
+    pause: "the pause", ...newStarts, sendings: "what Orchard will try to send", actions: "what can go ahead without you",
   });
   const agents = atOnce({ starts, goesOn });
   return (
@@ -201,13 +201,20 @@ function Ends({ project, paused, starts, goesOn, sendings = [] }: { project: Pro
           </li>
         ))}
       </ul>}
+      {actions.length > 0 && <ul className="pl-4.5">
+        {actions.map(({ id, about, taskId, title, says }) => (
+          <li key={JSON.stringify([taskId, id, about])}>
+            <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>{" — "}<Inert text={says} />
+          </li>
+        ))}
+      </ul>}
       <Act look="go" change={change} shown={shown} onAct={(was) =>
         void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
           pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
         }, { say: `${project.name} resumed`, focus: MORE })}>
         Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
       </Act>
-      {agents === 0 && sendings.length === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
+      {agents === 0 && sendings.length === 0 && actions.length === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "No agents start right then. What is approved starts as soon as it can." : "No agents start then."}</p>}
     </>
   );
 }

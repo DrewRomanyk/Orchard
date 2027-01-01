@@ -2428,6 +2428,7 @@ pub fn pausing(
         running: at_work(running, tasks, &[]),
         starts,
         goes_on,
+        actions: None,
         sendings: (!sendings.is_empty()).then(|| {
             sendings
                 .into_iter()

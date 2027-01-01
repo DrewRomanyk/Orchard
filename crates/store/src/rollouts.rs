@@ -1403,6 +1403,88 @@ async fn has_yes(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<bool> {
     Ok(needs_since(tx, row, Some(yes)).await?.is_none())
 }
 
+/// The next step still depends on fresh readings. Only an increase and its
+/// log reader wait for Resume. A crossed limit turns the flag off even in a pause.
+pub struct FlagAfterPause {
+    pub id: String,
+    pub shown: String,
+    pub task: String,
+    pub title: String,
+    pub to: f64,
+    pub moves: bool,
+    pub reads: bool,
+}
+
+async fn reader_kept(tx: &mut SqliteConnection, row: &SqliteRow, reader: &Reader) -> Result<bool> {
+    let task = About::Task(row.try_get("task")?);
+    Ok(reader.kept
+        || needs_person::held(tx, row.try_get("space")?, Action::Start, task)
+            .await?
+            .is_some())
+}
+
+pub(crate) async fn after_pause(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    now: i64,
+) -> Result<Vec<FlagAfterPause>> {
+    let rows = sqlx::query(&format!(
+        "{COLUMNS} WHERE r.space=? AND t.project=? AND r.ended IS NULL AND r.is_off=0
+         AND r.task IN (SELECT task FROM held_tasks WHERE space=r.space) ORDER BY r.rowid"
+    ))
+    .bind(space)
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = vec![];
+    for row in &rows {
+        let schedule = schedule_of(row.try_get("schedule")?)?;
+        let at = at_of(row)?;
+        let Some(step) = schedule.after(at.share) else {
+            continue;
+        };
+        if held(tx, row, row.try_get("digest")?).await? != Some(Hold::Project) {
+            continue;
+        }
+        let yes = has_yes(tx, row).await?;
+        let id: String = row.try_get("id")?;
+        let mut moves = yes || !schedule.needs_tap(at.share, needs(tx, row).await?.is_some());
+        let mut reads = false;
+        if !yes
+            && !is(at.share, 0.0)
+            && let Some(logs) = &schedule.logs
+        {
+            if row.try_get::<Option<&str>, _>("found")?.is_some() {
+                continue;
+            }
+            let Some(reader) = Reader::read(tx, space, &id).await? else {
+                continue;
+            };
+            let known = reader
+                .known(tx, (at.share, at.since), logs.most, now)
+                .await?;
+            reads = known.left > 0 && !reader_kept(tx, row, &reader).await?;
+            moves &= reads
+                || known
+                    .last
+                    .is_some_and(|one| matches!(one.says, Says::Clear | Says::Reads));
+        }
+        if reads || moves {
+            all.push(FlagAfterPause {
+                id,
+                shown: on_screen(row)?,
+                task: row.try_get("task")?,
+                title: row.try_get("title")?,
+                to: step.share,
+                moves,
+                reads,
+            });
+        }
+    }
+    Ok(all)
+}
+
 /// A rollout with a step that waited for the owner only because a person opens flags there, whatever else
 /// is in its way now.
 #[derive(Clone, Debug, PartialEq)]
@@ -2027,22 +2109,17 @@ impl Store {
         let mut reading = None;
         // A log reader cannot be started by hand. Give the owner the step instead, before
         // fetching the log. Taking the setting away does not answer that question.
-        if let (Next::Reads(to), Some(reader)) = (&said, &reader) {
-            let task = About::Task(row.try_get("task")?);
-            if reader.kept
-                || needs_person::held(&mut tx, space, Action::Start, task)
-                    .await?
-                    .is_some()
-            {
-                if !reader.kept {
-                    sqlx::query("UPDATE log_readers SET kept=1 WHERE space=? AND rollout=?")
-                        .bind(space)
-                        .bind(looked.rollout)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-                said = Next::Asks(Ask::LogsUnknown(*to));
+        if let (Next::Reads(to), Some(reader)) = (&said, &reader)
+            && reader_kept(&mut tx, &row, reader).await?
+        {
+            if !reader.kept {
+                sqlx::query("UPDATE log_readers SET kept=1 WHERE space=? AND rollout=?")
+                    .bind(space)
+                    .bind(looked.rollout)
+                    .execute(&mut *tx)
+                    .await?;
             }
+            said = Next::Asks(Ask::LogsUnknown(*to));
         }
         if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
             said = Next::Stands(Why::LogsAreFetched);

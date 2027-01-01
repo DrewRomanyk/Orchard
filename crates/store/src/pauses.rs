@@ -1,5 +1,6 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
+use orchard_core::merging::confirmed::{Next, Step};
 use std::collections::BTreeSet;
 
 use orchard_core::{Pace, lead::Skip, needs_person::Action};
@@ -17,6 +18,23 @@ use crate::{
     tasks::project_of,
     values::json,
 };
+
+/// What this project's pause alone keeps from going ahead without another tap.
+#[derive(Default)]
+pub struct AfterPause {
+    pub retries: Vec<crate::SendingView>,
+    pub flags: Vec<crate::FlagAfterPause>,
+    pub openings: Vec<crate::ToCreate>,
+    pub rules: Vec<(String, crate::RuleHere)>,
+    pub confirmed: Vec<(String, String, Step)>,
+}
+
+/// Where an action can run, including the draft and ready forms of a pull request.
+pub struct PauseArtifact {
+    pub id: String,
+    pub kind: crate::OfKind,
+    pub places: Vec<crate::OfKind>,
+}
 
 /// What the owner reads of a run that a pause ended.
 pub const ENDED_BY_PAUSE: &str = "Stopped because you paused its project.";
@@ -168,14 +186,16 @@ impl Store {
         only_paused(&mut *self.0.begin().await?, space, project).await
     }
 
-    /// Ask the same question as the retry, with just this pause lifted. Roll back the
+    /// Ask the same questions as the workers, with just this pause lifted. Roll back the
     /// preview, including any change notices, before showing the answer.
-    pub async fn sendings_after_pause(
+    pub async fn after_pause(
         &self,
         space: &str,
         project: &str,
         pause: i64,
-    ) -> Result<Vec<crate::SendingView>> {
+        artifacts: &[PauseArtifact],
+        now: i64,
+    ) -> Result<AfterPause> {
         let mut tx = self.write().await?;
         let half: Vec<(String, String, i64)> = sqlx::query_as(
             "SELECT s.task, s.id, s.tries FROM sendings s
@@ -188,9 +208,7 @@ impl Store {
         .bind(project)
         .fetch_all(&mut *tx)
         .await?;
-        if half.is_empty() {
-            return Ok(vec![]);
-        }
+        let flags = crate::rollouts::after_pause(&mut tx, space, project, now).await?;
         let ended = sqlx::query(
             "UPDATE pauses SET ended_at=at, ended_by='preview'
              WHERE space=? AND project=? AND number=? AND ended_at IS NULL",
@@ -200,10 +218,39 @@ impl Store {
         .bind(pause)
         .execute(&mut *tx)
         .await?;
-        let mut all = vec![];
+        let mut all = AfterPause::default();
         if ended.rows_affected() == 1 {
+            all.flags = flags;
             for (task, id, tries) in half {
-                all.extend(Self::resume_in(&mut tx, space, &task, (&id, tries)).await?);
+                all.retries
+                    .extend(Self::resume_in(&mut tx, space, &task, (&id, tries)).await?);
+            }
+            all.openings = crate::wishes::due(&mut tx, space, None, None).await?;
+            all.openings.retain(|one| one.project == project);
+            for PauseArtifact { id, kind, places } in artifacts {
+                let here = Self::rules_here_in(&mut tx, space, id, kind, now).await?;
+                all.rules.extend(
+                    here.into_iter()
+                        .filter(|one| one.rule.project == project)
+                        .map(|one| (id.clone(), one)),
+                );
+                if let Some(yes) = crate::confirmed_actions::latest(&mut tx, space, id).await?
+                    && yes.ended.is_none()
+                    && project_of(&mut tx, space, &yes.task).await?.as_deref() == Some(project)
+                {
+                    let at = crate::ReviewAt {
+                        task: &yes.task,
+                        artifact: id,
+                        sending: &yes.sending,
+                        result: &yes.result,
+                        target: &yes.target,
+                        kind,
+                        places,
+                    };
+                    if let Next::Start(step) = yes.next(&mut tx, space, &at, yes.progress).await? {
+                        all.confirmed.push((id.clone(), yes.task, step));
+                    }
+                }
             }
         }
         tx.rollback().await?;

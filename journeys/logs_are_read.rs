@@ -125,6 +125,24 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
 
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest": 0}));
+    let preview = host.get(&pause);
+    let actions = &preview["actions"];
+    assert_eq!(actions.as_array().map(Vec::len), Some(1), "{preview}");
+    assert_eq!(actions[0]["taskId"], task);
+    let says = text(&actions[0]["says"]);
+    assert!(
+        says.contains("50%") && says.contains("read the logs"),
+        "{says}"
+    );
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":preview["newest"],"starts":[]}),
+    );
+
     shop.logs_at(shop.now(), SECRET);
     shop.passes(DAY, 0.01);
     let one = until_share(&shop, &host, &task, 50);

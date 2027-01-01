@@ -246,6 +246,11 @@ impl Schedule {
         })
     }
 
+    /// Even a good reading cannot replace a tap for an unwatched step after the first.
+    pub fn needs_tap(&self, share: f64, kept: bool) -> bool {
+        kept || (share > SAME && self.watch.is_empty())
+    }
+
     /// The first step that is more than this.
     pub fn after(&self, share: f64) -> Option<Step> {
         let mut steps = self.steps.iter();
@@ -837,7 +842,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         }
     }
     let asks_first = given.hold == Some(Hold::NeedsPerson);
-    let needs_tap = asks_first || (at.share > SAME && schedule.watch.is_empty());
+    let needs_tap = schedule.needs_tap(at.share, asks_first);
     let up = |at: At, share| match needs_tap && !at.next {
         true => (at, Next::Asks(Ask::NextStep(share))),
         false => (at, Next::Up(share)),

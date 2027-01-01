@@ -2567,6 +2567,16 @@ fn opening_cases(include: impl Fn(&Value) -> bool) {
         orchard.tap(&path, &body);
         if row["paused"] == true {
             assert!(desk.asked("create").is_empty());
+            let page = orchard.get(&format!("/api/projects/{project}/pause"));
+            let actions = &page["actions"];
+            assert_eq!(actions.as_array().map(Vec::len), Some(1), "{page}");
+            assert_eq!(actions[0]["taskId"], task);
+            assert_eq!(actions[0]["title"], shown["title"]);
+            assert!(
+                text(&actions[0]["says"]).contains("open a pull request"),
+                "{page}"
+            );
+            assert!(text(&actions[0]["says"]).contains("tide/timer"), "{page}");
             go_on(&orchard, &project);
         }
         if offline && opens {

@@ -1131,6 +1131,7 @@ pub fn pausing() -> Pausing {
         ],
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
         sendings: None,
+        actions: None,
     }
 }
 

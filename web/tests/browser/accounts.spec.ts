@@ -209,7 +209,7 @@ test("an agent that a pause holds is not named when its account is allowed, so i
   await expect(row).toContainText("No limit, chosen by you");
   expect(phase.waitsFor!.ended).toBe("You allowed its account without a limit meanwhile.");
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
-  await expect(page.getByRole("region", { name: /paused$/i })).toContainText("Nothing starts then.");
+  await expect(page.getByRole("region", { name: /paused$/i })).toContainText("No agents start then.");
 });
 
 test("an account shows which models its tool offers, and nobody asks before that is opened", async ({ page, orchard }) => {

@@ -158,7 +158,9 @@ pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
-pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
+pub use pauses::{
+    AfterPause, ENDED_BY_PAUSE, PauseArtifact, PauseShown, PauseView, Paused, Running,
+};
 pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, Allows, LeadSetting, NewProject, Settings};
 pub use proposals::{
@@ -176,8 +178,8 @@ pub use results::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
+    AtPlace, FlagAfterPause, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd,
+    RolloutTap, RolloutView, RolloutsOf, WaitingFlag, WatchedFlag, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{

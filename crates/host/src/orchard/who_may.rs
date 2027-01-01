@@ -1233,11 +1233,7 @@ impl Orchard {
             {
                 wanted.push(of);
             }
-            if one.came_back.is_some()
-                || one.needs.is_some()
-                || has_answer
-                || one.access != store::RuleAccess::Allowed
-            {
+            if waits_for_owner(&one) {
                 // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
                 let waits = Unmet::Passes;
                 if one.next_try.is_some()
@@ -1394,6 +1390,13 @@ pub(super) fn who(who: Who) -> WhoMay {
         Who::Worker => WhoMay::Worker,
         Who::ByItself => WhoMay::ByItself,
     }
+}
+
+pub(super) fn waits_for_owner(one: &store::RuleHere) -> bool {
+    one.came_back.is_some()
+        || one.needs.is_some()
+        || one.asked_owner && !one.asks_anew
+        || one.access != store::RuleAccess::Allowed
 }
 
 fn rule_words(mut says: String, asks_to_merge: bool) -> String {

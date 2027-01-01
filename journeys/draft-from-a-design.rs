@@ -990,7 +990,12 @@ fn only_accept_ends_a_draft_right_given_during_a_pause() {
     body["pace"] = now["pace"].clone();
     orchard.tap(&path, &body);
     result(&orchard, &task);
+    let page = format!("/api/projects/{project}/pause");
+    let preview = orchard.get(&page);
+    assert_eq!(preview["actions"][0]["taskId"], task, "{preview}");
+    assert!(text(&preview["actions"][0]["says"]).contains("open a draft pull request"));
     only_accept(&orchard, &task);
+    assert!(orchard.get(&page)["actions"].is_null());
     go_on(&orchard, &project);
     stays_so(&orchard, &desk, &task);
     nothing_left(&desk);

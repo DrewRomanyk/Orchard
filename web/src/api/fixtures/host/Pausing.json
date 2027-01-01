@@ -61,6 +61,15 @@
     ]
   },
   {
+    "actions": [
+      {
+        "about": "result-1",
+        "id": "line-1",
+        "says": "Orchard can open a pull request from menu in cafe/shop.",
+        "taskId": "t-1",
+        "title": "New menu"
+      }
+    ],
     "goesOn": [
       {
         "accountId": "codex",

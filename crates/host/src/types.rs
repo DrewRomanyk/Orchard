@@ -472,6 +472,8 @@ sent! {
         ;
         /// Interrupted sendings that Orchard will try again. Absent when none qualify.
         sendings: Vec<SendingThen>,
+        /// Other work that can go ahead without another tap.
+        actions: Vec<WouldGoOn>,
     }
 
     struct SendingThen {

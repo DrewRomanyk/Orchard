@@ -623,6 +623,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     let mut resumes = pausing();
     resumes.sendings = Some(vec![sending(None)]);
+    resumes.actions = Some(vec![WouldGoOn {
+        id: "line-1".into(),
+        about: "result-1".into(),
+        task_id: "t-1".into(),
+        title: "New menu".into(),
+        says: "Orchard can open a pull request from menu in cafe/shop.".into(),
+    }]);
     add(
         "SendingThen",
         vec![json(&sending(None)), json(&sending(Some(3)))],
