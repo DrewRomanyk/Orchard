@@ -3784,6 +3784,12 @@ finish
         left: taps::table(),
         sent: vec![],
     };
+    let source = orchard.fingerprint(BUILD_A_CHANGE);
+    taps.tap(
+        "POST /api/workflow-copies/:id",
+        "/api/workflow-copies/all",
+        &json!({"base":source,"compared":source,"restore":source}),
+    );
     let work = paid_by_use(&orchard);
     assert_eq!(older["id"], work["id"]);
     let path = format!("/api/accounts/{}/starts", text(&work["id"]));
@@ -6187,4 +6193,90 @@ fn an_older_small_change_keeps_its_workflow_and_its_words() {
     let approved = orchard.tap(&path, &approval(&old));
     assert_eq!(phase(&approved, BUILD)["status"], "ready");
     assert_eq!(approved["design"]["latest"]["text"], text);
+}
+
+#[test]
+fn the_plan_the_list_and_the_tap_use_the_same_workflow_copy() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    host.add_lead(&project);
+    host.tap(&format!("/api/projects/{project}/lead/messages"),&json!({
+        "text":"Make a bell.","accountId":STAND_IN,"signedIn":STAND_IN,"generation":0,"working":false,"newest":0
+    }));
+    let lead = lead_at_work(&place);
+    let supplied = host.fingerprint(BUILD_A_CHANGE);
+    let plan = || {
+        let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+        plan["workflows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == BUILD_A_CHANGE)
+            .unwrap()["fingerprint"]
+            .clone()
+    };
+    let body = |fingerprint: &Value| {
+        json!({"why":"One task.","tasks":[{
+            "key":"bell","title":"Bell","outcome":"It rings.","workflow":BUILD_A_CHANGE,"fingerprint":fingerprint,"waits":[],"brief":{"text":"## Outcome\n\nIt rings.","accept":true}
+        }]})
+    };
+    let send = |fingerprint: &Value| call(&place, &lead, "propose_tasks", &body(fingerprint));
+    let mut before = body(&plan());
+    assert!(
+        before["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("fingerprint")
+            .unwrap()
+            .is_null()
+    );
+    let retry = || told_as(&place, &lead, "propose_tasks", &before, "keep-this-list");
+    let reply = retry().unwrap();
+    let shared = host.tap(
+        "/api/workflow-copies/all",
+        &json!({"base":supplied,"compared":supplied,"restore":supplied}),
+    );
+    assert_eq!(retry().unwrap(), reply);
+    assert!(
+        call(&place, &lead, "propose_tasks", &before)
+            .unwrap_err()
+            .contains("read_plan")
+    );
+    let path = format!("/api/projects/{project}/proposals");
+    let lists = host.get(&path);
+    assert_eq!(lists.as_array().unwrap().len(), 1);
+    assert!(text(&lists[0]["tasks"][0]["workflow"]["stale"]).contains("new list"));
+
+    let save = format!("/api/workflow-copies/{project}");
+    let restored = host.tap(
+        &save,
+        &json!({"base":shared[0]["flow"]["fingerprint"],"compared":supplied,"restore":supplied}),
+    );
+    let first = plan();
+    assert_eq!(first, restored[1]["flow"]["fingerprint"]);
+    let accept = format!("{path}/accept");
+    let yes = |number: &Value| json!({"proposal":number,"base":"main","flags":[],"starts":[],"startsFrom":host.starts_from(&json!({"projectId":project}))});
+    let old = send(&first).unwrap();
+    assert_eq!(
+        host.get(&path)[0]["tasks"][0]["workflow"]["version"],
+        "This project · Version 1"
+    );
+    host.tap(
+        &save,
+        &json!({"base":first,"compared":supplied,"restore":supplied}),
+    );
+    assert!(send(&first).unwrap_err().contains("read_plan"));
+    let stale = host.get(&path)[0]["tasks"][0]["workflow"]["stale"].clone();
+    assert!(text(&stale).contains("new list"));
+    assert!(
+        host.refused(&accept, &yes(&old["proposal"]))
+            .1
+            .contains(text(&stale))
+    );
+    let second = plan();
+    let new = send(&second).unwrap();
+    host.tap(&accept, &yes(&new["proposal"]));
+    assert_eq!(place.rows("SELECT snapshot FROM tasks INTERSECT SELECT snapshot FROM workflow_versions WHERE revision=2").len(),1);
 }

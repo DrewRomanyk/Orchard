@@ -1583,15 +1583,15 @@ impl Store {
 
     /// The workflow, as JSON, that each task keeps which is not over, and how many keep exactly this one. The
     /// texts are long, so only the pages of the workflows ask for them.
-    pub async fn workflows_in_use(&self, space: &str) -> Result<Vec<(String, i64)>> {
+    pub async fn workflows_in_use(&self, space: &str) -> Result<Vec<(String, String, i64)>> {
         let mut tx = self.0.begin().await?;
         let tasks = lines(&mut tx, space, None).await?;
         let is_over = |task: &TaskLine| matches!(task.stage, Stage::Done | Stage::Dropped);
         let open = tasks.iter().filter(|task| !task.archived && !is_over(task));
         let open: Vec<_> = open.map(|task| &task.id).collect();
         sqlx::query_as(
-            "SELECT snapshot, count(*) FROM tasks
-                WHERE space=?1 AND id IN (SELECT value FROM json_each(?2)) GROUP BY snapshot",
+            "SELECT project, snapshot, count(*) FROM tasks
+                WHERE space=?1 AND id IN (SELECT value FROM json_each(?2)) GROUP BY project,snapshot",
         )
         .bind(space)
         .bind(json(&open))

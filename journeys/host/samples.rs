@@ -824,6 +824,7 @@ pub fn news() -> NewsLine {
 
 pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest>) -> Task {
     Task {
+        workflow_version: None,
         checks_choice: None,
         checks_under: None,
         checks_together: None,
@@ -1856,6 +1857,20 @@ pub fn refused(what: FolderKind) -> Refused {
     }
 }
 
+pub fn workflow_copy() -> WorkflowCopy {
+    WorkflowCopy {
+        scope: s("all"),
+        revision: 1,
+        source: s("f"),
+        flow: pack().workflows.remove(0),
+        step_ids: vec!["pack/f/0".into()],
+        target: None,
+        removable: vec![],
+        changes: vec![],
+        blocked: Some(s("Restore the pack.")),
+    }
+}
+
 pub fn workflow_use() -> WorkflowUse {
     WorkflowUse {
         workflow: "engineering/build-a-change".into(),
@@ -2263,6 +2278,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "agent": {"accountId": "a", "asks": asks()}, "was": {"accountId": "codex"}}),
         ),
         (
+            "SaveWorkflow",
+            json!({"requestId":"1","base":"f","compared":"p","restore":"p","steps":[{"id":"pack/f/0","name":"Implement","purpose":"Change it","proof":"Show it","lane":"Build"}]}),
+        ),
+        (
             "SetAccepts",
             json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
             "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
@@ -2659,6 +2678,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         title: s("Export button"),
         outcome: s("Somebody can export a month."),
         workflow: ProposalWorkflow {
+            stale: full.then(|| s("Ask the Lead for a new list.")),
+            version: full.then(|| s("All projects · Version 1")),
             checks_together: full.then(|| vec![s("Verify")]),
             lead_by_hand: full.then(|| vec![s("Build")]),
             id: s("engineering/build-a-change"),

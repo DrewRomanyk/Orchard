@@ -149,6 +149,7 @@ fn the_page_has_the_types_of_the_host() {
     ]
     .concat();
     all.push(declared::<About>(&cfg));
+    all.push(declared::<EditedStep>(&cfg));
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
     all.push(declared::<Again>(&cfg));

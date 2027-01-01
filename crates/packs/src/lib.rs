@@ -29,6 +29,7 @@ pub use kind::{
     Proposed, Seen, ToLook, Tone, is_kind_link, is_plain, json_of, load_kinds, to_json, value_of,
 };
 pub use r#override::{NoFit, parse_override, read_override, rests};
+pub use pack::copy as workflow_copy;
 pub use pack::{
     Accept, Decides, Design, Need, Pack, Skill, Snapshot, Step, Workflow, load_packs, load_places,
 };

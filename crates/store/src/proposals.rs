@@ -139,9 +139,20 @@ impl TryFrom<KeptWait> for LineWait {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackOrigin {
+    Orchard,
+    Folder,
+    Bundle,
+}
+
 /// A workflow as it was when the list was made. Its tasks get exactly this one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
+    /// Absent on lists saved before the source was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PackOrigin>,
     /// What a person reads.
     pub name: String,
     /// The whole of it as JSON.
@@ -232,6 +243,7 @@ pub enum Unfit {
 /// What came of a Lead's list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Proposed {
+    WorkflowChanged,
     /// Its number. It took the place of an earlier one for the same message that was open.
     Open(i64),
     /// It has no tasks, so it takes the place of nothing.
@@ -404,7 +416,28 @@ impl ProposalView {
     }
 }
 
+async fn proposal_receipt(
+    tx: &mut SqliteConnection,
+    lead: &Worker,
+    call: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT number FROM proposals WHERE space=? AND phase=? AND generation=? AND call=?",
+    )
+    .bind(&lead.space)
+    .bind(&lead.phase)
+    .bind(lead.generation)
+    .bind(call)
+    .fetch_optional(tx)
+    .await
+}
+
 impl Store {
+    /// A retry in this run reads only its own receipt, even when today's workflows differ.
+    pub async fn proposed_before(&self, lead: &Worker, call: &str) -> Result<Option<i64>> {
+        proposal_receipt(&mut *self.0.acquire().await?, lead, call).await
+    }
+
     /// The Lead proposes a list for its project. It takes the place of the open one for the same
     /// `message` of the owner, which can be from before this run. A run that read what the owner
     /// wrote has to name one, or a second wish could erase the first. No task exists until the owner
@@ -439,15 +472,7 @@ impl Store {
             tx.commit().await?;
             return Ok(Proposed::Fenced);
         }
-        let before: Option<i64> = sqlx::query_scalar(
-            "SELECT number FROM proposals WHERE space=? AND phase=? AND generation=? AND call=?",
-        )
-        .bind(space)
-        .bind(phase)
-        .bind(generation)
-        .bind(call)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let before = proposal_receipt(&mut tx, lead, call).await?;
         if let Some(before) = before {
             return Ok(Proposed::Open(before));
         }
@@ -478,6 +503,19 @@ impl Store {
         };
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
+        }
+        for line in &list.tasks {
+            if !crate::workflow_versions::still_current(
+                &mut tx,
+                space,
+                &project,
+                &line.workflow,
+                &workflows[&line.workflow].snapshot,
+            )
+            .await?
+            {
+                return Ok(Proposed::WorkflowChanged);
+            }
         }
         // Only here: a list from before this rule can still be accepted as the owner read it.
         let reached = reached_of(&mut tx, space, list, None).await?;
@@ -617,11 +655,21 @@ impl Store {
             Ok(list) => list,
             Err(why) => return Ok(Err(why)),
         };
-        let changed = (shown.workflows.iter())
-            .filter(|(name, _)| list.tasks.iter().any(|line| line.workflow == **name))
-            .find(|(name, then)| workflows.get(*name) != Some(&then.snapshot));
-        if let Some((name, _)) = changed {
-            return Ok(Err(NotAccepted::WorkflowChanged(name.clone())));
+        for line in &list.tasks {
+            let id = &line.workflow;
+            let then = &shown.workflows[id].snapshot;
+            if workflows.get(id) != Some(then)
+                || !crate::workflow_versions::still_current(
+                    &mut tx,
+                    tap.space,
+                    &shown.project,
+                    id,
+                    then,
+                )
+                .await?
+            {
+                return Ok(Err(NotAccepted::WorkflowChanged(id.clone())));
+            }
         }
         let checks: String =
             sqlx::query_scalar("SELECT checks FROM projects WHERE space=? AND id=?")

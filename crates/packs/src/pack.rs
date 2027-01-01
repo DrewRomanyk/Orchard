@@ -1,3 +1,4 @@
+pub mod copy;
 use std::{
     collections::BTreeSet,
     fs, io,

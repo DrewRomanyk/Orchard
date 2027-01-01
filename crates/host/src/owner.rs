@@ -325,6 +325,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         show!("/api/bundles", bundles),
         show!("/api/left-runs", left_runs),
+        show!("/api/workflow-copies", workflow_copies),
+        tap!("/api/workflow-copies/{id}", save_workflow),
         show!("/api/workflow-uses", workflow_uses),
         read(
             "/api/repository",

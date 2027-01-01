@@ -52,12 +52,14 @@ fn workflows() -> BTreeMap<String, Workflow> {
         skills: vec!["review".into()],
     });
     let change = Workflow {
+        origin: None,
         name: "Build a change".into(),
         snapshot: r#"{"version":1}"#.into(),
         phases: phases.into(),
         optional: vec![],
     };
     let unused = Workflow {
+        origin: None,
         name: "Unused".into(),
         snapshot: "{}".into(),
         phases: vec![],
@@ -333,6 +335,7 @@ async fn the_tick_is_for_exactly_the_named_steps_even_when_a_setting_changes() -
         },
     });
     let setting = SetWhoAccepts {
+        fingerprint: "shown",
         workflow: "unused",
         snapshot: "{}",
         lead: None,
@@ -2418,5 +2421,53 @@ async fn a_list_cannot_approve_a_flag_without_showing_its_links() -> Result<()> 
         Ok(Tapped::Refused(Refusal::Schedule(_)))
     ));
     assert_eq!(desk.count().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_concurrent_copy_stops_both_a_proposal_and_its_acceptance() -> Result<()> {
+    for scope in ["all", "project"] {
+        let desk = Desk::open().await?;
+        let lead = desk.lead().await?;
+        let list = says_nothing_of_starts();
+        let number = desk.sends(&lead, "first", &list).await?;
+        let project = if scope == "all" {
+            None
+        } else {
+            Some(desk.project.as_str())
+        };
+        let new = orchard_store::NewWorkflowVersion {
+            workflow: CHANGE,
+            project,
+            base: None,
+            source: "pack",
+            snapshot: r#"{"copy":1}"#,
+        };
+        let before = desk.store.changes("home", None).await?.cursor;
+        done(desk.store.save_workflow(tap(), "first", new).await?);
+        let seen = desk.store.changes("home", Some(before)).await?;
+        assert!(seen.cursor > before);
+        assert_eq!(seen.everything, project.is_none());
+        if let Some(project) = project {
+            assert_eq!(seen.projects, [project]);
+        }
+        assert_eq!(
+            desk.store
+                .propose(&lead, "first", None, &list, &workflows())
+                .await?,
+            Proposed::Open(number)
+        );
+        assert_eq!(
+            desk.store
+                .propose(&lead, "second", None, &list, &workflows())
+                .await?,
+            Proposed::WorkflowChanged
+        );
+        assert_eq!(
+            desk.accepts(tap(), number).await?,
+            Err(NotAccepted::WorkflowChanged(CHANGE.into()))
+        );
+        assert_eq!(desk.count().await?, 0);
+    }
     Ok(())
 }
