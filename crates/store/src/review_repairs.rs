@@ -3,7 +3,7 @@
 
 use super::{Looking, Next, PendingReview, current, may_start, pending};
 use crate::{
-    OfKind, Order, Store, Worker,
+    OfKind, Order, Store, Tap, Worker,
     beforehand::{self, Beforehand},
     holds, initiatives, left_out,
     results::{self, Proposal},
@@ -445,7 +445,7 @@ impl Store {
     /// with its original checks and evidence. Nothing here accepts, publishes or starts.
     pub async fn leave_repair(
         &self,
-        tap: crate::Tap<'_>,
+        tap: Tap<'_>,
         task: &str,
         previous: &str,
         generation: i64,

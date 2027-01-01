@@ -440,7 +440,8 @@ test("leaving a stopped repair brings back the work for a fresh decision", async
   await orchard.open("tasks/t-guide?show=design");
   await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
   const task = mock.task("t-guide");
-  await expect.poll(() => task.phaseDetails.some((one) => one.run)).toBe(true);
+  await expect.poll(() => task.startsItself?.holds).toBe(true);
+  mock.startApproved(task);
   const phase = task.phaseDetails.find((one) => one.run)!;
   phase.status = "stopped";
   Object.assign(phase.run!, { ending: "stopped", endedAt: "2026-02-02T12:00:00Z" });
