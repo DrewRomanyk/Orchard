@@ -383,6 +383,7 @@ impl Trial {
     ) -> Result<()> {
         self.now += later;
         let mut look: Look = outside::Letter::default().look();
+        look.place = Some("tide/timer".into());
         (look.link, look.reading.version) = (Some(ADDRESS.into()), commit.into());
         look.reading.fields.extend(
             [
@@ -1420,5 +1421,60 @@ async fn data_from_before_has_a_yes_that_does_not_count_them() -> Result<()> {
     trial.desk.restart().await?;
     trial.does("Implement", "one").await?;
     assert_eq!(trial.looks(&task, 0).await?, None, "as that yes says");
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepting_or_retrying_by_request_checks_waits_for_the_place() -> Result<()> {
+    for passed in [true, false] {
+        let (mut trial, task) = sent(2).await?;
+        let set = |moved: bool| {
+            sqlx::query("UPDATE artifacts SET place_before=?").bind(moved.then_some("tide/old"))
+        };
+        let of = if passed {
+            trial.sees("sent one", PASSED, MINUTE).await?;
+            trial.sees("sent one", PASSED, SETTLES).await?;
+            Some(trial.store().results_for_checks("home").await?.remove(0))
+        } else {
+            trial
+                .sees_with("sent one", FAILED, MINUTE, Some("the test"), &kind())
+                .await?;
+            None
+        };
+        set(true).execute(&trial.desk.raw).await?;
+        let checks = trial
+            .store()
+            .checks_after_move("home", &trial.artifact().await?)
+            .await?;
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].2 && checks[0].3);
+        assert_eq!(
+            trial.step(&task, 0).await?.request_place_rest,
+            Some("Confirm where it is first.")
+        );
+        if let Some(ref of) = of {
+            assert!(
+                !trial
+                    .store()
+                    .accept_by_checks("home", of, Some(&Touched::default()))
+                    .await?
+            );
+        }
+        trial.waits("the owner has not confirmed the place").await?;
+        set(false).execute(&trial.desk.raw).await?;
+        if passed {
+            assert_eq!(trial.looks(&task, 0).await?, None);
+        } else {
+            let (_, again, repair) = trial.starts().await?;
+            assert!(again);
+            trial.hands_in(&repair, "two", None).await?;
+            trial.check(CheckState::Pass).await?;
+            set(true).execute(&trial.desk.raw).await?;
+            trial.waits("the draft cannot be updated yet").await?;
+            assert!(trial.store().to_create("home").await?.is_empty());
+            set(false).execute(&trial.desk.raw).await?;
+            trial.is_sent(&task, "two").await?;
+        }
+    }
     Ok(())
 }

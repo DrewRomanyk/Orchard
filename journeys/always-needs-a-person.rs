@@ -1112,7 +1112,7 @@ async fn the_lead_asks_again_when_the_sign_in_changed() -> Result<()> {
 }
 
 /// Follow each automatic write to the decision made in its transaction.
-/// A fresh opening has no artifact yet. Acceptance and ordinary starts are local.
+/// A fresh opening has no artifact yet. Ordinary starts and the Lead’s own acceptance are local.
 #[test]
 fn every_automatic_action_at_an_artifact_checks_its_place() {
     let mut ways = BY_ITSELF
@@ -1127,7 +1127,6 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
         "go_on_after_limit",
         "start_lead",
         "accept_as_lead",
-        "accept_by_checks",
     ] {
         assert!(ways.remove(local));
     }
@@ -1147,6 +1146,24 @@ fn every_automatic_action_at_an_artifact_checks_its_place() {
                 ("may_still_merge", "last_permission("),
                 ("last_permission", "place_rest_in("),
             ][..],
+        ),
+        (
+            "checks_accept",
+            &[
+                ("results_for_checks", "is_due("),
+                ("accept_by_checks", "is_due("),
+                ("is_due", "request_checks::holds("),
+            ],
+        ),
+        (
+            "request_checks",
+            &[
+                ("holds", "of_result("),
+                ("of_result", "of_step("),
+                ("holds_next", "of_step("),
+                ("of_step", "now("),
+                ("now", "place_rest_in("),
+            ],
         ),
         (
             "confirmed_actions",

@@ -1396,6 +1396,9 @@ fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
     let (n, of) = (tries.used + 1, tries.allowed);
     match &tries.next {
         Next::Later => {
+            if let Some(why) = phase.request_place_rest {
+                return Some((TryStep::Later, why.into()));
+            }
             let (why, subject) = if phase.confirming_request_checks {
                 (CONFIRMING, "a check")
             } else {
@@ -1634,7 +1637,9 @@ const CONFIRMING: &str = "Orchard looks once more before it goes on.";
 
 fn request_checks(phase: &store::PhaseSummary) -> Option<RequestChecks> {
     Some(RequestChecks {
-        says: if phase.confirming_request_checks {
+        says: if let Some(why) = phase.request_place_rest {
+            why.into()
+        } else if phase.confirming_request_checks {
             format!("The checks of the pull request passed. {CONFIRMING}")
         } else {
             phase.request_checks.words()?
@@ -3785,6 +3790,7 @@ fn phase_item(
                 (Next::Again(no), false) => {
                     format!("{}. The work goes back by itself.", capital(&no.words()))
                 }
+                (Next::Later, _) if let Some(why) = phase.request_place_rest => why.into(),
                 (Next::Later, _) if phase.confirming_request_checks => CONFIRMING.into(),
                 _ => "Its checks run.".into(),
             },
@@ -3813,6 +3819,7 @@ fn phase_item(
             },
             kind: InboxKind::Waiting,
             detail: match task.plan.held {
+                _ if let Some(why) = phase.request_place_rest => why.into(),
                 true => "Orchard looks at its checks once the project goes on.".into(),
                 false if phase.confirming_request_checks => CONFIRMING.into(),
                 false => "Orchard looks at its checks first.".into(),

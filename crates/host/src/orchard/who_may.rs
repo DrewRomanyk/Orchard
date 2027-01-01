@@ -1085,6 +1085,17 @@ impl Orchard {
             let (action, title) = super::behind::review_name(review.action);
             later(review.task, action, title, review.identity);
         }
+        for (task, number, accepts, retries) in
+            self.store.checks_after_move(SPACE, &there.id).await?
+        {
+            let title = match (accepts, retries) {
+                (true, true) => "Use the pull request checks to accept work or retry a failed step",
+                (true, false) => "Use the pull request checks to accept work",
+                (false, true) => "Use the pull request checks to retry a failed step",
+                (false, false) => "Use the pull request checks before starting the next step",
+            };
+            later(task, "request_checks", title, number.to_string());
+        }
         for (task, number) in self.store.drafts_after_move(SPACE, &there.id).await? {
             later(
                 task,
