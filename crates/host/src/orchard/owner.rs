@@ -911,9 +911,13 @@ impl Orchard {
         let place = self.store.place(SPACE, phase).await?;
         match place {
             Some(RunFor::Task { task, .. }) => Ok(task),
-            Some(RunFor::Lead { .. } | RunFor::Thread | RunFor::Logs { .. }) | None => {
-                Err(nothing_here("phase"))
-            }
+            Some(
+                RunFor::Lead { .. }
+                | RunFor::Thread
+                | RunFor::Logs { .. }
+                | RunFor::ReviewRequest { .. },
+            )
+            | None => Err(nothing_here("phase")),
         }
     }
 

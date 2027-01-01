@@ -126,6 +126,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
+                            "updatedAt": "2026-12-02T10:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
@@ -178,6 +180,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T11:00:00Z",
                             "publishedAt": "2026-12-02T11:00:00Z",
+                            "updatedAt": "2026-12-02T11:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
@@ -522,6 +526,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
+                            "updatedAt": "2026-12-02T10:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }

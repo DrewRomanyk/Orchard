@@ -54,6 +54,7 @@ mod request_checks;
 mod requests;
 mod requests_outside;
 mod results;
+mod review_requests;
 mod reviews;
 mod rollouts;
 mod runs;
@@ -166,6 +167,7 @@ pub use results::{
     Attached, CheckShown, Decide, FileShown, Finding, Finished, MOST_EVIDENCE, MOST_SHOWN,
     NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
+pub use review_requests::{ReviewReading, ReviewToAssess};
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
@@ -259,7 +261,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 105; // reviews of one commit together
+pub const VERSION: i64 = 109; // a separate approval to handle reviews of an open draft
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -906,6 +908,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("create_wishes", "line", "TEXT"),
         // A task from before has one line, which no design named.
         ("phases", "place", "INTEGER CHECK (place > 0)"),
+        ("phases", "review_task", "TEXT CHECK (review_task IS NULL OR (project IS NULL AND task IS NULL AND rollout IS NULL AND read_only=1))"),
         ("lines", "name", "TEXT"),
         ("lines", "title", "TEXT"),
         ("lines", "stands_on", "TEXT"),

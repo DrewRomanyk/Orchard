@@ -86,6 +86,8 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         artifacts: vec![],
         skills: vec![],
         logs: None,
+        review_requests: vec![],
+        accepted_summary: None,
     }
 }
 
@@ -708,6 +710,7 @@ impl Orchard {
     pub(super) async fn write_brief(&self, worker: &Worker, only_news: bool) -> Reply<Brief> {
         let standing = self.standing(worker).await?;
         let (project, task) = match &standing.is_for {
+            RunFor::ReviewRequest { task } => return self.brief_with_reviews(worker, task).await,
             RunFor::Logs { rollout } => return self.brief_with_logs(worker, rollout).await,
             RunFor::Task { project, task } => (project, Some(task)),
             RunFor::Lead { project } => (project, None),
@@ -758,6 +761,8 @@ impl Orchard {
                 artifacts: vec![],
                 skills: skill.into_iter().collect(),
                 logs: None,
+                review_requests: vec![],
+                accepted_summary: None,
             });
         };
         let view = self.task_view(task).await?;
@@ -894,6 +899,8 @@ impl Orchard {
             artifacts: self.linked_to(&view, position).await?,
             skills: skills.filter(|skill| !has_read(skill)).collect(),
             logs: None,
+            review_requests: vec![],
+            accepted_summary: None,
         })
     }
 }

@@ -391,7 +391,7 @@ async fn begin(
         RunFor::Lead { project } => For::Lead(project),
         RunFor::Thread => For::Thread,
         // Nobody can write to it, so nobody interrupts it.
-        RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
+        RunFor::ReviewRequest { .. } | RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
     };
     match dispatch(
         tx,
@@ -455,7 +455,7 @@ async fn begin(
             allow_time(tx, &handed.worker).await?;
             handed
         }
-        RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
+        RunFor::ReviewRequest { .. } | RunFor::Logs { .. } => return Ok(Err(Over::Changed)),
         RunFor::Thread => {
             let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
             // The commit that it read so far. Another one would contradict its conversation.

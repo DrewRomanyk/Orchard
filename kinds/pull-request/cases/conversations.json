@@ -96,6 +96,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
@@ -108,6 +110,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
+                            "updatedAt": "2026-12-02T10:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
                             "author": { "__typename": "User", "login": "kim", "databaseId": 101 }
@@ -135,6 +139,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r503",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": null
@@ -162,6 +168,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r504",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
@@ -189,6 +197,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r505",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
@@ -442,6 +452,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
@@ -454,6 +466,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
+                            "updatedAt": "2026-12-02T10:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
                             "author": { "__typename": "User", "login": "kim", "databaseId": 101 }
@@ -481,6 +495,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r503",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": null
@@ -508,6 +524,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r504",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
@@ -535,6 +553,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r505",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "tester", "databaseId": 900 }
@@ -788,6 +808,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r501",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
@@ -800,6 +822,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
+                            "updatedAt": "2026-12-02T10:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
                             "author": { "__typename": "User", "login": "kim", "databaseId": 101 }
@@ -812,6 +836,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r506",
                             "createdAt": "2026-12-02T12:00:00Z",
                             "publishedAt": "2026-12-02T12:00:00Z",
+                            "updatedAt": "2026-12-02T12:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f" },
                             "replyTo": { "fullDatabaseId": "501" },
                             "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
@@ -839,6 +865,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r503",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": null
@@ -866,6 +894,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r504",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "sam", "databaseId": 103 }
@@ -893,6 +923,8 @@
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r505",
                             "createdAt": "2026-12-02T09:00:00Z",
                             "publishedAt": "2026-12-02T09:00:00Z",
+                            "updatedAt": "2026-12-02T09:00:00Z",
+                            "pullRequestReview": null,
                             "originalCommit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
                             "replyTo": null,
                             "author": { "__typename": "User", "login": "tester", "databaseId": 900 }

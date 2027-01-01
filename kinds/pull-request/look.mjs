@@ -25,7 +25,9 @@ const LISTS = {
   threads: (after) => `threads: reviewThreads(first: 100${after}) { ${PAGE} nodes {
     id isResolved isOutdated path line originalLine originalStartLine diffSide
     comments(last: 50) { pageInfo { hasPreviousPage } nodes {
-      fullDatabaseId state isMinimized body url createdAt publishedAt originalCommit { oid } replyTo { fullDatabaseId } author { ${WHO} } } } } }`,
+      fullDatabaseId state isMinimized body url createdAt publishedAt updatedAt
+      pullRequestReview { authorCanPushToRepository author { ${WHO} } }
+      originalCommit { oid } replyTo { fullDatabaseId } author { ${WHO} } } } } }`,
   opinions: (after) => `opinions: latestOpinionatedReviews(first: 100${after}) { ${PAGE} nodes { ${REVIEW} } }`,
   // Everybody who was ever asked. GitHub's own list loses a person with any review, also one that only comments.
   asked: (after) => `asked: timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT], first: 100${after}) { ${PAGE} nodes {
@@ -243,6 +245,20 @@ function drafts(pr, known) {
   return { was_draft: pr.isDraft || readied > 0 || again > 0, drafts_again: again };
 }
 
+// The association on a comment can outlive write access. Only the review supplies the current
+// permission, and only for its own author. Compare the stable IDs, never a display name.
+function requestOn(host, thread) {
+  if (thread.isResolved !== false || thread.isOutdated !== false || thread.comments.pageInfo.hasPreviousPage !== false) return;
+  const comment = thread.comments.nodes.findLast(({ state }) => state !== "PENDING");
+  const review = comment?.pullRequestReview;
+  const by = comment?.author;
+  if (review?.authorCanPushToRepository !== true || review.author?.__typename !== "User" || by?.__typename !== "User"
+    || !Number.isSafeInteger(by.databaseId) || by.databaseId <= 0 || review.author.databaseId !== by.databaseId
+    || comment.isMinimized !== false || !comment.updatedAt || !comment.fullDatabaseId
+    || comment.body.length > 16_000 || unmark(comment.body) !== comment.body) return;
+  return { entry: `line-${comment.fullDatabaseId}`, writer: `${host}/${by.databaseId}`, updated: comment.updatedAt };
+}
+
 /** `room` is how many bytes Orchard takes for this one. `why` is whether somebody wants to read what the failed checks said. */
 export async function look(host, id, room, follow = [], settings, checkHold, why = false) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
@@ -291,6 +307,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     awaited: (pr.reviewRequests?.nodes ?? []).map(({ asCodeOwner, requestedReviewer }) => ({ name: name(requestedReviewer), code_owner: asCodeOwner })),
     conversations: threads.map((thread) => ({
       id: thread.id, partial: thread.comments.pageInfo.hasPreviousPage,
+      request: requestOn(host, thread),
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
       comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
     })).sort((one, other) => one.resolved - other.resolved),
@@ -311,6 +328,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     const comments = talk.comments.filter((id) => shown.has(id));
     if (comments.length !== talk.comments.length) {
       talk.partial = true;
+      delete talk.request;
       talk.comments = comments;
     }
   }

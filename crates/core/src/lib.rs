@@ -31,6 +31,7 @@ mod random;
 pub mod request;
 pub mod request_checks;
 pub mod review;
+pub mod review_requests;
 pub mod rollout;
 pub mod room;
 mod run_for;

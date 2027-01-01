@@ -487,6 +487,38 @@ assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name 
   assert.deepEqual(talks.find(({ id }) => id === "PRRT_2").comments, []);
   assert(!reading.entries.some(({ id }) => id === "line-501" || id === "line-503"));
 }
+{
+  const [step] = read("conversations.json").steps;
+  const [thread] = step.outside[0].body.data.node.threads.nodes;
+  const comment = thread.comments.nodes[0];
+  thread.comments.nodes = [comment];
+  comment.updatedAt = comment.publishedAt;
+  comment.pullRequestReview = { authorCanPushToRepository: true, author: { ...comment.author } };
+  async function request() {
+    const [{ reading }] = await play(step);
+    return reading.data.conversations.find(({ id }) => id === thread.id)?.request;
+  }
+  assert.deepEqual(await request(), { entry: "line-501", writer: "github.com/102", updated: comment.updatedAt });
+  for (const [item, field, changed] of [
+    [comment.pullRequestReview, "authorCanPushToRepository", false],
+    [comment.pullRequestReview.author, "databaseId", 103],
+    [comment.pullRequestReview.author, "__typename", "Bot"],
+    [comment.author, "__typename", "Bot"],
+    [comment, "pullRequestReview", null],
+    [comment, "author", null],
+    [comment, "isMinimized", true],
+    [comment, "body", "a".repeat(16_001)],
+    [comment, "body", "A copy\n\n<!-- orchard:op-2 -->"],
+    [thread, "isOutdated", true],
+    [thread, "isResolved", true],
+    [thread.comments.pageInfo, "hasPreviousPage", true],
+  ]) {
+    const was = item[field];
+    item[field] = changed;
+    assert.equal(await request(), undefined, field);
+    item[field] = was;
+  }
+}
 await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
 {
   const [step] = read("old-run.json").steps;

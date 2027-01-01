@@ -266,6 +266,8 @@ impl Orchard {
             artifacts: vec![],
             skills: vec![],
             logs: Some(logs),
+            review_requests: vec![],
+            accepted_summary: None,
         })
     }
 

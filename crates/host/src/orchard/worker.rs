@@ -144,6 +144,7 @@ fn role(holds: Holds) -> Role {
         Holds::Lead => Role::Lead,
         Holds::Thread => Role::Thread,
         Holds::Logs => Role::Logs,
+        Holds::ReviewRequest => Role::ReviewRequest,
     }
 }
 
@@ -747,6 +748,9 @@ impl WorkerDesk for Orchard {
         let Some((worker, role)) = found.map(|(worker, holds)| (worker, role(holds))) else {
             return Ok(None);
         };
+        if role == Role::ReviewRequest {
+            return self.assessment_receipt(&worker).await;
+        }
         if role == Role::Logs {
             return self.said_before(&worker).await;
         }
@@ -1492,6 +1496,14 @@ impl WorkerDesk for Orchard {
         };
         self.changed();
         Ok(Replied { message })
+    }
+
+    async fn assess_review(
+        &self,
+        worker: &Worker,
+        assessment: AssessReview,
+    ) -> Reply<ReviewAssessed> {
+        self.assess_requests(&holder(worker), assessment).await
     }
 
     async fn answer_logs(&self, worker: &Worker, answer: AnswerLogs) -> Reply<LogsAnswered> {
