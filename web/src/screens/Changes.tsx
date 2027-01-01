@@ -10,12 +10,13 @@ import { mergedSay, wholeOf, type OneChange } from "../ui/changes.ts";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { artifactPanel } from "../ui/tabs.ts";
 import { isReviewer, pullsOf } from "../ui/phases.ts";
-import { More, Quote } from "../ui/parts.tsx";
+import { More, Quote, When } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
 import { count, isRunning, list } from "../ui/words.ts";
+import { DecideTogether } from "./DecideTogether.tsx";
 import { ChangeLines } from "./ChangeLines.tsx";
-import { FieldValue } from "./Artifact.tsx";
+import { Entry, FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { acceptedByChecks } from "./ChecksAccept.tsx";
 import { Notes, Others } from "./Asked.tsx";
@@ -54,6 +55,7 @@ export function Changes(of: Shows) {
   return (
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={task.change ? changesMerged && mergedSay(changesMerged) : listed.length === 0 && "Nothing yet"}>
       {task.review && <Reviews of={task.review} task={task} />}
+      {task.change && <DecideTogether key={task.id} task={wholeOf(task)} />}
       {task.change ? <><ChangeLines task={task}><Work {...of} made={made} listed={listed} pulls={null} /></ChangeLines>{pulls}</> : <Work {...of} made={made} listed={listed} pulls={pulls} />}
     </Part>
   );
@@ -169,7 +171,11 @@ const MOST = 6;
 function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; view: TaskView; artifacts: Opens }) {
   const { task } = view;
   const matches = task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId);
-  const artifact = matches.length === 1 ? matches[0]?.artifact : undefined;
+  const linked = matches.length === 1 ? matches[0] : undefined;
+  const { artifact, conversations, conversationCount, conversationsUnread } = linked ?? {};
+  const shown = conversations?.length ?? 0;
+  const total = conversationCount ?? shown;
+  const titleOfReviews = (shown < total ? `${shown} of ` : "") + count(total, "review conversation");
   const title = <><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></>;
   const [files, added, removed] = ["files", "added", "removed"].map((key) => artifact?.fields.find(({ name }) => name === key)?.value);
   const { steps: byChecks, notices } = acceptedByChecks(task);
@@ -197,6 +203,20 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
           </PanelLink></li>
         )}
       </ul>
+      {(shown > 0 || conversationCount !== undefined || conversationsUnread) && (
+        <div className="px-4 pb-2">
+          {conversationsUnread && <p className="note">{shown ? "Some review conversations are unavailable." : "Cannot read review conversations now."}</p>}
+          {!shown && conversationCount !== undefined && <p>{conversationsUnread ? "Last seen · " + count(total, "review conversation") : titleOfReviews}</p>}
+          <More key={sent.artifactId} hidden={!shown} title={titleOfReviews}>{() => conversations?.map(({ id, resolved, outdated, partial, comments, place }) => (
+            <section key={id} className="grid min-w-0 gap-2">
+              <h4 className="font-semibold">{resolved ? "Resolved" : "Open"}{outdated && " · Line changed"}{!comments.length ? " · Comments unavailable" : partial && " · Some comments missing"}</h4>
+              {!comments.length && place && <code className="wrap-anywhere"><Inert text={place} /></code>}
+              {comments.map((comment) => <Entry key={comment.id} entry={comment} outside />)}
+            </section>
+          ))}</More>
+          {artifact?.readAt && <p className="text-sm text-muted-foreground">Last read <When at={artifact.readAt} /></p>}
+        </div>
+      )}
       <div className="px-4"><WhatWasSent sent={sent} task={task} /></div>
     </section>
   );

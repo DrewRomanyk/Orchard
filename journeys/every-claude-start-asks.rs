@@ -143,7 +143,7 @@ const WAYS: &[(&str, Way)] = &[
     // Asker here names the caller of an artifact action. No agent starts.
     ("store/action_rules::allowed", Unrelated),
     ("store/action_rules::merge_when_after", Unrelated),
-    ("store/action_rules::rules_here", Unrelated),
+    ("store/action_rules::rules_here_in", Unrelated),
     // There `follow` finds the pull request that a later commit goes onto.
     ("store/sendings::send", Unrelated),
     ("store/sendings::send_by_rule", Unrelated),

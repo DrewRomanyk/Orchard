@@ -407,7 +407,19 @@ mod tests {
             YES.next(MadeReady, Some(draft)),
             AskAgain(Changed::DraftAgain)
         );
-        for merging in [Merging::Opposed, Merging::Unchecked, Merging::Unreviewed] {
+        // Asking for approval may require making the draft ready first.
+        let waiting = Reading {
+            merging: Merging::NeedsApproval,
+            ..draft
+        };
+        assert_eq!(YES.next(Pending, Some(waiting)), Start(MakeReady));
+        for merging in [
+            Merging::Opposed,
+            Merging::Unchecked,
+            Merging::Unreviewed,
+            Merging::NeedsApproval,
+        ] {
+            assert_eq!(YES.next(Pending, Some(Reading { merging, ..OPEN })), Wait);
             assert_eq!(YES.next(MadeReady, Some(Reading { merging, ..OPEN })), Wait);
         }
         assert_eq!(

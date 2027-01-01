@@ -278,6 +278,22 @@ fn is_for(command: &[String], host: &str) -> bool {
     is_of_gh(command) && named.unwrap_or("github.com") == host
 }
 
+pub(super) fn merge_words(artifact: &ArtifactView, says: &str) -> String {
+    let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
+    let name = at
+        .strip_prefix("https://github.com/")
+        .unwrap_or(at)
+        .replace("/pull/", "#");
+    format!("{name} — {says}")
+}
+
+#[derive(Default)]
+struct ReviewThreads {
+    threads: Option<Vec<ReviewConversation>>,
+    count: Option<usize>,
+    unread: Option<bool>,
+}
+
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
     /// the same, because the kind knows best what works without it, such as another server. Nothing of
@@ -1151,11 +1167,6 @@ impl Orchard {
             && super::show::is_open_for(id, artifact)
             && let Some(merge) = self.merging(known, artifact, accepting).await?
         {
-            let at = artifact.link.as_deref().unwrap_or(&artifact.theirs);
-            let name = at
-                .strip_prefix("https://github.com/")
-                .unwrap_or(at)
-                .replace("/pull/", "#");
             let effect = AcceptanceEffect {
                 fact: AcceptanceFact {
                     // Progress is independent of the tap. A rule freed by this acceptance
@@ -1171,7 +1182,7 @@ impl Orchard {
                         .collect(),
                 },
                 rules: merge.rule.and_then(|one| one.rule).map(|rule| vec![rule]),
-                says: format!("{name} — {}", merge.says),
+                says: merge_words(artifact, &merge.says),
             };
             return Ok(Some((merge.says, effect)));
         }
@@ -1215,6 +1226,110 @@ impl Orchard {
         }
         merges.sort_by(|a, b| a.fact.target.cmp(&b.fact.target));
         Ok(merges)
+    }
+
+    async fn review_conversations(
+        &self,
+        artifact: &ArtifactView,
+        known: Option<&Arc<Known>>,
+    ) -> Reply<ReviewThreads> {
+        #[derive(serde::Deserialize)]
+        struct Panel {
+            conversations: Vec<Thread>,
+            #[serde(default)]
+            cut: Vec<String>,
+            sums: Option<Sums>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Sums {
+            conversations: Counts,
+        }
+        #[derive(serde::Deserialize)]
+        struct Counts {
+            open: u32,
+            resolved: u32,
+        }
+        #[derive(serde::Deserialize)]
+        struct Thread {
+            id: String,
+            resolved: bool,
+            outdated: bool,
+            partial: bool,
+            comments: Vec<String>,
+            file: Option<String>,
+            line: Option<u32>,
+        }
+
+        // Entries left in the store can include hidden comments. Only IDs in this reading count.
+        let mut shown = ReviewThreads {
+            unread: Some(true),
+            ..Default::default()
+        };
+        let Ok(panel) = serde_json::from_str::<Panel>(&artifact.data) else {
+            return Ok(shown);
+        };
+        let cut = panel.cut.iter().any(|part| part == "conversations");
+        let length = panel.conversations.len();
+        let total = panel.sums.and_then(|sums| {
+            let counts = sums.conversations;
+            counts.open.checked_add(counts.resolved).map(|n| n as usize)
+        });
+        // GitHub can hide the entire field. Its reader's empty list then proves nothing.
+        let hidden = artifact.kind == "orchard/pull-request"
+            && !artifact.fields.contains_key("open_conversations");
+        if !hidden {
+            shown.count = total
+                .filter(|n| *n >= length && (!cut || *n > length))
+                .or_else(|| (!cut && total.is_none()).then_some(length));
+        }
+        if artifact.gone || artifact.why.is_some() {
+            return Ok(shown);
+        }
+        let Some(whole) = self.store.artifact(SPACE, &artifact.id).await? else {
+            return Ok(shown);
+        };
+        if whole.artifact.reading != artifact.reading
+            || whole.artifact.why.is_some()
+            || whole.artifact.gone
+        {
+            return Ok(shown);
+        }
+        shown.unread = shown.count.is_none().then_some(true);
+        let mut entries: HashMap<_, _> = whole
+            .entries
+            .iter()
+            .filter(|one| one.sort == "line_comment")
+            .map(|one| (&*one.id, one))
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut conversations = vec![];
+        for thread in panel.conversations {
+            if thread.id.is_empty() || !seen.insert(thread.id.clone()) {
+                continue;
+            }
+            let comments: Vec<_> = thread
+                .comments
+                .iter()
+                .filter_map(|id| entries.remove(&**id))
+                .map(|one| entry(known, &artifact.version, one))
+                .collect();
+            let place = thread.file.map(|file| match thread.line {
+                Some(line) => format!("{file}:{line}"),
+                None => file,
+            });
+            conversations.push(ReviewConversation {
+                place,
+                id: thread.id,
+                resolved: thread.resolved,
+                outdated: thread.outdated,
+                partial: thread.partial
+                    || comments.is_empty()
+                    || comments.len() != thread.comments.len(),
+                comments,
+            });
+        }
+        shown.threads = (!conversations.is_empty()).then_some(conversations);
+        Ok(shown)
     }
 
     /// What is linked to a task, and what its phases wait for.
@@ -1289,7 +1404,23 @@ impl Orchard {
                     task.change.merging = Some(says);
                 }
             }
+            let sent = task
+                .changes
+                .iter()
+                .flatten()
+                .map(|one| &one.facts)
+                .chain([&task.change])
+                .filter_map(|facts| facts.pull_request.as_ref())
+                .any(|sent| sent.artifact_id.as_ref() == Some(&artifact.id));
+            let reviews = if sent && one.link.confirmed {
+                self.review_conversations(artifact, known).await?
+            } else {
+                ReviewThreads::default()
+            };
             task.artifacts.push(TaskArtifact {
+                conversations: reviews.threads,
+                conversation_count: reviews.count,
+                conversations_unread: reviews.unread,
                 proposal,
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),

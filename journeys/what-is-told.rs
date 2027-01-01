@@ -2017,6 +2017,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .and_then(|right| right.get(0)?.get("command"))
         .is_some();
     let one = match field {
+        "picks" => {
+            let mut other = right.unwrap().clone();
+            other[0]["merge"] = json!(true);
+            return vec![other];
+        }
         "acceptUnder" => json!(99),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
         "checks" | "checksShown" | "was" if commands => {
@@ -2370,6 +2375,27 @@ fn tap_a_confirmed_merge(left: &mut Vec<taps::Tap>) {
     };
     orchard.tap(&format!("{at}/hold"), &json!({}));
     let shown = orchard.get(&format!("{at}/review-merge"));
+    let line = desk
+        .place
+        .rows(&format!("SELECT id FROM lines WHERE task='{task}'"));
+    let list = format!("/api/tasks/{task}/decide-changes");
+    let picks = json!([{"line":line[0],"artifact":at.trim_start_matches("/api/artifacts/"),
+        "head":shown["head"],"review":shown["shown"],"merge":false,"withoutChecks":false}]);
+    let preview = orchard.tap(&list, &json!({"picks":picks,"shown":"preview"}));
+    assert!(preview["shown"].is_string(), "{preview}");
+    assert_eq!(
+        orchard.get(&format!("{at}/review-merge"))["accepted"],
+        false
+    );
+    let receipt = taps.tap(
+        "POST /api/tasks/:id/decide-changes",
+        &list,
+        &json!({"picks":picks,"shown":preview["shown"]}),
+    );
+    assert_eq!(receipt["rows"], preview["rows"]);
+    let shown = orchard.get(&format!("{at}/review-merge"));
+    assert_eq!(shown["accepted"], true);
+    assert!(desk.place.rows("SELECT number FROM merge_yes").is_empty());
     let page = taps.tap(
         "POST /api/artifacts/:id/confirm-merge",
         &format!("{at}/confirm-merge"),

@@ -584,6 +584,21 @@ sent! {
         reviews: Vec<MergeReviewStep>,
     }
 
+    struct ChangeDecision {
+        line: Id,
+        head: String,
+        effects: Vec<String>,
+        ;
+        confirmation: i64,
+        refused: String,
+    }
+
+    struct ChangeDecisions {
+        rows: Vec<ChangeDecision>,
+        ;
+        shown: String,
+    }
+
     /// Only from opening this change, never from its summary.
     struct MergeReview {
         number: i64,
@@ -600,6 +615,8 @@ sent! {
         changes: Changes,
         evidence: Vec<Evidence>,
         gaps: Vec<String>,
+        accepted: bool,
+        without_checks: bool,
         acceptance: String,
         checks: String,
         reviews: String,
@@ -793,6 +810,18 @@ sent! {
         ends_yes: bool,
     }
 
+    /// One thread on a line of the pull request this task sent, in the order people spoke.
+    struct ReviewConversation {
+        id: Id,
+        resolved: bool,
+        outdated: bool,
+        partial: bool,
+        comments: Vec<ArtifactEntry>,
+        ;
+        /// The file and line may still be known when all comments are missing.
+        place: String,
+    }
+
     /// The same, for the page of the task.
     struct TaskArtifact {
         link_id: Id,
@@ -806,6 +835,11 @@ sent! {
         ;
         /// Offered again only beside the tap that approves work.
         proposal: TaskAccess,
+        conversations: Vec<ReviewConversation>,
+        /// The total before the reader shortened its list. During an outage this is the last known count.
+        conversation_count: usize,
+        /// No current reading of the conversations. Never infer zero from an absent list.
+        conversations_unread: bool,
     }
 
     /// An agent ended its run to wait for news. Absent once another run began.
@@ -1064,6 +1098,22 @@ received! {
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    struct ChangePick {
+        line: Id,
+        artifact: Id,
+        head: String,
+        review: String,
+        merge: bool,
+        without_checks: bool,
+    }
+
+    struct DecideChanges {
+        request_id: RequestId,
+        picks: Vec<ChangePick>,
+        /// "preview" asks what this selection would do. Only its returned value can commit it.
+        shown: String,
     }
 
     struct ConfirmMerge { request_id: RequestId, shown: String, }

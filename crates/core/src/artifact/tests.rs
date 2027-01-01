@@ -248,6 +248,13 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
         ),
         (
             Standing {
+                merging: Merging::NeedsApproval,
+                ..GOOD
+            },
+            No::Merging(Merging::NeedsApproval),
+        ),
+        (
+            Standing {
                 rests: true,
                 ..GOOD
             },

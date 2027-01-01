@@ -897,6 +897,10 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/artifacts/:id/after-draft",
         "Drew yes_after_draft x 1",
     ),
+    (
+        "POST /api/tasks/:id/decide-changes",
+        "{owner} decide_changes x 1",
+    ),
     ("GET /api/artifacts/:id/review-merge", "merge_review x"),
     (
         "POST /api/artifacts/:id/confirm-merge",
@@ -1277,6 +1281,7 @@ fn sample_of(answer: &str) -> Value {
             ))
         }
         "Artifact" => json!(samples::artifact()),
+        "ChangeDecisions" => json!(samples::change_decisions()),
         "MergeReview" => json!(samples::merge_review()),
         "ArtifactAction" => {
             json!(samples::artifact_action(

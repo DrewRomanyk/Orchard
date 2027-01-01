@@ -214,7 +214,7 @@ const EXACT: u64 = (1 << 53) - 1;
 
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
-const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits design draft drafts earlier ended everyHours \
+const COUNTED: &str = "acceptUnder accepted added after approval asks attempt choice commits confirmation design draft drafts earlier ended everyHours \
     files finding generation gone had holdsUp id later leftRuns mark merged message more n newest news now number numbers of onlyHere onto openTasks \
     others override pace pause plan proposal publication pullRequest questions reading removed revision round rule run save setting \
     stayed steering takenBy tasks tries triesUsed unseen used version withdraw wording wordings working yes";
@@ -226,9 +226,10 @@ const WRITTEN: &str = "line";
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "again atLeast atMost is step value was";
 
+/// A conversation count fits in four bytes, including threads omitted from the reading.
 /// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four. A design
 /// with a larger `most` is refused.
-const SMALL: &str = "code even left minutes most percent";
+const SMALL: &str = "code conversationCount even left minutes most percent";
 
 /// The Host counts up to 12 changes with 12 steps each, even if every step reviews
 /// and all three retries run (line::MOST, pack::MOST_STEPS and tries::MOST).

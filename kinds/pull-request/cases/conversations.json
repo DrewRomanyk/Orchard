@@ -323,9 +323,9 @@
               "reviews": [],
               "awaited": [],
               "conversations": [
-                { "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501", "line-502"] },
-                { "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
-                { "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
+                { "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501", "line-502"] },
+                { "id": "PRRT_4", "partial": false, "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
+                { "id": "PRRT_2", "partial": false, "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
               ],
               "chain": [
                 {
@@ -669,9 +669,9 @@
               "reviews": [],
               "awaited": [],
               "conversations": [
-                { "file": "src/menu.js", "line": 30, "resolved": false, "outdated": false, "comments": ["line-501", "line-502"] },
-                { "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
-                { "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
+                { "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 30, "resolved": false, "outdated": false, "comments": ["line-501", "line-502"] },
+                { "id": "PRRT_4", "partial": false, "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
+                { "id": "PRRT_2", "partial": false, "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
               ],
               "chain": [
                 {
@@ -1037,9 +1037,9 @@
               "reviews": [],
               "awaited": [],
               "conversations": [
-                { "file": "src/menu.js", "line": 30, "resolved": false, "outdated": false, "comments": ["line-501", "line-502", "line-506"] },
-                { "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
-                { "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
+                { "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 30, "resolved": false, "outdated": false, "comments": ["line-501", "line-502", "line-506"] },
+                { "id": "PRRT_4", "partial": false, "file": "src/soup‮.js ", "line": null, "resolved": false, "outdated": false, "comments": ["line-505"] },
+                { "id": "PRRT_2", "partial": false, "file": "src/menu.js", "line": null, "resolved": true, "outdated": true, "comments": ["line-503"] }
               ],
               "chain": [
                 {
