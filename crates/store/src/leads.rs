@@ -700,7 +700,7 @@ pub(crate) struct Lead {
     pub phase: String,
     pub account: String,
     pub allowed: bool,
-    pub sign_in_changed: bool,
+    pub sign_in_notice: Option<&'static str>,
     pub asks: Asks,
     pub questions: i64,
     pub worker: Option<Worker>,
@@ -727,10 +727,11 @@ impl Lead {
             Option<String>,
             Option<String>,
             bool,
+            bool,
         );
         let setting: Option<Setting> = sqlx::query_as(concat!(
             "SELECT p.id, j.lead_account, j.lead_starts_itself, j.lead_questions,
-            j.lead_model, j.lead_effort, ",
+            j.lead_model, j.lead_effort, j.lead_sign_outs IS NULL, ",
             crate::beforehand::confirmed_sign_in!(
                 "a",
                 "j.lead_person",
@@ -745,7 +746,8 @@ impl Lead {
         .bind(project)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((phase, account, allowed, questions, model, effort, same)) = setting else {
+        let Some((phase, account, allowed, questions, model, effort, earlier, same)) = setting
+        else {
             return Ok(None);
         };
         let newest = Newest::read(tx, space, &phase, &account).await?;
@@ -753,7 +755,7 @@ impl Lead {
             space: space.into(),
             account,
             allowed: allowed && same,
-            sign_in_changed: allowed && !same,
+            sign_in_notice: crate::beforehand::sign_in_notice(allowed && !same, earlier),
             asks: Asks { model, effort },
             questions,
             worker: newest.worker,

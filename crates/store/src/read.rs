@@ -300,7 +300,7 @@ pub struct LeadView {
     pub phase: String,
     pub account: String,
     pub starts_itself: bool,
-    pub sign_in_changed: bool,
+    pub sign_in_notice: Option<&'static str>,
     pub asks: Asks,
     pub status: LeadStatus,
     /// The last run is over or cut off and not settled, so no other one can start.
@@ -2257,7 +2257,7 @@ async fn lead(
             .map(MessageView::from)
             .collect::<Result<_>>()?,
         starts_itself: lead.allowed,
-        sign_in_changed: lead.sign_in_changed,
+        sign_in_notice: lead.sign_in_notice,
         asks: lead.asks,
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,

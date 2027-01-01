@@ -975,7 +975,10 @@ async fn the_reader_asks_again_when_the_sign_in_changed() -> Result<()> {
                 )
                 .await?,
         );
-        assert!(menu.view().await?.logs.unwrap().sign_in_changed);
+        assert_eq!(
+            menu.view().await?.logs.unwrap().sign_in_notice,
+            Some("The sign-in changed.")
+        );
     }
     menu.later(DAY).await?;
     assert_eq!(menu.agents().await?, 0);
@@ -1006,9 +1009,15 @@ async fn questions_and_logs_recognise_the_same_person_after_a_restart() -> Resul
     let check = async |changed: bool| -> Result<()> {
         let project = menu.desk.store.projects("home").await?.remove(0);
         let lead = project.lead.unwrap();
-        assert_eq!(lead.sign_in_changed, changed);
+        assert_eq!(
+            lead.sign_in_notice,
+            changed.then_some("The sign-in changed.")
+        );
         assert_eq!(lead.starts_itself, !changed);
-        assert_eq!(menu.view().await?.logs.unwrap().sign_in_changed, changed);
+        assert_eq!(
+            menu.view().await?.logs.unwrap().sign_in_notice,
+            changed.then_some("The sign-in changed.")
+        );
         Ok(())
     };
     check(false).await?;
@@ -1053,8 +1062,10 @@ async fn earlier_settings_ask_once_for_questions_and_logs() -> Result<()> {
     menu.desk.restart().await?;
     let store = &menu.desk.store;
     let lead = store.projects("home").await?.remove(0).lead.unwrap();
-    assert!(lead.sign_in_changed && !lead.starts_itself);
-    assert!(menu.view().await?.logs.unwrap().sign_in_changed);
+    let notice = Some("Orchard doesn't know who was signed in when you allowed this.");
+    assert_eq!(lead.sign_in_notice, notice);
+    assert!(!lead.starts_itself);
+    assert_eq!(menu.view().await?.logs.unwrap().sign_in_notice, notice);
     done(
         store
             .set_lead(
@@ -1077,8 +1088,8 @@ async fn earlier_settings_ask_once_for_questions_and_logs() -> Result<()> {
         .remove(0)
         .lead
         .unwrap();
-    assert!(!lead.sign_in_changed && lead.starts_itself);
-    assert!(!menu.view().await?.logs.unwrap().sign_in_changed);
+    assert!(lead.sign_in_notice.is_none() && lead.starts_itself);
+    assert!(menu.view().await?.logs.unwrap().sign_in_notice.is_none());
     Ok(())
 }
 
@@ -1110,9 +1121,15 @@ async fn questions_and_logs_use_the_name_given_when_asked() -> Result<()> {
         let store = &menu.desk.store;
         store.observed_name("home", "codex", who).await?;
         let lead = store.projects("home").await?.remove(0).lead.unwrap();
-        assert_eq!(lead.sign_in_changed, changed);
+        assert_eq!(
+            lead.sign_in_notice,
+            changed.then_some("The sign-in changed.")
+        );
         assert_eq!(lead.starts_itself, !changed);
-        assert_eq!(menu.view().await?.logs.unwrap().sign_in_changed, changed);
+        assert_eq!(
+            menu.view().await?.logs.unwrap().sign_in_notice,
+            changed.then_some("The sign-in changed.")
+        );
         if changed {
             menu.later(DAY).await?;
             assert_eq!(menu.agents().await?, 0);

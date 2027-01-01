@@ -69,17 +69,22 @@ for (const slow of [true, false]) {
   });
 }
 
-test("the Lead setting asks again when the sign-in changed", async ({ orchard, page }) => {
-  const project = orchard.mock.world.projects.find(({ id }) => id === "prj-pack")!;
-  project.lead = { accountId: "acc-codex", startsItself: false, signInChanged: true, status: "idle", isEnding: false, had: 0, waiting: [] };
-  await orchard.open("projects/prj-pack/settings/lead");
-  await expect(page.getByText(/The sign-in changed\. Check who is signed in/)).toBeVisible();
-  await page.getByRole("button", { name: "Allow automatic starts again" }).click();
-  const start = page.getByRole("checkbox", { name: "A worker’s question may start the Lead" });
-  await expect(start).not.toBeChecked();
-  await start.check();
-  await page.getByRole("button", { name: "Save and let questions start it" }).click();
-  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({
-    accountId: "acc-codex", startsItself: true, was: { accountId: "acc-codex", startsItself: false },
+for (const [when, signInNotice] of [
+  ["when the sign-in changed", "The sign-in changed."],
+  ["after an upgrade", "Orchard doesn't know who was signed in when you allowed this."],
+] as const) {
+  test(`the Lead setting asks again ${when}`, async ({ orchard, page }) => {
+    const project = orchard.mock.world.projects.find(({ id }) => id === "prj-pack")!;
+    project.lead = { accountId: "acc-codex", startsItself: false, signInNotice, status: "idle", isEnding: false, had: 0, waiting: [] };
+    await orchard.open("projects/prj-pack/settings/lead");
+    await expect(page.getByText(`${signInNotice} Check who is signed in`)).toBeVisible();
+    await page.getByRole("button", { name: "Allow automatic starts again" }).click();
+    const start = page.getByRole("checkbox", { name: "A worker’s question may start the Lead" });
+    await expect(start).not.toBeChecked();
+    await start.check();
+    await page.getByRole("button", { name: "Save and let questions start it" }).click();
+    await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({
+      accountId: "acc-codex", startsItself: true, was: { accountId: "acc-codex", startsItself: false },
+    });
   });
-});
+}

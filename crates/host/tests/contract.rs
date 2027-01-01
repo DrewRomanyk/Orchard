@@ -352,7 +352,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("LogAgent", vec![json(&log_agent()), json(&can)]);
     let as_usual = RolloutLogs {
-        sign_in_changed: Some(true),
+        sign_in_notice: Some("The sign-in changed.".into()),
         asks: None,
         ..rollout_logs()
     };

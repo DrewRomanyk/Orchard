@@ -73,7 +73,7 @@ pub enum LogsHere<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogsView {
-    pub sign_in_changed: bool,
+    pub sign_in_notice: Option<&'static str>,
     pub artifact: String,
     pub agent: Agent,
     /// How many agents started for it.
@@ -202,7 +202,7 @@ pub(crate) struct Reader {
     asks: Asks,
     pub waits_since: Option<i64>,
     pub kept: bool,
-    sign_in_changed: bool,
+    sign_in_notice: Option<&'static str>,
 }
 
 impl Reader {
@@ -220,9 +220,10 @@ impl Reader {
             Option<i64>,
             bool,
             bool,
+            bool,
         );
         let row: Option<Row> = sqlx::query_as(concat!(
-            "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept, NOT ",
+            "SELECT l.phase,l.artifact,l.account,l.model,l.effort,l.waits_since,l.kept,l.sign_outs IS NULL, NOT ",
             crate::beforehand::confirmed_sign_in!("a", "l.person", "l.sign_outs", "l.known_as"),
             " FROM log_readers l JOIN accounts a ON a.space=l.space AND a.id=l.account
             WHERE l.space=? AND l.rollout=?"
@@ -232,8 +233,8 @@ impl Reader {
         .fetch_optional(tx)
         .await?;
         Ok(row.map(
-            |(phase, artifact, account, model, effort, waits_since, kept, sign_in_changed)| Self {
-                sign_in_changed,
+            |(phase, artifact, account, model, effort, waits_since, kept, earlier, changed)| Self {
+                sign_in_notice: crate::beforehand::sign_in_notice(changed, earlier),
                 space: space.into(),
                 rollout: rollout.into(),
                 phase,
@@ -316,10 +317,10 @@ impl Reader {
             let why = "You took back that these logs go to the agent that reads them.";
             return Ok(Err(why.into()));
         }
-        if self.sign_in_changed {
-            return Ok(Err(
-                "The sign-in changed. Check who is signed in and allow the reader again.".into(),
-            ));
+        if let Some(notice) = self.sign_in_notice {
+            return Ok(Err(format!(
+                "{notice} Check who is signed in and allow the reader again."
+            )));
         }
         let trigger = Trigger::LogsBeforeStep;
         let (account, policy) = (&self.account, agent.policy);
@@ -428,7 +429,7 @@ impl Reader {
         .await?;
         let readings = readings.into_iter();
         Ok(LogsView {
-            sign_in_changed: self.sign_in_changed,
+            sign_in_notice: self.sign_in_notice,
             used,
             reads: reads.map(|generation| Worker {
                 space: self.space,

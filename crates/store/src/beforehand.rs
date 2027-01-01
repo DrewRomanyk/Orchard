@@ -1695,6 +1695,14 @@ macro_rules! confirmed_sign_in {
 }
 pub(crate) use confirmed_sign_in;
 
+pub(crate) fn sign_in_notice(needs_check: bool, earlier: bool) -> Option<&'static str> {
+    needs_check.then_some(if earlier {
+        "Orchard doesn't know who was signed in when you allowed this."
+    } else {
+        "The sign-in changed."
+    })
+}
+
 impl Store {
     /// Accounts whose return can release work, also when no page is open.
     pub async fn waiting_for_sign_in(&self, space: &str) -> Result<BTreeSet<String>> {

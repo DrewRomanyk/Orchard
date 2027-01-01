@@ -937,7 +937,7 @@ sent! {
         waiting: Vec<Message>,
         ;
         /// Check the sign-in before allowing questions to start it again.
-        sign_in_changed: bool,
+        sign_in_notice: String,
         /// What its next run asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         run: Run,
