@@ -87,7 +87,7 @@ test("guided choice links an already-read flag on a real Host without asking out
   const secondMain = await openTask(page, "Cancel a booking up to two hours before");
   findCalls.length = 0;
   await more(page, "Add an artifact…");
-  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Flag/ }).click();
+  await box.getByRole("region", { name: "Choose by type" }).getByRole("button", { name: /^Flag.*1 known in this project/ }).click();
   const knownFlags = box.getByRole("list", { name: "Known Flag in this project" });
   await knownFlags.getByRole("button", { name: /menu/ }).click();
   const meaning = box.getByLabel("What linking allows");
