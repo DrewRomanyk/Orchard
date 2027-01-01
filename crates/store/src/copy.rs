@@ -770,6 +770,7 @@ mod tests {
             "DROP TRIGGER draft_yes_sent_back",
             "DROP TRIGGER access_accepted",
             "DROP TRIGGER access_skipped",
+            "DROP TRIGGER access_done",
         ];
         let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
         let away = "INSERT INTO archives(pause) VALUES (1)";

@@ -2102,6 +2102,24 @@ async fn a_peer_start_cannot_clear_a_sign_out_or_spend_the_waiting_answer() -> R
 }
 
 #[tokio::test]
+async fn a_grant_ends_when_the_approval_switches_off_the_last_steps() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Report").await?;
+    sqlx::query("UPDATE phases SET part_of='Rollout' WHERE task=? AND name='Report'")
+        .bind(&task)
+        .execute(&desk.raw)
+        .await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let last = does(&desk, &task, "Build").await?;
+    let off = chosen(false, false);
+    let shown = Approve {
+        publication: 1,
+        ..first(&off)
+    };
+    outside::grant_at_the_end(&desk.store, &desk.raw, &task, shown, &last).await
+}
+
+#[tokio::test]
 async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice() -> Result<()> {
     let desk = Desk::open().await?;
     let task = task(&desk, "Report").await?;

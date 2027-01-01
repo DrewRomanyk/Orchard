@@ -1110,7 +1110,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         WHERE type='view' AND name IN ('check_states','phase_owners','one_agent','parts_off','steps_off','step_yeses','phase_facts',
             'task_results','unfinished_reviews','accepted_tasks','left_out_now','link_phases','actions_for_owner','open_actions','action_attempts','same_changes',
             'artifacts_of_tasks')
-        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back')",
+        OR type='trigger' AND name IN ('draft_yes_sent_back','draft_yes_brought_back','access_done')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -1219,6 +1219,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute(
             "UPDATE workers SET undone_after=p.redo_after FROM phases p
             WHERE p.space=workers.space AND p.id=workers.phase AND p.redo_after>=workers.generation",
+        )
+        .await?;
+    }
+    if version < 105 {
+        // Apply the same settlement rule to grants from before approvals could end them.
+        tx.execute(
+            "UPDATE plans SET done=done WHERE (space,task) IN (
+                SELECT l.space,l.task FROM artifact_links l JOIN link_access a
+                ON a.space=l.space AND a.link=l.id WHERE a.active)",
         )
         .await?;
     }

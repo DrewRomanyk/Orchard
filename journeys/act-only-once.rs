@@ -4094,3 +4094,42 @@ async fn a_finished_action_stays_visible_until_a_new_reading_even_after_restart(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_grant_ends_when_older_data_kept_it_on_a_finished_task() -> Result<()> {
+    let mut post = Post::open().await?;
+    let desk = &mut post.desk;
+    let keep = "CREATE TABLE old_access AS SELECT * FROM link_access";
+    sqlx::query(keep).execute(&desk.raw).await?;
+    let last = desk.accept_all(&post.task).await?;
+    sqlx::raw_sql("INSERT INTO link_access SELECT * FROM old_access; DROP TABLE old_access; PRAGMA user_version=104;")
+        .execute(&desk.raw).await?;
+    let active = "SELECT count(*) FROM link_access WHERE active";
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(active)
+            .fetch_one(&desk.raw)
+            .await?,
+        1
+    );
+    desk.restart().await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(active)
+            .fetch_one(&desk.raw)
+            .await?,
+        0
+    );
+    let undo = Undoes {
+        publication: 1,
+        ..Default::default()
+    };
+    done(desk.store.reopen(tap(), &last, undo, "Again").await?);
+    assert_eq!(
+        desk.store
+            .link_access("home", &post.ids.artifact, &post.task, &post.kind)
+            .await?
+            .unwrap()
+            .change,
+        Some(false)
+    );
+    Ok(())
+}

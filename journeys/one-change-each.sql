@@ -38,6 +38,7 @@ DROP TRIGGER a_worker_never_comes_back;
 DROP TRIGGER a_result_stays_with_its_step;
 DROP TRIGGER access_accepted;
 DROP TRIGGER access_skipped;
+DROP TRIGGER access_done;
 DROP VIEW accepted_tasks;
 DROP VIEW left_out_now;
 DROP VIEW task_results;

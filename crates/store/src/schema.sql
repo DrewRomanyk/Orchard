@@ -4450,7 +4450,14 @@ WHEN new.decision IS 'accepted' AND new.superseded=0
         (SELECT id FROM artifact_links WHERE space=new.space AND task IN (SELECT task FROM task_results WHERE space=new.space AND result=new.id));
 END;
 
-CREATE TRIGGER IF NOT EXISTS access_done AFTER UPDATE OF done ON plans WHEN new.done IS NOT NULL AND old.done IS NULL BEGIN
+-- Settlement sees the final set of changes and steps. An approval alone can leave
+-- every change accepted, even if no result or merge decision changed.
+CREATE TRIGGER IF NOT EXISTS access_done AFTER UPDATE OF done ON plans
+WHEN (new.done IS NOT NULL AND old.done IS NULL)
+    OR (EXISTS (SELECT 1 FROM artifact_links l JOIN link_access a ON a.space=l.space AND a.link=l.id
+            WHERE l.space=new.space AND l.task=new.task AND a.active)
+        AND (new.done IS NOT NULL OR EXISTS (SELECT 1 FROM accepted_tasks WHERE space=new.space AND task=new.task)))
+BEGIN
     UPDATE artifact_links SET number=number+1 WHERE space=new.space AND ended IS NULL AND task=new.task
         AND id IN (SELECT link FROM link_access WHERE space=new.space);
     DELETE FROM link_access WHERE space=new.space AND link IN

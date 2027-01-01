@@ -632,8 +632,23 @@ async fn approve(
     seen: &Seen,
     starts: Option<ByItself<'_>>,
 ) -> Result<Tapped<()>> {
+    let shown = approval(desk, task, seen, starts).await?;
+    let tapped = desk.store.approve(tap(), task, shown).await?;
+    Ok(match tapped {
+        Tapped::Done(_) => Tapped::Done(()),
+        Tapped::Repeat(_) => panic!("each tap is a new one"),
+        Tapped::Refused(why) => Tapped::Refused(why),
+    })
+}
+
+async fn approval<'a>(
+    desk: &Desk,
+    task: &str,
+    seen: &'a Seen,
+    starts: Option<ByItself<'a>>,
+) -> Result<Approve<'a>> {
     let view = desk.store.task("home", task).await?.unwrap();
-    let shown = Approve {
+    Ok(Approve {
         accepted: 0,
         review: None,
         revision: seen.revision,
@@ -655,13 +670,18 @@ async fn approve(
             stay: &seen.stay,
             left_out: &seen.left_out,
         },
-    };
-    let tapped = desk.store.approve(tap(), task, shown).await?;
-    Ok(match tapped {
-        Tapped::Done(_) => Tapped::Done(()),
-        Tapped::Repeat(_) => panic!("each tap is a new one"),
-        Tapped::Refused(why) => Tapped::Refused(why),
     })
+}
+
+#[tokio::test]
+async fn a_grant_ends_when_the_approval_drops_the_last_unfinished_change() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Write the letter").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let last = builds(&desk, &task, "data").await?;
+    let seen = writes(&desk, &task, &design(&[("data", "nothing")])).await?;
+    let shown = approval(&desk, &task, &seen, None).await?;
+    outside::grant_at_the_end(&desk.store, &desk.raw, &task, shown, &last).await
 }
 
 fn why<T>(tapped: Tapped<T>) -> Option<Refusal> {
