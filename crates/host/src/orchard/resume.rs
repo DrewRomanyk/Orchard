@@ -3,6 +3,7 @@
 //! A later look at the source can still stop an action.
 
 use orchard_core::{
+    artifact::Value,
     merging::confirmed::Step,
     resume::Forecast,
     rollout::{WaitFor, percent},
@@ -213,9 +214,12 @@ impl Orchard {
         }
         for (id, task, step, forecast) in then.confirmed {
             let there = find(&id)?;
-            let what = match step {
-                Step::MakeReady => "mark ready and then merge",
-                Step::Merge => "merge",
+            // A waiting confirmation names its eventual merge. A draft must first be made ready.
+            let what = match (step, there.fields.get("draft")) {
+                (Step::MakeReady, _) | (Step::Merge, Some(Value::YesNo(true))) => {
+                    "mark ready and then merge"
+                }
+                (Step::Merge, _) => "merge",
             };
             let when = wait(forecast);
             add(

@@ -1,10 +1,10 @@
 //! The owner pauses a project, and then only their own taps start anything in it. See decision 003.
 
 use orchard_core::{
-    artifact::{Value, Who},
+    artifact::Who,
     merging::{
         Merging,
-        confirmed::{Next, Progress, Step, Waiting},
+        confirmed::{Next, Step, Waiting},
     },
     resume::{Forecast, InProject},
 };
@@ -393,13 +393,6 @@ impl Store {
                         InProject::default()
                     };
                     if let Some((step, when)) = facts.confirmed(next) {
-                        let step = if yes.progress == Progress::Pending
-                            && there.fields.get("draft") == Some(&Value::YesNo(true))
-                        {
-                            Step::MakeReady
-                        } else {
-                            step
-                        };
                         all.confirmed.push((id.clone(), yes.task, step, when));
                     }
                 }
