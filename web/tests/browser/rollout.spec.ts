@@ -6,6 +6,11 @@ import { audit, dock, expect, type Orchard, part, startLater, step, test } from 
 const flag = (page: Page): Locator => part(page, "Rollout").getByRole("region", { name: "who-pays" });
 
 test("a design says what Orchard would do with its flag, and the yes to it is a part of the approval", async ({ page, orchard }) => {
+  const previews: unknown[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/approval-plan")) previews.push(JSON.parse(url.searchParams.get("choices") ?? "{}").rollouts);
+  });
   orchard.mock.plans(orchard.mock.task("t-guide"));
   await orchard.open("tasks/t-guide");
   const asks = page.getByRole("region", { name: "Approve r1" });
@@ -17,7 +22,9 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
   await expect(move).toBeChecked();
   // It is a part of what the button does, so it stands beside it.
   await expect(dock(page).getByText("Brief r1, and Orchard moves who-pays", { exact: true })).toBeVisible();
+  await expect.poll(() => previews.at(-1)).toEqual([null]);
   await move.click();
+  await expect.poll(() => previews.at(-1)).toBeUndefined();
   await expect(dock(page).getByText("Brief r1", { exact: true })).toBeVisible();
   await move.click();
   await audit(page);

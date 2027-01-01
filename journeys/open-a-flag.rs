@@ -380,6 +380,17 @@ fn what_holds_a_flag_holds_it_after_the_next_approval_too() {
     assert_eq!(shown["design"]["publication"]["number"], 1, "{shown}");
     let stays = "This flag stays paused. You let it go on yourself.";
     assert!(says(&shown).contains(stays), "{shown}");
+    // The publication would be refused without the schedule that keeps watching this open flag.
+    let access = approval(&shown).get("access").cloned().unwrap_or(json!([]));
+    let choices = json!({"revision":2,"access":access,"optional":[],"rollouts":[null]});
+    let query: String = choices
+        .to_string()
+        .bytes()
+        .map(|b| format!("%{b:02x}"))
+        .collect();
+    let preview = host.get(&format!("/api/tasks/{task}/approval-plan?choices={query}"));
+    assert_eq!(preview["effects"], json!([]), "{preview}");
+    assert_eq!(host.task(&task)["design"]["publication"]["number"], 1);
     // Whoever made up a page that only leaves out what was there before gets nothing either.
     let mut body = approval(&shown);
     body["rollouts"] = read_plans(&shown);

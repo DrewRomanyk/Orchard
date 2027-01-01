@@ -1522,6 +1522,41 @@ impl Orchard {
             let readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
             return Ok(Rights::ReadBefore(read, readers.collect()));
         }
+        let readers = read.iter().map(|one| one.reader.clone()).collect();
+        let all = self
+            .planned_rights(Some(tap), task, (approved, revision), readers)
+            .await?;
+        let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
+        let of_now = all.iter();
+        let of_now = of_now.map(|(_, ready, says, _)| (says, &ready.digest, &ready.before));
+        if !read.eq(of_now) {
+            return Err(outdated("What Orchard would do with a flag has changed."));
+        }
+        Ok(Rights::New(all, self.clock()))
+    }
+
+    pub(super) async fn preview_rights(
+        &self,
+        task: &str,
+        revision: i64,
+        readers: Vec<Option<Agent>>,
+    ) -> Reply<Rights<'static>> {
+        let all = if readers.is_empty() {
+            Vec::new()
+        } else {
+            self.planned_rights(None, task, (None, revision), readers)
+                .await?
+        };
+        Ok(Rights::New(all, self.clock()))
+    }
+
+    async fn planned_rights(
+        &self,
+        tap: Option<Tap<'_>>,
+        task: &str,
+        (approved, revision): (Option<i64>, i64),
+        readers: Vec<Option<Agent>>,
+    ) -> Reply<Vec<PlannedRight>> {
         let design = self.store.revision(SPACE, task, revision).await?;
         let design = design.ok_or_else(|| nothing_here("revision"))?;
         let schedules = rule::named(&design);
@@ -1529,16 +1564,18 @@ impl Orchard {
         let given = self.store.rollouts_of(SPACE, task).await?;
         let schedules = without_a_right(schedules, &given, approved);
         let mut all = Vec::new();
-        let mut readers = read.iter().map(|one| one.reader.clone().map(asks::agent));
+        let mut readers = readers.into_iter();
         for one in self.planned(task, schedules, &given).await? {
             let ready = one.ready.ok_or_else(|| {
                 let why = one.shown.missing.join(" ");
                 Refusal::new(Problem::Blocked, why)
             })?;
-            let reader = readers.next().flatten();
+            let reader = readers.next().flatten().map(asks::agent);
             match (&reader, &ready.logs) {
                 (Some(agent), Some(_)) => {
-                    self.can_ask_later(tap, &agent.account, &agent.asks).await?;
+                    if let Some(tap) = tap {
+                        self.can_ask_later(tap, &agent.account, &agent.asks).await?;
+                    }
                 }
                 (None, None) => {}
                 (None, Some(_)) => {
@@ -1549,13 +1586,7 @@ impl Orchard {
             }
             all.push((one.schedule, ready, one.shown.says, reader));
         }
-        let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
-        let of_now = all.iter();
-        let of_now = of_now.map(|(_, ready, says, _)| (says, &ready.digest, &ready.before));
-        if !read.eq(of_now) {
-            return Err(outdated("What Orchard would do with a flag has changed."));
-        }
-        Ok(Rights::New(all, self.clock()))
+        Ok(all)
     }
 
     /// The yes for a design that is approved already, such as when the flag was made later.
@@ -1623,8 +1654,10 @@ impl Orchard {
     }
 }
 
+type PlannedRight = (Schedule, Ready, String, Option<store::Agent>);
+
 pub(super) enum Rights<'a> {
-    New(Vec<(Schedule, Ready, String, Option<store::Agent>)>, i64),
+    New(Vec<PlannedRight>, i64),
     /// For the same tap once more. Only what the owner read says whether it is the same.
     ReadBefore(&'a [ReadPlan], Vec<Option<store::Agent>>),
 }

@@ -17,6 +17,7 @@ enum Case {
     Flag,
     Merge,
     Ready,
+    Earlier,
     Lower,
 }
 
@@ -33,7 +34,28 @@ fn each_effect_of_an_approval_matches_what_happens() {
                 ));
                 rows.insert(Start);
             }
-            Way::ByItself(test) | Way::Same(test) => assert!(!test.is_empty()),
+            Way::ByItself(test) | Way::Same(test) => {
+                assert!(!test.is_empty());
+                // The trigger for each is independent of publishing a design.
+                match *path {
+                    "host/orchard/beforehand::continue_one"
+                    | "store/artifact_links::continue_awaited"
+                    | "host/orchard/limits::go_on_one"
+                    | "store/limits::go_on_after_limit"
+                    | "host/orchard/log_readers::begin_to_read"
+                    | "store/log_readers::may_ever"
+                    | "store/log_readers::may_begin"
+                    | "store/log_readers::begin"
+                    | "host/orchard/lead::try_wake_lead"
+                    | "store/leads::may_take"
+                    | "store/leads::start_lead"
+                    | "store/leads::start_or_not"
+                    | "host/orchard/interrupts::go_on"
+                    | "store/interrupts::begin"
+                    | "host/orchard/disk_room::goes_on_waiting" => {}
+                    new => panic!("Can an approval release {new}?"),
+                }
+            }
             Way::Tap | Way::Helps | Way::Demo | Way::Unrelated => {}
         }
     }
@@ -42,6 +64,7 @@ fn each_effect_of_an_approval_matches_what_happens() {
             assert!(!why.is_empty());
             if writers.contains(&"begin_confirmed") {
                 rows.insert(Ready);
+                rows.insert(Earlier);
             }
             continue;
         }
@@ -81,6 +104,10 @@ fn each_effect_of_an_approval_matches_what_happens() {
             Flag => flag(),
             Merge => returning_request("rule"),
             Ready => returning_request("draft"),
+            Earlier => {
+                returning_request("previousYes");
+                returning_request("afterDraft");
+            }
             Comment => comments(),
             Lower => removed_dependency(),
         })
@@ -103,14 +130,14 @@ fn receipts(place: &Place) -> Vec<String> {
         UNION ALL SELECT 'rollout' FROM rollout_moves")
 }
 
-fn compare(
+pub(super) fn compare(
     place: &Place,
     host: &Orchard,
     task: &str,
     page: &Value,
     expected: &[&str],
     wait: impl FnOnce(),
-) {
+) -> Value {
     let before = receipts(place);
     let lines = returned::plan(host, task, page);
     let mut names = vec![];
@@ -138,7 +165,7 @@ fn compare(
     }
     assert_eq!(receipts(place), before);
     yes["effects"] = facts.into();
-    host.tap(&path, &yes);
+    let published = host.tap(&path, &yes);
     wait();
     sleep(Duration::from_millis(1200));
     let mut actual = receipts(place);
@@ -147,6 +174,7 @@ fn compare(
     }
     actual.sort();
     assert_eq!(actual, names, "card: {lines:?}");
+    published
 }
 
 fn resumes() {

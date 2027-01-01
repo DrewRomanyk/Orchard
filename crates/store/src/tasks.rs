@@ -602,6 +602,7 @@ impl Store {
         revision: i64,
         optional: &[Choice],
         links: &crate::ApprovalLinks,
+        rollouts: &[MayMove<'_>],
     ) -> Result<Option<crate::ApprovalEffects>> {
         let mut tx = self.write().await?;
         let current: Option<(i64, i64)> = sqlx::query_as("SELECT number,revision FROM publications WHERE space=? AND task=? ORDER BY number DESC LIMIT 1")
@@ -633,7 +634,7 @@ impl Store {
             revision,
             publication,
             optional,
-            rollouts: &[],
+            rollouts,
             is_another,
             skipped,
             changes,

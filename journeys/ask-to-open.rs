@@ -3367,8 +3367,7 @@ fn restored_change(opens: bool) {
         host.tap(&pause, &json!({"newest":host.get(&pause)["newest"]}));
     });
     let page = returned::back(&host, &task, TWO_CHANGES);
-    let path = format!("/api/tasks/{task}/approve");
-    let yes = returned::checked(&host, &task, &page, if opens { "open" } else { "finish" });
+    returned::checked(&host, &task, &page, if opens { "open" } else { "finish" });
     let after = &page["changes"][1]["afterApproval"];
     let effect = &after["accept"][0];
     if opens {
@@ -3378,17 +3377,19 @@ fn restored_change(opens: bool) {
         assert_eq!(effect["fact"]["kind"], "finish", "{effect}");
         assert_eq!(effect["fact"]["target"], after["endsWith"]);
     }
-    host.tap(&path, &yes);
-    assert!(desk.asked("create").is_empty());
-    host.tap(
-        &format!("/api/projects/{project}/go-on"),
-        &json!({"pause":host.get(&pause)["newest"],"starts":[]}),
-    );
-    if opens {
-        until("the one pull request", || desk.asked("create").len() == 1);
-    } else {
+    let expected: &[&str] = if opens { &["open"] } else { &[] };
+    approval_table::compare(&desk.place, &host, &task, &page, expected, || {
         assert!(desk.asked("create").is_empty());
-    }
+        host.tap(
+            &format!("/api/projects/{project}/go-on"),
+            &json!({"pause":host.get(&pause)["newest"],"starts":[]}),
+        );
+        if opens {
+            until("the one pull request", || desk.asked("create").len() == 1);
+        } else {
+            assert!(desk.asked("create").is_empty());
+        }
+    });
     host.stop();
 }
 
@@ -3521,13 +3522,23 @@ fn returning_request(case: &str) {
         assert_eq!(host.refused(&path, &yes).0, 409);
         yes["effects"][0]["then"] = json!([]);
     }
-    let done = host.tap(&path, &yes);
-    host.tap(&at, &json!({}));
-    if case == "rule" {
-        until("one merge", || desk.merges() == 1);
+    let check = || {
+        host.tap(&at, &json!({}));
+        if case == "rule" {
+            until("one merge", || desk.merges() == 1);
+        } else {
+            assert_eq!(desk.merges(), 0);
+        }
+    };
+    let done = if case == "lower" {
+        // This rule is due only after the base merges.
+        let done = host.tap(&path, &yes);
+        check();
+        done
     } else {
-        assert_eq!(desk.merges(), 0);
-    }
+        let expected: &[&str] = if case == "rule" { &["merge"] } else { &[] };
+        approval_table::compare(&desk.place, &host, &task, &page, expected, check)
+    };
     if case == "afterDraft" {
         assert_eq!(host.get(&artifact)["afterDraft"]["still"], false);
         yes_after_draft();

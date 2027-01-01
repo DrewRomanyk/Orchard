@@ -134,7 +134,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
   const links = useApprovalLinks(task);
-  const preview = useRead(paths.read.approvalPlan(task.id, { revision, optional: optional ?? [], access: links.facts.access }, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
+  const rollouts = moves && !readers.off ? readPlans(plans, readers.takes).map((plan) => plan.reader) : undefined;
+  const preview = useRead(paths.read.approvalPlan(task.id, {
+    revision, optional: optional ?? [], access: links.facts.access, ...(rollouts && { rollouts }),
+  }, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
   const plan = preview.value;
   const open = plan?.open ?? [];
   const effects = plan?.effects ?? [];
@@ -165,7 +168,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
-    effects: { choices: [switched, links.facts.access], lines: effects }, leftOut: leftOut(task), names, behind,
+    effects: { choices: [switched, links.facts.access, rollouts], lines: effects }, leftOut: leftOut(task), names, behind,
     skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision), unread: designing?.needsReview,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,

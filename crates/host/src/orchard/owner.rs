@@ -925,11 +925,12 @@ impl Orchard {
                 })
                 .collect();
             let links = self.approval_links(Some(access)).await?;
-            if let Some(effects) = Box::pin(
-                self.store
-                    .preview_approval(SPACE, task, revision, &optional, &links),
-            )
-            .await?
+            if let Some(effects) =
+                Box::pin(
+                    self.store
+                        .preview_approval(SPACE, task, revision, &optional, &links, &[]),
+                )
+                .await?
                 && let Ok(preview) = Box::pin(self.approval_card(&view, revision, effects)).await
             {
                 card = preview;
@@ -2135,6 +2136,8 @@ impl OwnerDesk for Orchard {
                 revision: i64,
                 optional: Vec<ChosenOptional>,
                 access: Vec<LinkChoice>,
+                #[serde(default)]
+                rollouts: Vec<Option<Agent>>,
             }
             let choices: Choices =
                 serde_json::from_str(choices).map_err(|_| outdated("the choices"))?;
@@ -2144,10 +2147,17 @@ impl OwnerDesk for Orchard {
             }
             let links = self.approval_links(Some(choices.access)).await?;
             let optional = optional::chosen(choices.optional);
-            if let Some(effects) = Box::pin(
-                self.store
-                    .preview_approval(SPACE, task, revision, &optional, &links),
-            )
+            let rights = self
+                .preview_rights(task, revision, choices.rollouts)
+                .await?;
+            if let Some(effects) = Box::pin(self.store.preview_approval(
+                SPACE,
+                task,
+                revision,
+                &optional,
+                &links,
+                &rights.given(),
+            ))
             .await?
             {
                 plan.effects = Some(
