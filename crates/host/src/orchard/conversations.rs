@@ -66,6 +66,33 @@ fn is_to_end(told: &watch::Receiver<Option<Told>>) -> bool {
 }
 
 impl Orchard {
+    /// The tool may know the model of a retained conversation even when it
+    /// never named one in an answer. Use the same lookup before handoff.
+    pub(super) async fn recorded_model(&self, phase: &str, account: &str) -> Reply<Option<String>> {
+        let next = Worker {
+            space: super::SPACE.into(),
+            phase: phase.into(),
+            generation: i64::MAX,
+        };
+        let Some(last) = self
+            .store
+            .last_conversation(&next)
+            .await?
+            .filter(|last| last.account == account)
+        else {
+            return Ok(None);
+        };
+        let Some(adapter) = self.tools.adapter(account, "", "", None, None) else {
+            return Ok(None);
+        };
+        self.tool_model(adapter, &last).await
+    }
+
+    async fn tool_model(&self, adapter: Arc<dyn Adapter>, last: &Kept) -> Reply<Option<String>> {
+        let last = self.as_kept(last, true);
+        blocking(move || adapter.model_of(&last)).await
+    }
+
     /// Decides it for this run, right before its agent gets ready. `who` is what the tool said about
     /// itself. `None` if the run is over.
     pub(super) async fn who_goes_on(
@@ -93,8 +120,7 @@ impl Orchard {
         let had = match last {
             // Asking a tool can take as long as closing Orchard may.
             Some(last) if !is_to_end(told) => {
-                let (adapter, last) = (adapter.clone(), self.as_kept(&last, true));
-                let model = blocking(move || adapter.model_of(&last)).await?;
+                let model = self.tool_model(adapter.clone(), &last).await?;
                 fault::point("model looked up");
                 model
             }
@@ -104,6 +130,10 @@ impl Orchard {
             keeps,
             person: person.as_deref(),
             had: had.as_deref(),
+            lists_models: matches!(
+                adapter.kind(),
+                orchard_runner::Kind::Codex | orchard_runner::Kind::Claude
+            ),
         };
         let decided = self.store.decide_agent(worker, now, || is_to_end(told));
         let Some(decided) = decided.await? else {
@@ -156,6 +186,7 @@ impl Orchard {
             keeps: true,
             person: talk.person.as_deref(),
             had: None,
+            lists_models: false,
         };
         self.anew(worker, adapter, (Why::Stuck, now), told).await
     }
@@ -171,6 +202,7 @@ impl Orchard {
             keeps: true,
             person: None,
             had: None,
+            lists_models: false,
         };
         self.anew(worker, adapter, (Why::UnknownPerson, now), told)
             .await

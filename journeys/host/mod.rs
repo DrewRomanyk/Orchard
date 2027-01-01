@@ -202,6 +202,16 @@ impl OwnerDesk for Desk {
         Ok(samples::pull_request())
     }
 
+    async fn approval_plan(&self, task: &str, _off: &str) -> Reply<ApprovalPlan> {
+        self.note(format!("approval_plan {task}"));
+        Ok(samples::approval_plan())
+    }
+
+    async fn step_plan(&self, choice: StepChoice) -> Reply<StepPlan> {
+        self.note(format!("step_plan {}", choice.phase_id));
+        Ok(samples::step_plan())
+    }
+
     async fn changes(&self, phase: &str, of: &str, since: Option<&str>) -> Reply<Changes> {
         let from = since.map(|since| format!(" since {since}"));
         self.note(format!("changes {phase} {of}{}", from.unwrap_or_default()));
@@ -339,6 +349,7 @@ impl OwnerDesk for Desk {
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();
         tap agree_to_kind(AgreeToKind) -> Kinds = samples::kinds();
         tap take_back_kind(TakeBackKind) -> Kinds = samples::kinds();
+        tap look_at_rule(LookAtRule) -> RuleLook = samples::rule_look();
         tap look_at_override(LookAtOverride) -> OverrideLook = samples::override_look();
         tap set_override(SetOverride) -> Kinds = samples::kinds();
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
@@ -352,6 +363,7 @@ impl OwnerDesk for Desk {
         tap act(ActOnArtifact) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap decline_action(DeclineAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
         tap settle_action(SettleAction) -> ArtifactAction = samples::artifact_action(ActionState::Did);
+        tap set_task_access(SetTaskAccess) -> Artifact = samples::artifact();
         tap change_link(ChangeLink) -> Artifact = samples::artifact();
         tap unlink(Unlink) -> Artifact = samples::artifact();
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
@@ -470,6 +482,11 @@ impl OwnerDesk for Desk {
             no.request_id.as_str()
         ));
         Ok(vec![samples::needs_person(KeptAction::Start)])
+    }
+
+    async fn allow_earlier(&self, owner: &str, new: AllowEarlier) -> Reply<AccessResult> {
+        self.note(format!("{owner} allow_earlier {}", new.request_id.as_str()));
+        Ok(AccessResult { skipped: vec![] })
     }
 
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
@@ -665,6 +682,8 @@ impl WorkerDesk for Desk {
             last_save: None,
             base_commit: None,
             findings: vec![],
+            earlier_review: None,
+            repair: None,
             newer_base: None,
             earlier: vec![],
             taken_up: vec![],

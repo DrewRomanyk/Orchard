@@ -71,6 +71,12 @@ struct Text {
 }
 
 #[derive(Deserialize)]
+struct Switches {
+    #[serde(default)]
+    off: String,
+}
+
+#[derive(Deserialize)]
 struct Accepting {
     result: Option<String>,
     change: Option<String>,
@@ -172,6 +178,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/kinds/{kind}/people", choose_person),
         tap!("/api/kinds/{kind}/override", set_override),
         tap!("/api/kinds/{kind}/override/remove", remove_override),
+        tap!("/api/artifacts/{id}/rule", look_at_rule),
         tap!("/api/kinds/{kind}/override/look", look_at_override),
         show!("/api/artifacts", artifacts),
         read(
@@ -208,6 +215,13 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/rollouts/{id}", move_rollout),
         tap!("/api/rollouts/{id}/end", end_flag),
         tap!("/api/links/{id}", change_link),
+        change(
+            "/api/links/earlier",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.allow_earlier(&by.owner, new).await.map(Json)
+            },
+        ),
+        tap!("/api/links/{id}/access", set_task_access),
         tap!("/api/links/{id}/unlink", unlink),
         tap!("/api/links/{id}/news", handle_news),
         show!("/api/projects", projects),
@@ -242,6 +256,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        read(
+            "/api/tasks/{id}/approval-plan",
+            async |State(app): Host<D>, Path(id): Given, Query(switches): Query<Switches>| {
+                app.desk.approval_plan(&id, &switches.off).await.map(Json)
+            },
+        ),
         show!("/api/tasks/{id}/waits", could_wait, id),
         show!("/api/task-names/{id}", task_named, id),
         show!("/api/tasks/{id}/review-text", review_text, id),
@@ -289,6 +309,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/accounts", accounts),
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
+        read(
+            "/api/step-plan",
+            async |State(app): Host<D>, Query(choice): Query<StepChoice>| {
+                app.desk.step_plan(choice).await.map(Json)
+            },
+        ),
         show!("/api/accounts/{id}/left", what_is_left, id),
         show!("/api/packs", packs),
         read(

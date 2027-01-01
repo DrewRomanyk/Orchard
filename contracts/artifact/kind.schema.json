@@ -703,6 +703,9 @@
           "name": {
             "$ref": "#/$defs/name"
           },
+          "effect": {
+            "enum": ["comment", "change", "merge"]
+          },
           "title": {
             "$ref": "#/$defs/text",
             "maxLength": 60

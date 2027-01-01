@@ -44,7 +44,10 @@ pub fn agree(host: &Orchard, kind: &str) {
 
 impl Shop {
     pub fn new() -> Self {
-        let place = Place::new();
+        Self::at(Place::new())
+    }
+
+    pub fn at(place: Place) -> Self {
         add_places(&place);
         let folder = place.path("").canonicalize().unwrap();
         let shop = Self { place, folder };

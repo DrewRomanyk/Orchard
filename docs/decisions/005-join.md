@@ -70,12 +70,12 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after`, and `accepted` for a design | `text` `isDesign` |
 | `POST /api/tasks/:id/accept-brief` | `revision` `newest` `accepted` `plan` `closes` `stops` `undoes` `startsItself` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `changes` `effects` | `revision` `withoutReview` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `accepted` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` `drafts` `review` `access` `changes` `effects` | `revision` `withoutReview` |
 | `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
 | `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/rollouts/:id/end` | `shown`, after the Host looked again | `does`, and `why` to keep the flag |
 | `POST /api/tasks/:id/log-readers` | `artifactId` | `accountId` `yes` |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` `checksShown` | `accountId` `asks` `tries` `checksAccept` `requestChecks` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` `choices` `agents` `checksShown` | `accountId` `asks` `tries` `checksAccept` `requestChecks` `keep` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/end-drafts` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` `acceptUnder` | |
@@ -86,7 +86,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, `interrupt`, which only ends an agent that was at work on screen and still is, and `steer`, which only tells an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/notes/interrupt` | `message` `was` `generation` `publication` | |
-| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `effects` (the whole list for this choice, including what can follow) `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `finishes` (whether this acceptance finishes the change) `effects` (the whole list for this choice, including what can follow) `continues` `sends` `findings` (the review and which findings it has) | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
 | `POST /api/previews/stop` | `previewId` | |
@@ -107,6 +107,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/take-out` | `shown` `uses` | |
 | `POST /api/kinds/:kind/agree` | `shown` `override` | |
 | `POST /api/kinds/:kind/take-back` | `at` | |
+| `POST /api/artifacts/:id/rule` | `shown` | `taskId` `action` `scope` `who` `conditions` `input` `everyHours` `when` `again` |
 | `POST /api/kinds/:kind/override/look` | | `text` |
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |
@@ -121,6 +122,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input`, and `byItself`, which is compared only if the action ends a draft |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
+| `POST /api/links/earlier` | `links` with the permission shown for each | |
+| `POST /api/links/:id/access` | `number` `shown` | `action` `allow` |
 | `POST /api/links/:id` | `number` `byItself` `lead` `worker` `endsYes` | `role` `wants` `phaseId` |
 | `POST /api/links/:id/unlink` | `number` `endsYes` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
@@ -156,7 +159,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/let-rules-act` | `tasks`, each with when it came back and every question that stands there | |
 | `POST /api/initiatives/:id/let-rules-act` | `tasks`, the same | |
 | `POST /api/tasks/:id/leave-out` | `rest` `effects` | |
-| `POST /api/tasks/:id/bring-back` | `leftOut` | |
+| `POST /api/tasks/:id/bring-back` | `leftOut` `access` | |
 | `POST /api/tasks/:id/pull-request` | `sends` `instead` `wish` | `title` `text` `draft` |
 | `POST /api/tasks/:id/wish/decline` | `wish` | |
 | `POST /api/tasks/:id/wish/put-away` | `wish` | |

@@ -144,12 +144,22 @@ pub struct WhyNot {
     pub text: String,
     /// The tool was slow or failed and said nothing definite, so asking again can help.
     pub passing: bool,
+    /// A definite sign-out invalidates approvals even for tools that never identify the user.
+    pub signed_out: bool,
 }
 
 impl WhyNot {
+    fn signed_out(text: impl Into<String>) -> Self {
+        Self {
+            signed_out: true,
+            ..Self::definite(text)
+        }
+    }
+
     fn definite(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            signed_out: false,
             passing: false,
         }
     }
@@ -157,6 +167,7 @@ impl WhyNot {
     fn passing(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            signed_out: false,
             passing: true,
         }
     }

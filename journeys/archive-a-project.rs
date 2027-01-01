@@ -359,6 +359,7 @@ fn opened() -> SendingState {
         merged_as: None,
         draft: false,
         by_us: true,
+        created: false,
     }
 }
 
@@ -423,6 +424,10 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
+    (
+        "allow_earlier",
+        "one answer can cover several projects and checks each task again, skipping archived ones",
+    ),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),
     ("set_override", "about a kind of artifact"),
@@ -1189,6 +1194,7 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     // Nor do they get what it made, if its answer comes only now.
     act("act", "unsure").await?;
     let made = MadeArtifact {
+        direct: true,
         theirs: "late",
         place: None,
         title: "Late",

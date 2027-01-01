@@ -1,0 +1,21 @@
+[
+  {
+    "accountId": "a",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
+    "blocked": "Choose an account.",
+    "maySpend": false,
+    "missing": true,
+    "needsFullName": true,
+    "phaseId": "p",
+    "source": "owner"
+  },
+  {
+    "accountId": "a",
+    "maySpend": false,
+    "phaseId": "p",
+    "source": "owner"
+  }
+]

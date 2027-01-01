@@ -761,7 +761,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   Object.assign(task.pullRequest!.becomes!, { byItself: mock.artifacts.would(task.id, "orchard/pull-request", "tide/timer#7").byItself });
   mock.changed([task.id], [task.projectId]);
   await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
   await part.getByRole("button", { name: "I read what changed" }).click();
   // One less is no news to whoever said yes to it.
   task.pullRequest!.becomes!.byItself.shift();
@@ -779,7 +779,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   task.pullRequest!.resultId = "res-older";
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Add latest commit" }).click();
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
 });
 
@@ -793,7 +793,7 @@ test("a rule that begins after the page showed what can happen holds the send ba
   const send = part.getByRole("button", { name: "Open pull request" });
   await send.click();
   await expect(part).toContainText("What would be sent has changed.");
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen by itself, by your rule, also right away.");
   await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
   await expect(send).toBeDisabled();
   expect(task.pullRequest).toBeUndefined();
@@ -814,7 +814,7 @@ test("a tap during which the button begins to send something else does not count
   await part.getByRole("button", { name: "Open pull request" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
-  await expect(part).toContainText("Close without a merge and Merge can then happen");
+  await expect(part).toContainText("Close without a merge can then happen by itself, by your rule, also right away. Merge can then happen");
   const finish = part.getByRole("button", { name: "Finish" });
   await expect(finish).toBeEnabled();
   await rested(finish);
@@ -1204,4 +1204,61 @@ test("a stale acceptance shows the new list and keeps the result for another loo
   await expect(dock(page)).toContainText("Opens a draft now.");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
   expect(last.result!.decision).toBeUndefined();
+});
+
+for (const last of ["Code", "Tests"]) test("accepting " + last + " last shows the effects on that review", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const review = task.phaseDetails.pop()!;
+  const peers = ["Code", "Tests"].map((name) => {
+    const peer = structuredClone(review);
+    peer.name = name;
+    peer.id += name;
+    peer.result!.id += name;
+    peer.partOf = "Review";
+    if (name === last) {
+      peer.status = "result";
+      delete peer.result!.decision;
+      delete peer.result!.offer;
+      peer.result!.gaps = [];
+    }
+    return peer;
+  });
+  task.phaseDetails.push(...peers);
+  const finishing = peers.find((step) => step.name === last)!;
+  const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "Merges the reviewed change." };
+  task.afterAcceptance = { endsWith: finishing.result!.id, accept: [merge], nothing: "", sendDraft: [], send: [], onlyAccept: [merge], hasWork: false };
+  await orchard.open("tasks/t-index?phase=" + finishing.id);
+  await expect(dock(page)).toContainText(merge.says);
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => orchard.sent().find((one) => one.path.endsWith("/result"))?.body).toMatchObject({ resultId: finishing.result!.id, effects: [merge.fact], finishes: true });
+});
+
+test("a peer accepted while the owner reads the other review requires another look", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const code = task.phaseDetails.at(-1)!;
+  const tests = structuredClone(code);
+  tests.id += "-tests";
+  tests.result!.id += "-tests";
+  tests.name = "Tests";
+  task.phaseDetails.push(tests);
+  const decision = tests.result!.decision!;
+  for (const step of [code, tests]) {
+    step.status = "result";
+    delete step.result!.decision;
+    delete step.result!.offer;
+    step.result!.gaps = [];
+  }
+  await orchard.open("tasks/t-index?phase=" + code.id);
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeEnabled();
+  tests.status = "done";
+  tests.result!.decision = decision;
+  task.afterAcceptance = { endsWith: code.result!.id, accept: [], nothing: "Accepting sends nothing.", sendDraft: [], send: [], onlyAccept: [], hasWork: false };
+  orchard.mock.changed([task.id], []);
+  await expect(accept).toBeDisabled();
+  await expect(dock(page)).toContainText("what accepting does");
 });

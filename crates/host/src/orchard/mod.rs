@@ -59,6 +59,7 @@ mod projects;
 mod readers;
 mod reading;
 mod repair;
+mod resolve_start;
 mod review_text;
 mod reviews;
 mod rollouts;
@@ -66,6 +67,7 @@ mod runs;
 mod sending;
 mod show;
 mod steering;
+mod step_plan;
 mod storage;
 mod threads;
 mod tool_logs;
@@ -179,6 +181,8 @@ pub struct Parts {
     flag_names: Mutex<HashMap<String, flag_ends::Named>>,
     /// Those whose logs somebody gets now.
     fetching: Mutex<BTreeSet<String>>,
+    lead_model_waits: Mutex<BTreeMap<String, String>>,
+    log_model_waits: Mutex<BTreeMap<String, String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
     /// Something happened that a kind may want to hear.
@@ -434,6 +438,8 @@ impl Orchard {
             moving: Mutex::default(),
             flag_names: Mutex::default(),
             fetching: Mutex::default(),
+            lead_model_waits: Mutex::default(),
+            log_model_waits: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),
@@ -632,6 +638,19 @@ impl Orchard {
             self.throw_away_old_drafts().await;
             self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
+            let due = self.tools.to_ask(Ask::Waiting);
+            if !due.is_empty() {
+                match self.store.waiting_for_sign_in(SPACE).await {
+                    Ok(waiting) => {
+                        for id in due.into_iter().filter(|id| waiting.contains(*id)) {
+                            self.begin_to_ask(id, Ask::Waiting);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Could not check which starts wait for a sign-in: {error}")
+                    }
+                }
+            }
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }
@@ -698,9 +717,15 @@ impl Orchard {
     }
 
     async fn ask_and_tell(&self, id: &str, when: Ask) -> Reply<()> {
-        let (orchard, id, at) = (self.clone(), id.to_owned(), self.store.now().await?);
+        let (orchard, tool, at) = (self.clone(), id.to_owned(), self.store.now().await?);
         // Whether an account can be used is not in the store.
-        if blocking(move || orchard.tools.ask(&id, when, &at)).await? {
+        let (changed, sign_in) = blocking(move || orchard.tools.observe(&tool, when, &at)).await?;
+        if changed
+            || (when == Ask::Waiting && matches!(sign_in, Some(orchard_store::SignIn::In(_))))
+        {
+            if let Some(sign_in) = sign_in {
+                self.store.observed_person(SPACE, id, sign_in).await?;
+            }
             self.everything_changed();
             // The owner may have signed in again.
             self.maybe_free.notify_one();

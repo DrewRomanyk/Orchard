@@ -145,6 +145,11 @@
       }
     ],
     "linkId": "link-1",
+    "proposal": {
+      "change": true,
+      "comment": false,
+      "shown": "as-shown"
+    },
     "waiting": [
       {
         "actionId": "x-1",

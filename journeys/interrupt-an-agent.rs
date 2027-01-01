@@ -71,6 +71,7 @@ fn soon() -> Until {
 
 const KIM: Now<'_> = Now {
     keeps: true,
+    lists_models: false,
     person: Some("kim"),
     had: Some("best"),
 };
@@ -662,6 +663,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
         read_only: false,
         review: false,
         part_of: None,
+        parallel: false,
         shares_agent: false,
         designs: false,
         skills: &[],

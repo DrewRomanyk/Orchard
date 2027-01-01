@@ -102,6 +102,19 @@
             "required": ["account", "phases"],
             "properties": {
               "account": { "$ref": "#/$defs/ref" },
+              "agents": {
+                "description": "At most 12 steps can differ from the workflow. Leave out a choice the workflow already makes on the task account.",
+                "type": "array", "maxItems": 12,
+                "items": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["step", "account", "model"],
+                  "properties": {
+                    "step": { "type": "string", "pattern": "\\S", "maxLength": 80 },
+                    "account": { "$ref": "#/$defs/ref" },
+                    "model": { "type": "string", "pattern": "\\S", "maxLength": 128 }
+                  }
+                }
+              },
               "phases": {
                 "type": "array",
                 "minItems": 1,

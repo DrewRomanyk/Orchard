@@ -136,6 +136,7 @@ impl Trial {
     /// Approved, with or without the yes to a draft. The owner lets all steps start and the checks accept.
     async fn task(&self, drafts: bool, counts: bool, tries: i64) -> Result<String> {
         let phase = |name, read_only, review| NewPhase {
+            parallel: false,
             name,
             purpose: "",
             proof: "",
@@ -184,6 +185,7 @@ impl Trial {
         let shown: Vec<orchard_store::ProjectCheck> = serde_json::from_str(&current).unwrap();
         let starts = StartsByItself {
             starts: ByItself {
+                agents: &[],
                 account: "codex",
                 phases: &phases,
                 policy: order().policy,
@@ -336,6 +338,7 @@ impl Trial {
             stood: Stood::Open,
             merged_as: None,
             by_us: true,
+            created: false,
         };
         let there = There {
             branch: Some(true),

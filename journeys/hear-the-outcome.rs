@@ -112,7 +112,7 @@ impl Desk {
         let project = host.add_project(&outside.place);
         let task = host.add_task(&project, "New menu");
         agree(&host);
-        let artifact = link(&host, &outside, "new-menu", &task);
+        let artifact = link_with_changes(&host, &outside, "new-menu", &task);
         Self {
             host,
             outside,
@@ -540,7 +540,7 @@ fn waits_and_says_so(says_no: bool) {
         let no = format!("/api/actions/{}/decline", text(&asks["then"][0]["id"]));
         host.tap(&no, &json!({}));
         let other = host.add_task(&desk.project, "Old menu");
-        link(host, &desk.outside, "new-menu", &other);
+        link_with_changes(host, &desk.outside, "new-menu", &other);
         host.tap(&format!("{path}/drop"), &dropping(&host.task(task)));
     }
     assert_eq!(told(), <[Value; 0]>::default(), "it can still come soon");
@@ -673,6 +673,8 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
         "/api/kinds/example%2Fswitch-file/override",
         &json!({"text": acme.to_string(), "after": 0, "files": files}),
     );
+    desk.look();
+    allow_changes(&desk.host, &desk.artifact, &desk.task);
     let now = desk.look();
     let can = now["can"].as_array().unwrap();
     let off = can.iter().find(|one| one["name"] == "turn_off").unwrap();
@@ -776,6 +778,8 @@ fn a_job_is_followed_at_the_version_that_it_was_asked_for() {
         "does": "remark", "with": {"text": "/off"}, "later": {"part": JOB},
         "who": {"may": "by_itself", "when": "tested"}}}}});
     over(&bot.to_string(), 0);
+    desk.look();
+    allow_changes(&desk.host, &desk.artifact, &desk.task);
     desk.look();
     desk.until_asked(1, "asked");
     let none = json!({"format": 1, "kind": "example/switch-file", "defaults": {}});
@@ -949,5 +953,38 @@ fn a_tap_looks_at_nothing_in_an_archived_project() {
     let (_, why) = desk.host.refused(&at(&desk.artifact, "/act"), &tap);
     assert!(why.contains("You archived this project"), "{why}");
     assert_eq!((desk.follow().len(), desk.wishes()), (looks, 0));
+    desk.stop();
+}
+
+#[test]
+fn a_retry_without_permission_says_once_that_it_is_waiting() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let host = &desk.host;
+    host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    desk.bot("failed");
+    desk.look();
+    let shown = desk.here();
+    let link = &shown["links"][0];
+    let route = format!("/api/links/{}/access", text(&link["id"]));
+    host.tap(&route, &json!({"number":link["number"],"shown":link["access"]["shown"],"action":"change","allow":false}));
+    let due = |minutes: u32| {
+        desk.outside.place.sql(&format!(
+            "UPDATE action_requests SET next_at=unixepoch()*1000-{minutes}*60000 WHERE next_at IS NOT NULL"
+        ));
+    };
+    let told = || {
+        let news = desk.look()["news"].as_array().unwrap().clone();
+        let of = |one: &&Value| one["event"] == "request.failed";
+        let why = |one: &Value| one["request"]["why"].clone();
+        news.iter().filter(of).map(why).collect::<Vec<_>>()
+    };
+    due(1);
+    desk.look();
+    assert_eq!(told(), <[Value; 0]>::default(), "it can still come soon");
+    due(61);
+    until("told", || (!told().is_empty()).then_some(()));
+    assert_eq!((told(), desk.wishes()), (vec![json!("waits")], 1));
     desk.stop();
 }

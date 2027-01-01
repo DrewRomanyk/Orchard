@@ -28,6 +28,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let mut samples = BTreeMap::new();
     let mut add = |name, values: Vec<Value>| assert!(samples.insert(name, values).is_none());
     add(
+        "AccessResult",
+        vec![json(&AccessResult {
+            skipped: vec!["link-1".into()],
+        })],
+    );
+    add(
         "Session",
         vec![
             json(&Session {
@@ -194,6 +200,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         id: None,
         stands_on: None,
         anew: None,
+        accepted_steps: None,
         merged: None,
         ..named_change()
     };
@@ -213,6 +220,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("WouldGoOn", vec![json(&would_go_on())]);
     let parts = all(OptionalPart::ALL, |part| {
         json(&Optional {
+            review_group: (part == OptionalPart::Step).then(|| "Review".into()),
             part,
             advice: None,
             fixed: None,
@@ -240,6 +248,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("FindingAnswer", answers.map(json).collect());
     let looked = change_review();
     let nobody = ChangeReview {
+        reviewer_ids: None,
+        complete: None,
+        round: None,
         made_by: None,
         ..change_review()
     };
@@ -250,6 +261,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let chosen = looked.findings.iter().filter_map(|one| one.chosen.as_ref());
     add("FindingChosen", chosen.map(json).collect());
     let alone = OffStep {
+        shares_agent: None,
         part_of: None,
         change_id: None,
         ..off_step()
@@ -351,7 +363,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let said = all(LogsWere::ALL, |says| json(&log_reading(says)));
     add("LogReading", [vec![json(&wordless)], said].concat());
     let starts = full.starts_itself.unwrap();
+    let planned = starts.agents.as_ref().unwrap()[0].clone();
+    add(
+        "PlannedAgent",
+        vec![
+            json(&planned),
+            json(&PlannedAgent {
+                same: None,
+                asks: None,
+                ..planned
+            }),
+        ],
+    );
     let over = StartsItself {
+        upcoming: None,
+        agents: None,
         holds: false,
         says: s("It does not start by itself any more, because its brief changed."),
         stuck: None,
@@ -555,19 +581,32 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Ranked", by.iter().map(json).collect());
     add(
         "Inbox",
-        vec![json(&Inbox {
-            sorted: Sorted::Priority,
-            lines: waiting,
-            items,
-            asks: vec!["i-1".into()],
-            left_runs: 1,
-            kinds: vec!["example/switch-file".into()],
-            leads: vec!["project-1".into()],
-            proposals: lists.clone(),
-            threads: vec!["h1".into()],
-            drafts: vec![7],
-            paused: vec![waits_there()],
-        })],
+        vec![
+            json(&empty_inbox()),
+            json(&Inbox {
+                sorted: Sorted::Priority,
+                lines: waiting,
+                items,
+                asks: vec!["i-1".into()],
+                left_runs: 1,
+                kinds: vec!["example/switch-file".into()],
+                leads: vec!["project-1".into()],
+                proposals: lists.clone(),
+                threads: vec!["h1".into()],
+                drafts: vec![7],
+                paused: vec![waits_there()],
+                earlier: Some(vec![EarlierPublication {
+                    link_id: "link-1".into(),
+                    artifact_id: "a-1".into(),
+                    task_id: "t-1".into(),
+                    task: "New menu".into(),
+                    title: "Menu changes".into(),
+                    comment: true,
+                    change: false,
+                    shown: "old".into(),
+                }]),
+            }),
+        ],
     );
     add("Pausing", vec![json(&pausing())]);
     add("Allowing", vec![json(&allowing())]);
@@ -639,7 +678,19 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("ProposalDraft", vec![json(&proposal_draft()), json(&short)]);
     let suggested = proposal_line(true).starts.unwrap();
+    add(
+        "SuggestedModel",
+        vec![
+            json(&suggested_model()),
+            json(&SuggestedModel {
+                account_id: Some("a".into()),
+                ..suggested_model()
+            }),
+        ],
+    );
     let usual = ProposalStarts {
+        agents: None,
+        suggested_models: None,
         phases: suggested.phases.clone(),
         account_id: None,
     };
@@ -679,6 +730,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         why: Some("Codex does not say which models it has.".into()),
     };
     add("Models", vec![json(&models()), json(&unknown)]);
+    add(
+        "StepPlan",
+        vec![
+            json(&step_plan()),
+            json(&StepPlan {
+                asks: None,
+                missing: None,
+                needs_full_name: None,
+                blocked: None,
+                ..step_plan()
+            }),
+        ],
+    );
+    add("ApprovalPlan", vec![json(&approval_plan())]);
+    add("ApprovalCopy", vec![json(&approval_plan().copies[0])]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
@@ -922,6 +988,11 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ..artifact_news()
     };
     let link = ArtifactLink {
+        access: Some(TaskAccess {
+            shown: "link-1".into(),
+            comment: Some(false),
+            change: Some(true),
+        }),
         lead: None,
         worker: None,
         confirm_ends_yes: Some(true),
@@ -981,6 +1052,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
+        ("RuleLook", vec![json(&rule_look())]),
         (
             "WouldAct",
             vec![
@@ -1013,6 +1085,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
                 json(&task_artifact()),
                 json(&TaskArtifact {
                     conversations: None,
+                    proposal: None,
                     ..task_artifact()
                 }),
             ],
@@ -1122,6 +1195,10 @@ const PARTS: &[&str] = &[
     "OwnHold",
     "PanelAt",
     "RuleEverywhere",
+    "EarlierPublication",
+    "EarlierLink",
+    "LinkChoice",
+    "TaskAccess",
     "RuleHere",
     "TaskAtOnce",
     "WaitsOn",
@@ -1358,6 +1435,8 @@ fn the_host_reads_what_the_client_sends() {
             "NewWait" => reads::<NewWait>(name, &body, required),
             "SayPoint" => reads::<SayPoint>(name, &body, required),
             "DropTask" => reads::<DropTask>(name, &body, required),
+            "StepChoice" => reads::<StepChoice>(name, &body, required),
+            "StepAgent" => reads::<StepAgent>(name, &body, required),
             "ByItself" => reads::<ByItself>(name, &body, required),
             "AwaitedFlag" => reads::<AwaitedFlag>(name, &body, required),
             "PaidByUse" => reads::<PaidByUse>(name, &body, required),
@@ -1374,10 +1453,12 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "OtherReview" => reads::<OtherReview>(name, &body, required),
             "SendFindings" => reads::<SendFindings>(name, &body, required),
             "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
+            "LookAtRule" => reads::<LookAtRule>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
             "SetOverride" => reads::<SetOverride>(name, &body, required),
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
@@ -1388,6 +1469,8 @@ fn the_host_reads_what_the_client_sends() {
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),
+            "AllowEarlier" => reads::<AllowEarlier>(name, &body, required),
+            "SetTaskAccess" => reads::<SetTaskAccess>(name, &body, required),
             "ChangeLink" => reads::<ChangeLink>(name, &body, required),
             "ActOnArtifact" => reads::<ActOnArtifact>(name, &body, required),
             "DeclineAction" => reads::<DeclineAction>(name, &body, required),

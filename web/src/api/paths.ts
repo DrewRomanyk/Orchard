@@ -30,6 +30,7 @@ export const beginnings = "/api/beginnings";
 
 export const artifacts = "/api/artifacts";
 export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
+export const earlier = "/api/links/earlier";
 export const link = (id: T.Id) => `/api/links/${segment(id)}`;
 export const action = (id: T.Id) => `/api/actions/${segment(id)}`;
 export const rollout = (id: T.Id) => `/api/rollouts/${segment(id)}`;
@@ -48,6 +49,7 @@ export const read = {
   accounts: "/api/accounts" as Read<T.Account[]>,
   favorites: "/api/favorites" as Read<T.Favorite[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
+  stepPlan: (one: T.StepChoice) => `/api/step-plan?${new URLSearchParams({ ...one })}` as Read<T.StepPlan>,
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
   leftRuns: leftRuns as Read<T.LeftRun[]>,
@@ -69,6 +71,7 @@ export const read = {
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** The task with a short name such as `RGW-14`, also with a key that its project had before. */
   taskNamed: (name: string) => `/api/task-names/${segment(name)}` as Read<T.FoundTask>,
+  approvalPlan: (id: T.Id, ...off: T.Id[]) => `${task(id)}/approval-plan${off.length ? "?" + new URLSearchParams({ off: off.join(",") }) : ""}` as Read<T.ApprovalPlan>,
   couldWait: (id: T.Id) => `${task(id)}/waits` as Read<T.CouldWait>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,

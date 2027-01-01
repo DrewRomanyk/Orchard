@@ -19,7 +19,7 @@ import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.t
 import { approved, designChanged, NO_BRANCHES } from "./facts.ts";
 import { Files, type Marks } from "./Files.tsx";
 import {
-  choicesOf, counted, draftOf, goes, groupOf, groupsOf, inOrder, inShort, noteOf, placed, sentOf, titleOfGaps, wayTo, wentOnSince,
+  choicesOf, counted, draftOf, goes, groupOf, groupsOf, inOrder, inShort, members, placed, sendTogether, sentOf, titleOfGaps, wayTo, wentOnSince,
   type Choice, type Draft, type Group, type Numbered, type Placed, type Way,
 } from "./findings.ts";
 import { begins } from "./Next.tsx";
@@ -31,8 +31,33 @@ import { CodeSnippet, FindingCard, WEIGHT_BADGE } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 
-/** The newest review of the change by this step, also after the work went on. */
-export const reviewBy = (task: Task, phaseId: string): ChangeReview | undefined => task.changeReviews?.find((one) => one.phaseId === phaseId);
+export { reviewBy } from "./findings.ts";
+
+export function WaitingReviewers({ phase, view }: { phase: Phase; view: TaskView }) {
+  const { task } = view;
+  const group = task.optional?.find((item) => item.reviewGroup && item.on && item.name === phase.name)?.reviewGroup;
+  if (!group || phase.status === "blocked" || phase.status === "left_out") return null;
+  const change = task.changes?.find((one) => one.phaseIds.includes(phase.id));
+  const ids = task.phaseDetails.filter((step) => step.partOf === group && (!change || change.phaseIds.includes(step.id))).map((step) => step.id);
+  if (ids[0] !== phase.id || task.changeReviews?.some((one) => one.reviewerIds?.includes(phase.id))) return null;
+  return <Reviewers ids={ids} all={[]} view={view} />;
+}
+
+function Reviewers({ ids, all, view: { task, accounts } }: { ids: string[]; all: ChangeReview[]; view: TaskView }) {
+  return <ul aria-label="Reviewers" className="grid list-none gap-2">
+    {ids.map((id) => {
+      const phase = task.phaseDetails.find((step) => step.id === id);
+      const result = all.find((one) => one.phaseId === id);
+      const run = phase?.run;
+      const status = phase?.status === "working" ? "Working" : !result || phase?.status === "stopped" || run && result.generation !== run.generation ? "Missing" : result.word === "clear" ? "Clear" : "Findings";
+      const model = run && modelWord(run);
+      return <li key={id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <b><Inert text={phase?.name ?? id} /> · {status}</b>
+        {run && <span className="text-sm text-muted-foreground"><Inert text={accountName(accounts, run.accountId)} />{model && <> · <Inert text={model} /></>}</span>}
+      </li>;
+    })}
+  </ul>;
+}
 
 const SCOPE: Record<ReviewScope, string> = {
   inside: "It says that the change stayed inside what you approved.",
@@ -124,9 +149,9 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
         </div>
         {has && <Segmented aria-label="Where the findings stand" options={REVIEW_VIEWS} value={as} onValueChange={showReviews} />}
       </div>
-      <ReviewSays task={task} review={review} commit={review.commit} phase={phase} accounts={accounts} />
+      {review.reviewerIds ? <Reviewers ids={review.reviewerIds} all={members(task, review)} view={view} /> : <ReviewSays task={task} review={review} commit={review.commit} phase={phase} accounts={accounts} />}
       <p className="text-sm text-muted-foreground"><When at={review.at} />. It approves nothing.{has && <> {inShort(review)}</>}</p>
-      {review.outside.length > 0 && <OutsideDesign parts={review.outside} by="the reviewer" />}
+      {review.outside.length > 0 && <OutsideDesign parts={review.outside} by={review.reviewerIds ? "the reviewers" : "the reviewer"} />}
       {since && <Since task={task} review={review} phase={phase} since={since} />}
       {review.findings.length > 1 && (
         <ul aria-label="Findings" className="flex list-none flex-wrap gap-1.5">
@@ -143,9 +168,9 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
         </ul>
       )}
       {has ? <Arranged maker={madeCommit(task, phase, review.commit)} review={review} view={view} as={as} since={since} groups={groups} way={way} at={at} seen={seen} see={see} leadTo={leadTo} />
-        : <p className="rounded-lg border border-border bg-muted px-4 py-3">{review.word === "clear" ? <><b>Nothing to repair.</b> The reviewer named no finding.</> : <><b>No finding to choose.</b> What the review found or could not check stands below.</>}</p>}
+        : review.complete === false ? <p>Wait for every reviewer of this commit.</p> : <p className="rounded-lg border border-border bg-muted px-4 py-3">{review.word === "clear" ? <><b>Nothing to repair.</b> The reviewer named no finding.</> : <><b>No finding to choose.</b> What the review found or could not check stands below.</>}</p>}
       {review.gaps.length > 0 && <div className="note"><p className="font-semibold">{titleOfGaps(review.word, review.findings)}</p><ul className="pl-4.5">{review.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></div>}
-      <More title="What the reviewer says">{() => <Said plain by="Its own words"><Doc text={review.summary} top={4} /></Said>}</More>
+      <More title={review.reviewerIds ? "What the reviewers say" : "What the reviewer says"}>{() => members(task, review).map((one) => <Said key={one.resultId} plain by={review.reviewerIds ? task.phaseDetails.find((step) => step.id === one.phaseId)?.name ?? "Reviewer" : "Its own words"}><Doc text={one.summary} top={4} /></Said>)}</More>
       {!bar && has && way.is !== "off" && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
           <BeforeSending review={review} view={view} />
@@ -300,12 +325,15 @@ function Finding({ one: { number, finding, line }, review, view, way, at, code, 
   const { choices, choose } = useChoices(view.task, review);
   const choice = choices.find((one) => one.number === number);
   const { found, chosen, answer } = finding;
+  const source = review.reviewerIds && members(view.task, review).find((one) => one.findings.includes(finding));
+  const reviewer = source && view.task.phaseDetails.find((step) => step.id === source.phaseId);
   // It has them, and said nothing yet.
   const waits = chosen !== undefined && !answer && goes(chosen) && way.is === "off";
   const agent = way.to ?? "The agent";
   const receipt = answer && <Commit task={view.task} phase={maker} commit={answer.commit} />;
   return (
     <li id={cardId(review, number)} tabIndex={-1} aria-label={`Finding ${number}`} className="scroll-my-24">
+      {reviewer && <p className="mb-1 text-sm font-semibold"><Inert text={reviewer.name} /></p>}
       <FindingCard finding={found} phase={maker} changes={reviewed?.of === review.commit ? reviewed : undefined} code={code} chosen={at === number}
         lead={as === "beside" && line !== undefined ? <button type="button" className="link font-semibold touch:min-h-touch touch:min-w-touch" title="Show its line" onClick={() => leadTo(number, "code")}>#{number}</button> : <b>#{number}</b>}>
         {chosen && chosen.words && <Said by={chosen.choice === "ask" ? "What you asked" : "What you wrote"}><p><Inert text={chosen.words} /></p></Said>}
@@ -347,7 +375,14 @@ export function useToSend(task: Task, review: ChangeReview | undefined): number 
 /** What the tap takes back, and who goes on after it. */
 export function BeforeSending({ review, view }: { review: ChangeReview; view: TaskView }) {
   const way = wayTo(view.task, review);
-  return way.is === "off" ? null : <Before way={way} view={view} />;
+  return way.is === "off" ? null : (
+    <>
+      <Before way={way} view={view} />
+      {review.reviewerIds && <p>{review.round === undefined
+        ? "Start the next review yourself after the repair."
+        : <>Sending uses one try. Once the repair is accepted, {count(review.reviewerIds.length, "reviewer")} {review.reviewerIds.length === 1 ? "starts" : "start"} again.</>}</p>}
+    </>
+  );
 }
 
 function Before({ way: { is, phase, result }, view }: { way: Exclude<Way, { is: "off" }>; view: TaskView }) {
@@ -379,7 +414,8 @@ function Send({ way: { is, phase, result, to }, review, view, focus }: { way: Ex
   const follows = goesOn(phase.run?.generation ?? 0, phase, account, accounts !== undefined && project !== undefined);
   const who = useWhoGoesOn({ task, phase, project }, follows, account);
   const checks = checksFor(result.commit, phase).map(({ name, state, attempt }) => ({ name, state, attempt }));
-  const facts = { review: { id: review.resultId, findings: review.findings }, back: is === "back", publication: result.publication, approved: approved(task), checks, ...factsToGoOn(phase, task, project, accounts) };
+  const results = members(task, review).map((one) => ({ id: one.resultId, size: one.findings.length }));
+  const facts = { review: { results, round: review.round, findings: review.findings, commit: review.commit }, back: is === "back", publication: result.publication, approved: approved(task), checks, ...factsToGoOn(phase, task, project, accounts) };
   const shown = useShown(again && { ...again, ...facts }, {
     ...REOPENS, review: "the review", back: "whether its work is accepted", publication: "the result", approved: designChanged,
     checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), ...namesToGoOn(follows === "continues", textAt(task, "design").word),
@@ -390,8 +426,8 @@ function Send({ way: { is, phase, result, to }, review, view, focus }: { way: Ex
     : n === 0 ? "Choose Follow or Ask for a finding first." : unasked && `Write your question for finding ${unasked.number}.`;
   return (
     <Act who={who} look="go" change={change} shown={shown} off={off || is === "again" && again && stopsFirst(again)} onAct={(was) => {
-      const chosen = sentOf(choices);
-      const more = { note: noteOf(review, chosen), findings: { reviewId: was.review.id, chosen }, ...(follows === "continues" && continuing(was)) };
+      const { findings, note } = sendTogether(was.review, was.review.commit, sentOf(choices));
+      const more = { note, findings, ...(follows === "continues" && continuing(was)) };
       const then = {
         say: (now: Task) => `${count(n, "finding")} sent to ${to}. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(),
         shows: paths.read.task(task.id), sent: draftOf(review, wayTo(task, review)), focus,

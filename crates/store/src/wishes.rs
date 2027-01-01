@@ -432,7 +432,7 @@ async fn will_be_left(
     task: &str,
     line: &str,
 ) -> Result<bool> {
-    let last = last_work(tx, space, task, Some(line)).await?;
+    let last = last_work(tx, space, task, Some(line), None).await?;
     let (phase, generation) = last.unzip();
     let all: Vec<(String, i64)> = sqlx::query_as(
         "SELECT w.phase, w.generation FROM create_wishes w
@@ -463,16 +463,22 @@ async fn last_work(
     space: &str,
     task: &str,
     line: Option<&str>,
+    name: Option<&str>,
 ) -> Result<Option<(String, i64)>> {
     sqlx::query_as(
         "SELECT r.phase, r.generation FROM results r
         JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE r.space=? AND p.task=? AND p.line IS NOT NULL AND (?3 IS NULL OR p.line=?3) AND r.superseded=0
-        AND r.decision IS NOT 'sent_back' ORDER BY p.position DESC, r.rowid DESC LIMIT 1",
+        JOIN lines l ON l.space=p.space AND l.id=p.line
+        LEFT JOIN task_results t ON t.space=p.space AND t.line=p.line
+        WHERE r.space=?1 AND p.task=?2 AND (?3 IS NULL OR l.id=?3)
+        AND (?3 IS NOT NULL OR l.out_by IS NULL) AND (?4 IS NULL OR l.name=?4)
+        AND r.superseded=0 AND r.decision IS NOT 'sent_back' AND (t.result IS NULL OR r.id=t.result)
+        ORDER BY l.number DESC, p.position DESC, r.rowid DESC LIMIT 1",
     )
     .bind(space)
     .bind(task)
     .bind(line)
+    .bind(name)
     .fetch_optional(tx)
     .await
 }
@@ -1194,19 +1200,7 @@ impl Store {
                     return Ok(Wished::WhichChange(names));
                 }
                 // A Lead asks for the work that is there, and not for what somebody may do later.
-                let about = sqlx::query_as(
-                    "SELECT r.phase, r.generation FROM results r
-                    JOIN phases p ON p.space=r.space AND p.id=r.phase
-                    JOIN lines l ON l.space=p.space AND l.id=p.line AND l.out_by IS NULL
-                    WHERE r.space=?1 AND p.task=?2 AND (?3 IS NULL OR l.name=?3) AND r.superseded=0
-                    AND r.decision IS NOT 'sent_back'
-                    ORDER BY l.number DESC, p.position DESC, r.rowid DESC LIMIT 1",
-                )
-                .bind(space)
-                .bind(new.task)
-                .bind(new.change)
-                .fetch_optional(&mut *tx)
-                .await?;
+                let about = last_work(&mut tx, space, new.task, None, new.change).await?;
                 (WishBy::Lead, about)
             }
             _ => return Ok(Wished::NotTheirs),

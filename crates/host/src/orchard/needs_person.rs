@@ -117,6 +117,13 @@ impl Orchard {
         };
         let mut all = vec![];
         for start in &then.starts {
+            if !start.away && !start.paused {
+                let account = self.account(&start.account).await?;
+                if let Some(why) = self.why_not_right_then(start, &account).await? {
+                    all.push(one(&start.task, why));
+                    continue;
+                }
+            }
             let when = match () {
                 () if start.away => " once it has its turn again",
                 () if start.paused => " once its project goes on",
@@ -132,7 +139,17 @@ impl Orchard {
             all.push(one(&start.task, says));
         }
         for goes_on in &then.continues {
-            let budget = self.account(&goes_on.account).await?.budget;
+            let account = self.account(&goes_on.account).await?;
+            let budget = account.budget;
+            if !goes_on.away
+                && !goes_on.paused
+                && !goes_on.limited
+                && !matches!(budget, Spending::NotSet | Spending::Spent)
+                && let Err(why) = self.after_news(goes_on, &account, true).await
+            {
+                all.push(one(&goes_on.task, why.message));
+                continue;
+            }
             let after = match () {
                 () if goes_on.away => " once it has its turn again",
                 () if goes_on.paused => " once its project goes on",
@@ -150,6 +167,16 @@ impl Orchard {
             all.push(one(&goes_on.task, says));
         }
         for limited in &then.limited {
+            if !limited.away
+                && !limited.paused
+                && !limited.waits
+                && let Err(why) = self
+                    .after_reset(limited, &self.account(&limited.account).await?, true)
+                    .await
+            {
+                all.push(one(&limited.task, why.message));
+                continue;
+            }
             let when = match () {
                 () if limited.away => " once it has its turn again",
                 () if limited.paused => " once its project goes on",

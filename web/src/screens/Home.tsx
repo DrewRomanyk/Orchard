@@ -1,3 +1,4 @@
+import { PublishedBefore } from "./TaskAccess.tsx";
 import { ofStep } from "../ui/changes.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
@@ -19,6 +20,7 @@ import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, TaskName } from "../ui/project.tsx";
 import { href, NEW, parse, promptAt } from "../ui/route.ts";
 import { madeCommit } from "../ui/comparison.tsx";
+import { afterAccepting } from "../ui/way.ts";
 import { Effects } from "./Wish.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
@@ -147,7 +149,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
   useEffect(() => { last.current = order; });
   const left = order.filter((key) => taken.get(key)?.said === undefined);
   const { inbox, projects } = work;
-  const above = (inbox?.leftRuns ?? 0) + (inbox?.kinds.length ?? 0);
+  const above = (inbox?.earlier?.length ? 1 : 0) + (inbox?.leftRuns ?? 0) + (inbox?.kinds.length ?? 0);
   // The Host's inbox is enough to name all of it.
   const here: Loaded<unknown> = lines ? { value: lines } : inbox ? {} : work.all;
   const none = lines !== undefined && order.length + above === 0;
@@ -166,6 +168,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
         {inbox && order.length > 1 && <Order sorted={inbox.sorted} />}
       </div>
       <div className="grid gap-2 empty:hidden">
+        {!!inbox?.earlier?.length && <PublishedBefore links={inbox.earlier} />}
         <LeftRunsWait many={inbox?.leftRuns ?? 0} />
         <KindsWait ids={inbox?.kinds ?? []} />
       </div>
@@ -293,13 +296,14 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const accept = useChange();
   const checks = ready && phase ? checksFor(ready.commit, phase) : [];
   const speaks = ready && task ? against(ready, checks, task, project) : [];
+  const after = task && ready ? afterAccepting(task, ready.id) : undefined;
   const decision = useShown(ready && task && {
     result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word, scope: ready.review?.scope, outside: ready.outside },
-    effects: task.afterAcceptance?.accept.map(({ fact }) => fact) ?? [],
+    finishes: !!after, effects: after?.accept.map(({ fact }) => fact) ?? [],
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     accepted: acceptedByChecks(task), steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, requestChecks: ready.requestChecks, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
-    effects: "what accepting does", result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
+    finishes: "what accepting does", effects: "what accepting does", result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
     accepted: "which steps Orchard accepted", steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", requestChecks: requestChecksChanged, newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
@@ -309,7 +313,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     accept: (was, more) => {
       if (!task || !phase) return;
       decides.hold();
-      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, effects: was.effects, decision: "accept", ...more }, {
+      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, effects: was.effects, finishes: was.finishes, decision: "accept", ...more }, {
         say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
       }).then(decides.over);
     },
@@ -340,7 +344,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {task && <AcceptedSteps {...acceptedByChecks(task)} />}
         {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
-        {task?.afterAcceptance && <Effects after={task.afterAcceptance} tap="accept" />}
+        {after && <Effects after={after} tap="accept" />}
         {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}>{failed ? <Wrong>{ended}</Wrong> : ended}{few.length > 0 && <Inert text={` · ${few.join(" · ")}`} />}</p>}
       </>,
       <Above>

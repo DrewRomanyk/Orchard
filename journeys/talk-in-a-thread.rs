@@ -656,6 +656,7 @@ async fn a_folder_is_in_use_while_an_interrupted_agent_is_to_go_on() -> Result<(
         store.runs_for(&worker, "kim").await?;
         let decides = Now {
             keeps: true,
+            lists_models: false,
             person: Some("kim"),
             had: Some("best"),
         };

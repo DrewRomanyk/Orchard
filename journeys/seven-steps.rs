@@ -614,6 +614,7 @@ fn the_demo_has_things_outside_that_really_change() {
 
     // The owner switches the flag on, and their rule takes the next step by itself.
     let flag = of("Show free places before signing in", "orchard/flag-file");
+    assert_eq!(orchard.get(&flag)["links"][0]["access"]["change"], true);
     act(
         &flag,
         "switch",
@@ -864,6 +865,58 @@ finish
         1
     );
     assert!(orchard.stop().success());
+}
+
+#[test]
+fn the_lead_keeps_the_question_until_it_can_read_the_model_list() {
+    let place = Place::lasting();
+    let readable = readable_models(&place);
+    readable(true);
+    place.script("implement", ASKS);
+    let host = Orchard::start(&place);
+    let project = host.add_project(&place);
+    let budget = json!({ "budget": "no_limit", "was": "not_set", "later": true });
+    host.tap("/api/accounts/codex/budget", &budget);
+    let ask = || host.tap("/api/accounts/codex/ask", &json!({}));
+    ask();
+    let lead = || host.get("/api/projects")[0]["lead"].clone();
+    let choice = json!({"accountId":"codex","startsItself":true,"asks":{"model":"six"}});
+    host.tap(&format!("/api/projects/{project}/lead"), &choice);
+    readable(false);
+    ask();
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    let since = Instant::now();
+    loop {
+        let now = lead();
+        assert!(now["run"].is_null(), "{now}");
+        if now["detail"]
+            .as_str()
+            .is_some_and(|s| s.contains("cannot read the models of Codex"))
+        {
+            break;
+        }
+        assert!(since.elapsed().as_secs() < 30, "{now}");
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(open_question(&host.task(&task))["with"], "lead");
+    readable(true);
+    ask();
+    let since = Instant::now();
+    loop {
+        let now = lead();
+        if now["run"]["asks"]["model"] == "six" {
+            assert!(
+                now["detail"]
+                    .as_str()
+                    .is_none_or(|s| !s.contains("cannot read")),
+                "{now}"
+            );
+            break;
+        }
+        assert!(since.elapsed().as_secs() < 30, "{now}");
+        sleep(Duration::from_millis(50));
+    }
 }
 
 /// The Lead asks its tool for what the owner chose, also when a question starts it.

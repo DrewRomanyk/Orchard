@@ -104,6 +104,8 @@ pub enum AskAfterLimit {
 #[derive(Default)]
 pub struct LimitWaits {
     pub by_account: BTreeMap<String, Vec<LimitWait>>,
+    /// Phase, task and replacement account that waits for sign-in instead of the old reset.
+    pub sign_ins: BTreeMap<String, (String, String)>,
     asks: BTreeMap<String, (i64, AskAfterLimit)>,
     starts: BTreeMap<String, (i64, String)>,
 }
@@ -641,6 +643,8 @@ pub struct LineView {
     pub is_merged: bool,
     /// The merge counts for order. The work itself can be open again.
     pub merge_settled: bool,
+    /// The accepted result that would count if the owner leaves out the remaining steps.
+    pub ending: Option<String>,
     /// Its accepted result. `None` if the design left it out.
     pub result: Option<String>,
     /// What was sent to the place of the project.
@@ -1382,6 +1386,13 @@ impl Store {
                         WHERE w.space=r.space AND w.phase=r.phase))
             SELECT t.id, t.title, p.id AS phase, p.name, r.account, r.asked_model, r.signed_in,
                 r.generation, r.limited_until, unixepoch(r.ended_at) AS ended,
+                (SELECT coalesce(s.agent, approval.account)
+                    FROM beforehand_phases s JOIN beforehand approval USING(number)
+                    WHERE approval.space=t.space AND approval.task=t.id
+                    AND s.space=r.space AND s.phase=r.phase AND s.follows=r.generation
+                    AND approval.ended IS NULL AND s.retired=0 AND s.request_stop IS NULL
+                    AND s.unidentified<>0 AND coalesce(s.agent, approval.account)<>r.account
+                    ORDER BY s.number DESC LIMIT 1) AS replacement,
                 (SELECT h.project FROM held_tasks h WHERE h.space=t.space AND h.task=t.id) AS paused
             FROM candidates c JOIN phases p ON p.space=?1 AND p.id=c.phase
             JOIN tasks t ON t.space=p.space AND t.id=p.task
@@ -1394,8 +1405,15 @@ impl Store {
             ORDER BY t.rowid, p.position"
         ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
         // A pause keeps the time to ask, unless another start has already replaced that wait.
+        let mut waits = LimitWaits::default();
         let mut paused = BTreeSet::new();
         for row in &rows {
+            // A sign-in wait leaves the approval in force but removes it from the dispatch queue.
+            if let Some(account) = row.try_get::<Option<String>, _>("replacement")? {
+                let phase: String = row.try_get("phase")?;
+                starts.insert(phase.clone(), row.try_get("generation")?);
+                waits.sign_ins.insert(phase, (row.try_get("id")?, account));
+            }
             if let Some(project) = row.try_get::<Option<&str>, _>("paused")? {
                 paused.insert(project);
             }
@@ -1425,7 +1443,6 @@ impl Store {
             .await?;
         let turns = turns(&mut tx, space, &hits, None).await?;
         let status: BTreeMap<_, _> = turns.into_iter().flat_map(|one| one.phases).collect();
-        let mut waits = LimitWaits::default();
         for row in &rows {
             let phase: String = row.try_get("phase")?;
             let waiting = if let Some((account, model, why)) = pending.remove(&phase) {
@@ -2021,6 +2038,17 @@ pub(crate) struct Turn {
     pub task: String,
     pub phases: BTreeMap<String, Status>,
     pub lines: BTreeMap<String, Option<String>>,
+    groups: BTreeMap<String, Option<String>>,
+}
+
+impl Turn {
+    pub fn peers(&self, a: &str, b: &str) -> bool {
+        self.lines.get(a) == self.lines.get(b)
+            && self
+                .groups
+                .get(a)
+                .is_some_and(|g| g.is_some() && Some(g) == self.groups.get(b))
+    }
 }
 
 /// Only the steps a pending approval or a run at its limit can still affect.
@@ -2035,7 +2063,7 @@ pub(crate) async fn turns(
         return Ok(vec![]);
     }
     let rows = sqlx::query(&format!(
-        "SELECT f.phase, {FACTS}, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) OR f.stands_on IS NOT NULL AS waits
+        "SELECT f.phase, {FACTS}, (SELECT p.part_of FROM phases p WHERE p.space=f.space AND p.id=f.phase AND p.parallel=1) AS review_group, EXISTS (SELECT 1 FROM waits w WHERE w.space=f.space AND w.task=f.task) OR f.stands_on IS NOT NULL AS waits
         FROM phase_facts f LEFT JOIN changes c ON c.space=f.space AND c.task=f.task
         WHERE f.space=?1 AND f.task IN (SELECT value FROM json_each(?2))
             AND (?3 IS NULL OR f.project=?3)
@@ -2061,14 +2089,17 @@ pub(crate) async fn turns(
         let state = status(PhaseFacts::rules(row, look.as_ref())?);
         let phase: String = row.try_get("phase")?;
         let line = row.try_get("line")?;
+        let group = row.try_get("review_group")?;
         match tasks.last_mut() {
             Some(one) if one.task == task => {
                 one.lines.insert(phase.clone(), line);
+                one.groups.insert(phase.clone(), group);
                 one.phases.insert(phase, state);
             }
             _ => tasks.push(Turn {
                 task: task.to_owned(),
                 lines: BTreeMap::from([(phase.clone(), line)]),
+                groups: BTreeMap::from([(phase.clone(), group)]),
                 phases: BTreeMap::from([(phase, state)]),
             }),
         }
@@ -2083,7 +2114,8 @@ pub(crate) async fn lines(
     project: Option<&str>,
 ) -> Result<Vec<TaskLine>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
+        "SELECT p.id, p.name, p.project, CASE WHEN p.parallel THEN p.part_of END AS review_group,
+                (SELECT r.id FROM results r WHERE r.space=p.space
                 AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, (SELECT n.account FROM runs n
                 WHERE n.space=p.space AND n.phase=p.id ORDER BY n.generation DESC LIMIT 1) AS agent,
                 {FACTS}
@@ -2102,6 +2134,7 @@ pub(crate) async fn lines(
             row.try_get("result")?,
             row.try_get("left_out")?,
             ran.is_some(),
+            row.try_get("review_group")?,
             row.try_get("line")?,
         ))
     });
@@ -2661,7 +2694,9 @@ impl ResultView {
 /// The changes of a task, each with what became of it.
 async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
     let rows = sqlx::query(
-        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out
+        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out,
+            (SELECT e.result FROM step_results e WHERE e.space=l.space AND e.line=l.id
+                ORDER BY e.position DESC LIMIT 1) AS ending
         FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
     )
     .bind(space)
@@ -2685,6 +2720,7 @@ async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Resul
             is_out,
             is_merged: merge.current(),
             merge_settled: merge.settled(),
+            ending: row.try_get("ending")?,
             result: result.filter(|_| !is_out).map(str::to_owned),
             sending: sending(tx, space, &id).await?,
             left_out: left_out(tx, space, &id).await?,

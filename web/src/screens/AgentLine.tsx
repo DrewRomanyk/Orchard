@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Agent as Is, useAgentSays } from "../talk/Agent.tsx";
-import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
+import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, modelOf, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
@@ -15,11 +15,11 @@ import { pauseFor, terms, whoGets } from "./facts.ts";
 import { LeftOn } from "./Left.tsx";
 import { Limit, Unspent } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { ExtraAccess, Paid, PaidBy } from "./Paid.tsx";
+import { Bill, ExtraAccess, Paid, PaidBy } from "./Paid.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 /** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
-export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
+export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean; listed?: boolean }) {
   return (
     <>
       <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
@@ -70,7 +70,10 @@ function useIfNew(account: Account | undefined, asks: Asks | undefined, goesOn: 
 }
 
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
-export function BeforeStart({ account, alone = false, short = false }: {
+export function BeforeStart({ account, alone = false, short = false, step, maySpend, showBill = true }: {
+  showBill?: boolean;
+  step?: string | undefined;
+  maySpend?: boolean | undefined;
   account: Account;
   /** It starts while nobody looks on, so it needs a budget. */
   alone?: boolean;
@@ -83,7 +86,8 @@ export function BeforeStart({ account, alone = false, short = false }: {
       <RunsAs account={account} />
       <Limit account={account} />
       <Kept account={account} />
-      {alone && <Unspent account={account} />}
+      {alone && showBill && <Bill account={account} />}
+      {alone && !maySpend && <Unspent account={account} step={step} />}
       {!short && hasLimits(account) && <LeftOn key={account.id} account={account} />}
     </>
   );
@@ -131,12 +135,16 @@ export function useAgent(about: string, { usual, sure }: { usual: Agent | undefi
 }
 
 /** Orchard puts no other model in its place, so whoever goes on has to know. */
-export function NotListed({ account, asks, alone = false, brief = false }: { account: Account; asks: Asks | undefined; /** Nobody taps for it, and then nothing starts. */ alone?: boolean; brief?: boolean }) {
-  const model = asks?.model;
+export function NotListed({ account, asks, goesOn, alone = false, brief = false }: { account: Account; asks: Asks | undefined; goesOn?: LastRun | undefined; /** Nobody taps for it, and then nothing starts. */ alone?: boolean; brief?: boolean }) {
+  const model = modelOf(nextAgent(account, asks, goesOn));
   const offered = useRead(model !== undefined && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
   if (!isGone(model, offered)) return null;
   const says = <><Inert text={account.name} /> does not list <Inert text={modelName(model!)} /> now.</>;
-  return brief ? <span>{says}</span> : <p className="note">{says} {alone ? "So nothing starts by itself with it." : "It is asked for it all the same, and can refuse it."}</p>;
+  if (brief) return <span>{says}</span>;
+  const advice = alone ? "So nothing starts by itself with it."
+    : goesOn && isSameAgent(goesOn, account.id, asks) ? "Choose a model from the list first."
+    : "It is asked for it all the same, and can refuse it.";
+  return <p className="note">{says} {advice}</p>;
 }
 
 /** What a start that nobody looks at does without its model. */
@@ -144,9 +152,14 @@ export const MayGo = ({ name }: { name: string }) =>
   <p className="text-sm text-muted-foreground">If <Inert text={name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 /** Which agent starts, the way to choose another one, and what the owner has to know before the tap. */
-export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, short = false }: {
+export function AgentLine({ unused = false, maySpend, steps, waitsFor, does, accounts, of, whyNot, phase, alone = false, short = false, showBill = true }: {
+  showBill?: boolean;
   /** What the agent will do, see `whatItDoes`. Without it nobody knows what the choice is for. */
   does: string;
+  steps?: ReactNode;
+  waitsFor?: string | undefined;
+  unused?: boolean;
+  maySpend?: boolean | undefined;
   accounts: Account[] | undefined;
   of: AgentChoice;
   whyNot: (account: Account) => string | undefined;
@@ -164,25 +177,27 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, sh
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   const before = phase?.chosenBefore ?? [];
   const was = goesOn && goesOn.asks?.model === undefined ? accounts.find(({ id, kind }) => id === goesOn.accountId && kind !== "stand_in") : undefined;
-  const same = was && {
+  const same = was && goesOn?.model !== undefined && {
     title: "Same model", says: `The same agent goes on${goesOn!.model === undefined ? "" : ` with ${modelName(goesOn!.model)}`}`,
     chosen: accountId === was.id && (keepsUnknown || (goesOn!.model !== undefined && agent?.asks?.model === goesOn!.model)),
     onPick: () => pick({ accountId: was.id, ...(accountId === was.id && agent?.asks?.effort !== undefined && { asks: { effort: agent.asks.effort } }) }),
   };
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        {/* On a phone it stands behind the button, beside who pays. Before it, it would take a line of its own and push the button down. */}
-        <span className="font-semibold max-sm:order-1">{does}<span className="max-sm:hidden">:</span></span>
-        <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
-        {account && <PaidBy account={account} short={short} className="text-sm text-muted-foreground max-sm:order-2" />}
+      <div className={steps ? "grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[fit-content(35%)_minmax(0,1fr)]" : "flex flex-wrap items-center gap-x-3 gap-y-1.5"}>
+        <span className={steps ? "font-semibold" : "font-semibold max-sm:order-1"}>{does}<span className="max-sm:hidden">:</span></span>
+        <div className={steps ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" : "contents"}>
+          <ModelPicker accounts={accounts} none={keepsUnknown && phase ? `Choose a model for ${phase.name}` : "Choose a model"} chosen={keepsUnknown ? undefined : alone && !unused && takes?.asks ? { accountId: takes.accountId, asks: takes.asks } : agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
+          {account && <PaidBy account={account} short={short} className="text-sm text-muted-foreground max-sm:order-2" />}
+        </div>
+        {steps}
       </div>
-      {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
-      {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
+      {account && !unused && <NotListed account={account} asks={takes?.asks ?? agent?.asks} goesOn={goesOn} alone={alone} />}
+      {account && takes && !keepsUnknown && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
-      {account && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
-      {account && <BeforeStart account={account} alone={alone} short={short} />}
+      {account && !unused && alone && !short && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
+      {account && !unused && <BeforeStart account={account} maySpend={maySpend} alone={alone} short={short} showBill={showBill} step={waitsFor} />}
       {/* Nobody knows yet whether it is ready, so asking can help. One that is signed out needs more than that. */}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
     </>

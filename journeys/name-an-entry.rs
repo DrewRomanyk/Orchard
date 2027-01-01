@@ -116,6 +116,7 @@ fn an_agent_names_one_that_it_read_and_a_rule_looks_whether_it_is_still_there() 
     let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "worker",
         "conditions": [], "input": [], "shown": shown(&host)["shown"], "number": 0});
     host.tap(&format!("/api/projects/{project}/rules"), &rule);
+    allow_changes(&host, &artifact, &task);
     assert_eq!(propose(&json!("r1"), "25").unwrap()["state"], "did");
     // Nobody has looked since, so only the look right before it can notice.
     let there = ask(
