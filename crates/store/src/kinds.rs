@@ -179,6 +179,21 @@ impl Store {
 }
 
 async fn end_yes(tx: &mut SqliteConnection, tap: Tap<'_>, kind: &str, at: i64) -> Result<()> {
+    let waiting: Vec<String> = sqlx::query_scalar(
+        "SELECT x.id FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+         WHERE x.space=? AND a.kind=? AND x.state='running' AND x.merge_send='waiting'",
+    ).bind(tap.space).bind(kind).fetch_all(&mut *tx).await?;
+    for id in waiting {
+        crate::holds::stop_waiting(
+            tx,
+            tap.space,
+            crate::holds::Stop::One(
+                &id,
+                "Permission for this artifact type ended before the merge was sent.",
+            ),
+        )
+        .await?;
+    }
     sqlx::query(
         "UPDATE kind_yes SET ended_at=?, ended_by=? WHERE space=? AND kind=? AND ended_at IS NULL",
     )

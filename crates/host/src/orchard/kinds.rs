@@ -596,8 +596,12 @@ impl Orchard {
     pub(super) async fn still_agreed(&self, known: &Arc<Known>) -> Result<(), String> {
         let yeses = self.store.kind_yeses(SPACE).await;
         let yeses = yeses.map_err(|error| Refusal::from(error).message)?;
-        let holds =
-            |yes: &KindYes| yes.kind == known.kind.name && yes.holds && yes.digest == known.digest;
+        let holds = |yes: &KindYes| {
+            yes.kind == known.kind.name
+                && yes.holds
+                && yes.digest == known.digest
+                && known.yes.as_ref().is_some_and(|prior| prior.at == yes.at)
+        };
         if !yeses.iter().any(holds) {
             return Err(format!(
                 "You did not agree to these files of {}",

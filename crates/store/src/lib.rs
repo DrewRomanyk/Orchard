@@ -688,6 +688,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "request",
             "TEXT CHECK (json_valid(request))",
         ),
+        ("artifact_actions", "permission", "INTEGER"),
         ("artifacts", "details", "TEXT CHECK (json_valid(details))"),
         ("artifact_entries", "recipient", "TEXT CHECK (json_valid(recipient))"),
         ("artifact_news", "recipient", "TEXT CHECK (json_valid(recipient))"),
