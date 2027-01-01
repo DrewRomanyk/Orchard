@@ -719,6 +719,8 @@ export type Artifact = {
    * until then.
    */
   afterDraft?: AfterDraft,
+  /** The change can be opened for review. This carries no permission. */
+  mergeOffer?: MergeOffer,
   /** Absent if nothing here merges it, or if it is merged already. */
   hold?: MergeHold,
   id: string,
@@ -1268,6 +1270,19 @@ export type ChangeAnswer = {
   commit: string,
 };
 
+export type ChangeDecision = {
+  line: string,
+  head: string,
+  effects: Array<string>,
+  confirmation?: number,
+  refused?: string,
+};
+
+export type ChangeDecisions = {
+  rows: Array<ChangeDecision>,
+  shown?: string,
+};
+
 /** What was sent of one change of a task, and what the owner said about its end. */
 export type ChangeFacts = {
   /** The result that finished this change, including the last reviewer accepted. */
@@ -1338,6 +1353,15 @@ export type ChangeOut = {
   pullRequest?: number,
   /** Sending it has not finished, so nobody knows what of it is there. */
   unfinished?: boolean,
+};
+
+export type ChangePick = {
+  line: string,
+  artifact: string,
+  head: string,
+  review: string,
+  merge: boolean,
+  withoutChecks: boolean,
 };
 
 export type ChangeProject = {
@@ -1632,6 +1656,11 @@ export type ConditionHere = {
   holds?: boolean,
 };
 
+export type ConfirmMerge = {
+  requestId: string,
+  shown: string,
+};
+
 export type ConfirmPlace = {
   requestId: string,
   /** `Artifact.place` on screen. */
@@ -1738,6 +1767,13 @@ export type CreateFolder = {
   requestId: string,
   name: string,
   folder: string,
+};
+
+export type DecideChanges = {
+  requestId: string,
+  picks: Array<ChangePick>,
+  /** "preview" asks what this selection would do. Only its returned value can commit it. */
+  shown: string,
 };
 
 export type Decided = {
@@ -3586,6 +3622,46 @@ export type MergeHold = {
   there?: string,
 };
 
+export type MergeOffer = {
+  taskId: string,
+  number: number,
+  waiting?: string,
+  notice?: string,
+  withdraw?: number,
+  reviews?: Array<MergeReviewStep>,
+};
+
+/** Only from opening this change, never from its summary. */
+export type MergeReview = {
+  number: number,
+  taskId: string,
+  resultId: string,
+  design: number,
+  summary: string,
+  repository: string,
+  account: string,
+  head: string,
+  base: string,
+  tip: string,
+  method: string,
+  changes: Changes,
+  evidence: Array<Evidence>,
+  gaps: Array<string>,
+  accepted: boolean,
+  withoutChecks: boolean,
+  acceptance: string,
+  checks: string,
+  reviews: string,
+  conditions: string,
+  hold?: string,
+  shown?: string,
+};
+
+export type MergeReviewStep = {
+  id: string,
+  name: string,
+};
+
 export type Message = {
   id: string,
   /**
@@ -4976,6 +5052,17 @@ export type Review = {
   follows?: string,
 };
 
+/** One thread on a line of the pull request this task sent, in the order people spoke. */
+export type ReviewConversation = {
+  id: string,
+  resolved: boolean,
+  outdated: boolean,
+  partial: boolean,
+  comments: Array<ArtifactEntry>,
+  /** The file and line may still be known when all comments are missing. */
+  place?: string,
+};
+
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
 export type ReviewPart = {
   /** For the owner to read before they choose it. */
@@ -6347,6 +6434,8 @@ export type Task = {
    */
   namesChanges?: NamedChanges,
   behind?: Behind,
+  /** Outcomes kept after the owner took a confirmed change off this task. */
+  mergeHistory?: Array<string>,
   /** The connected tool that wrote its first text, by the owner's name for it. */
   draftedBy?: string,
   /** The thread that the owner made it of. */
@@ -6433,6 +6522,11 @@ export type TaskArtifact = {
   asksAgain: boolean,
   /** Offered again only beside the tap that approves work. */
   proposal?: TaskAccess,
+  conversations?: Array<ReviewConversation>,
+  /** The total before the reader shortened its list. During an outage this is the last known count. */
+  conversationCount?: number,
+  /** No current reading of the conversations. Never infer zero from an absent list. */
+  conversationsUnread?: boolean,
 };
 
 export type TaskAtOnce = {
@@ -7020,6 +7114,12 @@ export type WithThread = {
   newest: number,
 };
 
+export type WithdrawMerge = {
+  requestId: string,
+  number: number,
+  taskId: string,
+};
+
 export type WithoutMerge = {
   says: string,
   /**
@@ -7299,7 +7399,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "UnfinishedRequest", flags: "WatchedFlag" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", mergeOffer: "MergeOffer", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen", madeBy: "MadeBy", access: "TaskAccess" },
@@ -7323,6 +7423,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { choices: "StepChoice", agents: "StepAgent", phases: "SeenWorker", before: "StartsShown", asks: "Asks", checksShown: "CheckCommand" },
   ChangeAnswer: { became: "FindingBecame" },
+  ChangeDecisions: { rows: "ChangeDecision" },
   ChangeFacts: { pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
@@ -7353,6 +7454,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Continues: { asks: "Asks" },
   CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
+  DecideChanges: { picks: "ChangePick" },
   Decided: { kind: "ResultVerdict", byChecks: "ByChecks", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
@@ -7446,6 +7548,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayDraft: { kept: "KeptForPerson" },
   Measured: { uses: "StorageUse", clearable: "Clearable" },
   MergeHold: { own: "OwnHold" },
+  MergeOffer: { reviews: "MergeReviewStep" },
+  MergeReview: { changes: "Changes", evidence: "Evidence" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -7512,6 +7616,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultDecision: { checks: "SeenCheck", effects: "AcceptanceFact", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
+  ReviewConversation: { comments: "ArtifactEntry" },
   ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
@@ -7582,7 +7687,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
   Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", behind: "Behind", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
-  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess" },
+  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess", conversations: "ReviewConversation" },
   TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", afterApproval: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

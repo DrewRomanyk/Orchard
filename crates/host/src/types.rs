@@ -1067,6 +1067,8 @@ sent! {
         /// already. Absent if that names none.
         names_changes: NamedChanges,
         behind: Behind,
+        /// Outcomes kept after the owner took a confirmed change off this task.
+        merge_history: Vec<String>,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
         /// The thread that the owner made it of.

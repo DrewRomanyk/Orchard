@@ -21,14 +21,14 @@ const link = ({ number }) => `https://${place}/pull/${number}`;
 const change = (id) => read("all").find(({ number }) => id === `change-${number}`);
 
 function reading(one, version) {
-  const { checks, approvals, comments, stale } = read("reviews.json");
+  const { checks, approvals, comments, stale, conversations, sums, cut } = read("reviews.json");
   const entries = comments.filter(({ about }) => !stale || about === stale);
   const its = { checks: checks[version] ?? "waiting", approvals: (approvals[version] ?? []).length };
   const state = one.merged_at ? "merged" : "open";
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";
   const commits = execFileSync("git", ["--git-dir", read("reviews.json").repository, "rev-list", "--count", version], { encoding: "utf8" });
   const changedAt = new Date(Number(commits) * 60_000).toISOString();
-  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, on_hold: false, held_by: null, against: 0, ...its, merge }, entries, data: {} };
+  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, on_hold: false, held_by: null, against: 0, ...its, merge }, entries, data: { conversations, sums, cut } };
 }
 
 function act({ artifact, action }) {
@@ -54,7 +54,10 @@ if (asked.question === "find") {
   const one = read("all").find((each) => link(each) === asked.text);
   say(one ? { found: { id: `change-${one.number}`, title: one.title, link: link(one), place } } : { not_mine: "No change has this address." });
 } else if (asked.question === "look") {
-  for (const { id } of asked.artifacts) say({ id, reading: reading(change(id), read("reviews.json").stale ?? change(id).head.sha) });
+  const { unavailable, stale } = read("reviews.json");
+  for (const { id } of asked.artifacts) {
+    say(unavailable ? { id, unknown: "Try again later." } : { id, reading: reading(change(id), stale ?? change(id).head.sha) });
+  }
 } else if (asked.question === "act") {
   say({ mayI: true });
   say((await next()).yes ? act(asked) : { refused: "Orchard said no." });

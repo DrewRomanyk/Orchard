@@ -221,6 +221,51 @@ async fn reading(
     .await
 }
 
+// A list can be read before the writer is taken. Bind its audience to the same
+// confirmed links and source versions at the point where the result is accepted.
+async fn stamp(tx: &mut SqliteConnection, space: &str, binding: &Binding) -> Result<String> {
+    let mut readings = Vec::new();
+    for source in [&binding.flag, &binding.place] {
+        let row: Option<String> = sqlx::query_scalar(
+            "SELECT json_array(a.digest,a.version,a.gone,a.why,a.fields,a.contains)
+             FROM artifacts a JOIN artifact_links l ON l.space=a.space AND l.artifact=a.id
+             WHERE a.space=? AND a.id=? AND l.id=? AND l.ended IS NULL AND l.confirmed",
+        )
+        .bind(space)
+        .bind(&source.id)
+        .bind(&source.link)
+        .fetch_optional(&mut *tx)
+        .await?;
+        readings.push(row);
+    }
+    Ok(crate::drafted::mark(&json(&(binding, readings))))
+}
+
+pub(crate) async fn reviewed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    result: &str,
+    effects: &str,
+) -> Result<bool> {
+    let Some(line) = crate::lines::of_result(tx, space, result).await? else {
+        return Ok(false);
+    };
+    let Some((number, binding)) = Store::flag_in(tx, space, &line).await? else {
+        return Ok(false);
+    };
+    let expected = format!("{result}@{number}@{}", stamp(tx, space, &binding).await?);
+    let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(effects) else {
+        return Ok(false);
+    };
+    Ok(list.iter().any(|item| {
+        item["kind"] == "exposure"
+            && item["target"].as_str().is_some_and(|id| {
+                id.strip_prefix(&expected)
+                    .is_some_and(|rest| rest.starts_with('@'))
+            })
+    }))
+}
+
 impl Store {
     pub async fn flags_in_design(
         &self,
@@ -233,13 +278,21 @@ impl Store {
     }
 
     pub async fn flag_of_change(&self, space: &str, line: &str) -> Result<Option<(i64, Binding)>> {
+        Self::flag_in(&mut *self.0.begin().await?, space, line).await
+    }
+
+    async fn flag_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        line: &str,
+    ) -> Result<Option<(i64, Binding)>> {
         let row: Option<(i64, String)> = sqlx::query_as(
             "SELECT publication,binding FROM change_flags b WHERE space=? AND line=?
             AND publication=(SELECT max(number) FROM publications WHERE space=b.space AND task=b.task)",
         )
         .bind(space)
         .bind(line)
-        .fetch_optional(&self.0)
+        .fetch_optional(tx)
         .await?;
         row.map(|(n, b)| Ok((n, from_json(&b)?))).transpose()
     }
@@ -359,6 +412,11 @@ impl Store {
             &audience,
             live.name(),
         ));
+        let shown = format!(
+            "{publication}@{}@{}",
+            stamp(&mut tx, space, &binding).await?,
+            crate::drafted::mark(&shown)
+        );
         Ok(Exposure {
             binding,
             reach,

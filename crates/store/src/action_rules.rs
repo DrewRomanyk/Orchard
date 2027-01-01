@@ -112,7 +112,7 @@ pub struct RuleHere {
     pub asks_to_merge: bool,
 }
 
-/// A rule that can take the next step without the owner. The warning when
+/// Who can take the next step on a merge rule. The warning when
 /// releasing a hold covers more, including checks or reviews not yet arranged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeWhen {
@@ -122,6 +122,7 @@ pub enum MergeWhen {
     Checks,
     Review,
     Push,
+    Owner,
 }
 
 impl RuleHere {
@@ -129,8 +130,45 @@ impl RuleHere {
         rules: &[Self],
         kind: &OfKind,
         progress: Option<crate::ActionProgress>,
+        left_push: bool,
     ) -> bool {
-        progress.is_none() && rules.iter().all(|one| one.merge_when(kind).is_none())
+        // What Home needs from the owner is independent of the first wait named on the page.
+        progress.is_none()
+            && rules.iter().all(|one| {
+                let at = one.standing.merging;
+                matches!(one.merge_when(kind), None | Some(MergeWhen::Owner))
+                    || one.unrequested_approval(kind, at).is_some()
+                    || at == Merging::Sending && left_push
+            })
+    }
+
+    fn requested(&self) -> bool {
+        ["reviews_awaited", "asked_without_approval"]
+            .iter()
+            .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.))
+    }
+
+    /// A review in Orchard can already satisfy the kind, but never replaces
+    /// a condition on approvals that the owner put on the rule itself.
+    pub fn unrequested_approval<'a>(
+        &'a self,
+        kind: &'a OfKind,
+        after: Merging,
+    ) -> Option<&'a Condition> {
+        if self.requested() {
+            return None;
+        }
+        let of_kind = kind
+            .merge
+            .iter()
+            .filter(|_| after == Merging::NeedsApproval)
+            .flat_map(|merge| &merge.reviewed);
+        self.rule
+            .choice
+            .conditions
+            .iter()
+            .chain(of_kind)
+            .find(|one| &*one.of.key() == "approvals" && one.holds(&self.fields) != Some(true))
     }
 
     pub fn merge_when(&self, kind: &OfKind) -> Option<MergeWhen> {
@@ -164,26 +202,17 @@ impl RuleHere {
             part,
         );
         let checks = self.fields.get("checks");
-        let requested = ["reviews_awaited", "asked_without_approval"]
-            .iter()
-            .any(|name| matches!(self.fields.get(*name), Some(Value::Number(n)) if *n > 0.));
         let by_rule = match may {
             Ok(_) => MergeWhen::Now,
             Err(No::Pause | No::TooSoon) => MergeWhen::Retry,
             Err(No::Condition(_)) => {
-                for condition in choice
-                    .conditions
-                    .iter()
-                    .filter(|c| c.holds(&self.fields) != Some(true))
+                if matches!(checks, Some(Value::Text(value)) if value == "none")
+                    && choice.conditions.iter().any(|condition| {
+                        matches!(&*condition.of.key(), "checks" | "checks_ended_well")
+                            && condition.holds(&self.fields) != Some(true)
+                    })
                 {
-                    match &*condition.of.key() {
-                        "checks" | "checks_ended_well" if matches!(checks,Some(Value::Text(value)) if value == "none") =>
-                        {
-                            return None;
-                        }
-                        "approvals" if !requested => return None,
-                        _ => {}
-                    }
+                    return None;
                 }
                 MergeWhen::Conditions
             }
@@ -194,7 +223,11 @@ impl RuleHere {
             Merging::Sending => Some(MergeWhen::Push),
             Merging::Unchecked => matches!(checks, Some(Value::Text(value)) if value == "waiting")
                 .then_some(MergeWhen::Checks),
-            Merging::Unreviewed => requested.then_some(MergeWhen::Review),
+            Merging::NeedsApproval if self.unrequested_approval(kind, after).is_some() => {
+                Some(MergeWhen::Conditions)
+            }
+            Merging::Unreviewed => Some(MergeWhen::Owner),
+            Merging::NeedsApproval => self.requested().then_some(MergeWhen::Review),
             Merging::OnOpen
             | Merging::Out
             | Merging::OnAnother
@@ -766,8 +799,17 @@ impl Store {
         kind: &OfKind,
         now: i64,
     ) -> Result<Vec<RuleHere>> {
-        let mut tx = self.0.begin().await?;
-        Self::rules_here_when(&mut tx, space, artifact, kind, now, None).await
+        Self::rules_here_in(&mut *self.0.begin().await?, space, artifact, kind, now).await
+    }
+
+    pub(crate) async fn rules_here_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        artifact: &str,
+        kind: &OfKind,
+        now: i64,
+    ) -> Result<Vec<RuleHere>> {
+        Self::rules_here_when(tx, space, artifact, kind, now, None).await
     }
 
     pub(crate) async fn rules_here_when(
@@ -1382,7 +1424,9 @@ async fn last_permission(
         "SELECT a.id,a.kind,x.action,x.input,x.version,x.rule IS NOT NULL,x.task
             FROM artifact_actions x JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
             WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running' AND x.digest=?
-            AND x.version=a.version AND a.gone=0 AND x.merge_send='waiting'",
+            AND x.version=a.version AND a.gone=0 AND x.merge_send='waiting'
+            AND NOT EXISTS (SELECT 1 FROM merge_yes y WHERE y.space=x.space
+                AND (y.ready_action=x.id OR y.merge_action=x.id))",
     )
     .bind(space)
     .bind(id)
@@ -1433,7 +1477,8 @@ async fn last_permission(
             Merging::Replaced => return Ok(Err(Merging::REPLACED)),
             Merging::Unaccepted => return Ok(Err(Merging::UNACCEPTED)),
             Merging::TakenBack => return Ok(Err("You took this work back.")),
-            Merging::Unreviewed => return Ok(Err("This commit still needs a review.")),
+            Merging::Unreviewed => return Ok(Err(Merging::UNREVIEWED)),
+            Merging::NeedsApproval => return Ok(Err("This commit still needs a review.")),
         }
         let reserved: Option<String> = sqlx::query_scalar(
             "SELECT json_extract(merge_grounds,'$[1]') FROM artifact_actions WHERE space=? AND id=?"

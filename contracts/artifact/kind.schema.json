@@ -14,6 +14,19 @@
     "fields",
     "reaches"
   ],
+  "if": { "required": ["comparison"], "properties": { "comparison": { "const": true } } },
+  "then": {
+    "required": ["draft", "merge", "actions"],
+    "properties": {
+      "name": { "const": "orchard/pull-request" },
+      "actions": {
+        "allOf": [
+          { "contains": { "required": ["name", "asksBefore"], "properties": { "name": { "const": "merge" }, "asksBefore": { "const": true } } } },
+          { "contains": { "required": ["name", "asksBefore"], "properties": { "name": { "const": "make_ready" }, "asksBefore": { "const": true } } } }
+        ]
+      }
+    }
+  },
   "properties": {
     "format": {
       "const": 1
@@ -486,6 +499,10 @@
           }
         }
       }
+    },
+    "comparison": {
+      "description": "The pull request program can compare the head and target, and check them again before making a draft ready or merging it.",
+      "type": "boolean"
     },
     "contains": {
       "description": "It can say whether one contains a change that was made elsewhere, such as the commit of a merge. Orchard then asks with `contains`.",

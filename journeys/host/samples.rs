@@ -843,6 +843,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         change: ChangeFacts::default(),
         changes: None,
         names_changes: None,
+        merge_history: None,
         rules_rest: None,
         drafts: None,
         drafted_by: None,
@@ -2090,6 +2091,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "YesAfterDraft",
             json!({"requestId": "1", "version": "9c1d", "reading": 3, "again": 1, "byItself": [acts_then()]}),
         ),
+        (
+            "DecideChanges",
+            json!({"requestId":"1","shown":"this","picks":[{"line":"l","artifact":"a","head":"h","review":"this","merge":true,"withoutChecks":false}]}),
+        ),
+        ("ConfirmMerge", json!({"requestId":"1","shown":"this"})),
+        (
+            "WithdrawMerge",
+            json!({"requestId":"1","taskId":"t1","number":1}),
+        ),
         ("HoldMerge", json!({"requestId": "1"})),
         (
             "EndHold",
@@ -2896,6 +2906,55 @@ pub fn could_wait() -> CouldWait {
     }
 }
 
+pub fn change_decisions() -> ChangeDecisions {
+    ChangeDecisions {
+        rows: vec![
+            ChangeDecision {
+                line: s("l"),
+                head: s("h"),
+                effects: vec![s("Done")],
+                confirmation: Some(1),
+                refused: None,
+            },
+            ChangeDecision {
+                line: s("other"),
+                head: s("two"),
+                effects: vec![],
+                confirmation: None,
+                refused: Some(s("Moved")),
+            },
+        ],
+        shown: None,
+    }
+}
+
+pub fn merge_review() -> MergeReview {
+    MergeReview {
+        number: 4,
+        task_id: s("t1"),
+        result_id: s("r1"),
+        design: 1,
+        summary: s("Done"),
+        repository: s("a/b"),
+        account: s("owner"),
+        head: s("head"),
+        base: s("main"),
+        tip: s("tip"),
+        method: s("squash"),
+        changes: changes(),
+        evidence: vec![],
+        gaps: vec![],
+        accepted: false,
+        without_checks: false,
+        acceptance: s("Accepts this result."),
+        checks: s("Passed"),
+        reviews: s("Clear"),
+        conditions: s("Waits for the checks."),
+        hold: Some(s("On hold.")),
+        shown: Some(s("this")),
+    }
+}
+
 pub fn review_text() -> ReviewText {
     ReviewText {
         start: s("**Review of commit c1.**"),
@@ -3127,6 +3186,7 @@ pub fn named_change() -> NamedChange {
 pub fn full_task() -> Task {
     let task = task(full_design(), vec![phase(), full_phase()], vec![request()]);
     Task {
+        merge_history: Some(vec![s("Pull request #4 merged.")]),
         checks_together: Some(vec![s("Verify")]),
         lead_by_hand: Some(vec![s("Build")]),
         checks_choice: Some(false),
@@ -3793,6 +3853,14 @@ pub fn artifact() -> Artifact {
                 },
             ],
         }),
+        merge_offer: Some(MergeOffer {
+            reviews: None,
+            number: 4,
+            task_id: s("t1"),
+            waiting: Some(s("Waiting for checks.")),
+            notice: None,
+            withdraw: Some(1),
+        }),
         hold: Some(MergeHold {
             taken_back: None,
             by_itself: Some(true),
@@ -3970,8 +4038,22 @@ pub fn rules() -> Rules {
     }
 }
 
+pub fn review_conversation() -> ReviewConversation {
+    ReviewConversation {
+        place: Some(s("clock.js:3")),
+        id: s("thread-1"),
+        resolved: false,
+        outdated: false,
+        partial: false,
+        comments: vec![artifact_entry()],
+    }
+}
+
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
+        conversations: Some(vec![review_conversation()]),
+        conversation_count: Some(1),
+        conversations_unread: Some(false),
         proposal: Some(TaskAccess {
             shown: s("as-shown"),
             comment: Some(false),

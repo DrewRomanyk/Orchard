@@ -169,6 +169,26 @@ async fn actions(
     Ok(json(&names))
 }
 
+pub(crate) async fn current_terms(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    places: &[OfKind],
+) -> Result<String> {
+    let actions = actions(tx, space, artifact, places).await?;
+    let terms: String = sqlx::query_scalar(concat!(
+        "SELECT ",
+        terms!("?3"),
+        " FROM artifacts a WHERE a.space=?1 AND a.id=?2"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .bind(actions)
+    .fetch_one(tx)
+    .await?;
+    Ok(mark(&terms))
+}
+
 impl Store {
     /// Whether adding or confirming this task, or taking it away, changes what the owner agreed to.
     pub async fn link_ends_yes(
@@ -209,18 +229,7 @@ impl Store {
         places: &[OfKind],
     ) -> Result<String> {
         let mut tx = self.0.begin().await?;
-        let actions = actions(&mut tx, space, artifact, places).await?;
-        let terms: String = sqlx::query_scalar(concat!(
-            "SELECT ",
-            terms!("?3"),
-            " FROM artifacts a WHERE a.space=?1 AND a.id=?2"
-        ))
-        .bind(space)
-        .bind(artifact)
-        .bind(actions)
-        .fetch_one(&mut *tx)
-        .await?;
-        Ok(mark(&terms))
+        current_terms(&mut tx, space, artifact, places).await
     }
 
     /// It was a draft, and somebody else than the owner ended that, or it is another version since. The
@@ -237,7 +246,7 @@ impl Store {
             return Ok(earlier.into());
         }
         let found = sqlx::query(&format!(
-            "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
+            "SELECT kind, version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
                 link, was_draft, drafted_again, reading, merge_after, {HAS_YES}
             FROM artifacts a WHERE space=? AND id=?"
         ))
@@ -266,6 +275,7 @@ impl Store {
             || !on_screen
             || !read
             || is != Drafted::Unapproved
+            || !orchard_core::merging::confirmed::can_ask_about_rules(row.try_get("kind")?, &fields)
             || !can_name_actions(&mut tx, tap.space, yes.artifact, yes.kind).await?
         {
             return Ok(Refusal::Outdated.into());
@@ -650,7 +660,7 @@ fn mark_of_commit(commit: &str) -> String {
     mark(&format!("commit\n{commit}"))
 }
 
-fn mark(of: &str) -> String {
+pub(crate) fn mark(of: &str) -> String {
     let hash = Sha256::digest(of);
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }

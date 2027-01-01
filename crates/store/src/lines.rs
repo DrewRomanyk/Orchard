@@ -164,8 +164,13 @@ pub(crate) async fn place_when(
             .as_ref()
             .expect("there is a change below")
             .merge(&task, &line);
-        let same = matches!(merge, Merge::Accepted(commit) if built_on.as_deref() == Some(commit));
-        let place = Place::of(out, Some(!direct || merge.settled()), Some(same));
+        let same = match merge {
+            // An indirect dependency was already brought along by a known merge above it.
+            Merge::Unread if direct => None,
+            Merge::Accepted(commit) => Some(built_on.as_deref() == Some(commit)),
+            Merge::Open | Merge::Unread | Merge::Otherwise(_) => Some(false),
+        };
+        let place = Place::of(out, Some(!direct || merge.settled()), same);
         places.push((place, title.unwrap_or_default()));
         if let Merge::Accepted(commit) = merge
             && visited.insert(line.clone())
@@ -184,7 +189,8 @@ pub(crate) async fn place_when(
         Place::OnOpen => 0,
         Place::Out => 1,
         Place::OnAnother => 2,
-        Place::Free => 3,
+        Place::Unread => 3,
+        Place::Free => 4,
     };
     let first = places.into_iter().min_by_key(|(place, _)| order(*place));
     Ok(first.unwrap_or_default())
@@ -391,6 +397,14 @@ impl Store {
         space: &str,
         requests: &[&str],
     ) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        Self::linked_changes_in(&mut *self.0.acquire().await?, space, requests).await
+    }
+
+    pub(crate) async fn linked_changes_in(
+        tx: &mut SqliteConnection,
+        space: &str,
+        requests: &[&str],
+    ) -> Result<BTreeMap<String, BTreeSet<String>>> {
         let mut found = BTreeMap::<String, BTreeSet<String>>::new();
         if !requests.is_empty() {
             let rows: Vec<(String, String)> = sqlx::query_as(
@@ -401,7 +415,7 @@ impl Store {
             )
             .bind(space)
             .bind(json(&requests))
-            .fetch_all(&self.0)
+            .fetch_all(tx)
             .await?;
             for (artifact, line) in rows {
                 found.entry(artifact).or_default().insert(line);

@@ -317,6 +317,7 @@ impl OwnerDesk for Desk {
         read find_artifact(text: &str) -> Found = samples::found();
         read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
+        read merge_review(artifact: &str) -> MergeReview = samples::merge_review();
         read models(account: &str) -> Models = samples::models();
         read what_is_left(account: &str) -> WhatIsLeft = samples::what_is_left();
         read skill_text(pack: &str, skill: &str) -> SkillText = samples::skill_text();
@@ -356,6 +357,9 @@ impl OwnerDesk for Desk {
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
+        tap decide_changes(DecideChanges) -> ChangeDecisions = samples::change_decisions();
+        tap confirm_merge(ConfirmMerge) -> Artifact = samples::artifact();
+        tap withdraw_merge(WithdrawMerge) -> Artifact = samples::artifact();
         tap hold_merge(HoldMerge) -> Artifact = samples::artifact();
         tap end_hold(EndHold) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();

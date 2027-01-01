@@ -136,6 +136,8 @@ pub struct Kind {
     pub parts: Option<Parts>,
     /// It can say whether one contains a change that was made elsewhere.
     pub contains: bool,
+    /// The program can compare the target again before either write.
+    pub checks_comparison: bool,
     pub draft: Option<DraftOf>,
     /// It has automatic checks, and says so how they stand.
     pub checks: Option<ChecksOf>,
@@ -309,6 +311,20 @@ pub enum Seen {
     Gone(String),
 }
 
+/// A single fresh reading for the reviewed pull request. The target tip
+/// guards this reading only. The Host compares the files from `from` to `head`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Comparison {
+    pub repository: String,
+    pub number: i64,
+    pub base: String,
+    pub tip: String,
+    pub from: String,
+    pub head: String,
+    pub queue: bool,
+}
+
 /// One action on one artifact, as somebody allowed it.
 #[derive(Clone, Debug)]
 pub struct Act<'a> {
@@ -397,6 +413,8 @@ struct KindFile {
     parts: Option<Parts>,
     #[serde(default)]
     contains: bool,
+    #[serde(default)]
+    comparison: bool,
     draft: Option<DraftFile>,
     checks: Option<ChecksFile>,
     merge: Option<MergeFile>,
@@ -845,6 +863,16 @@ impl Kind {
              the last moment"
                 .into()
         })?;
+        if file.comparison {
+            ensure(
+                file.name == "orchard/pull-request"
+                    && merge.is_some()
+                    && draft.is_some()
+                    && asks_before.contains("merge")
+                    && asks_before.contains("make_ready"),
+                || "comparison needs a pull request with merge and make_ready".into(),
+            )?;
+        }
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
         let none = Values::new();
@@ -911,6 +939,7 @@ impl Kind {
             events,
             parts: file.parts,
             contains: file.contains,
+            checks_comparison: file.comparison,
             draft,
             checks,
             merge,
@@ -1115,6 +1144,44 @@ impl Kind {
         Ok(seen)
     }
 
+    /// Read just the comparison for the signed-in owner. No action is requested.
+    pub fn comparison(
+        &self,
+        ask: Ask<'_>,
+        artifact: &str,
+        version: &str,
+        account: &str,
+    ) -> Result<Comparison, Problem> {
+        if !self.checks_comparison || account.is_empty() {
+            return Err(Problem {
+                why: Why::NotStarted("This program or account cannot check the comparison".into()),
+                log: String::new(),
+            });
+        }
+        let question = json!({"question":"comparison","artifact":{"id":artifact,"version":version},"account":account});
+        self.ask(ask, &question)?.read(|lines| {
+            let (answer, body) = one_answer(lines)?;
+            if answer == "unknown" {
+                return Err(text_of(Some(&body), "unknown")?.into());
+            }
+            ensure(answer == "comparison", || other(&answer))?;
+            let read: Comparison =
+                serde_json::from_value(body).map_err(|_| "No complete comparison.")?;
+            let commit = |s: &str| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit());
+            ensure(
+                read.number > 0
+                    && read.head == version
+                    && commit(&read.head)
+                    && commit(&read.tip)
+                    && commit(&read.from)
+                    && !read.base.is_empty()
+                    && !read.repository.is_empty(),
+                || "The comparison is incomplete or for another commit.".into(),
+            )?;
+            Ok(read)
+        })
+    }
+
     /// Everything that is no clear answer is unsure. Only a program that never started did nothing.
     pub fn act(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
         self.act_checked(
@@ -1132,7 +1199,7 @@ impl Kind {
         account: Option<&str>,
         decide: &mut dyn FnMut(bool) -> Result<(), String>,
     ) -> (Acted, String) {
-        let (acted, log, _) = self.act_observed(ask, act, account, decide);
+        let (acted, log, _) = self.act_observed(ask, act, account, None, decide);
         (acted, log)
     }
 
@@ -1143,9 +1210,27 @@ impl Kind {
         ask: Ask<'_>,
         act: &Act<'_>,
         account: Option<&str>,
+        comparison: Option<&Comparison>,
         decide: &mut dyn FnMut(bool) -> Result<(), String>,
     ) -> (Acted, String, bool) {
         let mut body = self.action_body(act, "act");
+        if let Some(seen) = comparison {
+            if !self.checks_comparison
+                || account.is_none_or(str::is_empty)
+                || seen.head != act.version
+                || !matches!(act.action, "merge" | "make_ready")
+                || !self.asks_before.contains(act.action)
+            {
+                return (
+                    Acted::Refused(
+                        "The program cannot check this comparison before sending.".into(),
+                    ),
+                    String::new(),
+                    false,
+                );
+            }
+            body["comparison"] = json!(seen);
+        }
         // The others have no hold to look for.
         if act.merges && self.merge.is_some() {
             body["merges"] = json!(true);

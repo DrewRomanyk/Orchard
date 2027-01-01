@@ -1,5 +1,7 @@
 //! What a merge needs that nobody taps for, and what stops every merge of one change. See decision 023.
 
+pub mod confirmed;
+
 use crate::artifact::{Condition, Value, Values};
 
 /// How a kind says what stands at its source about a merge of one of its artifacts.
@@ -67,16 +69,19 @@ pub enum Place {
     /// The one that it stands on was merged as something else than this one was built on. So nobody
     /// checked or reviewed both together.
     OnAnother,
+    /// The branch contains the lower work, but the pull request has not confirmed the head.
+    Unread,
     /// The design does not name it any more.
     Out,
 }
 
 impl Place {
-    /// Check the current dependency and any commit already brought along. None means there is no such dependency.
+    /// Check the current dependency and any commit already brought along. A settled dependency can still have an unknown head.
     pub fn of(out: bool, below_merged: Option<bool>, same_commit: Option<bool>) -> Self {
         match (out, below_merged, same_commit) {
             (_, Some(false), _) => Self::OnOpen,
             (true, _, _) => Self::Out,
+            (_, Some(true), None) => Self::Unread,
             (_, _, Some(false)) => Self::OnAnother,
             _ => Self::Free,
         }
@@ -115,7 +120,10 @@ pub enum Merging {
     Opposed,
     OnAnother,
     Unchecked,
+    /// An approval at the source cannot clear this review in Orchard.
     Unreviewed,
+    /// The source can still supply the missing review.
+    NeedsApproval,
     TakenBack,
     Replaced,
     Unaccepted,
@@ -149,6 +157,8 @@ impl Merging {
     pub const ON_ANOTHER: &str = "Orchard cannot confirm that these changes were checked together. Only you can merge this change.";
     pub const OUT: &str = "The design no longer includes this change. Only you can merge it.";
     pub const REPLACED: &str = "Newer work replaced this result.";
+    pub const UNREVIEWED: &str =
+        "The review in Orchard is not clear. Only you can merge this change.";
     pub const UNACCEPTED: &str = "This result still needs acceptance in Orchard.";
 
     /// `now` is empty if nobody could read it. What nobody knows is never a yes.
@@ -185,19 +195,22 @@ impl Merging {
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
         }
-        if here.place == Place::OnAnother {
+        if matches!(here.place, Place::OnAnother | Place::Unread) {
             return Self::OnAnother;
         }
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
         if !(all(|kind| &kind.checked) || only_here && here.checked) {
             return Self::Unchecked;
         }
-        if here.work == Work::Unknown {
+        if here.work == Work::Unknown || here.awaited {
             return Self::Unreviewed;
         }
-        match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
-            true => Self::Free,
-            false => Self::Unreviewed,
+        if here.reviewed || all(|kind| &kind.reviewed) {
+            Self::Free
+        } else if kind.is_some_and(|kind| !kind.reviewed.is_empty()) {
+            Self::NeedsApproval
+        } else {
+            Self::Unreviewed
         }
     }
 }
@@ -284,6 +297,7 @@ mod tests {
             (false, Some(false), Some(true), Place::OnOpen),
             (true, Some(false), Some(false), Place::OnOpen),
             (true, Some(true), Some(true), Place::Out),
+            (false, Some(true), None, Place::Unread),
             (false, Some(true), Some(false), Place::OnAnother),
             (false, None, Some(false), Place::OnAnother),
         ] {
@@ -295,6 +309,7 @@ mod tests {
             (Place::Free, Merging::Free),
             (Place::OnOpen, Merging::OnOpen),
             (Place::Out, Merging::Out),
+            (Place::Unread, Merging::OnAnother),
             (Place::OnAnother, Merging::OnAnother),
         ] {
             assert_eq!(Merging::of(Some(&kind), &good(), at(place, false)), why);
@@ -423,7 +438,7 @@ mod tests {
         assert_eq!(of("on_hold"), Merging::HoldUnknown);
         assert_eq!(of("against"), Merging::Opposed);
         assert_eq!(of("green"), Merging::Unchecked);
-        assert_eq!(of("approvals"), Merging::Unreviewed);
+        assert_eq!(of("approvals"), Merging::NeedsApproval);
         let unread = Merging::of(Some(&kind()), &Values::new(), ALL);
         assert_eq!(unread, Merging::HoldUnknown);
         // Another one that knows the same change cannot tell, and that this one sees no hold is no answer.
@@ -477,7 +492,7 @@ mod tests {
         };
         assert_eq!(
             Merging::of(Some(&kind()), &now, without),
-            Merging::Unreviewed
+            Merging::NeedsApproval
         );
     }
 

@@ -285,6 +285,7 @@ const FAULTS = [
   ["create.json", "github.mjs", "answer.status === 408 || answer.status >= 500", "false"],
   ["merge-queue.json", "act.mjs", ", expectedHeadOid: $head", ""],
   ["conversations.json", "look.mjs", "id isResolved isOutdated", "id isOutdated"],
+  ["conversations.json", "look.mjs", "id isResolved isOutdated", "isResolved isOutdated"],
   ["many-files.json", "look.mjs", "MOST_FILES = 300", "MOST_FILES = 100"],
   ["skipped.json", "checks.mjs", '? "passed" : "passed_some_skipped"', '? "passed" : "passed"'],
   ["whose-check.json", "checks.mjs", "(app === null || check.checkSuite?.app?.databaseId === app)", "true"],
@@ -472,8 +473,78 @@ async function fourAtOnce(all, run) {
   await Promise.all(Array.from({ length: 4 }, async () => { while (left.length) await run(left.shift()); }));
 }
 
+// This tip is only the tip in the last reading. The owner approved the
+// difference against the merge base, which may survive a later tip.
+async function oneComparison() {
+  const first = read("merge.json").steps[0];
+  const [asked, labels, sent] = first.outside;
+  const { node, viewer } = asked.body.data;
+  const tip = "ab".repeat(20), from = "cd".repeat(20);
+  const target = { repository: node.repository.nameWithOwner, number: node.number, base: node.baseRefName, tip, queue: false };
+  const last = structuredClone(labels);
+  last.body.data.viewer = viewer;
+  Object.assign(last.body.data.node, node, { baseRefOid: tip, reviewDecision: null, autoMergeRequest: null });
+  const compare = {
+    ask: { question: "comparison", artifact: first.ask.artifact, account: viewer.id },
+    outside: [last, {
+      url: `https://api.github.com/repos/${target.repository}/compare/${tip}...${node.headRefOid}?per_page=1`,
+      status: 200, body: { base_commit: { sha: tip }, merge_base_commit: { sha: from } },
+    }],
+  };
+  assert.deepEqual(await play(compare), [{ comparison: { ...target, from, head: node.headRefOid } }]);
+  const ask = { ...first.ask, comparison: target };
+  const exact = (outside) => play({ ask, outside }, HERE, { yes: true }, true);
+  assert.deepEqual(await exact([asked, last, sent]), first.answers);
+  const moved = structuredClone(asked);
+  moved.body.data.node.isMergeQueueEnabled = true;
+  assert.ok((await exact([moved]))[0].refused);
+  const switched = structuredClone(last);
+  switched.body.data.viewer = { id: "other" };
+  assert.ok((await exact([asked, switched]))[0].refused);
+  for (const name of ["merge-queue.json", "make-ready.json"]) {
+    const step = read(name).steps[0];
+    const before = step.outside[0], write = step.outside.at(-1);
+    before.body.data.viewer = viewer;
+    const check = structuredClone(last);
+    Object.assign(check.body.data.node, before.body.data.node);
+    step.ask.account = viewer.id;
+    step.ask.comparison = { ...target, queue: name === "merge-queue.json" };
+    step.outside = [before, check, write];
+    assert.deepEqual(await play(step), step.answers);
+    step.outside.pop();
+    check.body.data.node.baseRefOid = "ef".repeat(20);
+    assert.ok((await play(step))[0].refused);
+    check.body.data.node.baseRefOid = tip;
+    check.body.data.node.labels = { nodes: [{ name: "hold" }], totalCount: 1 };
+    assert.ok((await play(step))[0].held);
+  }
+  for (const changed of [
+    { baseRefName: "elsewhere" }, { baseRefOid: "ef".repeat(20) },
+    { headRefOid: "ee".repeat(20) }, { isMergeQueueEnabled: true }, { isInMergeQueue: true },
+    { reviewDecision: "CHANGES_REQUESTED" }, { mergeStateStatus: "BLOCKED" }, { mergeStateStatus: "UNKNOWN" },
+    { autoMergeRequest: { enabledAt: "2026-01-01T00:00:00Z" } },
+  ]) {
+    const newer = structuredClone(last);
+    Object.assign(newer.body.data.node, changed);
+    assert.ok((await exact([asked, newer]))[0].refused, JSON.stringify(changed));
+  }
+}
+await oneComparison();
+
 const { token } = JSON.parse(readFileSync(join(HERE, "kind.json"), "utf8"));
 assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name gh gives the token of its default server");
+{
+  const [step] = read("conversations.json").steps;
+  const [first, second] = step.outside[0].body.data.node.threads.nodes;
+  first.comments.nodes[0].isMinimized = true;
+  second.comments.nodes[0].isMinimized = true;
+  const [{ reading }] = await play(step);
+  const talks = reading.data.conversations;
+  assert.deepEqual(talks[0].comments, ["line-502"]);
+  assert.equal(talks[0].partial, true);
+  assert.deepEqual(talks.find(({ id }) => id === "PRRT_2").comments, []);
+  assert(!reading.entries.some(({ id }) => id === "line-501" || id === "line-503"));
+}
 await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
 {
   const [step] = read("old-run.json").steps;
@@ -590,4 +661,37 @@ await longLists();
 names();
 await strangers();
 merges();
+{
+  // The first page no longer includes a single line comment. The conversations still exist.
+  const [step] = read("conversations.json").steps;
+  const pr = step.outside[0].body.data.node;
+  const [comment] = pr.comments.nodes;
+  pr.comments.pageInfo.hasPreviousPage = true;
+  pr.comments.nodes = Array.from({ length: 100 }, (_, i) => ({
+    ...comment, fullDatabaseId: String(1000 + i), body: "Later", createdAt: "2027-01-01T00:00:00Z",
+  }));
+  const [{ reading }] = await play(step);
+  assert.equal(reading.fields.open_conversations, 2);
+  assert.deepEqual(reading.data.sums.conversations, { open: 2, resolved: 1 });
+  assert.equal(reading.data.conversations.length, 3);
+  assert(reading.data.conversations.every((one) => one.partial && !one.comments.length));
+}
+{
+  const [step] = read("conversations.json").steps;
+  const response = step.outside[0].body;
+  response.data.node.threads = null;
+  response.errors = [{ type: "FORBIDDEN", path: ["node", "threads"], message: "Resource not accessible" }];
+  const [{ reading }] = await play(step);
+  assert.equal(reading.fields.open_conversations, null);
+}
+{
+  const [step] = read("conversations.json").steps;
+  const threads = step.outside[0].body.data.node.threads;
+  const [first] = threads.nodes;
+  threads.nodes = Array.from({ length: 2400 }, (_, i) => ({ ...first, id: "thread-" + i, isResolved: false }));
+  const [{ reading }] = await play(step);
+  assert(reading.data.cut.includes("conversations"));
+  assert(reading.data.conversations.length < 2400);
+  assert.deepEqual(reading.data.sums.conversations, { open: 2400, resolved: 0 });
+}
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

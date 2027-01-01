@@ -533,6 +533,8 @@ sent! {
         /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
         /// until then.
         after_draft: AfterDraft,
+        /// The change can be opened for review. This carries no permission.
+        merge_offer: MergeOffer,
         /// Absent if nothing here merges it, or if it is merged already.
         hold: MergeHold,
     }
@@ -568,6 +570,60 @@ sent! {
         /// The title of the other artifact on which the owner set it, if that is not this one. It is the same
         /// change, and the hold ends there. Empty if the project of that one is deleted.
         on: String,
+    }
+
+    struct MergeReviewStep { id: Id, name: String, }
+
+    struct MergeOffer {
+        task_id: Id,
+        number: i64,
+        ;
+        waiting: String,
+        notice: String,
+        withdraw: i64,
+        reviews: Vec<MergeReviewStep>,
+    }
+
+    struct ChangeDecision {
+        line: Id,
+        head: String,
+        effects: Vec<String>,
+        ;
+        confirmation: i64,
+        refused: String,
+    }
+
+    struct ChangeDecisions {
+        rows: Vec<ChangeDecision>,
+        ;
+        shown: String,
+    }
+
+    /// Only from opening this change, never from its summary.
+    struct MergeReview {
+        number: i64,
+        task_id: Id,
+        result_id: Id,
+        design: i64,
+        summary: String,
+        repository: String,
+        account: String,
+        head: String,
+        base: String,
+        tip: String,
+        method: String,
+        changes: Changes,
+        evidence: Vec<Evidence>,
+        gaps: Vec<String>,
+        accepted: bool,
+        without_checks: bool,
+        acceptance: String,
+        checks: String,
+        reviews: String,
+        conditions: String,
+        ;
+        hold: String,
+        shown: String,
     }
 
     struct AfterDraft {
@@ -754,6 +810,18 @@ sent! {
         ends_yes: bool,
     }
 
+    /// One thread on a line of the pull request this task sent, in the order people spoke.
+    struct ReviewConversation {
+        id: Id,
+        resolved: bool,
+        outdated: bool,
+        partial: bool,
+        comments: Vec<ArtifactEntry>,
+        ;
+        /// The file and line may still be known when all comments are missing.
+        place: String,
+    }
+
     /// The same, for the page of the task.
     struct TaskArtifact {
         link_id: Id,
@@ -767,6 +835,11 @@ sent! {
         ;
         /// Offered again only beside the tap that approves work.
         proposal: TaskAccess,
+        conversations: Vec<ReviewConversation>,
+        /// The total before the reader shortened its list. During an outage this is the last known count.
+        conversation_count: usize,
+        /// No current reading of the conversations. Never infer zero from an absent list.
+        conversations_unread: bool,
     }
 
     /// An agent ended its run to wait for news. Absent once another run began.
@@ -1026,6 +1099,25 @@ received! {
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
     }
+
+    struct ChangePick {
+        line: Id,
+        artifact: Id,
+        head: String,
+        review: String,
+        merge: bool,
+        without_checks: bool,
+    }
+
+    struct DecideChanges {
+        request_id: RequestId,
+        picks: Vec<ChangePick>,
+        /// "preview" asks what this selection would do. Only its returned value can commit it.
+        shown: String,
+    }
+
+    struct ConfirmMerge { request_id: RequestId, shown: String, }
+    struct WithdrawMerge { request_id: RequestId, number: i64, task_id: Id, }
 
     /// Nothing merges it from then on, also no tap. It counts from an old page too.
     struct HoldMerge { request_id: RequestId, }
