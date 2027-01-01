@@ -797,6 +797,18 @@ pub(crate) async fn record_acceptance(
     Ok(())
 }
 
+fn sent_at_head() -> String {
+    format!("SELECT s.id,s.task,s.line,s.result,s.files,s.by_design,s.state,s.let_be,s.host,s.repository,
+                coalesce(s.number,s.onto) AS number FROM sendings s
+            JOIN artifacts a ON a.space=s.space AND a.id=?2
+            WHERE s.space=?1 AND s.state IN ('opened','sending','half')
+                AND s.commit_id=?3 AND ?3<>''
+                AND (s.artifact IN {SAME} OR s.artifact IS NULL AND
+                    (lower(a.link)=lower('https://'||s.host||'/'||s.repository||'/pull/'||coalesce(s.number,s.onto))
+                    OR coalesce(s.number,s.onto) IS NULL AND
+                        instr(lower(a.link),lower('https://'||s.host||'/'||s.repository||'/pull/'))=1))")
+}
+
 /// Only a new acceptance by the owner can clear the same commit. Before
 /// sending_results, a draft could have changed results without leaving a trace.
 async fn sending_state(
@@ -806,18 +818,9 @@ async fn sending_state(
     version: &str,
     preview: Option<&(String, String)>,
 ) -> Result<(Option<TakenBack>, bool)> {
+    let sent = sent_at_head();
     let (uncertain,pending): (Option<bool>,bool) = sqlx::query_as(&format!(
-        "WITH sent AS (
-            SELECT s.id,s.task,s.line,s.result,s.files,s.by_design,s.state,s.host,s.repository,
-                coalesce(s.number,s.onto) AS number FROM sendings s
-            JOIN artifacts a ON a.space=s.space AND a.id=?2
-            WHERE s.space=?1 AND s.state IN ('opened','sending','half')
-                AND s.commit_id=?3 AND ?3<>''
-                AND (s.artifact IN {SAME} OR s.artifact IS NULL AND
-                    (lower(a.link)=lower('https://'||s.host||'/'||s.repository||'/pull/'||coalesce(s.number,s.onto))
-                    OR coalesce(s.number,s.onto) IS NULL AND
-                        instr(lower(a.link),lower('https://'||s.host||'/'||s.repository||'/pull/'))=1))
-        ), links AS (
+        "WITH sent AS ({sent}), links AS (
             SELECT id AS sending,result,0 AS uncertain FROM sent
             UNION ALL
             SELECT s.id,h.result,0 FROM sent s JOIN sending_results h
@@ -1120,12 +1123,29 @@ impl Store {
     ) -> Result<bool> {
         let rules = self.rules_here(space, &there.id, kind, now).await?;
         let progress = self.action_progress(space, there, "merge").await?;
-        if !crate::RuleHere::owner_next(&rules, kind, progress)
-            || self.confirmation_pending(space, &there.id).await?
-        {
+        if self.confirmation_pending(space, &there.id).await? {
             return Ok(false);
         }
         let mut tx = self.0.begin().await?;
+        let left_push = if rules
+            .iter()
+            .any(|one| one.standing.merging == Merging::Sending)
+        {
+            sqlx::query_scalar(&format!(
+                "SELECT EXISTS(SELECT 1 FROM ({}) WHERE state='half' AND let_be)",
+                sent_at_head()
+            ))
+            .bind(space)
+            .bind(&there.id)
+            .bind(&there.version)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            false
+        };
+        if !crate::RuleHere::owner_next(&rules, kind, progress, left_push) {
+            return Ok(false);
+        }
         let of = (&*there.kind, kind);
         Ok(
             !crate::artifact_actions::only_archived(&mut *tx, space, &there.id).await?

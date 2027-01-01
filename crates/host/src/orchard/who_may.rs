@@ -396,6 +396,15 @@ fn merge_by_rule(
     use store::MergeWhen;
     let when = one.merge_when_after(kind, after)?;
     let says = match when {
+        MergeWhen::Owner => {
+            let mut merge = Merge::new(Merging::UNREVIEWED);
+            if let Some(below) = below {
+                merge
+                    .says
+                    .insert_str(0, &format!("Merge “{below}” first. "));
+            }
+            return Some(merge);
+        }
         MergeWhen::Now => "Orchard will merge it automatically.".to_owned(),
         MergeWhen::Retry => "Orchard will try the merge again.".into(),
         MergeWhen::Push => "Orchard is still checking what reached GitHub.".into(),
@@ -418,6 +427,7 @@ fn merge_by_rule(
                 .conditions
                 .iter()
                 .filter(|c| c.holds(&one.fields) != Some(true))
+                .chain(one.unrequested_approval(kind, after))
             {
                 let words = condition_words(condition, fields);
                 if !why.contains(&words) {
@@ -1448,7 +1458,8 @@ pub(super) fn of_merge(merging: Merging) -> Option<&'static str> {
         Merging::Unchecked => Some(
             "It merges by itself only once exactly what is there now has passed its checks, where it is or in Orchard.",
         ),
-        Merging::Unreviewed => Some(
+        Merging::Unreviewed => Some(Merging::UNREVIEWED),
+        Merging::NeedsApproval => Some(
             "It merges by itself only once somebody has reviewed exactly what is there now, where it is or in Orchard.",
         ),
     }
@@ -1791,8 +1802,8 @@ mod tests {
             (Unchecked, "waiting", Some("waiting for the checks")),
             (Unchecked, "failed", None),
             (Unchecked, "unknown", None),
-            (Unreviewed, "requested", Some("waiting for a review")),
-            (Unreviewed, "", None),
+            (NeedsApproval, "requested", Some("waiting for a review")),
+            (NeedsApproval, "", None),
             (Sending, "", Some("checking what reached GitHub")),
             (Held, "", None),
             (HoldUnknown, "", None),
@@ -1875,6 +1886,158 @@ mod tests {
     }
 
     #[test]
+    fn the_merge_promise_matches_what_an_approval_can_actually_clear() {
+        use Merging::*;
+        use orchard_core::merging::{InOrchard, MergeOf, Place, Work};
+        let yes = |name: &str| {
+            vec![OfCore {
+                of: Of::Field(name.into()),
+                test: Test::Is(Value::YesNo(true)),
+            }]
+        };
+        let kind = store::OfKind {
+            merge: Some(MergeOf {
+                hold: "hold".into(),
+                unopposed: yes("unopposed"),
+                checked: yes("checked"),
+                reviewed: merge_rule().rule.choice.conditions,
+                ..MergeOf::default()
+            }),
+            ..store::OfKind::default()
+        };
+        for reason in [
+            Free,
+            Held,
+            HoldUnknown,
+            OnOpen,
+            Out,
+            Opposed,
+            OnAnother,
+            Unchecked,
+            Unreviewed,
+            NeedsApproval,
+            TakenBack,
+            Replaced,
+            Unaccepted,
+            Sending,
+        ] {
+            for explicit in [false, true] {
+                let mut one = merge_rule();
+                if !explicit {
+                    one.rule.choice.conditions.clear();
+                }
+                one.fields.extend([
+                    ("hold".into(), Value::YesNo(false)),
+                    ("unopposed".into(), Value::YesNo(true)),
+                    ("checked".into(), Value::YesNo(reason != Unchecked)),
+                    ("checks".into(), Value::Text("waiting".into())),
+                    ("reviews_awaited".into(), Value::Number(0.)),
+                ]);
+                let mut here = InOrchard::default();
+                match reason {
+                    Free => here.reviewed = true,
+                    Held => here.held = true,
+                    HoldUnknown => here.hold_unknown = true,
+                    OnOpen => here.place = Place::OnOpen,
+                    Out => here.place = Place::Out,
+                    Opposed => here.opposed = true,
+                    OnAnother => here.place = Place::OnAnother,
+                    Unchecked | NeedsApproval => {}
+                    Unreviewed => here.awaited = true,
+                    TakenBack => here.taken_back = true,
+                    Replaced => here.work = Work::Replaced,
+                    Unaccepted => here.work = Work::Unaccepted,
+                    Sending => here.sending = true,
+                }
+                for approved in [false, true] {
+                    one.fields.insert(
+                        "approvals".into(),
+                        Value::Number(if approved { 1. } else { 0. }),
+                    );
+                    let at = Merging::of(kind.merge.as_ref(), &one.fields, here);
+                    let case = format!("{reason:?} explicit={explicit} approved={approved}");
+                    assert_eq!(
+                        at,
+                        if approved && reason == NeedsApproval {
+                            Free
+                        } else {
+                            reason
+                        },
+                        "{case}"
+                    );
+                    one.standing.merging = at;
+                    let page = merge_by_rule(&one, &kind, &[], at, None);
+                    let acts = one
+                        .rule
+                        .choice
+                        .allows(
+                            Asker::Orchard,
+                            &Values::new(),
+                            &one.fields,
+                            one.standing,
+                            None,
+                        )
+                        .is_ok();
+                    let words = match at {
+                        Free if approved || !explicit => {
+                            Some("Orchard will merge it automatically.")
+                        }
+                        Free | NeedsApproval => {
+                            Some("It merges by itself once a reviewer approves.")
+                        }
+                        Unreviewed => Some(
+                            "The review in Orchard is not clear. Only you can merge this change.",
+                        ),
+                        Unchecked => Some("Orchard is waiting for the checks before it can merge."),
+                        Sending => Some("Orchard is still checking what reached GitHub."),
+                        Held | HoldUnknown | OnOpen | Out | Opposed | OnAnother | TakenBack
+                        | Replaced | Unaccepted => None,
+                    };
+                    assert_eq!(page.as_ref().map(|m| m.says.as_str()), words, "{case}");
+                    assert_eq!(acts, at == Free && (approved || !explicit), "{case}");
+                    if at == Unreviewed {
+                        assert!(page.unwrap().rule.is_none());
+                        assert!(store::RuleHere::owner_next(
+                            std::slice::from_ref(&one),
+                            &kind,
+                            None,
+                            false
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rule_can_merge_even_if_nobody_requested_the_approval() {
+        let kind = store::OfKind::default();
+        for merging in [Merging::Free, Merging::NeedsApproval, Merging::Sending] {
+            for (asked, owner) in [(0., true), (1., false)] {
+                let mut one = merge_rule();
+                one.standing.merging = merging;
+                one.fields
+                    .insert("reviews_awaited".into(), Value::Number(asked));
+                let preview = merge_by_rule(&one, &kind, &[], merging, None)
+                    .expect("the rule can still merge");
+                assert!(preview.rule.is_some());
+                assert_eq!(
+                    preview.says,
+                    if merging == Merging::Sending {
+                        "Orchard is still checking what reached GitHub."
+                    } else {
+                        "It merges by itself once a reviewer approves."
+                    }
+                );
+                assert_eq!(
+                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, None, false),
+                    owner
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_manual_merge_is_needed_only_when_nothing_else_is_merging() {
         use super::super::show::{AfterYes, LastSent, Way, after_yes};
         use orchard_core::needs_person::Level;
@@ -1919,7 +2082,7 @@ mod tests {
                     ("draft".into(), Value::YesNo(draft)),
                 ]);
                 let owner =
-                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, progress);
+                    store::RuleHere::owner_next(std::slice::from_ref(&one), &kind, progress, false);
                 assert_eq!(owner, state.is_none(), "{rule} draft={draft}");
                 let manual = super::super::sending::needs_merge(&fields) && owner;
                 for by_hand in [false, true] {
@@ -1967,7 +2130,8 @@ mod tests {
         assert!(store::RuleHere::owner_next(
             std::slice::from_ref(&one),
             &kind,
-            None
+            None,
+            false
         ));
         one.fields
             .insert("checks".into(), Value::Text("none".into()));
@@ -1979,7 +2143,7 @@ mod tests {
             merge_by_rule(&one, &kind, &[], one.standing.merging, None),
             None
         );
-        assert!(store::RuleHere::owner_next(&[one], &kind, None));
+        assert!(store::RuleHere::owner_next(&[one], &kind, None, false));
     }
 
     #[test]
