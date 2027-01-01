@@ -133,7 +133,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
   const lines = task.changes?.map(({ id }) => ofChange(task, id)) ?? [ofChange(task, undefined)];
-  const preview = useRead(paths.read.approvalPlan(task.id, steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
+  const preview = useRead(paths.read.approvalPlan(task.id, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
   const plan = preview.value;
   const open = plan?.open ?? [];
   const endings = lines.flatMap((one) => {

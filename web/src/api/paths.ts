@@ -71,7 +71,7 @@ export const read = {
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** The task with a short name such as `RGW-14`, also with a key that its project had before. */
   taskNamed: (name: string) => `/api/task-names/${segment(name)}` as Read<T.FoundTask>,
-  approvalPlan: (id: T.Id, off: T.Id[]) => `${task(id)}/approval-plan${off.length ? "?" + new URLSearchParams({ off: off.join(",") }) : ""}` as Read<T.ApprovalPlan>,
+  approvalPlan: (id: T.Id, ...off: T.Id[]) => `${task(id)}/approval-plan${off.length ? "?" + new URLSearchParams({ off: off.join(",") }) : ""}` as Read<T.ApprovalPlan>,
   couldWait: (id: T.Id) => `${task(id)}/waits` as Read<T.CouldWait>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
