@@ -3403,7 +3403,27 @@ fn confirming_a_merge_reads_the_flag_again_even_at_the_same_share() {
     let mut body = yes(&host, &task);
     body["behind"] = host.task(&task)["behind"]["shown"].clone();
     host.tap(&approve(&task), &body);
-    let sent = has(&desk, &host, &task, &hands_in(&host, &task));
+    let result = hands_in(&host, &task);
+    until("the draft and its link", || {
+        let page = host.task(&task);
+        let sent = &page["pullRequest"];
+        sent["state"] == "opened"
+            && sent["work"] == result["commit"]
+            && sent["artifactId"].is_string()
+    });
+    let page = host.task(&task);
+    let sent = &page["pullRequest"];
+    let artifacts = page["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 3);
+    assert!(
+        artifacts
+            .iter()
+            .any(|a| a["artifact"]["id"] == sent["artifactId"])
+    );
+    assert_eq!(sent["draft"], true);
+    assert_eq!(sent["resultId"], result["id"]);
+    assert_eq!(desk.head(text(&sent["branch"])), sent["commit"]);
+    assert_eq!(desk.branches(), 1);
     host.accept(&task, "Implement", true);
     host.start_phase(&task, "Verify");
     host.until_status(&task, "Verify", "result");

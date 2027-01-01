@@ -1,6 +1,5 @@
 mod action_rules;
 mod approval;
-pub use approval::{ApprovalEffects, ApprovalState, AtApproval};
 mod archives;
 mod artifact_access;
 mod artifact_actions;
@@ -83,6 +82,8 @@ pub use action_rules::{
     Allowed, AskedByRule, ByRule, Draft, MergeWhen, NewRule, NotNow, PreparedAction, RuleHere,
     RulePlace, RuleQuestions, RuleView, RulesFor, ToActFor,
 };
+use approval::ApprovalState;
+pub use approval::{ApprovalEffects, AtApproval};
 pub use archives::{
     ArchivedProject, Archiving, Deleted, Deleting, OpenPullRequest, SeenArchiving,
     UnfinishedRequest,

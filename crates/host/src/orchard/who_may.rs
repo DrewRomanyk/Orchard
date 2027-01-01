@@ -1719,7 +1719,7 @@ impl AllKinds {
                     &format!("Your earlier confirmation may now {what}."),
                 ),
                 fact: AcceptanceFact {
-                    kind: AcceptanceKind::Merge,
+                    kind: AcceptanceKind::Action,
                     target: format!("{target}@yes{number}@{step:?}"),
                     later: false,
                     then: vec![],

@@ -458,3 +458,25 @@ for (const [name, row] of Object.entries(cases.returning)) {
     expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
   });
 }
+
+test("approval shows and sends the complete plan even without a returning result", async ({ page, orchard }) => {
+  const task = takesOut(orchard);
+  const lines = [
+    ["action", "switch", "Orchard may turn on quiet hours."],
+    ["action", "comment", "Orchard may comment on the pull request."],
+    ["open", "", "Orchard may resume sending to tide/timer and open a pull request."],
+    ["add", "", "Orchard may resume sending to tide/timer and add the work to #7."],
+    ["merge", "merge", "Orchard will merge the change automatically."],
+    ["start", "", "“Next” may start Implement."],
+  ] as const;
+  const effects = lines.map(([kind, action, says], index) => ({
+    says, fact: { kind, target: String(index), later: false, then: action ? [{ action, shown: "read", conditions: [] }] : [] },
+  }));
+  orchard.mock.approvalEffects.set(task.id, effects);
+  await orchard.open("tasks/t-late?show=design");
+  const card = dock(page);
+  await expect(card.getByRole("list", { name: "After you approve" }).getByRole("listitem")).toHaveText(effects.map((one) => one.says));
+  await card.getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: effects.map(({ fact }) => fact) });
+});

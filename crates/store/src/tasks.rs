@@ -531,7 +531,7 @@ impl Store {
         if links.behind != (!bindings.is_empty()).then(|| json(&bindings)) {
             return Ok(Refusal::Outdated.into());
         }
-        let before = crate::ApprovalState::read(&mut tx, space, task, links).await?;
+        let before = Box::pin(crate::ApprovalState::read(&mut tx, space, task, links)).await?;
         let change = Publication {
             revision: shown.revision,
             publication: shown.publication,
@@ -543,12 +543,12 @@ impl Store {
             bindings,
             access,
         };
-        let (published, added) = match change.apply(&mut tx, tap, task).await? {
+        let (published, added) = match Box::pin(change.apply(&mut tx, tap, task)).await? {
             Ok(done) => done,
             Err(reason) => return Ok(reason.into()),
         };
         // Starts, drafts and schedules granted by this very tap have their own confirmations.
-        let effects = before.difference(&mut tx, space, task, links).await?;
+        let effects = Box::pin(before.difference(&mut tx, space, task, links)).await?;
         if let Some(starts) = shown.starts {
             if starts.keep {
                 keep_agent(&mut tx, space, &project, starts).await?;
@@ -629,7 +629,7 @@ impl Store {
             .checked(&mut tx, space, task)
             .await?
             .unwrap_or_default();
-        let before = crate::ApprovalState::read(&mut tx, space, task, links).await?;
+        let before = Box::pin(crate::ApprovalState::read(&mut tx, space, task, links)).await?;
         let change = Publication {
             revision,
             publication,
@@ -646,10 +646,10 @@ impl Store {
             owner: "preview",
             request: "preview",
         };
-        if change.apply(&mut tx, tap, task).await?.is_err() {
+        if Box::pin(change.apply(&mut tx, tap, task)).await?.is_err() {
             return Ok(None);
         }
-        let effects = before.difference(&mut tx, space, task, links).await?;
+        let effects = Box::pin(before.difference(&mut tx, space, task, links)).await?;
         tx.rollback().await?;
         Ok(Some(effects))
     }

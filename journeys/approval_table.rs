@@ -71,8 +71,9 @@ fn each_effect_of_an_approval_matches_what_happens() {
         }
     }
     rows.insert(Lower);
+    let mut failures = vec![];
     for row in rows {
-        match row {
+        if std::panic::catch_unwind(|| match row {
             Start => waiting(),
             Finish => restored_change(false),
             Open => restored_change(true),
@@ -82,8 +83,16 @@ fn each_effect_of_an_approval_matches_what_happens() {
             Ready => returning_request("draft"),
             Comment => comments(),
             Lower => removed_dependency(),
+        })
+        .is_err()
+        {
+            failures.push(row);
         }
     }
+    assert!(
+        failures.is_empty(),
+        "approval rows that failed: {failures:?}"
+    );
 }
 
 fn receipts(place: &Place) -> Vec<String> {
@@ -273,6 +282,7 @@ fn waiting() {
             "waits":[{"on":task,"step":"phase","phase":"Implement","until":"accepted"}]
         }),
     );
+    host.allow_spending();
     let (path, body) = by_itself(&host, &waiting, STAND_IN, &["Implement"]);
     host.tap(&path, &body);
     let only = TWO_CHANGES.split("```change\nname: page").next().unwrap();
@@ -315,5 +325,56 @@ fn removed_dependency() {
         host.tap(&at, &json!({}));
         until("one merge", || desk.merges() == 1);
     });
+    host.stop();
+}
+
+/// The only automatic later commit is a repair of a draft. Its grant belongs
+/// to the old design, so this interrupted push must stay interrupted.
+#[test]
+fn returning_does_not_resume_a_later_commit_of_an_earlier_design() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (host, hold) = Orchard::start_and_hold_at(&desk.place, "create pushes");
+    agree(&host);
+    let project = project(&host, &desk, PASSES);
+    let task = host.draft_task(&project, "Two", SMALL_CHANGE, TWO_CHANGES);
+    let mut yes = returned::yes(&host.task(&task));
+    let may = host.get(&format!("/api/tasks/{task}/may-draft"));
+    yes["drafts"] = json!({"says":may["says"],"shown":may["shown"]});
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    let data = || of(&host.task(&task), 0);
+    let (path, body) = start(&data(), "Implement");
+    host.tap(&path, &body);
+    until("the draft", || {
+        let now = data();
+        let work = phase(&now, "Implement");
+        now["pullRequest"]["state"] == "opened"
+            && checks_ended(work)
+            && work.get("handoffBlocked").is_none()
+    });
+    let first = data()["pullRequest"].clone();
+    let (path, mut body) = decide(&data(), "Implement", "send_back");
+    body["note"] = "Quieter.".into();
+    host.tap(&path, &body);
+    hold.on();
+    let (path, body) = resume(&data(), "Implement");
+    host.tap(&path, &body);
+    hold.until_there();
+    pause(&host, &project);
+    hold.go_on();
+    until("interrupted draft update", || {
+        data()["pullRequest"]["state"] == "half"
+    });
+    assert_eq!(data()["pullRequest"]["onto"], true);
+    returned::leave_out(&host, &task);
+    go_on(&host, &project);
+    let page = host.tap(
+        &format!("/api/tasks/{task}/design"),
+        &json!({"after":2,"text":TWO_CHANGES}),
+    );
+    compare(&desk.place, &host, &task, &page, &[], || {});
+    assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
+    assert_eq!(desk.asked("create").len(), 1);
     host.stop();
 }

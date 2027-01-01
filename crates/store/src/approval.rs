@@ -23,12 +23,12 @@ pub struct AtApproval {
 }
 
 #[derive(Default)]
-pub struct ApprovalState {
+pub(crate) struct ApprovalState {
     whole: Vec<String>,
     openings: Vec<ToCreate>,
     resumes: Vec<SendingView>,
     starts: Vec<ToStart>,
-    pub linked: Vec<AtApproval>,
+    linked: Vec<AtApproval>,
 }
 
 pub struct ApprovalEffects {

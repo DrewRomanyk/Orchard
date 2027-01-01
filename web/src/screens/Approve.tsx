@@ -16,7 +16,7 @@ import { canChooseAgain, chosenOf, everyStep, isLapsed, isOn, missingReviewer, s
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
-import { EffectList, Effects, endingFacts } from "./Wish.tsx";
+import { EffectList } from "./Wish.tsx";
 import { Plan } from "./Begin.tsx";
 import { NamedInDesign } from "./ChangeLines.tsx";
 import { Starting, starting, startingFacts, startingNames, phasesFor, useStarting, whyNotStarting } from "./ByItself.tsx";
@@ -136,23 +136,11 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const links = useApprovalLinks(task);
   const preview = useRead(paths.read.approvalPlan(task.id, { revision, optional: optional ?? [], access: links.facts.access }, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
   const plan = preview.value;
-  // The Host compares the effects in the order of the design being approved.
-  const ids = task.changes && names
-    ? names.changes.flatMap(({ id }) => id && (named.has(id) || plan?.returning?.includes(id)) ? [id] : [])
-    : task.changes?.map(({ id }) => id) ?? [undefined];
-  const lines = ids.map((id) => ofChange(task, id)).map((one) =>
-    isNewest && one.afterApproval ? { ...one, afterEnding: one.afterApproval } : one);
   const open = plan?.open ?? [];
-  const endings = lines.flatMap((one) => {
-    const after = one.afterEnding;
-    if (!plan || !after) return [];
-    if (one.change?.out) {
-      return isNewest && plan.returning?.includes(one.change.id) ? [{ after, change: one.change }] : [];
-    }
-    const here = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id));
-    if (here.some(({ id }) => open.includes(id))) return [];
-    return here.some((p) => "result" in p && p.result?.id === after.endsWith) ? [{ after, change: one.change }] : [];
-  });
+  const effects = plan?.effects ?? [];
+  const happensAnyway = ({ fact }: typeof effects[number]) => fact.kind === "merge" && !fact.then.length;
+  const anyway = effects.filter(happensAnyway);
+  const due = effects.filter((one) => !happensAnyway(one));
   const copies = (plan?.copies ?? []).map(({ title, steps: ids }) => ({
     title, steps: ids.flatMap((id) => steps.find((step) => step.id === id) ?? []),
   }));
@@ -177,9 +165,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
-    // Freeze the possible endings. Which ones the owner switches to here is their choice, not news.
-    due: plan?.effects,
-    effects: lines.flatMap(({ afterEnding }) => afterEnding ? [{ result: afterEnding.endsWith, facts: endingFacts(afterEnding) }] : []), leftOut: leftOut(task), names, behind,
+    effects: { choices: [switched, links.facts.access], lines: effects }, leftOut: leftOut(task), names, behind,
     skipped: (task.changes ?? []).filter(({ id, state }) => (names ? named.has(id) : state !== "merged" && state !== "out")).flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision), unread: designing?.needsReview,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
@@ -201,7 +187,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(publication && { checkCommands: () => undefined }), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", behind: "the flag for this change", optional: OPTIONAL_CHANGED, found: "what the review found", unread: (was, now) => (was && !now ? "that a review of it is complete" : "that no review of it is complete"),
     ...links.names,
-    due: "what approving does", effects: "what approving does", drafts: draftsChanged,
+    effects: (was, now) => same(was.choices, now.choices) ? "what approving does" : undefined, drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
@@ -224,7 +210,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       ...(was.behind?.shown && { behind: was.behind.shown }),
       ...(was.access.length && { access: was.access }),
-      ...(was.due ? (was.due.length > 0 && { effects: was.due.map(({ fact }) => fact) }) : endings.length > 0 && { effects: was.effects.flatMap(({ result, facts }) => endings.some(({ after }) => after.endsWith === result) ? facts : []) }),
+      ...(was.effects.lines.length > 0 && { effects: was.effects.lines.map(({ fact }) => fact) }),
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       ...((was.names || was.skipped.length > 0) && { changes: { named: (was.names?.changes ?? []).map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: (was.names?.out ?? []).map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: was.skipped.map(({ id }) => id) } }),
@@ -243,7 +229,10 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const follows = next?.name ?? (first && copies[0] && first.name + " of “" + copies[0].title + "”");
   const without = designing?.needsReview !== undefined;
   const older = designing?.versions.find((one) => one.revision === revision)?.forBrief === false;
-  const hasEffects = (plan?.effects ?? endings).length > 0;
+  const after = effects.length > 0 && <>
+    {due.length > 0 && <EffectList title="After you approve" items={due} />}
+    {anyway.length > 0 && <EffectList title="Happens anyway" items={anyway} />}
+  </>;
   const button = (
     <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
@@ -292,7 +281,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={selected} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
-      <Decide showNext={hasEffects} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={hasEffects ? plan?.effects ? <EffectList title="After you approve" items={plan.effects} /> : endings.map(({ after, change }) => <Effects key={after.endsWith} after={after} tap="accept" title={change ? "After you approve · " + change.title : "After you approve"} />) : !again && <Follows view={view} begins={follows} />}
+      <Decide showNext={!!after} about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={after || !again && <Follows view={view} begins={follows} />}
          above={(running.length > 0 || ticked.length > 0 || (begins && (chosen.checksAccept || chosen.requestChecks))) && <>
            {begins && chosen.checksAccept && <ChecksReminder choice={itself.accepts.choice} />}
            {begins && chosen.requestChecks && <RequestChecks />}
