@@ -2,7 +2,10 @@
 //! What can go ahead without a tap after the owner resumes the project.
 //! A later look at the source can still stop an action.
 
-use orchard_core::{merging::confirmed::Step, rollout::percent};
+use orchard_core::{
+    merging::confirmed::Step,
+    rollout::{WaitFor, percent},
+};
 use orchard_store::{self as store, ProjectView, TaskLine};
 
 use super::{Orchard, Reply, SPACE, runs::now, show::title_of};
@@ -120,18 +123,26 @@ impl Orchard {
         }
         for one in then.flags {
             let share = percent(one.to);
+            let when = match one.waits {
+                WaitFor::Checks => "if its checks pass",
+                WaitFor::Merge => "once the change is merged, live and passing its checks",
+                WaitFor::Release => "once the change is live and its checks pass",
+                WaitFor::Flag => "once Orchard can read the flag and its checks pass",
+                WaitFor::Move => "once Orchard confirms the current move and its checks pass",
+                WaitFor::Retry => "on its next try if its checks pass",
+                WaitFor::Logs => "once the logs and other checks are clear",
+            };
             let mut says = if one.moves {
-                format!(
-                    "Orchard can raise “{}” to {share} if its checks pass.",
-                    one.title
-                )
+                format!("Orchard can raise “{}” to {share} {when}.", one.title)
             } else {
                 format!(
                     "Raising “{}” to {share} still needs your approval.",
                     one.title
                 )
             };
-            if one.reads {
+            if one.reader_limited {
+                says.push_str(" An agent can read the logs once its limit resets.");
+            } else if one.reads {
                 says.push_str(" An agent can read the logs before that step.");
             }
             add(one.id, one.shown, one.task, says);

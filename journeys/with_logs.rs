@@ -829,7 +829,22 @@ async fn resume_lists_only_a_reader_that_can_start() -> Result<()> {
         menu.later(DAY).await?;
         let started = menu.agents().await? > before;
         assert_eq!(started, stop == "none", "{stop}");
-        assert_eq!(listed, started, "{stop}");
+        if stop == "limit" {
+            assert!(
+                page.flags
+                    .iter()
+                    .any(|flag| flag.reads && flag.reader_limited)
+            );
+            sqlx::query("UPDATE runs SET limited_until=limited_until-7200 WHERE limited_until>0")
+                .execute(&menu.desk.raw)
+                .await?;
+            menu.later(HOUR).await?;
+            assert!(
+                menu.agents().await? > before,
+                "the reader can start after the reset"
+            );
+        }
+        assert_eq!(listed, menu.agents().await? > before, "{stop}");
     }
     Ok(())
 }

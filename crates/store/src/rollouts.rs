@@ -1721,6 +1721,8 @@ pub struct FlagAfterPause {
     pub to: f64,
     pub moves: bool,
     pub reads: bool,
+    pub waits: orchard_core::rollout::WaitFor,
+    pub reader_limited: bool,
 }
 
 async fn reader_kept(tx: &mut SqliteConnection, row: &SqliteRow, reader: &Reader) -> Result<bool> {
@@ -1804,7 +1806,11 @@ pub(crate) async fn after_pause(
         logs,
         ..
     } = state(tx, &row, &schedule, flag.now).await?;
-    let (share, as_agreed) = observed(&row)?;
+    let (share, as_agreed) = match flag_ends::observation(&row)? {
+        flag_ends::Observation::Present => observed(&row)?,
+        // As in `there`, an unread flag is not evidence of a manual change.
+        _ => (None, true),
+    };
     let given = Now {
         now: flag.now,
         at: stood,
@@ -1820,34 +1826,33 @@ pub(crate) async fn after_pause(
         tried: last.map(|(_, tried)| tried),
         off: may_turn_off(&row, &flag.digest)?,
     };
-    let (at, next) = orchard_core::rollout::after_pause(&schedule, &given);
-    let (to, reads, moves) = match next {
-        Next::Up(to) => (to, false, true),
-        Next::Reads(to) => {
-            let (Some(reader), Some(policy)) = (reader, flag.reader) else {
-                return Ok(None);
-            };
-            if reader_kept(tx, &row, &reader).await?
-                || reader.may_dispatch(tx, project, policy).await?.is_err()
-            {
-                return Ok(None);
-            }
-            (
-                to,
-                true,
-                !schedule.needs_tap(at.share, given.hold == Some(Hold::NeedsPerson)),
-            )
-        }
-        _ => return Ok(None),
+    let Some(step) = orchard_core::rollout::after_pause(&schedule, &given) else {
+        return Ok(None);
     };
+    let mut reader_limited = false;
+    if step.reads {
+        let (Some(reader), Some(policy)) = (reader, flag.reader) else {
+            return Ok(None);
+        };
+        if reader_kept(tx, &row, &reader).await? {
+            return Ok(None);
+        }
+        match reader.may_dispatch(tx, project, policy).await? {
+            Ok(()) => {}
+            Err(log_readers::Stop::Limit) => reader_limited = true,
+            Err(log_readers::Stop::Blocked(_)) => return Ok(None),
+        }
+    }
     Ok(Some(FlagAfterPause {
         id: flag.id.clone(),
         shown: on_screen(&row)?,
         task: row.try_get("task")?,
         title: row.try_get("title")?,
-        to,
-        moves,
-        reads,
+        to: step.to,
+        moves: step.moves,
+        reads: step.reads,
+        waits: step.waits,
+        reader_limited,
     }))
 }
 

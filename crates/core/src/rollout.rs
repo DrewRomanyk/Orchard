@@ -955,20 +955,72 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     after_checks(schedule, given, at)
 }
 
-/// What could proceed when the current observation period passes its checks.
-/// A pause, a changed design, a missing merge or an owner decision still stops it.
-pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
+/// What can clear without a tap, before the next increase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitFor {
+    Checks,
+    Merge,
+    Release,
+    Flag,
+    Move,
+    Retry,
+    Logs,
+}
+
+pub struct AfterPause {
+    pub to: f64,
+    pub moves: bool,
+    pub reads: bool,
+    pub waits: WaitFor,
+}
+
+/// A forecast only. A retry or an unread flag can mask an independent hold in
+/// `next`, so check that hold before looking past a temporary wait.
+pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
     let (at, outcome) = next(schedule, given);
-    match outcome {
-        Next::Stands(
+    if at.off
+        || given.hold.is_some_and(|hold| hold != Hold::NeedsPerson)
+        || matches!(given.live, Live::OwnerSays(_))
+    {
+        return None;
+    }
+    let waits = match outcome {
+        Next::Asks(_) | Next::Done | Next::Off(_) => return None,
+        Next::Up(_) | Next::Reads(_) => WaitFor::Checks,
+        Next::Stands(why) => match why {
+            Why::Hold(_) => return None,
+            Why::NotMerged if schedule.runs_in.is_none() => return None,
+            Why::NotMerged => WaitFor::Merge,
+            Why::NotLive(_) | Why::CannotTellLive(_) => WaitFor::Release,
+            Why::FlagUnknown => WaitFor::Flag,
+            Why::Moving => WaitFor::Move,
+            Why::TriesAt(_) => WaitFor::Retry,
+            Why::LogsAreRead | Why::LogsAreFetched | Why::LogsUnknown(_) => WaitFor::Logs,
             Why::Watching { .. }
             | Why::TooLittle { .. }
             | Why::NumberUnknown(_)
             | Why::Gap(_)
-            | Why::NotGood(_),
-        ) => after_checks(schedule, given, at),
-        other => (at, other),
-    }
+            | Why::NotGood(_)
+            | Why::ClockWentBack => WaitFor::Checks,
+        },
+    };
+    // Apply the same step and log permissions even if the rollout stopped
+    // before it reached them. A reader already running need not start again.
+    let to = schedule.after(at.share)?.share;
+    let automatic = !schedule.needs_tap(at.share, given.hold == Some(Hold::NeedsPerson));
+    let (moves, reads) = match after_checks(schedule, given, at).1 {
+        Next::Up(_) => (true, false),
+        Next::Reads(_) => (automatic, true),
+        Next::Stands(Why::LogsAreRead) if automatic => (true, false),
+        Next::Stands(Why::LogsUnknown(_)) if given.logs.left > 0 => (automatic, true),
+        Next::Stands(_) | Next::Asks(_) | Next::Off(_) | Next::Done => return None,
+    };
+    Some(AfterPause {
+        to,
+        moves,
+        reads,
+        waits,
+    })
 }
 
 fn after_checks(schedule: &Schedule, given: &Now<'_>, at: At) -> (At, Next) {

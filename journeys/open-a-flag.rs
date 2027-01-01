@@ -24,6 +24,38 @@ use serde_json::{Value, json};
 use shop::*;
 
 #[test]
+fn resume_names_a_flag_waiting_for_its_release() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.place.merged(&task, "c1");
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| {
+        text(&one["now"]).contains("does not run there yet")
+    });
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let page = host.get(&pause);
+    assert_eq!(shop.flag().1, 0);
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
+    shop.runs(&["c1"]);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    assert_eq!(page["actions"][0]["taskId"], task, "{page}");
+    assert!(
+        text(&page["actions"][0]["says"]).contains("10% once the change is live"),
+        "{page}"
+    );
+    host.stop();
+}
+
+#[test]
 fn resume_only_lists_a_flag_that_can_go_ahead() {
     for stop in [
         "newer design",
@@ -90,13 +122,25 @@ fn resume_only_lists_a_flag_that_can_go_ahead() {
             }
             "not merged" => {
                 until_state(&host, &task, "waits");
+                assert_eq!(shop.flag().1, 0);
+                assert!(
+                    text(&page["actions"][0]["says"]).contains("10% once the change is merged"),
+                    "{page}"
+                );
+                shop.merged(&task);
+                shop.passes(HOUR, 0.01);
+                until_share(&shop, &host, &task, 10);
             }
             _ => {
                 until_share(&shop, &host, &task, 100);
             }
         }
         assert_eq!(shop.flag().1 == 100, stop == "none", "{stop}");
-        assert_eq!(listed, shop.flag().1 == 100, "{stop}: {page}");
+        assert_eq!(
+            listed,
+            matches!(stop, "not merged" | "none"),
+            "{stop}: {page}"
+        );
         host.stop();
     }
 }
