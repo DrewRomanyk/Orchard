@@ -1371,3 +1371,73 @@ fn a_signed_out_retry_needs_the_owner_while_no_agent_works() {
     world.until_began(&[CLAUDE, CLAUDE]);
     world.ends();
 }
+
+#[test]
+fn a_hand_in_waits_for_the_commands_claude_reported() {
+    let refused = "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied";
+    let reason = "Claude Code can't run commands on this computer. Choose another tool.";
+    for (failed, delayed) in [(true, false), (true, true), (false, true)] {
+        let mut world = World::new();
+        let file = world.place().path("agent.sh");
+        let original = fs::read_to_string(&file).unwrap();
+        let mut steps = String::new();
+        for id in ["one", "two"] {
+            let began = json!({"type":"assistant","message":{"content":[{
+                "type":"tool_use","id":id,"name":"Bash","input":{"command":"make test"}
+            }]}});
+            let ended = json!({"type":"user","message":{"content":[{
+                "type":"tool_result","tool_use_id":id,"is_error":id=="one" || failed,"content":refused
+            }]}});
+            steps.push_str(&format!("echo '{began}'\n"));
+            if delayed && id == "two" {
+                steps.push_str(&original);
+            }
+            steps.push_str(&format!("printf '%s\\n' '{ended}'\n"));
+        }
+        if delayed {
+            steps.push_str(original.split_once('\n').unwrap().1);
+        } else {
+            steps.push_str(&original);
+        }
+        fs::write(file, steps).unwrap();
+        let task = world.task("Test the change");
+        world.starts(&task, BUILD, CLAUDE);
+        world.until_began(&[CLAUDE]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let shown = world.host().task(&task);
+        let place = world.place();
+        let result = std::thread::scope(|scope| {
+            let hand_in = scope.spawn(|| {
+                call(
+                    place,
+                    phase(&shown, BUILD),
+                    "finish_phase",
+                    &json!({"summary":"All tests pass","gaps":[]}),
+                )
+            });
+            if delayed {
+                sleep(Duration::from_millis(300));
+                assert!(
+                    !hand_in.is_finished(),
+                    "still waiting for the second command"
+                );
+                world.ends();
+            }
+            hand_in.join().unwrap()
+        });
+        if failed {
+            assert_eq!(result.unwrap_err(), reason);
+            world.host().until_status(&task, BUILD, "stopped");
+            world.again();
+            let after = world.host().task(&task);
+            let one = phase(&after, BUILD);
+            assert_eq!(one["status"], "stopped", "{one}");
+            assert_eq!(one["run"]["ending"], "failed", "{one}");
+            assert_eq!(one["run"]["detail"], reason, "{one}");
+        } else {
+            result.unwrap();
+            world.ends();
+            world.host().until_status(&task, BUILD, "result");
+        }
+    }
+}

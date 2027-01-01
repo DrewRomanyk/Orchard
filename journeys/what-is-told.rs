@@ -2022,6 +2022,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             other[0]["merge"] = json!(true);
             return vec![other];
         }
+        "commandWarning" => json!("another version"),
         "acceptUnder" => json!(99),
         "checksAccept" => return vec![json!([{ "key": "t99", "step": "Another" }])],
         "checks" | "checksShown" | "was" if commands => {

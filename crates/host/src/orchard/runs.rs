@@ -19,10 +19,10 @@ use orchard_core::{
     same_agent::{Agent, Why as NotSame},
 };
 use orchard_runner::{
-    Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
-    Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks, TokenCommand, Traces, Waiting,
-    park, stop_guarded, stop_hidden,
+    Adapter, Answered, Assignment, CommandReports, CommandState, Commit, Ended, Ending as Exit,
+    Event, Failure, GuardCommand, Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway,
+    Project, Reason, Recorded, Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks,
+    TokenCommand, Traces, Waiting, park, stop_guarded, stop_hidden,
 };
 use orchard_store::{
     AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
@@ -242,6 +242,7 @@ pub enum Why {
     LogsOver,
     /// It began to work without Orchard's tools, and will not find them later.
     NoTools,
+    CommandsRefused(&'static str),
     Closing,
 }
 
@@ -271,6 +272,7 @@ impl Why {
             Self::NoTools => {
                 "Antigravity started without Orchard's tools. Nothing was changed. Try again."
             }
+            Self::CommandsRefused(why) => why,
             Self::Closing => "Stopped because Orchard was closed.",
         }
     }
@@ -291,6 +293,10 @@ pub enum Remains {
 pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 
 pub(super) struct Watched {
+    /// Attached before Claude Code can start, including when the run cannot be steered.
+    reports: Option<CommandReports>,
+    /// Only a tap for this generation. A later worker or a restarted Host cannot inherit it.
+    command_warning: Option<String>,
     /// The way to end it.
     tell: watch::Sender<Option<Why>>,
     /// Its agent asked which tools Orchard has.
@@ -344,8 +350,18 @@ pub fn key(worker: &Worker) -> Key {
 
 impl Live {
     pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
+        self.add_with_warning(worker, None)
+    }
+
+    fn add_with_warning(
+        &self,
+        worker: &Worker,
+        command_warning: Option<String>,
+    ) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
         let run = Watched {
+            reports: None,
+            command_warning,
             tell,
             knows_tools: false,
             called: false,
@@ -769,6 +785,7 @@ impl End {
     pub fn told(why: Why) -> Self {
         let end = Self::new(Ending::Stopped, why.words());
         match why {
+            Why::CommandsRefused(reason) => Self::new(Ending::Failed, reason),
             Why::Closing => end.because(Because::Closed),
             _ => end,
         }
@@ -779,7 +796,7 @@ impl Orchard {
     /// Runs a worker that the store has just made. `who` was signed in to the tool when the store
     /// was asked, see [`super::accounts::Tools::who`]. Returns at once.
     pub(super) fn launch(&self, worker: Worker, account: String, who: Option<String>) {
-        self.launch_with(worker, account, who, None);
+        self.launch_with(worker, account, who, None, None);
     }
 
     /// The same for one for which somebody has looked for room already. Any other run waits for it.
@@ -789,9 +806,10 @@ impl Orchard {
         account: String,
         who: Option<String>,
         room: Option<Taken>,
+        command_warning: Option<String>,
     ) {
         fault::point("start recorded");
-        let told = self.live.add(&worker);
+        let told = self.live.add_with_warning(&worker, command_warning);
         if self.is_closing() {
             self.live.end(&worker, Why::Closing);
         }
@@ -1136,11 +1154,14 @@ impl Orchard {
             return Ok(Started::Stopped);
         }
         fault::point("process recorded");
+        let warning = lock(&self.live.0)
+            .get(&key(worker))
+            .and_then(|run| run.command_warning.clone());
         // Preparing can take minutes, and the owner may be signed in another way by now.
         tokio::select! {
             biased;
             _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
-            same = self.is_still_signed_in(account, who.cloned()) => same?,
+            same = self.is_still_signed_in(account, who.cloned(), warning.as_deref()) => same?,
         }
         match self.is_still_there(account, talk, who, adapter).await? {
             Person::Same => {}
@@ -1166,9 +1187,7 @@ impl Orchard {
                 "Orchard could not save the sign-in. Check the account and try again.",
             ));
         }
-        if let Some(why) = self.tools.why_not_start(account) {
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
+        self.tools.can_try(account, warning.as_deref())?;
         if self.tools.who(account).as_ref() != who {
             return Err(self.somebody_else(account).await);
         }
@@ -1177,6 +1196,11 @@ impl Orchard {
                 Problem::Blocked,
                 super::check_sign_in(&change),
             ));
+        }
+        if kind == Kind::Claude
+            && let Some(run) = lock(&self.live.0).get_mut(&key(worker))
+        {
+            run.reports = Some(waiting.command_reports());
         }
         self.live.can_hear_soon(worker);
         let last = told.clone();
@@ -1293,9 +1317,14 @@ impl Orchard {
     }
 
     /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
-    async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
+    async fn is_still_signed_in(
+        &self,
+        account: &str,
+        who: Option<String>,
+        warning: Option<&str>,
+    ) -> Reply<()> {
         self.ask_right_now(account).await?;
-        self.usable(account).await?;
+        self.usable_for(account, warning).await?;
         if self.tools.who(account) == who {
             return Ok(());
         }
@@ -1409,6 +1438,34 @@ impl Orchard {
             })
         })
         .await
+    }
+
+    pub(super) async fn check_commands(&self, worker: &Worker) -> Reply<()> {
+        let reports = {
+            let live = lock(&self.live.0);
+            let run = live.get(&key(worker)).ok_or_else(super::worker::over)?;
+            // Repair registers an old generation but never begins it here. Its history is gone.
+            if !run.began {
+                return Err(super::worker::over());
+            }
+            run.reports.clone()
+        };
+        // A fresh token can already be in use before the guard is released. At that point
+        // Claude Code cannot have run a command yet. Other tools have no such reports.
+        let Some(reports) = reports else {
+            return Ok(());
+        };
+        match blocking(move || reports.check(Duration::from_secs(10))).await? {
+            CommandState::Clear => Ok(()),
+            CommandState::Pending => Err(Refusal::new(
+                Problem::Busy,
+                "Still waiting for the tool to report what happened to its commands. Try again.",
+            )),
+            CommandState::AllRefused(reason) => {
+                self.live.end(worker, Why::CommandsRefused(reason));
+                Err(Refusal::new(Problem::Blocked, reason))
+            }
+        }
     }
 
     /// Writes down what the agent says until it ended, and ends it when told to.
@@ -2558,6 +2615,24 @@ async fn an_orchard_that_closes_ends_a_command_for_a_token_at_once() {
     let answer = tokio::time::timeout(Duration::from_secs(20), asked).await;
     let why = answer.expect("it goes on").unwrap().unwrap_err();
     assert_eq!(why, "The command for the token was ended.");
+}
+
+#[tokio::test]
+async fn a_run_under_repair_cannot_hand_in_with_its_command_history_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
+    let worker = run_of("build");
+    // settle_loose registers the generation while its old process is being stopped.
+    let _told = host.live.add(&worker);
+    assert_eq!(
+        host.check_commands(&worker).await.unwrap_err().error,
+        Problem::SignedOut
+    );
+    host.live.remove(&worker);
+    assert_eq!(
+        host.check_commands(&worker).await.unwrap_err().error,
+        Problem::SignedOut
+    );
 }
 
 #[tokio::test]

@@ -1220,11 +1220,17 @@ impl Orchard {
 
     /// Why this account cannot start anything, before anything else is tried.
     pub(super) async fn usable(&self, account: &str) -> Reply<store::AccountView> {
+        self.usable_for(account, None).await
+    }
+
+    pub(super) async fn usable_for(
+        &self,
+        account: &str,
+        seen: Option<&str>,
+    ) -> Reply<store::AccountView> {
         let view = self.account(account).await?;
-        match self.tools.why_not_start(account) {
-            Some(why) => Err(Refusal::new(Problem::Blocked, why)),
-            None => Ok(view),
-        }
+        self.tools.can_try(account, seen)?;
+        Ok(view)
     }
 
     pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
@@ -3602,7 +3608,14 @@ impl OwnerDesk for Orchard {
             let task = self.task_of(phase).await?;
             (task, self.account(&start.account_id).await?)
         } else {
-            let ready = self.ready_to_start(phase, &start.account_id, head).await?;
+            let ready = self
+                .ready_to_start(
+                    phase,
+                    &start.account_id,
+                    head,
+                    start.command_warning.as_deref(),
+                )
+                .await?;
             let project = &ready.view.summary.project;
             self.same_pause(project, start.pause).await?;
             self.same_person(&start.account_id, &start.signed_in)?;
@@ -3618,6 +3631,9 @@ impl OwnerDesk for Orchard {
         };
         let order = Order {
             pause: pause_shown(start.pause, start.pace),
+            policy: self
+                .tools
+                .policy_for(&account, start.command_warning.as_deref()),
             ..self.order(&account, start.publication, start.plan, &asks)
         };
         let waiting = messages(&start.waiting)?;
@@ -3630,7 +3646,13 @@ impl OwnerDesk for Orchard {
         };
         let done = self.store.start_first(tap, phase, first, order).await;
         if let Did::Now(handed) = did(done?)? {
-            self.launch(handed.worker, account.id, start.signed_in);
+            self.launch_with(
+                handed.worker,
+                account.id,
+                start.signed_in,
+                None,
+                start.command_warning,
+            );
         }
         self.full_task(&task).await
     }
@@ -3658,7 +3680,9 @@ impl OwnerDesk for Orchard {
             same_earlier(&view, position, &resume.earlier)?;
             let project = &view.summary.project;
             self.same_pause(project, resume.pause).await?;
-            let account = self.usable(&resume.account_id).await?;
+            let account = self
+                .usable_for(&resume.account_id, resume.command_warning.as_deref())
+                .await?;
             self.same_person(&account.id, &resume.signed_in)?;
             account
         };
@@ -3676,6 +3700,9 @@ impl OwnerDesk for Orchard {
         };
         let order = Order {
             pause: pause_shown(resume.pause, resume.pace),
+            policy: self
+                .tools
+                .policy_for(&account, resume.command_warning.as_deref()),
             ..self.order(&account, resume.publication, resume.plan, &asks)
         };
         if let Did::Now(handed) = did(self.store.resume(tap, phase, shown, order).await?)? {
@@ -3683,7 +3710,13 @@ impl OwnerDesk for Orchard {
                 self.after_bringing(&handed.worker, together, &view.summary.project)
                     .await;
             }
-            self.launch(handed.worker, account.id, resume.signed_in);
+            self.launch_with(
+                handed.worker,
+                account.id,
+                resume.signed_in,
+                None,
+                resume.command_warning,
+            );
         }
         self.full_task(&view.summary.id).await
     }

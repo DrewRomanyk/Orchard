@@ -193,6 +193,8 @@ export type Account = {
   cannot: Cannot,
   /** What goes beyond the usual restrictions, to show before starting work. */
   extraAccess?: string,
+  /** Only a tap on Start or Continue can try this account despite the command warning. */
+  commandWarning?: string,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
   asking?: boolean,
@@ -1685,6 +1687,8 @@ export type ContainsIt = "yes" | "no" | "cannot_tell";
 
 export type Continue = {
   requestId: string,
+  /** The command warning shown beside Try anyway, for this run alone. */
+  commandWarning?: string,
   accountId: string,
   /** `Account.signedIn` on screen. */
   signedIn?: string,
@@ -6039,6 +6043,8 @@ export type Stands = "open" | "closed" | "merged";
 
 export type Start = {
   requestId: string,
+  /** The command warning shown beside Try anyway, for this run alone. */
+  commandWarning?: string,
   accountId: string,
   /** `Account.signedIn` on screen. */
   signedIn?: string,
