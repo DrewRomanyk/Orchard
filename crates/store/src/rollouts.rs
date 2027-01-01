@@ -1823,13 +1823,18 @@ pub(crate) async fn after_pause(
         | flag_ends::Observation::AwaitingLook
         | flag_ends::Observation::Unknown(_) => (None, true),
     };
+    let wait = if share.is_some_and(|s| schedule.after(s).is_none()) {
+        FlagWait::End
+    } else {
+        FlagWait::Increase
+    };
     let given = Now {
         now: flag.now,
         at: stood,
         logs,
         share,
         as_agreed,
-        live: &live_now(tx, &row, share.is_some_and(|s| schedule.after(s).is_none())).await?,
+        live: &live_now(tx, &row, wait).await?,
         numbers: &measured_of(row.try_get("measured")?)?,
         hold: match held(tx, &row, &flag.digest).await? {
             Yes(()) => None,
