@@ -623,6 +623,8 @@ told! {
         review_requests: Vec<ReviewToRead>,
         #[serde(skip_serializing_if = "Option::is_none")]
         accepted_summary: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        accepted_change: Option<Changes>,
     }
 
     /// What a log has of the time since a flag is where it is. Programs and strangers wrote `text`.

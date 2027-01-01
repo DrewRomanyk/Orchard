@@ -2300,6 +2300,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3, "checksAccept": true, "requestChecks": true, "checksShown": [{"name": "Build", "command": ["make"]}]},
             "drafts": {"says": "s", "shown": "mark"},
+            "reviews": {"phaseId":"p","accountId":"a","reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false},
             "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
@@ -2333,6 +2334,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "does": "keep", "shown": "keep-4", "why": "Support needs it"}),
         ),
         ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
+        (
+            "HandleReviews",
+            json!({"phaseId":"p1","accountId":"codex","reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false}),
+        ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -3950,6 +3955,9 @@ pub fn rules() -> Rules {
 
 pub fn review_conversation() -> ReviewConversation {
     ReviewConversation {
+        assessment: Some(s("This needs a larger change.")),
+        needs_owner: Some(s("This change goes beyond the design.")),
+        answered: Some(false),
         id: s("thread-1"),
         resolved: false,
         outdated: false,

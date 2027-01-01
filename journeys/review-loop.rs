@@ -656,8 +656,8 @@ finish
         &json!({"person":"github.com/102","name":"Sam","choose":true}),
     );
     orchard.tap(&approve, &yes);
-    let first = sent(&orchard, &service, &task);
     orchard.until_status(&task, STEP, "result");
+    let first = sent(&orchard, &service, &task);
     orchard.accept(&task, STEP, true);
     let change = format!("/api/artifacts/{}", text(&first["artifactId"]));
     service.change(|now|{

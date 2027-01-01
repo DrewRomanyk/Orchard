@@ -45,6 +45,7 @@ impl Orchard {
             design: Some(design),
             base_commit: Some(reading.head),
             accepted_summary: Some(reading.result),
+            accepted_change: Some(self.changes(&reading.builder, &reading.files, None).await?),
             review_requests,
             returned: None,
             goes_on: None,

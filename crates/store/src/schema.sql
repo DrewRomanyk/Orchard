@@ -4612,3 +4612,34 @@ WHEN old.stood='open' AND new.stood IS NOT 'open' BEGIN
     DELETE FROM earlier_publications WHERE space=new.space AND link IN
         (SELECT id FROM artifact_links WHERE space=new.space AND task=new.task AND artifact=new.artifact);
 END;
+
+-- A force push back to the same commit must not revive an old question or its answer.
+CREATE TRIGGER IF NOT EXISTS reviews_of_another_version AFTER UPDATE OF version, gone ON artifacts
+WHEN new.version <> old.version OR new.gone > old.gone BEGIN
+    UPDATE review_questions SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER)
+    WHERE space=new.space AND ended IS NULL AND seq IN
+        (SELECT seq FROM artifact_news WHERE space=new.space AND artifact=new.id);
+    UPDATE review_rights SET since=(SELECT coalesce(max(seq),0) FROM events)
+    WHERE space=new.space AND ended IS NULL AND task IN
+        (SELECT task FROM sendings WHERE space=new.space AND artifact=new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS reviews_without_a_draft AFTER UPDATE OF ended_at ON draft_rights
+WHEN new.ended_at IS NOT NULL BEGIN
+    UPDATE review_rights SET ended=new.ended_at WHERE draft=new.number AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS reviews_without_a_start AFTER UPDATE OF ended ON beforehand
+WHEN new.ended IS NOT NULL BEGIN
+    UPDATE review_rights SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER)
+    WHERE starts_with=new.number AND ended IS NULL;
+END;
+
+-- End the process as for a log reader. An interrupted assessment cannot become an answer.
+CREATE TRIGGER IF NOT EXISTS reviews_taken_back AFTER UPDATE OF ended ON review_rights
+WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
+    UPDATE run_deadlines SET at=min(at,unixepoch()) WHERE space=new.space AND phase IN
+        (SELECT phase FROM review_batches WHERE allowed_by=new.number);
+    UPDATE workers SET state='fenced' WHERE space=new.space AND state='active' AND phase IN
+        (SELECT phase FROM review_batches WHERE allowed_by=new.number);
+END;

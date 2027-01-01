@@ -272,6 +272,7 @@ impl Orchard {
             logs: Some(logs),
             review_requests: vec![],
             accepted_summary: None,
+            accepted_change: None,
         })
     }
 

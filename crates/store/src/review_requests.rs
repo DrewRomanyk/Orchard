@@ -13,6 +13,8 @@ use crate::{
 };
 
 pub struct ReviewReading {
+    pub builder: String,
+    pub files: String,
     pub publication: i64,
     pub head: String,
     pub result: String,
@@ -42,7 +44,7 @@ async fn reading(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Re
         return Ok(None);
     }
     let rows = sqlx::query(
-        "SELECT a.publication, b.head, r.summary, q.position, n.place, q.conversation
+        "SELECT a.publication, a.builder, b.head, r.files, r.summary, q.position, n.place, q.conversation
         FROM review_batches b
         JOIN review_rights a ON a.space=b.space AND a.number=b.allowed_by AND a.ended IS NULL
         JOIN phases p ON p.space=b.space AND p.id=b.phase AND p.review_task=a.task
@@ -89,6 +91,8 @@ async fn reading(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Re
         });
     }
     Ok(Some(ReviewReading {
+        builder: first.try_get("builder")?,
+        files: first.try_get("files")?,
         publication: first.try_get("publication")?,
         head: first.try_get("head")?,
         result: first.try_get("summary")?,

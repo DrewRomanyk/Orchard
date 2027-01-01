@@ -88,6 +88,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         logs: None,
         review_requests: vec![],
         accepted_summary: None,
+        accepted_change: None,
     }
 }
 
@@ -763,6 +764,7 @@ impl Orchard {
                 logs: None,
                 review_requests: vec![],
                 accepted_summary: None,
+                accepted_change: None,
             });
         };
         let view = self.task_view(task).await?;
@@ -901,6 +903,7 @@ impl Orchard {
             logs: None,
             review_requests: vec![],
             accepted_summary: None,
+            accepted_change: None,
         })
     }
 }
