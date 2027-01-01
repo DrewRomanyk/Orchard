@@ -31,6 +31,7 @@ use sqlx::Result;
 
 const KIND: &str = "letter";
 const ADDRESS: &str = "https://github.com/tide/timer/pull/7";
+const PLACE: &str = "tide/timer";
 const MINUTE: i64 = 60 * 1000;
 const NOT_SENT: &str =
     "The pull request does not have this commit, so its checks say nothing about it.";
@@ -42,6 +43,13 @@ const PASSED: At = (0.0, ["", "", ""]);
 const RUNNING: At = (1.0, ["", "", ""]);
 const FAILED: At = (0.0, ["unit", "", ""]);
 const NOT_RUN: At = (0.0, ["", "", "Linux"]);
+
+fn request_at(commit: &str) -> Look {
+    let mut look = outside::Letter::default().look();
+    look.place = Some(PLACE.into());
+    (look.link, look.reading.version) = (Some(ADDRESS.into()), commit.into());
+    look
+}
 
 fn kind() -> OfKind {
     let [field, none, running, failed, stopped, not_run] =
@@ -351,7 +359,7 @@ impl Trial {
             let found = FoundSending {
                 kind: KIND,
                 theirs: "7",
-                place: Some("tide/timer"),
+                place: Some(PLACE),
                 title: "Louder",
                 link: Some(ADDRESS),
             };
@@ -382,9 +390,7 @@ impl Trial {
         kind: &OfKind,
     ) -> Result<()> {
         self.now += later;
-        let mut look: Look = outside::Letter::default().look();
-        look.place = Some("tide/timer".into());
-        (look.link, look.reading.version) = (Some(ADDRESS.into()), commit.into());
+        let mut look = request_at(commit);
         look.reading.fields.extend(
             [
                 ("checks", Value::Text("some".into())),
@@ -536,8 +542,7 @@ async fn only_a_quiet_list_of_checks_can_be_left_to_the_project() -> Result<()> 
     ] {
         let (mut trial, task) = sent(0).await?;
         let id = trial.artifact().await?;
-        let mut look = outside::Letter::default().look();
-        (look.link, look.reading.version) = (Some(ADDRESS.into()), "sent one".into());
+        let mut look = request_at("sent one");
         look.reading.fields.extend(
             [
                 ("checks", Value::Text(stand.into())),
