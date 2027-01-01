@@ -1292,7 +1292,10 @@ test("the task distinguishes missing comments, a shortened review list and a fai
   await expect(pr).not.toContainText("Last seen");
   await expect(pr).toContainText("Cannot read review conversations now.");
   await expect(pr).not.toContainText("0 review conversations");
-  refresh({ conversationsUnread: undefined, conversationCount: 0 });
+  refresh({ conversationsUnread: undefined, conversationCount: 1, conversations: [{ ...thread, place: "clock.js:4" }] });
+  await expect(pr.getByText("clock.js:4")).toBeVisible();
+  await expect(pr).not.toContainText("clock.js:3");
+  refresh({ conversationCount: 0, conversations: undefined });
   await expect(pr).toContainText("0 review conversations");
   await expect(pr).not.toContainText("Cannot read review conversations now.");
   await audit(page);
