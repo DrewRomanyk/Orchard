@@ -3933,8 +3933,19 @@ pub fn rules() -> Rules {
     }
 }
 
+pub fn review_conversation() -> ReviewConversation {
+    ReviewConversation {
+        id: s("thread-1"),
+        resolved: false,
+        outdated: false,
+        partial: false,
+        comments: vec![artifact_entry()],
+    }
+}
+
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
+        conversations: Some(vec![review_conversation()]),
         proposal: Some(TaskAccess {
             shown: s("as-shown"),
             comment: Some(false),

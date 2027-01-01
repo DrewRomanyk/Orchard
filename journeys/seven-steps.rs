@@ -643,10 +643,18 @@ fn the_demo_has_things_outside_that_really_change() {
 
     // The Lead left an answer as a draft. Sent, it settles the only open conversation, and the
     // approval comes with it.
-    let pull = of(
-        "Send a reminder the evening before a class",
-        "orchard/pull-request",
-    );
+    let title = "Send a reminder the evening before a class";
+    let pull = of(title, "orchard/pull-request");
+    let task = demo_task(&orchard, title);
+    let conversation = || {
+        let task = orchard.task(&task);
+        let mut links = task["artifacts"].as_array().unwrap().iter();
+        let link = links
+            .find(|link| link["artifact"]["id"] == task["pullRequest"]["artifactId"])
+            .unwrap();
+        let mut threads = link["conversations"].as_array().unwrap().iter();
+        threads.find(|thread| thread["id"] == "T1").unwrap().clone()
+    };
     let draft = loop {
         let artifact = orchard.get(&pull);
         let mut actions = artifact["actions"].as_array().unwrap().iter();
@@ -656,9 +664,19 @@ fn the_demo_has_things_outside_that_really_change() {
         assert!(began.elapsed().as_secs() < 90, "{artifact}");
         sleep(Duration::from_millis(100));
     };
+    let before = conversation();
+    assert_eq!(before["resolved"], false);
+    assert_eq!(before["comments"].as_array().unwrap().len(), 1);
     let after = act(&pull, "answer", draft["input"].clone(), Some(&draft["id"]));
     assert_eq!(field(&after, "open_conversations"), 0, "{after}");
     assert_eq!(field(&after, "review"), "approved", "{after}");
+    let replied = conversation();
+    assert_eq!(replied["resolved"], true);
+    assert_eq!(
+        replied["comments"][1]["replyTo"],
+        before["comments"][0]["id"]
+    );
+    assert_eq!(replied["comments"][1]["ours"], true);
     assert!(orchard.stop().success());
 }
 

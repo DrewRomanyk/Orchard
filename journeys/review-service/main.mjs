@@ -21,14 +21,14 @@ const link = ({ number }) => `https://${place}/pull/${number}`;
 const change = (id) => read("all").find(({ number }) => id === `change-${number}`);
 
 function reading(one, version) {
-  const { checks, approvals, comments, stale } = read("reviews.json");
+  const { checks, approvals, comments, stale, conversations } = read("reviews.json");
   const entries = comments.filter(({ about }) => !stale || about === stale);
   const its = { checks: checks[version] ?? "waiting", approvals: (approvals[version] ?? []).length };
   const state = one.merged_at ? "merged" : "open";
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";
   const commits = execFileSync("git", ["--git-dir", read("reviews.json").repository, "rev-list", "--count", version], { encoding: "utf8" });
   const changedAt = new Date(Number(commits) * 60_000).toISOString();
-  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, on_hold: false, held_by: null, against: 0, ...its, merge }, entries, data: {} };
+  return { title: one.title, link: link(one), place, version, changedAt, fields: { state, draft: one.draft, was_draft: one.was_draft, drafts_again: 0, on_hold: false, held_by: null, against: 0, ...its, merge }, entries, data: { conversations } };
 }
 
 function act({ artifact, action }) {

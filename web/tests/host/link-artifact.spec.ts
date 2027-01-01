@@ -27,6 +27,23 @@ async function openTask(page: Page, name: string) {
   return main;
 }
 
+test("a task keeps open and resolved reviews apart when its Host starts again", async ({ page, start }) => {
+  const { link } = await start();
+  await page.goto(await link());
+  await expect(page.locator("#main")).toBeVisible();
+  const title = "Send a reminder the evening before a class";
+  const main = await openTask(page, title);
+  const pull = main.getByRole("region", { name: /#212/ });
+  await pull.getByText("2 review conversations").click();
+  const open = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Open", exact: true }) });
+  await expect(open).toContainText("mira");
+  await expect(open).toContainText("src/reminders.js:2");
+  await expect(open).toContainText("early enough to cancel?");
+  const resolved = pull.locator("section").filter({ has: page.getByRole("heading", { name: "Resolved", exact: true }) });
+  await expect(resolved).toContainText("It stays.");
+  await expect(pull).not.toContainText("answered through Orchard");
+});
+
 test("guided choice links an already-read flag on a real Host without asking outside, and a worker rule added while paused blocks a standing card until read", async ({ page, context, start }) => {
   // Without the proxy, because a kind's panel comes only from the Host's own port.
   const { url, repo, link } = await start();

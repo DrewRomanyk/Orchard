@@ -754,6 +754,15 @@ sent! {
         ends_yes: bool,
     }
 
+    /// One thread on a line of the pull request this task sent, in the order people spoke.
+    struct ReviewConversation {
+        id: Id,
+        resolved: bool,
+        outdated: bool,
+        partial: bool,
+        comments: Vec<ArtifactEntry>,
+    }
+
     /// The same, for the page of the task.
     struct TaskArtifact {
         link_id: Id,
@@ -767,6 +776,7 @@ sent! {
         ;
         /// Offered again only beside the tap that approves work.
         proposal: TaskAccess,
+        conversations: Vec<ReviewConversation>,
     }
 
     /// An agent ended its run to wait for news. Absent once another run began.

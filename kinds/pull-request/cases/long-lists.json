@@ -374,8 +374,8 @@
               ],
               "awaited": [],
               "conversations": [
-                { "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-502"] },
-                { "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }
+                { "id": "PRRT_2", "partial": false, "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-502"] },
+                { "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }
               ],
               "chain": [
                 {

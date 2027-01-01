@@ -4937,6 +4937,15 @@ export type Review = {
   follows?: string,
 };
 
+/** One thread on a line of the pull request this task sent, in the order people spoke. */
+export type ReviewConversation = {
+  id: string,
+  resolved: boolean,
+  outdated: boolean,
+  partial: boolean,
+  comments: Array<ArtifactEntry>,
+};
+
 /** The same words twice. Orchard's own link to the line stands only in `text`. */
 export type ReviewPart = {
   /** For the owner to read before they choose it. */
@@ -6382,6 +6391,7 @@ export type TaskArtifact = {
   asksAgain: boolean,
   /** Offered again only beside the tap that approves work. */
   proposal?: TaskAccess,
+  conversations?: Array<ReviewConversation>,
 };
 
 export type TaskAtOnce = {
@@ -7446,6 +7456,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultDecision: { checks: "SeenCheck", effects: "AcceptanceFact", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
+  ReviewConversation: { comments: "ArtifactEntry" },
   ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
@@ -7515,7 +7526,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
   Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
-  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess" },
+  TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess", conversations: "ReviewConversation" },
   TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

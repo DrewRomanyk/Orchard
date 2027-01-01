@@ -1214,6 +1214,71 @@ impl Orchard {
         Ok(merges)
     }
 
+    async fn review_conversations(
+        &self,
+        artifact: &ArtifactView,
+        known: Option<&Arc<Known>>,
+    ) -> Reply<Option<Vec<ReviewConversation>>> {
+        #[derive(serde::Deserialize)]
+        struct Panel {
+            conversations: Vec<Thread>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Thread {
+            id: String,
+            resolved: bool,
+            outdated: bool,
+            partial: bool,
+            comments: Vec<String>,
+        }
+
+        // Earlier readings have no thread IDs. Never guess from a file and a line that can move.
+        let Ok(panel) = serde_json::from_str::<Panel>(&artifact.data) else {
+            return Ok(None);
+        };
+        if artifact.gone || artifact.why.is_some() || panel.conversations.is_empty() {
+            return Ok(None);
+        }
+        let Some(whole) = self.store.artifact(SPACE, &artifact.id).await? else {
+            return Ok(None);
+        };
+        if whole.artifact.reading != artifact.reading
+            || whole.artifact.why.is_some()
+            || whole.artifact.gone
+        {
+            return Ok(None);
+        }
+        let mut entries: HashMap<_, _> = whole
+            .entries
+            .iter()
+            .filter(|one| one.sort == "line_comment")
+            .map(|one| (&*one.id, one))
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut conversations = vec![];
+        for thread in panel.conversations {
+            if thread.id.is_empty() || !seen.insert(thread.id.clone()) {
+                continue;
+            }
+            let comments: Vec<_> = thread
+                .comments
+                .iter()
+                .filter_map(|id| entries.remove(&**id))
+                .map(|one| entry(known, &artifact.version, one))
+                .collect();
+            if !comments.is_empty() {
+                conversations.push(ReviewConversation {
+                    id: thread.id,
+                    resolved: thread.resolved,
+                    outdated: thread.outdated,
+                    partial: thread.partial || comments.len() != thread.comments.len(),
+                    comments,
+                });
+            }
+        }
+        Ok((!conversations.is_empty()).then_some(conversations))
+    }
+
     /// What is linked to a task, and what its phases wait for.
     pub(super) async fn with_artifacts(&self, mut task: Task) -> Reply<Task> {
         let changes = task.changes.iter_mut().flatten().map(|one| &mut one.facts);
@@ -1284,7 +1349,21 @@ impl Orchard {
                     task.change.merging = Some(says);
                 }
             }
+            let sent = task
+                .changes
+                .iter()
+                .flatten()
+                .map(|one| &one.facts)
+                .chain([&task.change])
+                .filter_map(|facts| facts.pull_request.as_ref())
+                .any(|sent| sent.artifact_id.as_ref() == Some(&artifact.id));
+            let conversations = if sent && one.link.confirmed {
+                self.review_conversations(artifact, known).await?
+            } else {
+                None
+            };
             task.artifacts.push(TaskArtifact {
+                conversations,
                 proposal,
                 link_id: one.link.id.clone(),
                 artifact: summary(&all, artifact),

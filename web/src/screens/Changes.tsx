@@ -15,7 +15,7 @@ import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
 import { count, isRunning, list } from "../ui/words.ts";
 import { ChangeLines } from "./ChangeLines.tsx";
-import { FieldValue } from "./Artifact.tsx";
+import { Entry, FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { acceptedByChecks } from "./ChecksAccept.tsx";
 import { Notes, Others } from "./Asked.tsx";
@@ -167,7 +167,8 @@ const MOST = 6;
 function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; view: TaskView; artifacts: Opens }) {
   const { task } = view;
   const matches = task.artifacts.filter(({ artifact }) => artifact.id === sent.artifactId);
-  const artifact = matches.length === 1 ? matches[0]?.artifact : undefined;
+  const linked = matches.length === 1 ? matches[0] : undefined;
+  const { artifact, conversations } = linked ?? {};
   const title = <><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></>;
   const [files, added, removed] = ["files", "added", "removed"].map((key) => artifact?.fields.find(({ name }) => name === key)?.value);
   const { steps: byChecks, notices } = acceptedByChecks(task);
@@ -195,6 +196,16 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
           </PanelLink></li>
         )}
       </ul>
+      {conversations?.length ? (
+        <div className="px-4">
+          <More title={count(conversations.length, "review conversation")}>{() => conversations.map(({ id, resolved, outdated, partial, comments }) => (
+            <section key={id} className="grid min-w-0 gap-2">
+              <h4 className="font-semibold">{resolved ? "Resolved" : "Open"}{outdated && " · Line changed"}{partial && " · Some comments missing"}</h4>
+              {comments.map((comment) => <Entry key={comment.id} entry={comment} outside />)}
+            </section>
+          ))}</More>
+        </div>
+      ) : null}
       <div className="px-4"><WhatWasSent sent={sent} task={task} /></div>
     </section>
   );
