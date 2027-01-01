@@ -70,33 +70,35 @@ fn earlier_result(view: &store::OneChange) -> Option<&store::ResultView> {
     if view.summary.line().only_reads {
         return None;
     }
-    let last = view
-        .summary
+    let id = view
+        .line
+        .ending
+        .as_ref()
+        .filter(|id| Some(*id) != view.line.result.as_ref())?;
+    view.summary
         .phases
         .iter()
-        .rev()
-        .filter(|phase| !phase.designs)
-        .find_map(|phase| {
-            phase
-                .result
-                .as_ref()
-                .filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted))
-        })?;
-    (view.line.result.as_ref() != Some(&last.id)).then_some(last)
+        .filter_map(|p| p.result.as_ref())
+        .find(|r| r.id == *id)
 }
 
 fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {
     use orchard_core::phase::Status;
-    let last = view
-        .summary
-        .phases
-        .iter()
-        .rev()
-        .find(|p| p.status != Status::LeftOut)?;
-    if last.status != Status::Result || view.summary.line().only_reads {
+    if view.summary.line().only_reads {
         return None;
     }
-    last.result.as_ref()
+    let steps = view.summary.phases.iter().filter(|p| !p.designs);
+    let waiting = steps.clone().find(|p| p.status == Status::Result)?;
+    orchard_core::accept::finishes(
+        &waiting.id,
+        steps.map(|p| {
+            (
+                p.id.as_str(),
+                matches!(p.status, Status::Done | Status::LeftOut),
+            )
+        }),
+    )
+    .then_some(waiting.result.as_ref()?)
 }
 
 fn after_acceptance(
@@ -202,7 +204,7 @@ fn after_acceptance(
         send_draft.push(effect(AcceptanceKind::SendDraft));
     }
     AfterAcceptance {
-        ends_with: None,
+        ends_with: Some(result.id.clone()),
         accept,
         only_accept: merges,
         send,
@@ -672,8 +674,13 @@ impl Orchard {
             None => None,
         };
         let waits = self.store.news_waits(SPACE, None).await?;
-        let stuck = lock(&self.stuck).clone();
+        let mut stuck = lock(&self.stuck).clone();
         let (accounts, limits) = self.accounts_with_waits().await?;
+        for (phase, (task, account)) in &limits.sign_ins {
+            if let Some(why) = self.tools.why_not(account) {
+                stuck.insert(phase.clone(), (task.clone(), why));
+            }
+        }
         Ok(Around {
             limits,
             accounts: accounts.into_iter().map(|one| (one.id, one.name)).collect(),
@@ -842,8 +849,7 @@ impl Orchard {
             let due = self.store.on_acceptance(SPACE, task, &result.id).await?;
             let openings = self.openings(task, project, due.as_ref()).await?;
             let merges = self.linked_merges(view, &result.id).await?;
-            let mut after = after_acceptance(view, result, project, openings, merges);
-            after.ends_with = Some(result.id.clone());
+            let after = after_acceptance(view, result, project, openings, merges);
             facts.after_ending = Some(Box::new(after));
         }
         if let Some(result) = final_result(view) {
@@ -930,7 +936,7 @@ impl Orchard {
     ) -> bool {
         let mut all = vec![];
         for (id, due) in endings {
-            let Ok(list) = self.effects_now(task, &id, due, Acceptance::Ending).await else {
+            let Ok((_, list)) = self.effects_now(task, &id, due, Acceptance::Ending).await else {
                 return false;
             };
             all.extend(list);
@@ -944,22 +950,25 @@ impl Orchard {
         id: &str,
         due: Option<store::ToCreate>,
         choice: Acceptance,
-    ) -> Reply<Vec<AcceptanceFact>> {
+    ) -> Reply<(bool, Vec<AcceptanceFact>)> {
         let view = self.task_view(task).await?;
         let Some(view) = view.change_of_result(id) else {
-            return Ok(vec![]);
+            return Ok((false, vec![]));
         };
         let candidate = match choice {
             Acceptance::Ending => earlier_result(&view),
             _ => final_result(&view),
         };
         let Some(result) = candidate.filter(|result| result.id == id) else {
-            return Ok(vec![]);
+            return Ok((false, vec![]));
         };
         let project = self.project_view(&view.summary.project).await?;
         let openings = self.openings(task, &project, due.as_ref()).await?;
         let merges = self.linked_merges(&view, id).await?;
-        Ok(after_acceptance(&view, result, &project, openings, merges).facts(choice))
+        Ok((
+            true,
+            after_acceptance(&view, result, &project, openings, merges).facts(choice),
+        ))
     }
 
     pub(super) async fn decide(
@@ -1037,6 +1046,10 @@ impl Orchard {
                 self.store.decide(tap, decide).await?
             }
             (None, _) => {
+                // Older pages knew only ordered steps. No missing answer may finish a group.
+                let together = view.change_reviews.iter().any(|review| {
+                    review.result == decision.result_id && !review.reviewers.is_empty()
+                });
                 let seen = decision.effects.unwrap_or_default();
                 let list = serde_json::to_string(&seen).expect("acceptance facts are JSON");
                 self.store
@@ -1048,7 +1061,12 @@ impl Orchard {
                             choice,
                         ))
                         .await
-                        .is_ok_and(|now| now == seen)
+                        .is_ok_and(|(finishes, now)| {
+                            now == seen
+                                && decision
+                                    .finishes
+                                    .map_or(!together || !finishes, |shown| shown == finishes)
+                        })
                     })
                     .await?
             }
@@ -1727,6 +1745,15 @@ impl OwnerDesk for Orchard {
         let mut tasks = self.store.task_lines(SPACE, None).await?;
         tasks.retain(|task| !task.archived);
         Ok(self.summaries(&tasks))
+    }
+
+    async fn approval_plan(&self, task: &str, off: &str) -> Reply<ApprovalPlan> {
+        let view = self.task_view(task).await?;
+        let named = self
+            .store
+            .changes_named(SPACE, task, view.summary.revision)
+            .await?;
+        Ok(super::lines::approval_plan(&view, named.ok(), off))
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {

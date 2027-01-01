@@ -202,6 +202,11 @@ impl OwnerDesk for Desk {
         Ok(samples::pull_request())
     }
 
+    async fn approval_plan(&self, task: &str, _off: &str) -> Reply<ApprovalPlan> {
+        self.note(format!("approval_plan {task}"));
+        Ok(samples::approval_plan())
+    }
+
     async fn step_plan(&self, choice: StepChoice) -> Reply<StepPlan> {
         self.note(format!("step_plan {}", choice.phase_id));
         Ok(samples::step_plan())

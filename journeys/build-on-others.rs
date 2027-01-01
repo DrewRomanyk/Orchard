@@ -262,6 +262,12 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
         "nobody knows where it starts"
     );
     is_stuck(&bells, says);
+    let merged = orchard.task(&alarms);
+    assert!(merged["namesChanges"].is_null());
+    assert_eq!(phase(&merged, "Review")["status"], "left_out");
+    let plan = orchard.get(&format!("/api/tasks/{alarms}/approval-plan"));
+    assert_eq!(plan["open"], json!([]), "{plan}");
+    assert_eq!(plan["runs"], json!([0, 0, 0, 0]), "{plan}");
     assert_eq!(phase(&orchard.task(&bells), "Verify")["status"], "ready");
 
     // At the base branch nobody can tell either: the owner may not have pulled the merge yet.

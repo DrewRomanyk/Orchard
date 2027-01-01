@@ -4133,3 +4133,33 @@ async fn a_grant_ends_when_older_data_kept_it_on_a_finished_task() -> Result<()>
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn permission_tracks_the_identity_but_not_the_time_of_a_reading() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let access = || store.link_access("home", &post.ids.artifact, &post.task, &post.kind);
+    let shown = access().await?.unwrap().shown;
+    sqlx::query("UPDATE artifacts SET reading=reading+1, read_at=read_at+1 WHERE id=?")
+        .bind(&post.ids.artifact)
+        .execute(&post.desk.raw)
+        .await?;
+    assert_eq!(shown, access().await?.unwrap().shown);
+    sqlx::query("UPDATE artifacts SET acts_as='another account' WHERE id=?")
+        .bind(&post.ids.artifact)
+        .execute(&post.desk.raw)
+        .await?;
+    assert_ne!(shown, access().await?.unwrap().shown);
+    let revoke = orchard_store::AccessChange {
+        link: post.ids.link.clone(),
+        number: 2,
+        shown,
+        action: "change".into(),
+        allow: false,
+    };
+    assert_eq!(
+        store.set_access(tap(), &revoke, &post.kind, 2).await?,
+        Refusal::Outdated.into()
+    );
+    Ok(())
+}

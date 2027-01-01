@@ -1553,10 +1553,31 @@ async fn starts_with_one_retry() -> Result<(Desk, String)> {
 
 #[tokio::test]
 async fn a_new_change_needs_a_choice_for_steps_that_the_first_already_finished() -> Result<()> {
+    choices_for_new_change(false).await
+}
+
+#[tokio::test]
+async fn a_merged_change_only_lends_its_steps_to_the_new_change() -> Result<()> {
+    choices_for_new_change(true).await
+}
+
+async fn choices_for_new_change(merged: bool) -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.task("Alarms").await?;
+    if merged {
+        sqlx::query("UPDATE phases SET read_only=1 WHERE position>1")
+            .execute(&desk.raw)
+            .await?;
+    }
     approved(&desk, &task, &[("data", "nothing")]).await?;
-    desk.accept(&task, 0).await?;
+    if merged {
+        let result = accepts(&desk, &task, &done(desk.start(&task, 0).await?)).await?;
+        let rest = lines(&desk, &task).await?[0].rest.clone().unwrap();
+        done(desk.store.leave_out(tap(), &task, &rest).await?);
+        desk.store.report(repository(&task, &result, true)).await?;
+    } else {
+        desk.accept(&task, 0).await?;
+    }
     let seen = writes(
         &desk,
         &task,
@@ -1633,8 +1654,9 @@ async fn a_new_change_needs_a_choice_for_steps_that_the_first_already_finished()
     done(store.approve(request, &task, complete).await?);
     let steps = desk.phases(&task).await?;
     let plan = desk.plan(&task).await?.starts.unwrap();
-    assert_eq!(plan.upcoming.len(), 5);
-    for (i, step) in steps.iter().enumerate().skip(1) {
+    let first = if merged { 3 } else { 1 };
+    assert_eq!(plan.upcoming.len(), 6 - first);
+    for (i, step) in steps.iter().enumerate().skip(first) {
         let chosen = plan.upcoming.iter().find(|a| a.phase == step.0).unwrap();
         assert_eq!(chosen.agent.account, "other");
         assert_eq!(chosen.agent.asks, agents[i % 3].asks);

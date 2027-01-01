@@ -5,7 +5,7 @@ import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { aboutSays } from "../src/screens/about.ts";
 import { ofChange, type OneChange } from "../src/ui/changes.ts";
-import { everyStep, isOn } from "../src/ui/optional.ts";
+import { everyStep, isOn, reviewRuns } from "../src/ui/optional.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
@@ -1189,6 +1189,35 @@ export class Mock {
   }
 
   /** What each account's tool offers. One without a list does not say. */
+  #approvalPlan(task: T.Task, query: URLSearchParams): T.ApprovalPlan {
+    const off = new Set(query.get("off")?.split(","));
+    const steps = everyStep(task).filter((s) => !("designs" in s && s.designs));
+    const names = task.namesChanges;
+    const excluded = new Set([...(names?.out ?? []), ...(names?.changes.filter((one) => one.merged) ?? [])].map(({ id }) => id));
+    const available = steps.filter((s) => {
+      const change = task.changes?.find((one) => one.phaseIds.includes(s.id) || ("after" in s && s.changeId === one.id));
+      if (change ? change.state === "merged" || excluded.has(change.id) : names?.changes.some((one) => one.merged) || task.plan.merged.length) return false;
+      return "after" in s || s.status !== "done";
+    });
+    const open = available.filter((s) => !off.has(s.id));
+    const workflow = new Map<string, typeof steps[number]>();
+    for (const s of steps) if (!workflow.has(s.name) || available.includes(s)) workflow.set(s.name, s);
+    const groups = [...Map.groupBy(open, (s) => task.changes?.find((one) => one.phaseIds.includes(s.id) || ("after" in s && s.changeId === one.id))?.id).values()];
+    const copies = (names?.changes ?? []).filter((c) => c.anew).flatMap(({ title, acceptedSteps }) => {
+      const candidates = [...workflow.values()].filter((s) => !acceptedSteps?.includes(s.name));
+      for (const s of candidates) if (!available.includes(s)) available.push(s);
+      const copy = candidates.filter((s) => !off.has(s.id));
+      if (!copy.length) return [];
+      groups.push(copy);
+      return [{ title, steps: copy.map((s) => s.id) }];
+    });
+    const counts = [0, 1, 2, 3].map((tries) => groups.map((g) => reviewRuns(task.optional, g.map((s) => s.name), tries)));
+    return { available: available.map((s) => s.id), open: open.map((s) => s.id), copies, changes: groups.length,
+      reviewers: counts[0]!.reduce((sum, one) => sum + one.reviewers, 0),
+      runs: counts.map((all) => all.reduce((sum, one) => sum + one.total, 0)),
+      reviewRuns: counts.map((all) => all.reduce((sum, one) => sum + one.runs, 0)) };
+  }
+
   #stepPlan(query: URLSearchParams): T.StepPlan {
     const { phaseId, stepName, source, accountId, model, effort } = Object.fromEntries(query) as unknown as T.StepChoice;
     const listed = (a: T.Account) => this.offers.get(a.id) ?? [];
@@ -1324,6 +1353,7 @@ export class Mock {
     if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
     if (kind === "new-folder") return { path: this.#freeFolder(query.get("name") ?? "") } satisfies T.NewFolder;
     if (kind === "inbox") return this.#inbox();
+    if (kind === "tasks" && id && part === "approval-plan") return this.#approvalPlan(this.task(id), query);
     if (kind === "step-plan") return this.#stepPlan(query);
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
@@ -2022,8 +2052,8 @@ export class Mock {
   #proposed(task: T.Task, accepting?: string): T.PullRequest {
     if (typeof this.wouldSend === "string") throw new Refused("blocked", this.wouldSend);
     const { upstream } = this.project(task.projectId);
-    const waits = accepting === undefined ? undefined : task.phaseDetails.at(-1);
-    if (waits && (waits.result?.id !== accepting || waits.status !== "result" || task.phaseDetails.some((p) => p !== waits && !isFinished(p)))) throw outdated("This is not the last result of the task any more.");
+    const waits = accepting === undefined ? undefined : task.phaseDetails.find((p) => p.result?.id === accepting);
+    if (accepting !== undefined && (!waits || waits.status !== "result" || task.phaseDetails.some((p) => p !== waits && !isFinished(p)))) throw outdated("This is not the last result of the task any more.");
     const last = waits ?? task.phaseDetails.findLast((p) => p.status === "done")!;
     if (!upstream || !last.result) throw new Refused("blocked", "Name the repository in the project’s settings first.");
     const { host, repository, branch } = upstream;
@@ -3528,8 +3558,11 @@ export class Mock {
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
     const checksTogether = task.leadByHand ? {} : { checksTogether: phaseDetails.filter((p) => !p.designs && !p.review).map((p) => p.name) };
+    const open = phaseDetails.filter((phase) => !phase.designs && !isFinished(phase));
+    const endsWith = !task.changes && !task.review && !task.onlyReads && open.length === 1 && open[0]?.status === "result" ? open[0].result?.id : undefined;
     const afterAcceptance = task.afterAcceptance?.hasWork && task.pullRequest?.draft && task.pullRequest.state === "opened"
-      ? { ...task.afterAcceptance, nothing: "The draft on GitHub has this work already. Accepting sends nothing." } : task.afterAcceptance;
+      ? { ...task.afterAcceptance, nothing: "The draft on GitHub has this work already. Accepting sends nothing." }
+      : task.afterAcceptance ?? (endsWith && { endsWith, hasWork: false, accept: [], onlyAccept: [], sendDraft: [], send: [], nothing: "Accepting sends nothing." });
     return { ...checksTogether, ...task, ...(afterAcceptance && { afterAcceptance }), ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...(task.changes ? { changes: this.#lines(task) } : this.#rest(task)), ...this.reviews.of(task, isReview) };
   }
 

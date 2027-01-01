@@ -1,4 +1,4 @@
-import type { ArtifactSummary, CheckCommand, Id, InboxItem, Task, TaskChange } from "../api/types.ts";
+import type { ApprovalPlan, ArtifactSummary, CheckCommand, Id, InboxItem, Task, TaskChange } from "../api/types.ts";
 
 // A task can have several changes, each with steps and a pull request of its own. Whatever is about one of them gets the
 // task as if that were its only one, so a task with one change needs nothing of this. See decision 024.
@@ -87,6 +87,7 @@ export function decisions({ leadByHand, checksTogether }: Pick<Task, "leadByHand
 type Step = { id: Id; name: string; changeId?: Id };
 
 export interface ApprovalSteps {
+  plan?: ApprovalPlan | undefined;
   design: Task["namesChanges"];
   open: Id[];
   copies: { title: string; steps: { id: Id; name: string }[] }[];

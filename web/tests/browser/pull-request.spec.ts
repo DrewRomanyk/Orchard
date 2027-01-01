@@ -1181,3 +1181,60 @@ test("a stale acceptance shows the new list and keeps the result for another loo
   expect(orchard.sent().at(-1)!.body).toMatchObject({ effects: [fact] });
   expect(last.result!.decision).toBeUndefined();
 });
+
+for (const last of ["Code", "Tests"]) test("accepting " + last + " last shows the effects on that review", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const review = task.phaseDetails.pop()!;
+  const peers = ["Code", "Tests"].map((name) => {
+    const peer = structuredClone(review);
+    peer.name = name;
+    peer.id += name;
+    peer.result!.id += name;
+    peer.partOf = "Review";
+    if (name === last) {
+      peer.status = "result";
+      delete peer.result!.decision;
+      delete peer.result!.offer;
+      peer.result!.gaps = [];
+    }
+    return peer;
+  });
+  task.phaseDetails.push(...peers);
+  const finishing = peers.find((step) => step.name === last)!;
+  const merge = { fact: { kind: "merge" as const, target: "tide/timer#42", later: false, then: [] }, says: "Merges the reviewed change." };
+  task.afterAcceptance = { endsWith: finishing.result!.id, accept: [merge], nothing: "", sendDraft: [], send: [], onlyAccept: [merge], hasWork: false };
+  await orchard.open("tasks/t-index?phase=" + finishing.id);
+  await expect(dock(page)).toContainText(merge.says);
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => orchard.sent().find((one) => one.path.endsWith("/result"))?.body).toMatchObject({ resultId: finishing.result!.id, effects: [merge.fact], finishes: true });
+});
+
+test("a peer accepted while the owner reads the other review requires another look", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  delete orchard.mock.project(task.projectId).upstream;
+  task.stage = "open";
+  const code = task.phaseDetails.at(-1)!;
+  const tests = structuredClone(code);
+  tests.id += "-tests";
+  tests.result!.id += "-tests";
+  tests.name = "Tests";
+  task.phaseDetails.push(tests);
+  const decision = tests.result!.decision!;
+  for (const step of [code, tests]) {
+    step.status = "result";
+    delete step.result!.decision;
+    delete step.result!.offer;
+    step.result!.gaps = [];
+  }
+  await orchard.open("tasks/t-index?phase=" + code.id);
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeEnabled();
+  tests.status = "done";
+  tests.result!.decision = decision;
+  task.afterAcceptance = { endsWith: code.result!.id, accept: [], nothing: "Accepting sends nothing.", sendDraft: [], send: [], onlyAccept: [], hasWork: false };
+  orchard.mock.changed([task.id], []);
+  await expect(accept).toBeDisabled();
+  await expect(dock(page)).toContainText("what accepting does");
+});

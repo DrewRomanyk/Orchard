@@ -1420,12 +1420,19 @@ fn speaks_against(
     now: &Bound,
 ) -> Option<String> {
     let phases = view.summary.phases.iter().zip(&view.phases);
+    let shown = &ready.shown;
+    let checks = phases
+        .clone()
+        .find(|(phase, _)| {
+            phase
+                .result
+                .as_ref()
+                .is_some_and(|r| r.id == shown.sends.result_id)
+        })
+        .map_or(&[][..], |(_, full)| &full.checks);
     let results: Vec<_> = phases
         .filter_map(|(phase, full)| Some((phase.result.as_ref()?.decision.as_ref()?, full)))
         .collect();
-    // The last one is about the files that would be sent.
-    let checks = results.last().map_or(&[][..], |(_, full)| &full.checks);
-    let shown = &ready.shown;
     right.speaks_against(Work {
         lead_accepted: results.iter().any(|(said, _)| said.lead_said.is_some()),
         checks_accepted: results.iter().any(|(said, _)| said.by_checks),

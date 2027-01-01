@@ -743,6 +743,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             }),
         ],
     );
+    add("ApprovalPlan", vec![json(&approval_plan())]);
+    add("ApprovalCopy", vec![json(&approval_plan().copies[0])]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
