@@ -634,7 +634,7 @@ export type Archiving = {
 };
 
 export type Artifact = {
-  /** The newest 200, the newest one first. */
+  /** The newest 200 and entries returned in this review, newest first. */
   entries: Array<ArtifactEntry>,
   /** There are older entries that Orchard did not read. */
   more: boolean,
@@ -661,6 +661,8 @@ export type Artifact = {
   kept: Array<KeptForPerson>,
   /** Only ordinary sections from the approved files. Never a requested diff. */
   details?: string,
+  /** Entry IDs returned in the latest review reading. Older entries may still be available. */
+  reviewEntries?: Array<string>,
   /** Only these whole values of `data` may open outside. The rest stays text. */
   dataLinks?: Array<string>,
   /** Absent if the kind has none, or if its files changed. */
@@ -716,6 +718,7 @@ export type Artifact = {
   /** Outcomes shown in the review and its task card. An absent count proves nothing. */
   reviewCounts?: {
   [key in string]: number },
+  accessDenied?: boolean,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */
@@ -910,6 +913,7 @@ export type ArtifactSummary = {
   /** Outcomes shown in the review and its task card. An absent count proves nothing. */
   reviewCounts?: {
   [key in string]: number },
+  accessDenied?: boolean,
   icon?: string,
   link?: string,
   /** Where it is, as its kind says it. */

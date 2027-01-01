@@ -39,7 +39,7 @@ export function OutsideCard({ of: { artifact, held }, taskId, chosen, open, to }
       </div>
       {state === "gone" ? <p className="text-muted-foreground">It is gone.</p> : state === "new" ? <p className="text-muted-foreground">Not read yet.</p> : (
         <>
-          {state === "unknown" && !("accessDenied" in artifact && artifact.accessDenied) && <p className="text-muted-foreground">Cannot be read now. This is how it was last.{why && <> <Inert text={why} /></>}</p>}
+          {state === "unknown" && !artifact.accessDenied && <p className="text-muted-foreground">Cannot be read now. This is how it was last.{why && <> <Inert text={why} /></>}</p>}
           <StepBar of={artifact} />
           {waiting && <p className={waiting.wrong ? "text-sm text-destructive" : "text-sm"}><Inert text={waiting.says} /></p>}
           {shown.length > 0 && <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">{shown.map((field) => <span key={field.name} className="inline-flex gap-1"><Inert text={field.title} />: <span className="text-foreground"><FieldValue field={field} /></span></span>)}</p>}

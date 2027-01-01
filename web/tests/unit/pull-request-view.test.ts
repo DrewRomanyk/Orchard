@@ -359,6 +359,24 @@ test("check and review names stay when the Host offers no link", () => {
   assert.equal(shown?.reviews[0]?.link, link);
 });
 
+test("only an outage offers the last reading on the task card", async () => {
+  const mock = new Mock();
+  mock.artifacts.fill();
+  const artifact = mock.artifacts.shown("art-pull");
+  artifact.state = "unknown";
+  const draw = () => renderScreen("OutsideCard", "OutsideCard", {
+    of: { artifact, held: [] }, taskId: artifact.links[0]!.taskId, to: () => "#", open: () => {},
+  }, [], { "/api/session": { signedIn: true, owner: "owner" } });
+  assert.match(await draw(), /This is how it was last/);
+  artifact.accessDenied = true;
+  artifact.title = "Access denied";
+  artifact.fields = [];
+  artifact.steps = [];
+  const denied = await draw();
+  assert.match(denied, /Access denied/);
+  assert.doesNotMatch(denied, /This is how it was last/);
+});
+
 test("a failed check on the review card never gets a tick, even after merge", async () => {
   const mock = new Mock();
   mock.artifacts.fill();
@@ -433,7 +451,7 @@ test("review evidence stays visible without inventing a revision or hiding the d
   artifact.entries.push(...["first", "earlier"].map((id) => ({ id, text: id + " remark", sort: "Comment", edited: false, ours: false })));
   artifact.entries.push({ id: "asked", text: "An old request", sort: "Request", reviewRequested: true,
     recipient: JSON.stringify({ type: "team", id: "earlier team" }), edited: false, ours: false });
-  Object.assign(artifact, { reviewEntries: ["late", "first"] });
+  artifact.reviewEntries = ["late", "first"];
   artifact.kindId = "orchard/pull-request";
   artifact.data = JSON.stringify({ accounts: [{ id: "app/7", name: "helper" }, { id: "person/7", name: "reader" }] });
   const parts = {

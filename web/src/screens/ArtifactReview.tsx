@@ -182,7 +182,7 @@ export function ArtifactReview({ artifact, support, link, retry, stateShown }: {
   const parts = decoded<{ parts: Parts }>(artifact.details)?.parts ?? {};
   const shows = (name: Section) => support.parts.includes(name);
   const referenced = new Set(parts.discussion?.items?.map(({ entry }) => entry));
-  const ids = "reviewEntries" in artifact && Array.isArray(artifact.reviewEntries) ? new Set<string>(artifact.reviewEntries) : referenced;
+  const ids = artifact.reviewEntries ? new Set(artifact.reviewEntries) : referenced;
   const current = artifact.entries.filter(({ id }) => ids.has(id));
   const comments = parts.discussion?.status === "denied" ? [] : current.filter((entry) => !entry.reviewRequested);
   const discussion = comments.filter(({ id }) => referenced.has(id));
