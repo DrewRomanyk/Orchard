@@ -226,7 +226,21 @@ impl Orchard {
             return Err(changed());
         }
         still_shown().await?;
-        let Answer::Read(first, read) = self.direct(&known, &terms, &named.id, None).await else {
+        let answer = self.direct(&known, &terms, &named.id, None).await;
+        let Answer::Read(first, read) = answer else {
+            if matches!(answer, Answer::Denied | Answer::Unknown) {
+                still_shown().await?;
+                self.store
+                    .unread_at_start(
+                        SPACE,
+                        &terms,
+                        &named.id,
+                        matches!(answer, Answer::Denied),
+                        now(),
+                    )
+                    .await?;
+                self.changed();
+            }
             return Err(changed());
         };
         let account = read.acts_as.clone().ok_or_else(changed)?;
@@ -316,6 +330,7 @@ impl Orchard {
             return Answer::Unknown;
         };
         match replies.remove(subject) {
+            Some(Seen::Denied(..)) => Answer::Denied,
             Some(Seen::Gone(why)) => Answer::Gone(why),
             Some(Seen::Reading(read)) => {
                 if !agrees(read.link.as_deref(), read.place.as_deref(), terms) {

@@ -66,6 +66,7 @@ pub enum Answer {
     Read(Evidence, Box<Look>),
     Gone(String),
     Unknown,
+    Denied,
     Expired,
 }
 
@@ -276,6 +277,31 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
+    /// Before a task exists the same artifact may already have been read separately.
+    pub async fn unread_at_start(
+        &self,
+        space: &str,
+        terms: &Terms,
+        subject: &str,
+        denied: bool,
+        now: i64,
+    ) -> Result<()> {
+        let mut tx = self.write().await?;
+        if allowed(&mut tx, space, terms).await? {
+            crate::artifacts::unread_from_follow(
+                &mut tx,
+                space,
+                &terms.artifact_type,
+                subject,
+                denied,
+                now,
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn follow(&self, space: &str, task: &str) -> Result<Option<Follow>> {
         for_task(&mut *self.0.acquire().await?, space, task).await
     }
@@ -319,7 +345,18 @@ impl Store {
         let mut trusted = save(&f.trusted);
         let mut end = None;
         let status = match answer {
-            Answer::Unknown => "unknown",
+            Answer::Unknown | Answer::Denied => {
+                crate::artifacts::unread_from_follow(
+                    &mut tx,
+                    space,
+                    &f.terms.artifact_type,
+                    &f.subject,
+                    matches!(answer, Answer::Denied),
+                    now,
+                )
+                .await?;
+                "unknown"
+            }
             Answer::Expired => "expired",
             Answer::Gone(why) => {
                 end = Some(("gone".to_owned(), json(&why)));

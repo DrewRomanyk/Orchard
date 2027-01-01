@@ -753,3 +753,100 @@ fn a_new_commit_has_only_a_linked_one_off_and_a_changed_reader_needs_permission(
     );
     assert_eq!(place.rows("SELECT phase FROM workers").len(), 2);
 }
+
+fn ready_to_follow(place: &Place) -> (Orchard, String, Value) {
+    use std::fs;
+    let gh = GitHub::new(place);
+    gh.install(place);
+    fs::write(gh.copy.join("ring.txt"), "Now").unwrap();
+    let commit = gh.push();
+    follow_source(place);
+    let host = follow_host(place);
+    let project = host.add_project_with(place, &json!([]));
+    connect(&host, &project);
+    agree_to_follow(&host);
+    let open = json!({"reading":{"version":commit,"fields":{"state":"open","reopens":0}}});
+    fs::write(place.path("reply"), open.to_string()).unwrap();
+    (host, project, open)
+}
+
+#[test]
+fn access_refused_at_the_first_read_also_hides_the_saved_artifact() {
+    let place = Place::new();
+    let (host, project, _) = ready_to_follow(&place);
+    let shown = following(&host.get(&asking(&project, LINK)));
+    place.rows(
+        "INSERT INTO artifacts(space,id,kind,theirs,title,changed_at,place,digest)
+        SELECT space,'a1',kind,'subject12','Original',1,'github.com/tide/timer',digest
+        FROM kind_yes WHERE kind='test/review' AND ended_at IS NULL",
+    );
+    assert_eq!(
+        host.tap("/api/artifacts/a1/look", &json!({}))["title"],
+        "Ring"
+    );
+    std::fs::write(
+        place.path("reply"),
+        r#"{"unknown":"Refused","denied":true}"#,
+    )
+    .unwrap();
+    host.refused(&format!("/api/projects/{project}/reviews"), &shown);
+    assert_eq!(host.get("/api/artifacts/a1")["title"], "Access denied");
+    assert!(place.rows("SELECT task FROM reviews").is_empty());
+}
+
+fn waiting_review(place: &Place) -> (Orchard, String, Value) {
+    let (host, project, open) = ready_to_follow(place);
+    place.script(
+        "review",
+        r#"call take_messages {}
+call finish_phase {"summary":"Read it","gaps":[],"review":"clear","handled":"$ids"}
+finish
+"#,
+    );
+    let task = host.tap(
+        &format!("/api/projects/{project}/reviews"),
+        &following(&host.get(&asking(&project, LINK))),
+    );
+    let id = text(&task["id"]);
+    host.until_status(id, "Review", "result");
+    host.accept(id, "Review", false);
+    (host, id.to_owned(), open)
+}
+
+#[test]
+fn a_direct_refusal_withholds_the_same_artifact_until_an_authorized_read() {
+    use std::fs;
+    let place = Place::new();
+    let (host, id, open) = waiting_review(&place);
+    place.rows("INSERT INTO artifacts(space,id,kind,theirs,title,changed_at,place,digest)
+        SELECT space,'a1',artifact_type,subject,'Original',1,json_extract(terms,'$.place'),json_extract(terms,'$.digest')
+        FROM task_follows");
+    let reply = |value: Value| fs::write(place.path("reply"), value.to_string()).unwrap();
+    let mut private = open.clone();
+    private["reading"]["title"] = "Private title".into();
+    reply(private);
+    let look = || host.tap("/api/artifacts/a1/look", &json!({}));
+    assert_eq!(look()["title"], "Private title");
+    reply(json!({"unknown":"Offline"}));
+    wait_follow(&host, &id, "status", "unknown");
+    let stale = host.get("/api/artifacts/a1");
+    assert_eq!(stale["title"], "Private title");
+    reply(open.clone());
+    wait_follow(&host, &id, "status", "waiting");
+    place.rows("UPDATE artifacts SET looks=looks+1 WHERE id='a1'");
+    reply(json!({"unknown":"Refused","denied":true}));
+    wait_follow(&host, &id, "status", "unknown");
+    assert_eq!(
+        place.rows("SELECT id FROM artifacts WHERE id='a1' AND kept=looks"),
+        ["a1"]
+    );
+    let hidden = host.get("/api/artifacts/a1");
+    assert_eq!(hidden["title"], "Access denied");
+    assert!(!hidden.to_string().contains("Private title"));
+    assert!(stale["why"].is_string());
+    reply(open);
+    wait_follow(&host, &id, "status", "waiting");
+    assert_eq!(host.get("/api/artifacts/a1")["title"], "Access denied");
+    assert_eq!(look()["title"], "Ring");
+    assert_eq!(place.rows("SELECT phase FROM workers").len(), 1);
+}

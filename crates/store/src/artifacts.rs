@@ -313,6 +313,34 @@ pub(crate) async fn stale_look(tx: &mut SqliteConnection, space: &str, id: &str)
     Ok(row.try_get::<Option<&str>, _>("unread")?.is_none() && needs_look(&row)?)
 }
 
+/// A direct refusal fences outstanding looks. Only a fresh ordinary reading can
+/// restore the saved contents. No direct answer supplies entries to rules.
+pub(crate) async fn unread_from_follow(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact_type: &str,
+    subject: &str,
+    denied: bool,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE artifacts SET access_denied=access_denied OR ?4,
+         kept=CASE WHEN ?4 THEN looks ELSE kept END,
+         why=CASE WHEN ?4 THEN 'Access denied.' ELSE coalesce(why,'Couldn’t check.') END,
+         why_since=coalesce(why_since,?5)
+         WHERE space=?1 AND kind=?2 AND theirs=?3
+         AND ((?4 AND (NOT access_denied OR kept<looks)) OR (NOT gone AND why IS NULL))",
+    )
+    .bind(space)
+    .bind(artifact_type)
+    .bind(subject)
+    .bind(denied)
+    .bind(now)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 impl Store {
     /// All of them, the one that changed last first.
     pub async fn artifacts(&self, space: &str) -> Result<Vec<ArtifactView>> {
