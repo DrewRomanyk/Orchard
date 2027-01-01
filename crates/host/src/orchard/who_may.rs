@@ -153,6 +153,9 @@ impl WhereRule {
                 format!("Orchard can do “{title}” by itself, even right away.")
             }
             Allowed => format!("{actor} can do “{title}” without asking."),
+            Needs(_) | ApproveFirst(Some(_)) if asks => {
+                format!("For “{title}”, Orchard still asks you first.")
+            }
             Needs(which) | ApproveFirst(Some(which)) => {
                 let tick = if which == "comment" {
                     "Comment"
@@ -173,11 +176,7 @@ impl WhereRule {
             PossibleMerge { .. } => format!("“{title}” might merge work. Orchard asks you first."),
             EndsDraft => format!("“{title}” ends the draft. {ONLY_YOU}"),
         };
-        let mut sentence = format!("{} — {line}", self.name);
-        if asks && access.missing().is_some() {
-            sentence.push_str(" Orchard still asks you first.");
-        }
-        sentence
+        format!("{} — {line}", self.name)
     }
 
     fn then(
