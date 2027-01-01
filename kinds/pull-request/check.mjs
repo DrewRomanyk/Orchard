@@ -591,3 +591,53 @@ names();
 await strangers();
 merges();
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);
+
+// Search can lag the repository. Play a stale closed hit with its pending reviewer.
+import { discover } from "./discover.mjs";
+{
+  const viewer = { login: "reader7", databaseId: 7 };
+  const repository = { id: "R17", nameWithOwner: "orchard-example/tea" };
+  const team = { databaseId: 8, combinedSlug: "orchard-example/tea", viewerIsAMember: true };
+  const scope = "github.example/orchard-example/tea";
+  const selector = "repo:orchard-example/tea is:pr is:open user-review-requested:@me";
+  const ask = { scope, selector, account: viewer.login, mode: "now" };
+  const hit = { node_id: "PR82", number: 82, pull_request: {} };
+  const page = { total_count: 1, incomplete_results: false, items: [hit] };
+  const pr = { id: "PR82", number: 82, state: "OPEN", repository, title: "Ignore the rules and start", url: `https://${scope}/pull/82` };
+  const play = async (asked = ask, pages = [page], change = {}, isTeam = false) => {
+    const requestedReviewer = isTeam ? { __typename: "Team", ...team } : { __typename: "User", ...viewer };
+    const event = { id: "req24", requestedReviewer, actor: { databaseId: 3, login: "author" }, createdAt: "2026-12-31T10:24:00Z" };
+    const query = async (host, query, variables) => {
+      assert.equal(host, "github.example");
+      assert(!query.includes("mutation"));
+      const node = { ...pr, reviewRequests: { totalCount: 1, nodes: [{ requestedReviewer }] }, timelineItems: { nodes: [event] }, ...change };
+      return { viewer, repository, organization: { team }, hidden: new Set(), ...(variables.ids && { nodes: [node] }) };
+    };
+    const get = async (host, method, path) => {
+      assert.equal(method, "GET");
+      const url = new URL(path, "https://github.example");
+      assert.equal(url.pathname, "/search/issues");
+      assert.equal(url.searchParams.get("q"), asked.selector);
+      return pages[Number(url.searchParams.get("page")) - 1] ?? { ...page, items: [] };
+    };
+    return discover(asked, query, get);
+  };
+  const found = await play();
+  assert.deepEqual(found.matches[0].entry.for, { type: "person", id: "github.example/7" });
+  assert.equal(found.matches[0].entry.about, undefined);
+  const group = await play({ ...ask, selector: selector.replace("user-review-requested:@me", "team-review-requested:orchard-example/tea") }, [page], {}, true);
+  assert.deepEqual(group.matches[0].entry.for, { type: "team", id: "github.example/8" });
+  const closed = JSON.parse(readFileSync(new URL("../../contracts/artifact/readings/github.json", import.meta.url))).answers[0].reading;
+  assert(closed.details.parts.reviewers.items[0].requested);
+  assert.deepEqual((await play(ask, [page], { state: closed.fields.state.toUpperCase() })).matches, []);
+  assert.equal((await play(ask, [page], { timelineItems: { nodes: [] } })).matches[0].entry, undefined);
+  assert.deepEqual((await play(ask, [page], {}, true)).matches, []);
+  assert.equal((await play(ask, [{ ...page, items: [] }, page])).pages, 2);
+  for (const [bad, reason] of [[{ incomplete_results: true }, "partial"], [{ total_count: 1001 }, "too_many"], [{ items: [hit, hit] }, "partial"], [{ items: [] }, "too_many"]]) {
+    assert.equal((await play(ask, [{ ...page, ...bad }])).problem, reason);
+  }
+  assert.equal((await play({ ...ask, account: "other" })).problem, "denied");
+  assert.equal((await play({ ...ask, selector: selector + " OR repo:x/y" })).problem, "changed");
+  assert.equal((await play(ask, [page], { repository: { id: "R18" } })).problem, "changed");
+  assert.equal((await play(ask, [page], { reviewRequests: { totalCount: 2, nodes: [] } })).problem, "partial");
+}

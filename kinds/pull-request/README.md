@@ -112,3 +112,7 @@ node kinds/pull-request/check.mjs
 ```
 
 `check-kind` gives each recorded answer whole. `check.mjs` plays the same cases, but answers a GraphQL request only with what it asked for, as GitHub does. It also looks where each token goes, breaks the program on purpose to see that a case notices, and reads the panel's text. A case that fails without your change belongs into its list `FAULTS`.
+
+### Reviews asked of me
+
+For discovery, use the signed-in login as the account and `github.com/cafe/shop` as the scope. The selector begins with `repo:cafe/shop is:pr is:open user-review-requested:@me` or `repo:cafe/shop is:pr is:open team-review-requested:cafe/readers`. Additional filters can name an author, label, base or draft status. The selection pins the viewer number, recipient type and number and a digest of scope, repository ID and query. Search cannot establish a request. Each result needs a direct check, and a missing event never supplies a date or author.

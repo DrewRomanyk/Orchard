@@ -2,6 +2,7 @@
 import { createInterface } from "node:readline";
 import { act, didIt, propose } from "./act.mjs";
 import { create } from "./create.mjs";
+import { discover } from "./discover.mjs";
 import { graphql, signedIn, signIn } from "./github.mjs";
 import { look } from "./look.mjs";
 
@@ -49,6 +50,9 @@ async function find(text) {
 const place = ({ id }) => [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
 
 switch (asked.question) {
+  case "discover":
+    say(await discover(asked));
+    break;
   case "find":
     say(await find(asked.text));
     break;
