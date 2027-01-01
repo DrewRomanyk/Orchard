@@ -1,7 +1,7 @@
 // Guards tap: the owner asks a bot, and sees what came of it
 import { readdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page, Response } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { dock, more, sidebar } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
@@ -123,15 +123,15 @@ test("a hold stops a new request and leaves an earlier request with the bot", as
 });
 
 test("a second review of the same files leaves the pull request ready for the owner to merge", async ({ page, start, wrong }) => {
-  const { link } = await start();
+  const { url, link } = await start();
   await page.goto(await link());
   const main = page.getByRole("main");
   await expect(main).toBeVisible();
   await (await sidebar(page)).getByRole("link", { name: "ridgeline-web", exact: true }).click();
   await main.getByRole("link", { name: "Say what to bring to a class" }).click();
-  const previews: Response[] = [];
-  page.on("response", (one) => {
-    if (one.request().method() === "GET" && /\/pull-request(\?result=\w+)?$/.test(one.url()) && [409, 422].includes(one.status())) previews.push(one);
+  const previews: Request[] = [];
+  page.on("request", (one) => {
+    if (one.method() === "GET" && /\/pull-request(\?result=\w+)?$/.test(one.url())) previews.push(one);
   });
   for (const phase of ["Implement", "Verify"]) {
     await expect(page.getByRole("region", { name: `Result of ${phase}` })).toBeVisible();
@@ -151,8 +151,14 @@ test("a second review of the same files leaves the pull request ready for the ow
   await expect(dock(page).getByRole("button", { name: "Merge…" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add latest commit" })).toHaveCount(0);
   await expect(main).not.toContainText("Newer result accepted.");
+  await page.goto(`${url}#/needs-you`);
+  const needs = main.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Say what to bring to a class" });
+  await expect(needs).toContainText(ready);
+  await expect(needs).not.toContainText("What you accepted last is not in its pull request yet.");
   // A preview can finish after acceptance or while the first commit is on its way.
-  for (const preview of previews) {
+  for (const request of previews) {
+    const preview = await request.response();
+    if (!preview || ![409, 422].includes(preview.status())) continue;
     const expected = preview.status() === 409 ? [
       "This result does not wait for you any more. Look at it again.", "This task or its project changed a moment ago. Look again.",
     ] : [
