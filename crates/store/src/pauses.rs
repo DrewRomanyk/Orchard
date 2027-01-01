@@ -13,7 +13,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
     needs_person::{About, held_since},
-    runs::{AtWork, Of, at_work, cut_off, end_unbegun, end_waiting},
+    runs::{AtWork, Of, at_work, cut_off, end_unbegun, end_waiting, workers},
     tasks::project_of,
     values::json,
 };
@@ -335,17 +335,19 @@ fn with_waits(what: &mut String, shown: &[(String, i64)]) {
 
 /// A disk wait can become known only after Resume. Transaction order also distinguishes a Lead
 /// started by the owner in this pause from one started in the same millisecond just before it.
-async fn mark_pause(
+pub(super) async fn mark_pause(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,
     task: Option<&str>,
 ) -> Result<()> {
-    sqlx::query(
+    sqlx::query(concat!(
         "UPDATE workers SET paused_since_start=1
         WHERE space=?1 AND state='active' AND paused_since_start=0 AND phase IN (
-            SELECT id FROM phases WHERE space=?1 AND project=?2 AND (?3 IS NULL OR task=?3))",
-    )
+            SELECT w.phase FROM ",
+        workers!(),
+        " WHERE w.space=?1 AND coalesce(p.project,t.project)=?2 AND (?3 IS NULL OR t.id=?3))"
+    ))
     .bind(space)
     .bind(project)
     .bind(task)
@@ -361,13 +363,14 @@ pub(crate) async fn end_if_paused_since(
     tx: &mut SqliteConnection,
     worker: &Worker,
 ) -> Result<bool> {
-    let project: Option<String> = sqlx::query_scalar(
-        "SELECT p.project FROM workers w JOIN runs r USING(space,phase,generation)
+    let project: Option<String> = sqlx::query_scalar(concat!(
+        "SELECT coalesce(p.project,t.project) FROM ",
+        workers!(),
+        " JOIN runs r USING(space,phase,generation)
             JOIN ran_on o USING(space,phase,generation)
-            JOIN phases p ON p.space=w.space AND p.id=w.phase
         WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active'
-            AND r.ending IS NULL AND o.let_go=0 AND w.paused_since_start=1",
-    )
+            AND r.ending IS NULL AND o.let_go=0 AND w.paused_since_start=1"
+    ))
     .bind(&worker.space)
     .bind(&worker.phase)
     .bind(worker.generation)
