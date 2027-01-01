@@ -1530,7 +1530,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,
@@ -1837,7 +1837,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": false, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,
@@ -2164,7 +2164,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,
@@ -2491,7 +2491,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,
@@ -2807,7 +2807,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,
@@ -3134,7 +3134,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,
@@ -3450,7 +3450,7 @@
                 }
               ],
               "awaited": [],
-              "conversations": [{ "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
+              "conversations": [{ "id": "PRRT_1", "partial": false, "file": "src/menu.js", "line": 12, "resolved": true, "outdated": false, "comments": ["line-501"] }],
               "chain": [
                 {
                   "number": 12,

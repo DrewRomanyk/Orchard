@@ -4037,8 +4037,22 @@ pub fn rules() -> Rules {
     }
 }
 
+pub fn review_conversation() -> ReviewConversation {
+    ReviewConversation {
+        place: Some(s("clock.js:3")),
+        id: s("thread-1"),
+        resolved: false,
+        outdated: false,
+        partial: false,
+        comments: vec![artifact_entry()],
+    }
+}
+
 pub fn task_artifact() -> TaskArtifact {
     TaskArtifact {
+        conversations: Some(vec![review_conversation()]),
+        conversation_count: Some(1),
+        conversations_unread: Some(false),
         proposal: Some(TaskAccess {
             shown: s("as-shown"),
             comment: Some(false),

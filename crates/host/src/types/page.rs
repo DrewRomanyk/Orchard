@@ -226,9 +226,10 @@ const WRITTEN: &str = "line";
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "again atLeast atMost is step value was";
 
+/// A conversation count fits in four bytes, including threads omitted from the reading.
 /// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four. A design
 /// with a larger `most` is refused.
-const SMALL: &str = "code even left minutes most percent";
+const SMALL: &str = "code conversationCount even left minutes most percent";
 
 /// The Host counts up to 12 changes with 12 steps each, even if every step reviews
 /// and all three retries run (line::MOST, pack::MOST_STEPS and tries::MOST).
