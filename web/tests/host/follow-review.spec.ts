@@ -1,6 +1,6 @@
 // Guards rights, tap, data: the review follows only through the selected endings
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { audit, useRepository } from "../browser/orchard.ts";
 import { expect, test, type Orchard } from "./orchard.ts";
@@ -41,13 +41,15 @@ function played({ dir, repo, script }: Orchard) {
     const found = ${JSON.stringify({ id: "subject", title: "Ring later", link, place })};
     const reading = ${JSON.stringify({ title: "Ring later", link, place, version, fields: { state: "open" }, actsAs: "reader" })};
     if (existsSync(${JSON.stringify(join(dir, "merged"))})) reading.fields.state = "merged";
-    console.log(JSON.stringify(ask.question === "find" ? { found } : { id: found.id, reading }));
+    if (existsSync(${JSON.stringify(join(dir, "closed"))})) reading.fields.state = "closed";
+    const reply = existsSync(${JSON.stringify(join(dir, "unknown"))}) ? { unknown: "Lost access" } : { reading };
+    console.log(JSON.stringify(ask.question === "find" ? { found } : { id: found.id, ...reply }));
     console.log('{"done":true}');
   `);
   script("review", 'call take_messages {}\ncall finish_phase {"summary":"The bell works.","gaps":[],"review":"clear","handled":"$ids"}\nfinish\n');
 }
 
-for (const end of ["merge", "manual"]) {
+for (const end of ["merge", "manual", "closed before acceptance"]) {
   test(`a pasted review waits for the chosen ending and finishes without a new run (${end})`, async ({ page, orchard }, info) => {
     played(orchard);
     await orchard.open("kinds");
@@ -86,18 +88,30 @@ for (const end of ["merge", "manual"]) {
     await audit(page);
     await page.getByRole("button", { name: /^Review #12/ }).click();
     await expect(page.getByText("The bell works.").first()).toBeVisible();
-    await page.getByRole("button", { name: "Accept review", exact: true }).first().click();
-    await expect(page.getByText("Waiting until the pull request is " + states.join(" or "))).toBeVisible();
-    await audit(page);
-    if (end === "manual") {
-      await page.getByRole("region", { name: "Pull request #12" }).getByText("Details", { exact: true }).click();
-      await page.getByRole("button", { name: "End now" }).click();
-      await expect(page.getByText("Ended by you")).toBeVisible();
+    if (end === "closed before acceptance") {
+      const unknown = join(orchard.dir, "unknown");
+      writeFileSync(unknown, "");
+      await expect(page.getByText("Couldn’t check", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Try again", exact: true }).first()).toBeVisible();
+      writeFileSync(join(orchard.dir, "closed"), "");
+      unlinkSync(unknown);
+      await expect(page.getByText("Closed", { exact: true })).toBeVisible();
+      await expect(page.getByText(/Unfinished review/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Accept review", exact: true })).toHaveCount(0);
     } else {
-      await page.screenshot({ path: info.outputPath("waiting.png"), fullPage: true, animations: "disabled" });
-      writeFileSync(join(orchard.dir, "merged"), "");
-      await expect(page.getByText("Merged", { exact: true })).toBeVisible();
-      await page.screenshot({ path: info.outputPath("merged.png"), fullPage: true, animations: "disabled" });
+      await page.getByRole("button", { name: "Accept review", exact: true }).first().click();
+      await expect(page.getByText("Waiting until the pull request is " + states.join(" or "))).toBeVisible();
+      await audit(page);
+      if (end === "manual") {
+        await page.getByRole("region", { name: "Pull request #12" }).getByText("Details", { exact: true }).click();
+        await page.getByRole("button", { name: "End now" }).click();
+        await expect(page.getByText("Ended by you")).toBeVisible();
+      } else {
+        await page.screenshot({ path: info.outputPath("waiting.png"), fullPage: true, animations: "disabled" });
+        writeFileSync(join(orchard.dir, "merged"), "");
+        await expect(page.getByText("Merged", { exact: true })).toBeVisible();
+        await page.screenshot({ path: info.outputPath("merged.png"), fullPage: true, animations: "disabled" });
+      }
     }
     await expect(page.getByText("The bell works.").first()).toBeVisible();
     await audit(page);
