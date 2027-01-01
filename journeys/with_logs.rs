@@ -1383,3 +1383,92 @@ async fn automatic_starts_remember_the_last_confirmed_name() -> Result<()> {
     }
     Ok(())
 }
+
+/// The owner is asked because nobody could read the logs. Then a number is not good for a moment.
+#[tokio::test]
+async fn resume_names_an_unread_log_that_can_be_checked_again() -> Result<()> {
+    for ticks in [false, true] {
+        let mut menu = Menu::reads().await?;
+        assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+        menu.logs.as_mut().unwrap().why_not = Some("A part of the log is missing.");
+        let asks = menu.later(2 * HOUR).await?;
+        done(
+            menu.desk
+                .store
+                .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+                .await?,
+        );
+        assert_eq!(asks, Next::Asks(Ask::LogsUnknown(50.0)));
+        if ticks {
+            assert_eq!(menu.tick().await?, Next::Stands(Why::Hold(Hold::Project)));
+        }
+        let page = menu.paused_flag(1).await?;
+        done(
+            menu.desk
+                .store
+                .go_on(tap(), &menu.desk.project, 1, &[])
+                .await?,
+        );
+        let resumed = menu.tick().await?;
+        menu.worst = 0.15;
+        let bad = menu.later(60_000).await?;
+        menu.worst = 0.05;
+        menu.logs.as_mut().unwrap().why_not = None;
+        menu.later(60_000).await?;
+        let before = menu.agents().await?;
+        let day = menu.later(DAY).await?;
+        assert_eq!(day, Next::Stands(Why::LogsAreRead));
+        assert_eq!(menu.agents().await?, before + 1);
+        assert!(matches!(bad, Next::Stands(Why::NotGood(_))));
+        assert!(menu.answers(Says::Clear, "Nothing.").await?);
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0, 50.0]);
+        if ticks {
+            assert_eq!(page.flags.len(), 1);
+            assert!(page.flags[0].reads);
+        } else {
+            assert_eq!(resumed, Next::Asks(Ask::LogsUnknown(50.0)));
+            unchecked_schedule(&page, &menu.task, true);
+        }
+    }
+    Ok(())
+}
+
+/// The owner took back that the logs go to the provider, and lets them go again after Resume.
+#[tokio::test]
+async fn resume_names_a_reader_that_can_regain_permission() -> Result<()> {
+    let mut menu = Menu::with_logs().await?;
+    done(menu.lets_go("codex", true).await?);
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    menu.tick().await?;
+    done(menu.lets_go("codex", false).await?);
+    done(
+        menu.desk
+            .store
+            .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+    menu.tick().await?;
+    let page = menu.paused_flag(1).await?;
+    let before = menu.agents().await?;
+    done(
+        menu.desk
+            .store
+            .go_on(tap(), &menu.desk.project, 1, &[])
+            .await?,
+    );
+    menu.tick().await?;
+    assert_eq!(menu.agents().await?, before);
+    done(menu.lets_go("codex", true).await?);
+    menu.tick().await?;
+    assert_eq!(menu.later(DAY).await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, before + 1);
+    assert!(menu.answers(Says::Clear, "Nothing.").await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    unchecked_schedule(&page, &menu.task, true);
+    Ok(())
+}

@@ -124,6 +124,19 @@ impl Orchard {
             mut reader_waits,
             then,
         } = preview;
+        let store::AfterPause {
+            starts,
+            retries,
+            stopped_repairs,
+            checking,
+            flags,
+            unchecked_flags,
+            changed_flags,
+            openings,
+            rules,
+            unchecked,
+            confirmed,
+        } = then;
         let mut actions = vec![];
         let mut add = |id, about, task: String, says| {
             actions.push(WouldGoOn {
@@ -135,7 +148,7 @@ impl Orchard {
                 says,
             });
         };
-        for one in &then.checking {
+        for one in &checking {
             add(
                 one.id.clone(),
                 one.what.commit.clone(),
@@ -146,7 +159,7 @@ impl Orchard {
                 ),
             );
         }
-        for one in then.retries.iter().chain(&then.checking) {
+        for one in retries.iter().chain(&checking) {
             let steps = self.following_resume(&one.task, project, &one.what).await?;
             if !steps.is_empty() {
                 add(
@@ -161,7 +174,7 @@ impl Orchard {
                 );
             }
         }
-        for one in then.openings {
+        for one in openings {
             if let Some(says) = self.opening_after_pause(&one, project).await? {
                 add(one.line, one.result, one.task, says);
             }
@@ -172,7 +185,7 @@ impl Orchard {
                 .find(|one| one.id == id)
                 .ok_or_else(|| super::owner::outdated("the project"))
         };
-        for one in then.unchecked {
+        for one in unchecked {
             let words = super::who_may::unchecked_rules(std::iter::once(one.action.as_str()));
             add(
                 one.artifact,
@@ -181,7 +194,7 @@ impl Orchard {
                 format!("“{}” · {words}", one.title),
             );
         }
-        for (id, one, mut decision) in then.rules {
+        for (id, one, mut decision) in rules {
             let there = find(&id)?;
             let known = all
                 .named(&there.kind)
@@ -208,7 +221,7 @@ impl Orchard {
             );
             add(id, one.rule.action, one.task, says);
         }
-        for (id, task, step, forecast) in then.confirmed {
+        for (id, task, step, forecast) in confirmed {
             let there = find(&id)?;
             // A waiting confirmation names its eventual merge. A draft must first be made ready.
             let what = match (step, there.fields.get("draft")) {
@@ -225,7 +238,7 @@ impl Orchard {
                 format!("Orchard can {what} “{}”{when}.", there.title),
             );
         }
-        for one in then.changed_flags.into_iter().chain(then.unchecked_flags) {
+        for one in changed_flags.into_iter().chain(unchecked_flags) {
             let mut says = format!(
                 "The schedule for “{}” can't be checked now. It may go on after Resume.",
                 one.title
@@ -235,7 +248,7 @@ impl Orchard {
             }
             add(one.id, one.turn.to_string(), one.task, says);
         }
-        for one in then.flags {
+        for one in flags {
             let share = percent(one.to);
             let when = match one.waits {
                 WaitFor::Checks => "if its checks pass",
@@ -276,7 +289,7 @@ impl Orchard {
             add(one.id, one.shown, one.task, says);
         }
         // Only the exact starts above are compared by the Resume tap.
-        for (phase, (task, cause)) in then.starts {
+        for (phase, (task, cause)) in starts {
             if shown.contains(phase.as_str()) {
                 continue;
             }
@@ -297,8 +310,7 @@ impl Orchard {
                 format!("{what} for “{name}” can't be checked now. It may go on after Resume."),
             );
         }
-        let stopped = then
-            .stopped_repairs
+        let stopped = stopped_repairs
             .into_iter()
             .map(|(task_id, why)| StoppedRepair {
                 title: title_of(tasks, &task_id),
@@ -306,6 +318,6 @@ impl Orchard {
                 why: why.into(),
             })
             .collect();
-        Ok((then.retries, actions, stopped))
+        Ok((retries, actions, stopped))
     }
 }

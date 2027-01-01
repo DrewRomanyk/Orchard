@@ -2397,7 +2397,7 @@ impl Menu {
                 turn: view.turn,
                 digest: self.digest.into(),
                 now: self.now,
-                reader: None,
+                reader: self.logs.as_ref().map(|_| order().policy),
             }],
         };
         self.desk
@@ -2468,7 +2468,10 @@ async fn resume_leaves_the_release_question_to_the_owner() -> Result<()> {
         }
         assert!(matches!(menu.later(DAY).await?, Next::Asks(Ask::IsLive(_))));
         assert!(menu.wrote.is_empty());
-        assert!(page.flags.is_empty(), "named: {named}");
+        assert!(
+            page.flags.is_empty() && page.unchecked_flags.is_empty(),
+            "named: {named}"
+        );
     }
     Ok(())
 }
@@ -5045,4 +5048,104 @@ async fn a_named_flag_waits_for_the_squash_of_the_repeated_review_to_run() -> Re
     menu.runs = Contains::Yes;
     menu.look_at_place().await?;
     starts_as_shown(&mut menu, Contains::Yes).await
+}
+
+fn unchecked_schedule(page: &orchard_store::AfterPause, task: &str, reads: bool) {
+    assert!(page.flags.is_empty() && page.changed_flags.is_empty());
+    assert_eq!(page.unchecked_flags.len(), 1);
+    let flag = &page.unchecked_flags[0];
+    assert_eq!((flag.task.as_str(), flag.reads), (task, reads));
+}
+
+/// The owner said that it is live. Then nobody can tell for a while whether it is merged.
+#[tokio::test]
+async fn resume_remembers_the_release_yes_while_the_merge_is_unknown() -> Result<()> {
+    for lost in [false, true] {
+        let mut menu = named_menu("data", "ask me", &block(STEPS)).await?;
+        let mut result = String::new();
+        for phase in 0..PHASES.len() {
+            result = menu.desk.accept(&menu.task, phase).await?;
+        }
+        menu.desk
+            .store
+            .report(repository(&menu.task, &result, true))
+            .await?;
+        let first = menu.tick().await?;
+        assert!(matches!(first, Next::Asks(Ask::IsLive(_))), "{first:?}");
+        done(menu.yes(&menu.asked().await?).await?);
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0]);
+        if lost {
+            menu.desk.restart().await?;
+            menu.look_at_flag().await?;
+        }
+        done(
+            menu.desk
+                .store
+                .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+                .await?,
+        );
+        let during = menu.tick().await?;
+        let page = menu.paused_flag(1).await?;
+        assert_eq!(during, Next::Stands(Why::Hold(Hold::Project)));
+        done(
+            menu.desk
+                .store
+                .go_on(tap(), &menu.desk.project, 1, &[])
+                .await?,
+        );
+        let resumed = menu.tick().await?;
+        if lost {
+            menu.desk
+                .store
+                .report(repository(&menu.task, &result, true))
+                .await?;
+        }
+        menu.tick().await?;
+        menu.later(DAY).await?;
+        assert_eq!(menu.wrote, [10.0, 50.0]);
+        if lost {
+            assert!(matches!(resumed, Next::Stands(Why::CannotTellLive(_))));
+            unchecked_schedule(&page, &menu.task, false);
+        } else {
+            assert_eq!(page.flags.len(), 1);
+            assert!(page.flags[0].moves && page.flags[0].to == 50.0);
+        }
+    }
+    Ok(())
+}
+
+/// Three tries were refused. Then the flag has that share after all.
+#[tokio::test]
+async fn resume_names_a_refused_move_that_can_be_observed_later() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    for _ in 0..3 {
+        let moved = menu.begins().await?;
+        menu.ends(&moved, ActionState::Refused).await?;
+        menu.tick().await?;
+        menu.now += HOUR;
+    }
+    let asks = menu.tick().await?;
+    done(
+        menu.desk
+            .store
+            .pause(tap(), &menu.desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+    menu.tick().await?;
+    let page = menu.paused_flag(1).await?;
+    done(
+        menu.desk
+            .store
+            .go_on(tap(), &menu.desk.project, 1, &[])
+            .await?,
+    );
+    menu.outside.variant = "new";
+    menu.by_hand(10.0);
+    assert_eq!(asks, Next::Asks(Ask::CannotMove));
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.later(DAY).await?;
+    assert_eq!(menu.wrote, [50.0]);
+    unchecked_schedule(&page, &menu.task, false);
+    Ok(())
 }
