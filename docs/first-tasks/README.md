@@ -97,7 +97,7 @@ After an hour with `main` red, only a repair may enter. Take in the red commits 
 
 Use plain branches and never `gh stack`. The queue needs auto-merge, which a grouped pull request cannot use, and GitHub rebases the upper branches at the first merge, voiding their reviews.
 
-Several related changes may go in as one merge. Review the whole change at the top, then close each lower pull request with “Goes in with #…” naming the top one, so the keeper can queue it without taking in another open change by mistake.
+Independent changes go in alone. Changes that build on each other, such as several data steps, may go in together only when separate merges would just repeat joins and checks. Keep a separate review for each part. Aim the top pull request at `main`, read and try it as a whole, then close each lower pull request with “Goes in with #…” naming the top one.
 
 **While the queue is off**, use the quick check and manual merge below. Never request auto-merge until the queue and required check are both active.
 
