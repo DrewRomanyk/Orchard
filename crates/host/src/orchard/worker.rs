@@ -776,6 +776,10 @@ impl WorkerDesk for Orchard {
         Ok(())
     }
 
+    async fn before_result(&self, worker: &Worker) -> Reply<()> {
+        self.check_commands(&holder(worker)).await
+    }
+
     async fn fresh_token(&self, worker: &Worker) -> Reply<Token> {
         let worker = holder(worker);
         let account = self.standing(&worker).await?.account;

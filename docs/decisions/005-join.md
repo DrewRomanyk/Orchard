@@ -80,8 +80,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/end-drafts` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` `acceptUnder` | |
-| `POST /api/phases/:id/start` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
-| `POST /api/phases/:id/continue` | `signedIn` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
+| `POST /api/phases/:id/start` | `signedIn` `commandWarning` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
+| `POST /api/phases/:id/continue` | `signedIn` `commandWarning` `publication` `design` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/ask-at-limit` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, `interrupt`, which only ends an agent that was at work on screen and still is, and `steer`, which only tells an agent that was at work on screen and still is |

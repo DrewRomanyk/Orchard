@@ -116,6 +116,10 @@ impl TalkReader {
 }
 
 impl Reader for TalkReader {
+    fn command_state(&self) -> crate::CommandState {
+        self.reader.command_state()
+    }
+
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,

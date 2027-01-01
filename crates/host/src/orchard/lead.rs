@@ -153,7 +153,7 @@ impl Orchard {
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");
-            self.launch_with(handed.worker, account.id, who, room);
+            self.launch_with(handed.worker, account.id, who, room, None);
         }
         Ok(())
     }

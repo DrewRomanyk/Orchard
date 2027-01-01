@@ -659,6 +659,10 @@ impl WorkerDesk for Desk {
         Ok(())
     }
 
+    async fn before_result(&self, _worker: &Worker) -> Reply<()> {
+        Ok(())
+    }
+
     async fn fresh_token(&self, _worker: &Worker) -> Reply<Token> {
         Err(Refusal::new(Problem::NotFound, "There is none."))
     }
