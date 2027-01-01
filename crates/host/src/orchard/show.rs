@@ -137,6 +137,19 @@ impl Around {
         self.accounts.get(id).cloned().unwrap_or_else(|| id.into())
     }
 
+    fn held_by_limit(&self, phase: &store::PhaseSummary) -> Option<String> {
+        let account = self.limits.held_start(phase)?;
+        Some(reached_limit(&self.account(account)))
+    }
+
+    fn approved_wait(&self, task: &store::TaskSummary, id: &str) -> Option<String> {
+        task.phases
+            .iter()
+            .find(|phase| phase.id == id)
+            .and_then(|phase| self.held_by_limit(phase))
+            .or_else(|| self.stuck(id))
+    }
+
     fn stuck(&self, phase: &str) -> Option<String> {
         self.stuck.get(phase).map(|(_, why)| why.clone())
     }
@@ -707,7 +720,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                         may_spend: step.may_spend,
                         missing: None,
                         needs_full_name: None,
-                        blocked: around.stuck(&step.phase),
+                        blocked: around.approved_wait(design, &step.phase),
                     })
                     .collect()
             }),
@@ -735,7 +748,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             stuck: (design.phases.iter())
                 .filter(|phase| phase.tries.is_due() || one.phases.contains(&phase.id))
                 .filter(|_| one.ended.is_none())
-                .find_map(|phase| around.stuck(&phase.id)),
+                .find_map(|phase| around.approved_wait(design, &phase.id)),
         }),
         pace: design.plan.pace,
         drafted_by: view.drafted_by.clone(),
@@ -3685,10 +3698,9 @@ fn phase_item(
         .clone()
         .or(ended)
         .unwrap_or_else(|| "It ended without a result.".into());
-    if let Some(account) = around.limits.held_start(phase)
+    if let Some(limit) = around.held_by_limit(phase)
         && is_about_to(task, &phase.id)
     {
-        let limit = reached_limit(&around.account(account));
         let detail = match phase.status {
             Status::Result => format!("A result is ready. {limit}"),
             _ => limit,
@@ -3814,7 +3826,13 @@ fn phase_item(
                 .starts
                 .as_ref()
                 .filter(|one| one.waiting && one.phases.contains(&phase.id))
-                .map(|one| &one.says)
+                .map(|one| {
+                    around
+                        .stuck
+                        .get(&phase.id)
+                        .filter(|_| around.limits.sign_ins.contains_key(&phase.id))
+                        .map_or(&one.says, |(_, why)| why)
+                })
         });
     let stuck = match can && (waiting.is_some() || is_about_to(task, &phase.id)) {
         true => Some(waiting.cloned().or_else(|| around.stuck(&phase.id))?),

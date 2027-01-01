@@ -104,6 +104,8 @@ pub enum AskAfterLimit {
 #[derive(Default)]
 pub struct LimitWaits {
     pub by_account: BTreeMap<String, Vec<LimitWait>>,
+    /// Phase, task and replacement account that waits for sign-in instead of the old reset.
+    pub sign_ins: BTreeMap<String, (String, String)>,
     asks: BTreeMap<String, (i64, AskAfterLimit)>,
     starts: BTreeMap<String, (i64, String)>,
 }
@@ -1384,6 +1386,13 @@ impl Store {
                         WHERE w.space=r.space AND w.phase=r.phase))
             SELECT t.id, t.title, p.id AS phase, p.name, r.account, r.asked_model, r.signed_in,
                 r.generation, r.limited_until, unixepoch(r.ended_at) AS ended,
+                (SELECT coalesce(s.agent, approval.account)
+                    FROM beforehand_phases s JOIN beforehand approval USING(number)
+                    WHERE approval.space=t.space AND approval.task=t.id
+                    AND s.space=r.space AND s.phase=r.phase AND s.follows=r.generation
+                    AND approval.ended IS NULL AND s.retired=0 AND s.request_stop IS NULL
+                    AND s.unidentified<>0 AND coalesce(s.agent, approval.account)<>r.account
+                    ORDER BY s.number DESC LIMIT 1) AS replacement,
                 (SELECT h.project FROM held_tasks h WHERE h.space=t.space AND h.task=t.id) AS paused
             FROM candidates c JOIN phases p ON p.space=?1 AND p.id=c.phase
             JOIN tasks t ON t.space=p.space AND t.id=p.task
@@ -1396,8 +1405,15 @@ impl Store {
             ORDER BY t.rowid, p.position"
         ).bind(space).bind(json(&pending.keys().collect::<Vec<_>>())).fetch_all(&mut *tx).await?;
         // A pause keeps the time to ask, unless another start has already replaced that wait.
+        let mut waits = LimitWaits::default();
         let mut paused = BTreeSet::new();
         for row in &rows {
+            // A sign-in wait leaves the approval in force but removes it from the dispatch queue.
+            if let Some(account) = row.try_get::<Option<String>, _>("replacement")? {
+                let phase: String = row.try_get("phase")?;
+                starts.insert(phase.clone(), row.try_get("generation")?);
+                waits.sign_ins.insert(phase, (row.try_get("id")?, account));
+            }
             if let Some(project) = row.try_get::<Option<&str>, _>("paused")? {
                 paused.insert(project);
             }
@@ -1427,7 +1443,6 @@ impl Store {
             .await?;
         let turns = turns(&mut tx, space, &hits, None).await?;
         let status: BTreeMap<_, _> = turns.into_iter().flat_map(|one| one.phases).collect();
-        let mut waits = LimitWaits::default();
         for row in &rows {
             let phase: String = row.try_get("phase")?;
             let waiting = if let Some((account, model, why)) = pending.remove(&phase) {

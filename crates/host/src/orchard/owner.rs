@@ -674,8 +674,13 @@ impl Orchard {
             None => None,
         };
         let waits = self.store.news_waits(SPACE, None).await?;
-        let stuck = lock(&self.stuck).clone();
+        let mut stuck = lock(&self.stuck).clone();
         let (accounts, limits) = self.accounts_with_waits().await?;
+        for (phase, (task, account)) in &limits.sign_ins {
+            if let Some(why) = self.tools.why_not(account) {
+                stuck.insert(phase.clone(), (task.clone(), why));
+            }
+        }
         Ok(Around {
             limits,
             accounts: accounts.into_iter().map(|one| (one.id, one.name)).collect(),
