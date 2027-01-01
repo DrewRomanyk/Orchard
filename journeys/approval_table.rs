@@ -385,6 +385,15 @@ pub(super) fn compare(
                 lines.iter().any(|line| line["fact"]["later"] == true),
                 "{words}"
             );
+        } else if hold == Hold::Unreadable {
+            assert!(words.contains("can read it again"), "{words}");
+        } else if hold == Hold::Failed {
+            assert!(words.contains("checks pass"), "{words}");
+        } else if hold == Hold::Possible {
+            assert!(
+                words.contains("Once ") && !words.contains("“0%”"),
+                "{words}"
+            );
         } else if hold == Hold::Condition && names != ["switch"] {
             assert!(words.contains("2 people have approved"), "{words}");
         }
@@ -499,6 +508,10 @@ fn a_resting_rule_can_move_the_same_flag_the_design_names() {
 #[test]
 fn a_rule_waits_for_the_source_to_be_readable() {
     comments(Hold::Unreadable);
+}
+
+#[test]
+fn a_merge_waits_for_the_source_to_be_readable() {
     request_under("rule", Hold::Unreadable);
 }
 

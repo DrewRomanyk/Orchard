@@ -967,7 +967,9 @@ impl Decision {
     ) {
         for why in Merging::reasons(Some(kind), now, here) {
             // Missing evidence is a refusal now, but is not a reviewer's objection.
-            if why == Merging::Opposed
+            if why == Merging::OnAnother && here.place == crate::merging::Place::Unread {
+                self.add(true, Reason::Unreadable);
+            } else if why == Merging::Opposed
                 && !here.opposed
                 && !kind
                     .unopposed

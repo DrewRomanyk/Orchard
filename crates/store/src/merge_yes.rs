@@ -1148,6 +1148,7 @@ mod tests {
                 "pause",
                 "new tip",
                 "ordinary tap",
+                "another publication",
                 "refusal",
             ] {
                 let dir = tempfile::tempdir().unwrap();
@@ -1212,6 +1213,20 @@ mod tests {
                     at,
                     operation: "op",
                 };
+                if event == "another publication" {
+                    // A confirmation belongs to its result on its original design,
+                    // even if the same change returns with identical files.
+                    sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES ('s','one',2,2,'owner')")
+                        .execute(&mut db).await?;
+                    assert!(store.merge_basis("s", at).await?.is_none());
+                    assert!(
+                        store
+                            .begin_confirmed("s", &order, Some(&words), 5)
+                            .await?
+                            .is_none()
+                    );
+                    continue;
+                }
                 let id = store
                     .begin_confirmed("s", &order, Some(&words), 5)
                     .await?
