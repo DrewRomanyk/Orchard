@@ -570,7 +570,10 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(restored.kind_yeses("s").await.unwrap().is_empty());
+        let permissions = restored.kind_yeses("s").await.unwrap();
+        assert_eq!(permissions.len(), 1);
+        assert_eq!(permissions[0].kind, "source");
+        assert!(!permissions[0].holds);
         assert_eq!(
             sqlx::query_scalar::<_, String>("SELECT task FROM reviews")
                 .fetch_one(&restored.0)
