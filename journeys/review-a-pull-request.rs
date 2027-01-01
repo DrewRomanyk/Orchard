@@ -449,6 +449,12 @@ const id="subject12", link={LINK:?}, place="github.com/tide/timer";
 if(ask.question==="find" && ask.text===link) say({{found:{{id,place,link,title:"Ring"}}}});
 else if(ask.question==="look" && ask.artifacts[0].id===id && !ask.artifacts[0].diff) {{
   const reply=JSON.parse(fs.readFileSync({},"utf8"));
+  if(reply.hold) {{
+    const hold=reply.hold;
+    delete reply.hold;
+    fs.writeFileSync(hold,"");
+    while(fs.existsSync(hold)) await new Promise(resolve=>setTimeout(resolve,20));
+  }}
   if(reply.reading) reply.reading={{title:"Ring",link,place,actsAs:"reader",...reply.reading}};
   say({{id,...reply}});
 }} else process.exit(1);
@@ -618,6 +624,11 @@ fn closure_fences_the_reviewer_and_an_old_opening_cannot_finish_its_successor() 
             .rows("SELECT id FROM results WHERE decision='accepted'")
             .is_empty()
     );
+    reply("open", 0, 1);
+    host.refused(
+        &format!("/api/projects/{project}/reviews"),
+        &following(&host.get(&asking(&project, LINK))),
+    );
     reply("open", 1, 3);
     let next = start();
     let next_id = text(&next["id"]);
@@ -632,4 +643,117 @@ fn closure_fences_the_reviewer_and_an_old_opening_cannot_finish_its_successor() 
         host.tap(&path, &tap)["review"]["follow"],
         ended["review"]["follow"]
     );
+}
+
+#[test]
+fn only_the_first_end_counts_and_only_a_prior_acceptance_stands() {
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+    for first in ["manual", "accept", "gone"] {
+        let place = Place::new();
+        let gh = GitHub::new(&place);
+        gh.install(&place);
+        fs::write(gh.copy.join("ring.txt"), "Later").unwrap();
+        let version = gh.push();
+        follow_source(&place);
+        let host = follow_host(&place);
+        let project = host.add_project_with(&place, &json!([]));
+        connect(&host, &project);
+        agree_to_follow(&host);
+        place.script("review","call take_messages {}\ncall finish_phase {\"summary\":\"Read it\",\"gaps\":[],\"review\":\"clear\",\"handled\":\"$ids\"}\nfinish\n");
+        let reply = |value: Value| fs::write(place.path("reply"), value.to_string()).unwrap();
+        let open = json!({"reading":{"version":version,"fields":{"state":"open","reopens":0}}});
+        reply(open.clone());
+        let path = format!("/api/projects/{project}/reviews");
+        let start = host.tap(&path, &following(&host.get(&asking(&project, LINK))));
+        let id = text(&start["id"]);
+        let task = host.until_status(id, "Review", "result");
+        let (accept, body) = decide(&task, "Review", "accept");
+        let end = format!("/api/tasks/{id}/follow/end");
+        let hold = place.path("held");
+        reply(json!({"gone":"Deleted","hold":hold}));
+        let until = Instant::now() + Duration::from_secs(20);
+        while !hold.exists() {
+            assert!(Instant::now() < until, "the direct read never started");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if first == "manual" {
+            host.tap(&end, &json!({}));
+        } else if first == "accept" {
+            host.tap(&accept, &body);
+        }
+        reply(open);
+        fs::remove_file(&hold).unwrap();
+        let outcome = if first == "manual" { "manual" } else { "gone" };
+        let ended = wait_follow(&host, id, "outcome", outcome);
+        host.refused(&end, &json!({}));
+        host.refused(&accept, &body);
+        assert_eq!(ended["stage"], "done");
+        assert_eq!(phase(&ended, "Review")["result"]["summary"], "Read it");
+        assert_eq!(
+            place
+                .rows("SELECT id FROM results WHERE decision='accepted'")
+                .len(),
+            usize::from(first == "accept")
+        );
+        assert_eq!(place.rows("SELECT outcome FROM task_follows"), [outcome]);
+        assert_eq!(place.rows("SELECT phase FROM workers").len(), 1);
+    }
+}
+
+#[test]
+fn a_new_commit_has_only_a_linked_one_off_and_a_changed_reader_needs_permission() {
+    use std::fs;
+    let place = Place::new();
+    let gh = GitHub::new(&place);
+    gh.install(&place);
+    fs::write(gh.copy.join("ring.txt"), "Later").unwrap();
+    let version = gh.push();
+    follow_source(&place);
+    let host = follow_host(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    connect(&host, &project);
+    agree_to_follow(&host);
+    let reply = |account: &str, state: &str, opening: u8| {
+        fs::write(place.path("reply"),json!({"reading":{"version":version,"actsAs":account,"fields":{"state":state,"reopens":opening}}}).to_string()).unwrap()
+    };
+    reply("reader", "open", 0);
+    place.script("review","call take_messages {}\ncall finish_phase {\"summary\":\"Read it\",\"gaps\":[],\"review\":\"clear\",\"handled\":\"$ids\"}\nfinish\n");
+    let path = format!("/api/projects/{project}/reviews");
+    let preview = || host.get(&asking(&project, LINK));
+    let task = host.tap(&path, &following(&preview()));
+    let id = text(&task["id"]);
+    host.until_status(id, "Review", "result");
+    reply("other", "closed", 0);
+    let expired = wait_follow(&host, id, "status", "expired");
+    let renewal = expired["review"]["follow"]["renew"].clone();
+    assert!(renewal.is_string());
+    reply("reader", "open", 0);
+    fs::write(gh.copy.join("ring.txt"), "Tomorrow").unwrap();
+    let next = gh.push();
+    let shown = preview();
+    assert_eq!(shown["followingTask"], id);
+    assert_eq!(shown["version"], next);
+    host.refused(&path, &following(&shown));
+    let one = host.tap(&path, &starting(&shown, &json!([])));
+    assert_eq!(one["review"]["follows"], id);
+    assert!(one["review"].get("follow").is_none());
+    let once = text(&one["id"]);
+    host.until_status(once, "Review", "result");
+    assert_eq!(host.accept(once, "Review", false)["stage"], "done");
+    assert_eq!(host.task(id)["review"]["follow"]["status"], "expired");
+    let check = format!("/api/tasks/{id}/follow/check");
+    host.refused(&check, &json!({}));
+    host.tap(&check, &json!({"renew":renewal}));
+    reply("reader", "closed", 1);
+    wait_follow(&host, id, "status", "reopened");
+    reply("reader", "closed", 0);
+    host.refused(&check, &json!({"renew":renewal}));
+    assert_eq!(
+        place.rows("SELECT task FROM task_follows WHERE ended IS NULL"),
+        [id]
+    );
+    assert_eq!(place.rows("SELECT phase FROM workers").len(), 2);
 }
