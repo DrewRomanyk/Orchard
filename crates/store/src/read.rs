@@ -510,6 +510,7 @@ pub struct PhaseLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSummary {
     pub id: String,
+    pub missed_replies: BTreeMap<i64, String>,
     /// See [`TaskLine::short_name`].
     pub short_name: String,
     pub project: String,
@@ -2783,6 +2784,7 @@ pub(crate) async fn summaries(
     let mut members = members(tx, space).await?;
     let priorities = Priorities::read(tx, space).await?;
     let mut phases = phase_summaries(tx, space, task, &look).await?;
+    let mut missed = crate::review_requests::missed_replies(tx, space, task).await?;
     let mut off = optional::off(tx, space, task).await?;
     let mut designing = briefs::read(tx, space, task).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
@@ -2803,6 +2805,7 @@ pub(crate) async fn summaries(
         let initiative = members.remove(&id);
         let project: String = row.try_get("project")?;
         Ok(TaskSummary {
+            missed_replies: missed.remove(&id).unwrap_or_default(),
             ranked: priorities.of_task(&id, initiative.as_deref(), &project),
             project,
             short_name: row.try_get("short_name")?,

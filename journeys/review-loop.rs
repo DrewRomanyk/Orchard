@@ -711,6 +711,134 @@ fn the_repaired_commit_needs_its_own_review_and_stopping_cancels_the_repeat() {
     }
 }
 
+#[test]
+fn each_repair_gets_its_own_review_and_reply_until_the_last_round() {
+    review_permissions(Some(true), Some("later_rounds"));
+}
+
+#[test]
+fn an_outdated_line_cannot_start_a_repair() {
+    review_permissions(Some(true), Some("outdated"));
+}
+
+#[test]
+fn a_review_before_the_builder_is_not_repeated_for_its_repair() {
+    review_permissions(Some(true), Some("before"));
+}
+
+#[test]
+fn neither_position_of_review_allows_a_draft_without_permission() {
+    for order in ["before_no_draft", "later_no_draft"] {
+        review_permissions(None, Some(order));
+    }
+}
+
+#[test]
+fn a_changed_request_after_the_repair_leaves_a_reason_instead_of_a_reply() {
+    for why in ["resolved", "edited", "deleted", "closed", "ended"] {
+        review_permissions(Some(true), Some(&format!("owed_{why}")));
+    }
+}
+
+fn more_rounds(
+    orchard: Orchard,
+    place: &Place,
+    service: &Service,
+    task: &str,
+    sent_work: &Value,
+    program: &std::path::Path,
+) {
+    let mut orchard = orchard;
+    let mut head = sent_work["commit"].clone();
+    let change = format!("/api/artifacts/{}", text(&sent_work["artifactId"]));
+    place.script("review-request",r#"
+call get_brief {}
+call assess_review {"assessments":[{"number":1,"opinion":"inside","words":"Check the alarm again."}]}
+finish
+"#);
+    for round in 2..=4 {
+        let line = format!("line-{}", round + 2);
+        service.change(|now| now["conversations"][0]["resolved"] = true.into());
+        look(&orchard, &change);
+        service.change(|now| {
+            now["comments"].as_array_mut().unwrap().push(json!({
+                "id":line,"type":"line_comment","by":{"id":"github.com/102","name":"Sam"},
+                "text":format!("Please check alarm {round}."),"about":head,"where":"quiet.txt:1"
+            }));
+            let thread = &mut now["conversations"][0];
+            thread["resolved"] = false.into();
+            thread["comments"].as_array_mut().unwrap().push(json!(line));
+            thread["request"] = json!({"entry":line,"writer":"github.com/102","viewer":"github.com/12",
+                "updated":format!("2026-02-01T1{round}:05:00Z")});
+        });
+        look(&orchard, &change);
+        orchard.stop();
+        place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+        place.script(
+            "implement",
+            &format!(
+                r#"
+call get_brief {{}}
+call take_messages {{}}
+write quiet.txt At night alarm {round} rings.
+call finish_phase {{"summary":"Checked the alarm","gaps":[],"handled":["$id"]}}
+finish
+"#
+            ),
+        );
+        orchard = Orchard::start_build(program, place, None);
+        if round == 4 {
+            until("the fourth request stays with the owner", || {
+                place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-0'")
+                    == Some(1)
+            });
+            assert_eq!(
+                place.rows("SELECT reason FROM review_referrals WHERE thread='thread-0'"),
+                ["The conversation reached its last round."]
+            );
+            assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(3));
+            assert_eq!(place.number("SELECT count(*) FROM review_repairs"), Some(3));
+            assert_eq!(service.questions("act").len(), 3);
+            return;
+        }
+        until("a new reservation or the reason for refusing it", || {
+            place.number("SELECT count(*) FROM review_repairs") == Some(round)
+                || place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-0'")
+                    == Some(1)
+        });
+        assert_eq!(
+            place.number("SELECT count(*) FROM review_repairs"),
+            Some(round),
+            "{:?}",
+            place.rows("SELECT reason FROM review_referrals")
+        );
+        let page = orchard.until_status(task, STEP, "result");
+        assert_eq!(phase(&page, STEP)["run"]["generation"], round + 1);
+        let next = sent(&orchard, service, task);
+        assert_ne!(next["commit"], head);
+        head = next["commit"].clone();
+        look(&orchard, &change);
+        assert_eq!(
+            orchard.task(task)["artifacts"][0]["conversations"][0]["outdated"],
+            true
+        );
+        orchard.accept(task, STEP, true);
+        let read = orchard.until_status(task, "Review", "result");
+        assert_eq!(phase(&read, "Review")["run"]["generation"], round + 1);
+        assert_eq!(phase(&read, "Review")["result"]["commit"], next["work"]);
+        assert_eq!(service.questions("act").len() as i64, round - 1);
+        orchard.accept(task, "Review", true);
+        look(&orchard, &change);
+        until("an answer for this repair", || {
+            service.questions("act").len() as i64 == round
+        });
+        let answers = service.questions("act");
+        let last = answers.last().unwrap();
+        assert_eq!(last["input"]["comment"], line);
+        assert!(text(&last["input"]["text"]).contains(text(&head)));
+    }
+}
+
 fn merge_tap(place: &Place, artifact: &str, version: &str, allowed: bool) {
     use orchard_store::{ActionWords, NewAction, OfKind, Refusal, Store, Tap, Tapped};
     let database = place.data().join("private/orchard.db");
@@ -1113,13 +1241,31 @@ fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let workflow = one_step(&place);
     let later = stop.and_then(|s| s.strip_prefix("later_"));
     let repeat = later.is_some() || matches!(stop, Some("again" | "end"));
+    let before = matches!(stop, Some("before" | "before_no_draft"));
+    let no_draft = stop.is_some_and(|s| s.ends_with("no_draft"));
     let stop = later.or(stop);
-    if repeat {
+    if repeat || before {
         let file = place.path("packs/loop/workflows/build/workflow.json");
         let mut flow: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         flow["phases"].as_array_mut().unwrap().push(json!({"name":"Read","steps":[{
             "name":"Review","purpose":"Check it.","proof":"A word.","readOnly":true,"review":true,"skills":[]
         }]}));
+        if before {
+            let phases = flow["phases"].as_array_mut().unwrap();
+            phases.reverse();
+            phases.insert(0, json!({"name":"First","steps":[{
+                "name":"Prepare","purpose":"Begin.","proof":"A file.","readOnly":false,"skills":[]
+            }]}));
+            place.script(
+                "prepare",
+                r#"
+call get_brief {}
+write initial.txt Begin
+call finish_phase {"summary":"Ready","gaps":[]}
+finish
+"#,
+            );
+        }
         fs::write(file, flow.to_string()).unwrap();
         place.script(
             "review",
@@ -1165,6 +1311,8 @@ finish
         _ => None,
     };
     let repair = reset
+        || before
+        || stop.is_some_and(|s| s.starts_with("owed_") || s == "outdated")
         || wait.is_some()
         || manual
         || question
@@ -1193,7 +1341,7 @@ finish
                         Some("unchanged") => "",
                         Some("stopped") => "finish",
                         _ if interrupt_repair.is_some() => "hang",
-                        _ => "append quiet.txt An alarm still does.",
+                        _ => "write quiet.txt At night an alarm still rings.",
                     },
                 )
                 .replace(
@@ -1296,6 +1444,8 @@ finish
     yes["drafts"] = json!({"says":may["says"],"shown":may["shown"]});
     if repeat {
         yes["startsItself"]["phases"] = json!(seen_phases(&view, &[STEP, "Review"]));
+    } else if before {
+        yes["startsItself"]["phases"] = json!(seen_phases(&view, &["Prepare", "Review", STEP]));
     }
     yes["reviews"] = json!({"phaseId":phase(&view,STEP)["id"],"accountId":STAND_IN,"reviewers":["github.com/102"],"starts":2,"rounds":3,"answer":true});
     let approve = format!("/api/tasks/{task}/approve");
@@ -1322,14 +1472,38 @@ finish
     } else {
         yes.as_object_mut().unwrap().remove("reviews");
     }
-    if repair && stop != Some("read_only") {
+    if no_draft {
+        yes.as_object_mut().unwrap().remove("drafts");
+    } else if repair && stop != Some("read_only") {
         yes["reviews"]["repair"] = true.into();
         yes["startsItself"]["tries"] = 0.into();
         orchard.refused(&approve, &yes);
         yes["startsItself"]["tries"] = 1.into();
+        if stop == Some("rounds") {
+            yes["reviews"]["starts"] = 4.into();
+            yes["startsItself"]["tries"] = 3.into();
+        }
     }
     orchard.tap(&approve, &yes);
+    if before {
+        for step in ["Prepare", "Review"] {
+            orchard.until_status(&task, step, "result");
+            orchard.accept(&task, step, true);
+        }
+    }
     orchard.until_status(&task, STEP, "result");
+    if no_draft {
+        orchard.accept(&task, STEP, true);
+        if repeat {
+            orchard.until_status(&task, "Review", "result");
+            orchard.accept(&task, "Review", true);
+        }
+        assert!(orchard.task(&task).get("drafts").is_none());
+        assert_eq!(place.number("SELECT count(*) FROM sendings"), Some(0));
+        assert_eq!(place.number("SELECT count(*) FROM review_rights"), Some(0));
+        assert!(service.questions("act").is_empty());
+        return;
+    }
     let first = sent(&orchard, &service, &task);
     let change = format!("/api/artifacts/{}", text(&first["artifactId"]));
     look(&orchard, &change);
@@ -1369,9 +1543,26 @@ finish
             }));
         }
     });
+    if stop == Some("outdated") {
+        service.change(|now| {
+            for thread in now["conversations"].as_array_mut().unwrap() {
+                thread["outdated"] = true.into();
+            }
+        });
+    }
     look(&orchard, &change);
     look(&orchard, &change);
     assert_eq!(place.number("SELECT count(*) FROM review_batches"), Some(0));
+    if stop == Some("outdated") {
+        assert_eq!(
+            orchard.task(&task)["artifacts"][0]["conversations"][0]["outdated"],
+            true
+        );
+        orchard.stop();
+        place.sql("UPDATE artifact_news SET at=at-60000 WHERE sort='line_comment'");
+        assert!(next_reviews(&place, &task).is_empty());
+        return;
+    }
     if stop == Some("sign_out") {
         use orchard_store::{SignIn, Store};
         orchard.stop();
@@ -1972,11 +2163,17 @@ finish
             return;
         }
         orchard.until_status(&task, STEP, "result");
+        if before {
+            assert_eq!(
+                place.rows("SELECT p.name FROM results r JOIN phases p ON p.id=r.phase WHERE r.decision='accepted' AND NOT r.superseded ORDER BY p.position"),
+                ["Prepare", "Review"]
+            );
+        }
         assert_eq!(
             place.number(
                 "SELECT count(*) FROM results WHERE decision='accepted' AND NOT superseded"
             ),
-            Some(0)
+            Some(if before { 2 } else { 0 })
         );
         if stop == Some("unchanged") {
             let state = orchard.task(&task);
@@ -1989,18 +2186,67 @@ finish
         assert_ne!(second["commit"], first["commit"]);
         assert_eq!(second["artifactId"], first["artifactId"]);
         look(&orchard, &change);
+        assert_eq!(
+            orchard.task(&task)["artifacts"][0]["conversations"][0]["outdated"],
+            true
+        );
         assert!(service.questions("act").is_empty());
         if stop == Some("repair") {
             let page = orchard.until(&task, STEP, checks_ended);
             review_rows(&page, &[]);
             review_effects(&page, &REVIEW_ACTIONS[..2]);
         }
-        if stop == Some("end") {
+        if matches!(stop, Some("end" | "owed_ended")) {
             let now = orchard.task(&task);
             orchard.tap(
                 &format!("/api/tasks/{task}/end-drafts"),
                 &json!({"number":now["drafts"]["number"],"reviewsOnly":true}),
             );
+        }
+        if let Some(reason) = stop.and_then(|s| s.strip_prefix("owed_")) {
+            match reason {
+                "edited" => {
+                    service.change(|now| now["comments"][0]["text"] = "Another question".into())
+                }
+                "deleted" => service.change(|now| {
+                    now["comments"].as_array_mut().unwrap().remove(0);
+                }),
+                "resolved" => {
+                    service.change(|now| now["conversations"][0]["resolved"] = true.into())
+                }
+                "closed" => {
+                    let all = service.folder.join("all");
+                    let mut changes: Value =
+                        serde_json::from_slice(&fs::read(&all).unwrap()).unwrap();
+                    changes[0]["state"] = "closed".into();
+                    let new = all.with_extension("new");
+                    fs::write(&new, changes.to_string()).unwrap();
+                    fs::rename(new, all).unwrap();
+                }
+                "ended" => {}
+                _ => unreachable!(),
+            }
+            look(&orchard, &change);
+            orchard.accept(&task, STEP, true);
+            let page = orchard.task(&task);
+            let why = &page["reviewRepairs"][0]["why"];
+            assert!(
+                why.as_str().is_some_and(|w| w.starts_with("No reply sent")),
+                "{reason}: {why}"
+            );
+            let inbox = orchard.get("/api/inbox");
+            assert!(
+                inbox["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["taskId"] == task && i["detail"] == *why),
+                "{inbox}"
+            );
+            orchard.stop();
+            assert!(next_reviews(&place, &task).is_empty());
+            assert!(service.questions("act").is_empty());
+            return;
         }
         orchard.accept(&task, STEP, true);
         look(&orchard, &change);
@@ -2045,6 +2291,16 @@ finish
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0]["input"]["comment"], "line-0");
         assert!(text(&answers[0]["input"]["text"]).contains(text(&second["commit"])));
+        if before {
+            assert_eq!(
+                phase(&orchard.task(&task), "Review")["run"]["generation"],
+                1
+            );
+        }
+        if stop == Some("rounds") {
+            more_rounds(orchard, &place, &service, &task, &second, &program);
+            return;
+        }
         if stop == Some("two") {
             let page = orchard.task(&task);
             assert!(

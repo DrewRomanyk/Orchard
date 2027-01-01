@@ -7,7 +7,7 @@ use orchard_core::review_requests::Opinion;
 pub use repair::RepairHistory;
 pub(crate) use repair::{
     Carry, Permission, Scope, after_budget, carried, carry_repair, changing, changing_after,
-    merging, needs_acceptance, recheck, repair_stop, standing,
+    merging, missed_replies, needs_acceptance, recheck, repair_stop, standing,
 };
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -323,7 +323,7 @@ pub struct PendingReview {
     pub comments: Vec<(String, String)>,
     pub words: Option<String>,
     pub next: Next,
-    repaired: bool,
+    pub repaired: bool,
     reader: Option<String>,
     action: Option<String>,
     reading: i64,
@@ -410,7 +410,7 @@ async fn current(
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch
             LEFT JOIN artifact_actions x ON x.space=q.space AND x.id=q.action
             LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
-            WHERE q.space=? AND b.allowed_by=? AND q.thread=?")
+            WHERE q.space=?1 AND b.allowed_by=?2 AND q.thread=?3")
             .bind(space).bind(permission).bind(&thread).bind(row.try_get::<i64,_>("seq")?).fetch_one(&mut *tx).await?;
         let link: String = row.try_get("link")?;
         let result: String = row.try_get("result")?;

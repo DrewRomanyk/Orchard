@@ -3589,7 +3589,12 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             ..item(task)
         })
     }));
-    if matches!(task.plan.stage, Stage::OnItsWay | Stage::Done) {
+    if let Some((_, why)) = task.missed_replies.last_key_value() {
+        items.push(InboxItem {
+            detail: why.clone(),
+            ..item(task)
+        });
+    } else if matches!(task.plan.stage, Stage::OnItsWay | Stage::Done) {
         let without = without(task);
         items.push(InboxItem {
             detail: if without.is_empty() {

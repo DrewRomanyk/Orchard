@@ -257,9 +257,10 @@ function drafts(pr, known) {
 
 // The association on a comment can outlive write access. Only the review supplies the current
 // permission, and only for its own author. Compare the stable IDs, never a display name.
-export function requestOn(host, thread, viewer) {
+export function requestOn(host, thread, viewer, afterRepair = false) {
   if (!Number.isSafeInteger(viewer?.databaseId) || viewer.databaseId <= 0) return;
-  if (thread.isResolved !== false || thread.isOutdated !== false || thread.comments.pageInfo.hasPreviousPage !== false) return;
+  if (thread.isResolved !== false || thread.comments.pageInfo.hasPreviousPage !== false) return;
+  if (thread.isOutdated !== false && !(afterRepair && thread.isOutdated === true)) return;
   const comment = thread.comments.nodes.findLast(({ state }) => state !== "PENDING");
   const review = comment?.pullRequestReview;
   const by = comment?.author;
@@ -319,6 +320,8 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     conversations: threads.map((thread) => ({
       id: thread.id, partial: thread.comments.pageInfo.hasPreviousPage,
       request: requestOn(host, thread, viewer),
+      // Only a repair already reserved for this exact comment can use the old line.
+      earlierRequest: thread.isOutdated === true ? requestOn(host, thread, viewer, true) : undefined,
       file: thread.path, line: thread.line, resolved: thread.isResolved, outdated: thread.isOutdated,
       comments: thread.comments.nodes.filter(({ state }) => state !== "PENDING").map(({ fullDatabaseId }) => `line-${fullDatabaseId}`),
     })).sort((one, other) => one.resolved - other.resolved),
@@ -340,6 +343,7 @@ export async function look(host, id, room, follow = [], settings, checkHold, why
     if (comments.length !== talk.comments.length) {
       talk.partial = true;
       delete talk.request;
+      delete talk.earlierRequest;
       talk.comments = comments;
     }
   }

@@ -1584,7 +1584,11 @@ async fn select(
         let used: i64 = row.try_get("used")?;
         for step in phases {
             use crate::review_requests::{Permission, Scope, standing};
-            if let Some(seq) = step.try_get::<Option<i64>, _>("recheck")?
+            // A completed Review is part of the history the next repair needs.
+            // Only an outstanding start spends the earlier request's permission.
+            let started: bool = step.try_get("begun")?;
+            if !started
+                && let Some(seq) = step.try_get::<Option<i64>, _>("recheck")?
                 && standing(tx, space, Scope::Request(seq)).await? != Permission::Live
             {
                 continue;
@@ -1619,7 +1623,6 @@ async fn select(
                     },
                 );
             }
-            let started: bool = step.try_get("begun")?;
             let needs_model = agents
                 .get(&phase.id)
                 .is_some_and(|a| a.same_model && a.asks.model.is_none());

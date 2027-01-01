@@ -390,7 +390,7 @@ impl Orchard {
         let proof = serde_json::json!({
             "thread":one.thread,"writer":one.writer,"updated":one.updated,"viewer":one.posting,
             "account":one.viewer,"repository":one.repository,"base":one.base,"branch":one.branch,
-            "comments":one.comments,
+            "comments":one.comments, "repaired":one.repaired,
         });
         kind.settings
             .insert("orchardReview".into(), Value::Text(proof.to_string()));

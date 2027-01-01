@@ -261,6 +261,7 @@ pub(super) async fn checked(
 }
 
 pub struct RepairHistory {
+    pub seq: i64,
     pub previous: String,
     pub taken_over: bool,
     pub phase: String,
@@ -443,9 +444,10 @@ pub(crate) async fn standing(
           AND NOT EXISTS(SELECT 1 FROM left_out WHERE space=a.space AND task=a.task AND at>=a.at) AS current,
         d.id IS NULL OR d.gone OR d.fields->>'state' IS NOT 'open' OR d.fields->>'draft' IS NOT 1 AS closed,
         c.value->>'resolved' IS 1 AS resolved,
-        c.value IS NULL OR c.value->>'$.request.updated' IS NOT q.updated OR c.value->>'outdated' IS NOT 0
-          OR c.value->>'partial' IS NOT 0 OR c.value->>'$.request.entry' IS NOT n.entry
-          OR c.value->>'$.request.writer' IS NOT n.by_id OR c.value->>'$.request.viewer' IS NOT g.binds->>'account'
+        c.value IS NULL OR proof.value->>'updated' IS NOT q.updated
+          OR c.value->>'partial' IS NOT 0 OR proof.value->>'entry' IS NOT n.entry
+          OR proof.value->>'writer' IS NOT n.by_id OR proof.value->>'viewer' IS NOT g.binds->>'account'
+          OR c.value->>'$.comments[#-1]' IS NOT n.entry
           OR NOT EXISTS(SELECT 1 FROM artifact_entries e WHERE e.space=n.space AND e.artifact=n.artifact
             AND e.id=n.entry AND e.here AND e.by_id=n.by_id AND e.text=n.text AND e.reply_to IS n.reply_to)
           OR EXISTS(SELECT 1 FROM artifact_news u WHERE u.space=n.space AND u.artifact=n.artifact AND u.entry=n.entry AND u.seq>n.seq) AS edited,
@@ -475,6 +477,8 @@ pub(crate) async fn standing(
         LEFT JOIN artifacts d ON d.space=s.space AND d.id=s.artifact
         LEFT JOIN artifact_news n ON n.space=q.space AND n.seq=q.seq
         LEFT JOIN json_each(iif(json_valid(d.data),d.data,'{}'),'$.conversations') c ON c.value->>'id'=q.thread
+        LEFT JOIN json_each(c.value) proof ON proof.type='object'
+          AND proof.key=CASE c.value->>'outdated' WHEN 0 THEN 'request' WHEN 1 THEN 'earlierRequest' END
         WHERE a.space=?1 AND a.number=coalesce(?2,b.allowed_by)"))
         .bind(space).bind(grant).bind(seq).fetch_optional(&mut *tx).await?;
     let changed = Stopped("The review request or its permission changed.");
@@ -591,9 +595,46 @@ async fn authorized(
         && may_start(tx, &worker.space, &one, policy).await?)
 }
 
+/// A reply belongs to one request. The acceptance alone does not say that it
+/// went out, and a later repair must never inherit that request's reason.
+pub(crate) async fn missed_replies(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, std::collections::BTreeMap<i64, String>>> {
+    let owed: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT a.task,f.seq FROM review_repairs f
+         JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
+         JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+         JOIN review_rights a ON a.number=b.allowed_by AND a.answer
+         JOIN results old ON old.space=f.space AND old.id=b.result
+         JOIN results made ON made.space=f.space AND made.phase=f.phase AND made.generation=f.generation
+         WHERE f.space=?1 AND (?2 IS NULL OR a.task=?2)
+           AND made.decision='accepted' AND NOT made.superseded AND made.files<>old.files
+           AND f.action IS NULL AND q.action IS NULL",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut missed = std::collections::BTreeMap::new();
+    for (task, seq) in owed {
+        let why = match standing(tx, space, Scope::Request(seq)).await? {
+            Permission::Live => continue,
+            Permission::Owner => "You took over the repair.",
+            Permission::Stopped(why) => why,
+        };
+        missed
+            .entry(task)
+            .or_insert_with(std::collections::BTreeMap::new)
+            .insert(seq, format!("No reply sent — {why}"));
+    }
+    Ok(missed)
+}
+
 impl Store {
     pub async fn repair_history(&self, space: &str, task: &str) -> Result<Vec<RepairHistory>> {
-        let rows=sqlx::query("SELECT f.phase,f.generation,b.result AS previous,f.taken_over,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
+        let rows=sqlx::query("SELECT f.seq,f.phase,f.generation,b.result AS previous,f.taken_over,b.head, f.attempt, old.decided_at, d.role='owner' AS owner,
           coalesce(n.by_name,n.by_id) AS writer, n.text, a.version AS draft,
           CASE WHEN f.taken_over THEN 'Repair set aside'
                WHEN w.state='active' THEN 'Changing the work'
@@ -619,6 +660,7 @@ impl Store {
         rows.into_iter()
             .map(|r| {
                 Ok(RepairHistory {
+                    seq: r.try_get("seq")?,
                     previous: r.try_get("previous")?,
                     taken_over: r.try_get("taken_over")?,
                     phase: r.try_get("phase")?,
@@ -1025,6 +1067,8 @@ mod tests {
                         ".repair_artifact(",
                         ".begin_review_repair(",
                         ".repair_history(",
+                        "::missed_replies(",
+                        ".missed_replies",
                         ".leave_repair(",
                         ".pending_reviews(",
                         ".send_review_answer(",
@@ -1060,6 +1104,8 @@ mod tests {
             ("store/review_repairs::repair_still_allowed", "authorized("),
             ("store/review_repairs::authorized", "recheck("),
             ("store/review_repairs::repair_stop", "standing("),
+            ("store/review_repairs::missed_replies", "standing("),
+            ("store/read::summaries", "::missed_replies("),
             ("store/approval::review_rules", "standing("),
             ("store/beforehand::select", "standing("),
             ("store/beforehand::start_approved", "::recheck("),
@@ -1131,6 +1177,7 @@ mod tests {
             "host/orchard/artifacts::review_conversations",
             "host/orchard/owner::read_full_task",
             "host/orchard/show::phase_item",
+            "host/orchard/show::about",
             "host/orchard/show::task",
             "host/types::words",
         ] {

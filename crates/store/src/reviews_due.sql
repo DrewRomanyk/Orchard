@@ -9,7 +9,7 @@ SELECT payer.budget, (SELECT waiting FROM review_referrals o WHERE o.space=a.spa
     s.id AS sending, s.commit_id, r.id AS result, l.id AS link, d.id AS artifact, d.digest, d.theirs,
     d.reading, d.data->>'account' AS viewer, n.seq, n.entry, n.by_id, max(n.at) OVER (PARTITION BY a.number,s.id) AS at, d.read_at, r.generation AS built, r.files AS built_files,
     g.binds->>'account' AS posting, g.binds->>'base' AS base, s.branch, g.binds->>'repository' AS repository,
-    c.value->>'id' AS thread, c.value->>'$.request.updated' AS updated, c.value->'comments' AS entries,
+    c.value->>'id' AS thread, proof.value->>'updated' AS updated, c.value->'comments' AS entries,
     q.batch, q.opinion, q.words, q.updated AS was, q.conversation, coalesce(q.action,repaired.action) AS action, x.state AS sent,
     w.state='active' AS active, b.head AS read_head, b.result AS read_result, b.link AS read_link,
     b.sending AS read_sending, b.phase AS reader, b.generation,
@@ -38,12 +38,14 @@ JOIN artifacts d ON d.space=s.space AND d.id=s.artifact AND d.version=s.commit_i
     AND NOT d.gone AND d.why IS NULL AND d.kept=d.looks AND d.hold IN ('none','no')
     AND d.read_at IS NOT NULL AND json_valid(d.data) AND d.data->>'account' IS NOT NULL
 JOIN artifact_links l ON l.space=d.space AND l.artifact=d.id AND l.task=a.task AND l.confirmed AND l.ended IS NULL
-JOIN json_each(d.data,'$.conversations') c ON c.value->>'resolved'=0 AND c.value->>'outdated'=0
-    AND c.value->>'partial'=0 AND c.value->>'id'<>'' AND c.value->>'$.request.updated'<>''
-    AND c.value->>'$.request.viewer'=g.binds->>'account'
+JOIN json_each(d.data,'$.conversations') c ON c.value->>'resolved'=0
+    AND c.value->>'partial'=0 AND c.value->>'id'<>''
+JOIN json_each(c.value) proof ON proof.type='object'
+    AND proof.key=CASE c.value->>'outdated' WHEN 0 THEN 'request' WHEN 1 THEN 'earlierRequest' END
+    AND proof.value->>'updated'<>'' AND proof.value->>'viewer'=g.binds->>'account'
 JOIN artifact_news n ON n.space=d.space AND n.artifact=d.id AND n.sort='line_comment' AND NOT n.older AND n.action IS NULL
-    AND n.entry=c.value->>'$.request.entry' AND n.entry=c.value->>'$.comments[#-1]'
-    AND n.by_id=c.value->>'$.request.writer' AND n.by_id<>g.binds->>'account'
+    AND n.entry=proof.value->>'entry' AND n.entry=c.value->>'$.comments[#-1]'
+    AND n.by_id=proof.value->>'writer' AND n.by_id<>g.binds->>'account'
 JOIN artifact_entries e ON e.space=n.space AND e.artifact=n.artifact AND e.id=n.entry
     AND e.here AND e.sort=n.sort AND e.by_id=n.by_id AND e.text=n.text AND e.reply_to IS n.reply_to
 JOIN news_people u ON u.space=d.space AND u.kind=d.kind AND u.person=n.by_id AND NOT u.everyone AND n.seq>u.since
@@ -53,6 +55,7 @@ LEFT JOIN workers w ON w.space=b.space AND w.phase=b.phase AND w.generation=b.ge
 LEFT JOIN review_repairs repaired ON repaired.space=q.space AND repaired.seq=q.seq
 LEFT JOIN artifact_actions x ON x.space=q.space AND x.id=coalesce(q.action,repaired.action)
 WHERE a.space=?1 AND a.ended IS NULL AND (?2 IS NULL OR a.task=?2)
+AND (c.value->>'outdated'=0 OR repaired.seq IS NOT NULL)
 AND (q.seq IS NULL OR (b.allowed_by=a.number AND q.thread=c.value->>'id'))
 AND (
     -- A repair worker may still be waiting for room. Only the exact retired result and

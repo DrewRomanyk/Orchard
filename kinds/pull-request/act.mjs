@@ -93,7 +93,7 @@ async function conversation(host, proof) {
 
 async function stillWaiting(host, pr, entry, root, proof) {
   const { thread, viewer, comments } = await conversation(host, proof);
-  const request = requestOn(host, thread, viewer);
+  const request = requestOn(host, thread, viewer, proof.repaired === true);
   const current = comments.at(-1)?.pullRequest;
   if (!request || request.entry !== entry || request.writer !== proof.writer || request.updated !== proof.updated
     || current?.id !== pr.id || current.state !== "OPEN" || !current.isDraft || current.headRefOid !== pr.headRefOid

@@ -1318,7 +1318,7 @@ impl Orchard {
                 .map(|one| entry(known, &artifact.version, one))
                 .collect();
             let note = notes.iter().find(|one| one.thread == thread.id);
-            let needs = open && !thread.resolved && !thread.outdated;
+            let needs = open && !thread.resolved;
             // The receipt answers one comment. Another question on the same line can still be open.
             let last = thread.comments.last();
             let current = note.filter(|one| {

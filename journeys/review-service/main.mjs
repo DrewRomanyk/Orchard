@@ -21,8 +21,21 @@ const link = ({ number }) => `https://${place}/pull/${number}`;
 const change = (id) => read("all").find(({ number }) => id === `change-${number}`);
 
 function reading(one, version) {
-  const { checks, approvals, comments, stale, conversations, sums, cut } = read("reviews.json");
+  const { checks, approvals, comments, stale, conversations, sums, cut, repository } = read("reviews.json");
   const entries = comments.filter(({ about }) => !stale || about === stale);
+  // A repair replaces the line it was asked to change. GitHub keeps the
+  // conversation and its author, but no longer points at a current line.
+  for (const thread of conversations ?? []) {
+    const comment = entries.find(({ id }) => id === thread.comments.at(-1));
+    if (comment?.where === "quiet.txt:1" && comment.about !== version) {
+      const first = (commit) => execFileSync("git", ["--git-dir", repository, "show", `${commit}:quiet.txt`], { encoding: "utf8" }).split("\n")[0];
+      if (first(comment.about) !== first(version)) thread.outdated = true;
+    }
+    if (thread.outdated && thread.request) {
+      thread.earlierRequest = thread.request;
+      delete thread.request;
+    }
+  }
   const its = { checks: checks[version] ?? "waiting", approvals: (approvals[version] ?? []).length };
   const state = one.merged_at ? "merged" : one.state;
   const merge = state === "open" && !one.draft && its.checks === "passed" && its.approvals > 0 ? "ready" : "not_allowed_yet";

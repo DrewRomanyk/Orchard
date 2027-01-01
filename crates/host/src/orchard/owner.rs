@@ -932,7 +932,12 @@ impl Orchard {
                             save: p.save.as_ref().map_or(0, |s| s.number),
                         });
                     ReviewRepair {
-                        why: step.and_then(|p| p.repair_stop).map(str::to_owned),
+                        why: view
+                            .summary
+                            .missed_replies
+                            .get(&one.seq)
+                            .cloned()
+                            .or_else(|| step.and_then(|p| p.repair_stop).map(str::to_owned)),
                         earlier,
                         accepted_at: one.accepted_at,
                         owner: one.owner,

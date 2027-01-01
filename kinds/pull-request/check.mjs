@@ -583,6 +583,12 @@ assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name 
     return reading.data.conversations.find(({ id }) => id === thread.id)?.request;
   }
   assert.deepEqual(await request(), { viewer: "github.com/101", entry: "line-501", writer: "github.com/102", updated: comment.updatedAt });
+  thread.isOutdated = true;
+  const [{ reading }] = await play(step);
+  const earlier = reading.data.conversations.find(({ id }) => id === thread.id);
+  assert.equal(earlier.request, undefined);
+  assert.deepEqual(earlier.earlierRequest, { viewer: "github.com/101", entry: "line-501", writer: "github.com/102", updated: comment.updatedAt });
+  thread.isOutdated = false;
   for (const [item, field, changed] of [
     [comment.pullRequestReview, "authorCanPushToRepository", false],
     [comment.pullRequestReview.author, "databaseId", 103],
@@ -784,6 +790,20 @@ console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.
   Object.assign(post.body, { in_reply_to_id: 501, body: post.sends.body, user: { id: viewer.databaseId } });
   step.outside.splice(2, 0, readThread, labels);
   assert.deepEqual(await play(step), step.answers);
+  const repair = { ...step.ask, settings: { ...step.ask.settings, orchardReview: JSON.stringify({ ...JSON.parse(step.ask.settings.orchardReview), repaired: true }) } };
+  thread.isOutdated = true;
+  assert.deepEqual(await play({ ...step, ask: repair }), step.answers);
+  for (const [item, field, other] of [
+    [thread, "isResolved", true], [nodes[1], "body", "Edited"], [nodes[1], "updatedAt", "later"],
+    [review, "authorCanPushToRepository", false], [viewer, "databaseId", 105],
+  ]) {
+    const was = item[field];
+    item[field] = other;
+    const [answer] = await play({ ask: repair, outside: step.outside.slice(0, 3) });
+    assert(answer.refused, field);
+    item[field] = was;
+  }
+  thread.isOutdated = false;
   for (const [item, field, other] of [
     [pr, "isDraft", false], [pr, "state", "MERGED"], [pr, "baseRefName", "other"], [pr, "headRefName", "other"],
     [thread, "isResolved", true], [thread, "isOutdated", true], [nodes[1], "body", "Edited"],
