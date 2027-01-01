@@ -3,6 +3,7 @@
 //! A later look at the source can still stop an action.
 
 use orchard_core::{
+    artifact::No,
     merging::confirmed::Step,
     rollout::{WaitFor, percent},
 };
@@ -33,6 +34,7 @@ impl Orchard {
                 })
             })
             .collect();
+        let mut reader_waits = std::collections::BTreeMap::new();
         let of = store::RolloutsOf::Project(&project.id);
         for one in self.store.rollouts_there(SPACE, of).await? {
             if project
@@ -59,11 +61,26 @@ impl Orchard {
             if let Some(logs) = &one.logs
                 && let Ok(account) = self.account(&logs.agent.account).await
                 && self
-                    .reader_known_to_fit(&account, &logs.agent.asks)
+                    .is_known_to_have(&account, &logs.agent.asks)
                     .await
                     .is_ok()
             {
-                reader = Some(self.reader_policy(&account));
+                let mut policy = self.tools.policy(&account);
+                let mut waits = vec![];
+                if self.tools.awaiting_sign_in(&account.id) {
+                    policy.provider_allowed = true;
+                    waits.push("Orchard can confirm the sign-in".to_string());
+                }
+                if let Some(percent) = super::limits::keeps(&account).percent
+                    && self.known_to_be_kept(&account).await?.is_some()
+                {
+                    waits.push(format!("it can leave the {percent}% you keep"));
+                }
+                if self.take_room(0).is_err() {
+                    waits.push("there is room on the disk".to_string());
+                }
+                reader_waits.insert(one.id.clone(), waits);
+                reader = Some(policy);
             }
             place.flags.push(store::PauseFlag {
                 id: one.id,
@@ -95,15 +112,24 @@ impl Orchard {
         }
         let find = |id: &str| artifacts.iter().find(|one| one.id == id);
         for (id, one) in then.rules {
-            if one.may.is_err() || !one.without_owner() {
+            if !one.without_owner() {
                 continue;
             }
+            let when = match one.may {
+                Ok(_) => "",
+                Err(No::Pause | No::TooSoon) => " when its next try is due",
+                Err(No::AtWork) => " once the current run ends",
+                Err(_) => continue,
+            };
             if let Some(there) = find(&id)
                 && let Some(known) = all.named(&there.kind)
                 && let Some(action) = known.action_at(there, &one.rule.action)
                 && action.impossible(&one.fields).is_none()
             {
-                let says = format!("Orchard can run “{}” on “{}”.", action.title, there.title);
+                let says = format!(
+                    "Orchard can run “{}” on “{}”{when}.",
+                    action.title, there.title
+                );
                 add(id, one.rule.action, one.task, says);
             }
         }
@@ -140,10 +166,22 @@ impl Orchard {
                     one.title
                 )
             };
-            if one.reader_limited {
-                says.push_str(" An agent can read the logs once its limit resets.");
-            } else if one.reads {
-                says.push_str(" An agent can read the logs before that step.");
+            if one.reads {
+                let mut waits = reader_waits.remove(&one.id).unwrap_or_default();
+                if one.reader_limited {
+                    waits.push("its limit resets".into());
+                }
+                if one.reader_busy {
+                    waits.push("Orchard confirms the previous reader stopped".into());
+                }
+                if waits.is_empty() {
+                    says.push_str(" An agent can read the logs before that step.");
+                } else {
+                    says.push_str(&format!(
+                        " An agent can read the logs once {}.",
+                        waits.join(" and ")
+                    ));
+                }
             }
             add(one.id, one.shown, one.task, says);
         }

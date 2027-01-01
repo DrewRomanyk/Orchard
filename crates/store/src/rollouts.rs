@@ -1723,6 +1723,7 @@ pub struct FlagAfterPause {
     pub reads: bool,
     pub waits: orchard_core::rollout::WaitFor,
     pub reader_limited: bool,
+    pub reader_busy: bool,
 }
 
 async fn reader_kept(tx: &mut SqliteConnection, row: &SqliteRow, reader: &Reader) -> Result<bool> {
@@ -1830,6 +1831,7 @@ pub(crate) async fn after_pause(
         return Ok(None);
     };
     let mut reader_limited = false;
+    let mut reader_busy = false;
     if step.reads {
         let (Some(reader), Some(policy)) = (reader, flag.reader) else {
             return Ok(None);
@@ -1840,6 +1842,7 @@ pub(crate) async fn after_pause(
         match reader.may_dispatch(tx, project, policy).await? {
             Ok(()) => {}
             Err(log_readers::Stop::Limit) => reader_limited = true,
+            Err(log_readers::Stop::Busy) => reader_busy = true,
             Err(log_readers::Stop::Blocked(_)) => return Ok(None),
         }
     }
@@ -1853,6 +1856,7 @@ pub(crate) async fn after_pause(
         reads: step.reads,
         waits: step.waits,
         reader_limited,
+        reader_busy,
     }))
 }
 

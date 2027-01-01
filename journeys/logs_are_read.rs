@@ -356,7 +356,9 @@ fn nobody_reads_below_what_the_owner_keeps_of_the_limit() {
     plays(&shop, &[&says("clear", "Nothing is new.")]);
     let left = shop.place.scripts().join("left");
     fs::write(&left, "19 360000").unwrap();
-    let host = shop.host();
+    let disk = shop.path("disk");
+    fs::write(&disk, "200000 500000").unwrap();
+    let host = shop.host_with(&[("ORCHARD_DISK", &disk.display().to_string())]);
     let keeps = json!({ "percent": 20 });
     host.tap("/api/accounts/stand-in/keeps", &keeps);
     let task = first_step_is_over(&shop, &host);
@@ -366,9 +368,30 @@ fn nobody_reads_below_what_the_owner_keeps_of_the_limit() {
     assert!(!words.contains("start it yourself"), "{words}");
     assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
     assert_eq!(shop.flag(), (true, 10));
+    let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
+    let pause = format!("{project}/pause");
+    host.tap(&pause, &json!({"newest":0}));
+    let page = host.get(&pause);
+    fs::write(&disk, "400 500000").unwrap();
+    let full = host.get(&pause);
+    fs::write(&disk, "200000 500000").unwrap();
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    host.tap(
+        &format!("{project}/go-on"),
+        &json!({"pause":page["newest"],"starts":[]}),
+    );
     fs::write(&left, "20 360000").unwrap();
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 50);
+    assert_eq!(page["actions"][0]["taskId"], task, "{page}");
+    assert!(
+        text(&full["actions"][0]["says"]).contains("room on the disk"),
+        "{full}"
+    );
+    assert!(
+        text(&page["actions"][0]["says"]).contains("you keep"),
+        "{page}"
+    );
     host.stop();
 }
 

@@ -191,13 +191,15 @@ function Ends({ project, paused, starts, goesOn, sendings = [], actions = [] }: 
     pause: "the pause", ...newStarts, sendings: "what Orchard will try to send", actions: "what can go ahead without you",
   });
   const agents = atOnce({ starts, goesOn });
+  const any = starts.length + goesOn.length + sendings.length + actions.length > 0;
   return (
     <>
+      {any && <h3 className="font-semibold">May go on after Resume</h3>}
       <ThatStarts starts={starts} goesOn={goesOn} />
       {sendings.length > 0 && <ul className="pl-4.5">
         {sendings.map(({ shown, taskId, title, repository, branch, onto }) => (
           <li key={shown.id}>
-            Orchard will try again to {onto === undefined ? "open a pull request" : `update pull request #${onto}`} for <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a> from <Inert text={branch} /> in <Inert text={repository} />.
+            Orchard may try again to {onto === undefined ? "open a pull request" : `update pull request #${onto}`} for <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a> from <Inert text={branch} /> in <Inert text={repository} />.
           </li>
         ))}
       </ul>}
@@ -214,7 +216,7 @@ function Ends({ project, paused, starts, goesOn, sendings = [], actions = [] }: 
         }, { say: `${project.name} resumed`, focus: MORE })}>
         Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
       </Act>
-      {agents === 0 && sendings.length === 0 && actions.length === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "No agents start right then. What is approved starts as soon as it can." : "No agents start then."}</p>}
+      {agents === 0 && sendings.length === 0 && actions.length === 0 && <p className="text-sm text-muted-foreground">{any ? "No agents start right then. Approved work can start when it’s ready." : "Nothing starts then."}</p>}
     </>
   );
 }

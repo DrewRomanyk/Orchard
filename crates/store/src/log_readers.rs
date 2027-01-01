@@ -207,6 +207,7 @@ pub(crate) struct Reader {
 
 pub(crate) enum Stop {
     Limit,
+    Busy,
     Blocked(String),
 }
 
@@ -323,6 +324,9 @@ impl Reader {
             .map(|()| agent)
             .map_err(|stop| match stop {
                 Stop::Limit => "The account of the agent that reads them is at its limit.".into(),
+                Stop::Busy => {
+                    "Orchard has not confirmed yet that the agent before it ended.".into()
+                }
                 Stop::Blocked(why) => why,
             }))
     }
@@ -365,10 +369,9 @@ impl Reader {
             return Ok(Err(Stop::Limit));
         }
         let newest = Newest::read(tx, &self.space, &self.phase, account).await?;
-        let why = "Orchard has not confirmed yet that the agent before it ended.";
         Ok(match newest.settled && newest.is_proven {
             true => Ok(()),
-            false => Err(Stop::Blocked(why.into())),
+            false => Err(Stop::Busy),
         })
     }
 

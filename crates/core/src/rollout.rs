@@ -981,6 +981,7 @@ pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
     if at.off
         || given.hold.is_some_and(|hold| hold != Hold::NeedsPerson)
         || matches!(given.live, Live::OwnerSays(_))
+        || (schedule.runs_in.is_none() && !matches!(given.live, Live::Yes))
     {
         return None;
     }
@@ -989,7 +990,6 @@ pub fn after_pause(schedule: &Schedule, given: &Now<'_>) -> Option<AfterPause> {
         Next::Up(_) | Next::Reads(_) => WaitFor::Checks,
         Next::Stands(why) => match why {
             Why::Hold(_) => return None,
-            Why::NotMerged if schedule.runs_in.is_none() => return None,
             Why::NotMerged => WaitFor::Merge,
             Why::NotLive(_) | Why::CannotTellLive(_) => WaitFor::Release,
             Why::FlagUnknown => WaitFor::Flag,

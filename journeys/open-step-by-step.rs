@@ -2335,10 +2335,85 @@ async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Resu
     Ok(())
 }
 
+impl Menu {
+    async fn paused_flag(&self, pause: i64) -> Result<orchard_store::AfterPause> {
+        use orchard_store::{PauseArtifact, PauseFlag};
+        let view = self.view().await?;
+        let artifact = PauseArtifact {
+            id: self.flag.clone(),
+            kind: flags(),
+            places: vec![],
+            flags: vec![PauseFlag {
+                id: view.id,
+                turn: view.turn,
+                digest: self.digest.into(),
+                now: self.now,
+                reader: None,
+            }],
+        };
+        self.desk
+            .store
+            .after_pause("home", &self.desk.project, pause, &[artifact], self.now)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn resume_leaves_the_release_question_to_the_owner() -> Result<()> {
+    for named in [false, true] {
+        let mut menu = if named {
+            named_menu("page", "ask me", &block(STEPS)).await?
+        } else {
+            let mut menu =
+                Menu::designed(&design(&block(STEPS).replace("production", "ask me"))).await?;
+            done(menu.approve(1, 1, 0, true).await?);
+            menu
+        };
+        assert!(matches!(menu.tick().await?, Next::Stands(_)));
+        let store = &menu.desk.store;
+        let project = &menu.desk.project;
+        done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+        let page = menu.paused_flag(1).await?;
+        done(store.go_on(tap(), project, 1, &[]).await?);
+        if named {
+            merge_first_two(&mut menu).await?;
+        } else {
+            menu.merge().await?;
+        }
+        assert!(matches!(menu.later(DAY).await?, Next::Asks(Ask::IsLive(_))));
+        assert!(menu.wrote.is_empty());
+        assert!(page.flags.is_empty(), "named: {named}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_checks_for_a_newer_design_behind_a_retry() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let moved = menu.begins().await?;
+    menu.ends(&moved, ActionState::Refused).await?;
+    assert!(matches!(menu.tick().await?, Next::Stands(Why::TriesAt(_))));
+    let store = &menu.desk.store;
+    let project = &menu.desk.project;
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    assert_eq!(menu.paused_flag(1).await?.flags.len(), 1);
+    done(
+        store
+            .revise(tap(), &menu.task, &design(&block(OTHER_STEPS)), 1)
+            .await?,
+    );
+    assert!(menu.paused_flag(1).await?.flags.is_empty());
+    done(store.go_on(tap(), project, 1, &[]).await?);
+    assert_eq!(
+        menu.later(HOUR).await?,
+        Next::Stands(Why::Hold(Hold::NewerDesign))
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn resume_lists_a_retry_until_the_schedule_needs_the_owner() -> Result<()> {
     use orchard_core::rollout::WaitFor;
-    use orchard_store::{PauseArtifact, PauseFlag};
     let mut menu = Menu::open().await?;
     for attempt in 1..=3 {
         let moved = menu.begins().await?;
@@ -2352,22 +2427,7 @@ async fn resume_lists_a_retry_until_the_schedule_needs_the_owner() -> Result<()>
                 .pause(tap(), project, attempt - 1, Running::MayFinish)
                 .await?,
         );
-        let view = menu.view().await?;
-        let artifact = PauseArtifact {
-            id: menu.flag.clone(),
-            kind: flags(),
-            places: vec![],
-            flags: vec![PauseFlag {
-                id: view.id,
-                turn: view.turn,
-                digest: menu.digest.into(),
-                now: menu.now,
-                reader: None,
-            }],
-        };
-        let page = store
-            .after_pause("home", project, pause, &[artifact], menu.now)
-            .await?;
+        let page = menu.paused_flag(pause).await?;
         if attempt < 3 {
             assert_eq!(page.flags.len(), 1);
             assert_eq!(page.flags[0].waits, WaitFor::Retry);
