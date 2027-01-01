@@ -401,6 +401,7 @@ fn says(
         } else {
             format!("It begins once they are merged and {runs}.")
         });
+        says.push("The schedule ends only once every change is merged and running.".into());
     } else {
         let runs = place.map_or_else(
             || "you said that it runs".into(),
@@ -1458,7 +1459,8 @@ impl Orchard {
         let mut linked = self.store.artifacts(SPACE).await?;
         linked.retain(|one| one.links.iter().any(|link| link.task == task));
         let all = self.all_kinds().await?;
-        let is_merged = self.store.is_merged(SPACE, task).await?;
+        let is_merged = schedules.iter().any(|one| one.needs == [rule::THIS_CHANGE])
+            && self.store.is_merged(SPACE, task).await?;
         let merged = if schedules.iter().any(|one| one.needs != [rule::THIS_CHANGE]) {
             self.store.merged_for_flags(SPACE, task, revision).await?
         } else {

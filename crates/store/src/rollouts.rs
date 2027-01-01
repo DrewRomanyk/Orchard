@@ -1219,11 +1219,15 @@ pub(crate) enum Merged {
 
 /// Only a merge of work that is still accepted counts. If the owner reopened it, such as for a design that
 /// brings the flag, the change is still to be made.
-async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Vec<Merged>>> {
-    let board = Board::read(tx, space).await?;
+async fn merged(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    board: &Board,
+) -> Result<Option<Vec<Merged>>> {
     let mut all = Vec::new();
     for line in lines::of_task(tx, space, task).await? {
-        let Some(one) = merged_on(tx, space, task, &board, &line).await? else {
+        let Some(one) = merged_on(tx, space, task, board, &line).await? else {
             return Ok(None);
         };
         all.push(one);
@@ -1273,6 +1277,42 @@ pub(crate) async fn merged_on(
     Ok(result.map(|result| Merged::Elsewhere(result.to_owned())))
 }
 
+/// Both the approval and a move ask about the accepted work on this line. A review that
+/// came back after sending can have a new result for the same commit. In that case the
+/// repository or the owner must also have confirmed the merge for the new result.
+async fn merged_for_flag(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    board: &Board,
+    line: &str,
+) -> Result<Option<Merged>> {
+    let known = board.find(task).ok_or(Error::RowNotFound)?;
+    let Some(now) = known.result_of(line) else {
+        return Ok(None);
+    };
+    match merged_on(tx, space, task, board, line).await? {
+        Some(Merged::As(commit, sent)) if sent != now => {
+            let words = (known.words(), known.also());
+            if !known.task(&words).is_merged_now(now) {
+                return Ok(None);
+            }
+            let same: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM results sent JOIN results current
+                    ON current.space=sent.space AND current.files=sent.files
+                    WHERE sent.space=? AND sent.id=? AND current.id=?)",
+            )
+            .bind(space)
+            .bind(sent)
+            .bind(now)
+            .fetch_one(tx)
+            .await?;
+            Ok(same.then(|| Merged::As(commit, now.to_owned())))
+        }
+        merged => Ok(merged),
+    }
+}
+
 #[derive(Serialize, Deserialize, PartialEq)]
 struct RequiredLine {
     id: String,
@@ -1319,7 +1359,17 @@ impl RolloutView {
 
 /// A named schedule can narrow the list for an increase only. The same proof is checked again
 /// at launch, because a merge, an owner's word or a deployment can change while a move waits.
-async fn live(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Result<Live> {
+async fn live_now(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Result<Live> {
+    let board = Board::read(tx, row.try_get("space")?).await?;
+    live(tx, row, finishing, &board).await
+}
+
+async fn live(
+    tx: &mut SqliteConnection,
+    row: &SqliteRow,
+    finishing: bool,
+    board: &Board,
+) -> Result<Live> {
     let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
     let proof: Option<&str> = row.try_get("required_lines")?;
     let place: Option<String> = row.try_get("place")?;
@@ -1334,13 +1384,10 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Re
                 "The approved changes no longer match this task.".into(),
             ));
         }
-        let board = Board::read(tx, space).await?;
-        let known = board.find(task).ok_or(Error::RowNotFound)?;
         let mut ask = vec![];
         for line in if finishing { all } else { required } {
-            let result = known.result_of(&line.id);
-            match merged_on(tx, space, task, &board, &line.id).await? {
-                Some(Merged::As(commit, sent)) if result == Some(&sent) => {
+            match merged_for_flag(tx, space, task, board, &line.id).await? {
+                Some(Merged::As(commit, sent)) => {
                     if place.is_some() {
                         commits.push((line.name, commit));
                     } else {
@@ -1352,7 +1399,7 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Re
                         });
                     }
                 }
-                Some(Merged::Elsewhere(sent)) if result == Some(&sent) => {
+                Some(Merged::Elsewhere(sent)) => {
                     ask.push(Confirmation {
                         name: line.name,
                         line: line.id,
@@ -1360,7 +1407,7 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Re
                         commit: None,
                     });
                 }
-                _ => missing.push(format!("{} is not merged", line.name)),
+                None => missing.push(format!("{} is not merged", line.name)),
             }
         }
         if ask.is_empty() {
@@ -1369,7 +1416,7 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow, finishing: bool) -> Re
             json(&ask)
         }
     } else {
-        let Some(merged) = merged(tx, space, task).await? else {
+        let Some(merged) = merged(tx, space, task, board).await? else {
             return Ok(Live::NotMerged);
         };
         for one in merged {
@@ -1800,15 +1847,23 @@ fn observed(row: &SqliteRow) -> Result<(Option<f64>, bool)> {
     Ok((share, agrees))
 }
 
+/// A flag can reach 100% before every change runs. Keep its actual share for
+/// "on for some", but only the whole task can release "on for everyone".
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reach {
+    pub share: f64,
+    pub everyone: bool,
+}
+
 /// One transaction supplies both the report and the test of it at handout.
 /// For each flag of the latest approval only its latest schedule speaks.
 pub(crate) async fn current(
     tx: &mut SqliteConnection,
     space: &str,
     board: &Board,
-) -> Result<BTreeMap<String, Option<f64>>> {
+) -> Result<BTreeMap<String, Option<Reach>>> {
     let rows = sqlx::query(concat!(
-        "SELECT r.task,r.id,r.ended,r.seen,r.as_agreed,r.seen_look,r.expects,
+        "SELECT r.space,r.task,r.id,r.ended,r.seen,r.as_agreed,r.seen_look,r.expects,r.place,r.required_lines,r.is_live,
         a.digest AS kind_digest,a.fields,e.begun,e.over,",
         flag_ends::evidence!(),
         "
@@ -1824,8 +1879,11 @@ pub(crate) async fn current(
     .await?;
     let mut all = BTreeMap::new();
     for row in &rows {
-        let least = all.entry(row.try_get("task")?).or_insert(Some(100.0_f64));
-        let Some(before) = *least else { continue };
+        let least = all.entry(row.try_get("task")?).or_insert(Some(Reach {
+            share: 100.0,
+            everyone: true,
+        }));
+        let Some(reach) = least else { continue };
         let (share, agreed) = observed(row)?;
         let known = matches!(
             flag_ends::observation(row)?,
@@ -1863,7 +1921,16 @@ pub(crate) async fn current(
         } else {
             share.filter(|s| agreed || *s <= 0.0)
         };
-        *least = now.map(|s| before.min(s));
+        let Some(share) = now else {
+            *least = None;
+            continue;
+        };
+        reach.share = reach.share.min(share);
+        reach.everyone = reach.everyone
+            && is(share, 100.0)
+            && (begun
+                || row.try_get::<Option<&str>, _>("required_lines")?.is_none()
+                || live(tx, row, true, board).await? == Live::Yes);
     }
     Ok(all)
 }
@@ -1885,13 +1952,13 @@ pub(crate) async fn report_flags(
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
     let (flag, result) = (known.flag.clone(), known.counted().map(str::to_owned));
     let source = Source::Connector(CONNECTOR);
-    let Some(least) = known.rollout else {
+    let Some(reach) = known.rollout else {
         return words::cannot_read(tx, space, source, (&project, Some(&task))).await;
     };
     let (Some(flag), Some(result)) = (flag, result) else {
         return Ok(());
     };
-    let on_for = percent(least);
+    let on_for = percent(reach.share);
     let says = Report {
         space,
         task: &task,
@@ -1899,8 +1966,8 @@ pub(crate) async fn report_flags(
         result: &result,
         flag: Some(&flag),
         points: &[
-            (Point::FlagSome, least > 0.0),
-            (Point::FlagEveryone, is(least, 100.0)),
+            (Point::FlagSome, reach.share > 0.0),
+            (Point::FlagEveryone, reach.everyone),
         ],
         on_for: Some(&on_for),
         proof: rollout,
@@ -1921,8 +1988,13 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let mut merged = BTreeSet::new();
         if let Ok(named) = lines::named(&mut tx, space, (task, revision)).await? {
+            let board = Board::read(&mut tx, space).await?;
             for (change, line) in named.changes.into_iter().zip(named.lines) {
-                if line.is_some_and(|id| named.merged.contains(&id)) {
+                if let Some(id) = line
+                    && merged_for_flag(&mut tx, space, task, &board, &id)
+                        .await?
+                        .is_some()
+                {
                     merged.insert(change.name);
                 }
             }
@@ -1933,7 +2005,8 @@ impl Store {
     /// Whether the change that a flag of this task waits for is merged.
     pub async fn is_merged(&self, space: &str, task: &str) -> Result<bool> {
         let mut tx = self.0.begin().await?;
-        Ok(merged(&mut tx, space, task).await?.is_some())
+        let board = Board::read(&mut tx, space).await?;
+        Ok(merged(&mut tx, space, task, &board).await?.is_some())
     }
 
     /// Why nobody can let Orchard move a flag of this task now, whatever its design says.
@@ -2114,7 +2187,7 @@ impl Store {
         let finishing = there
             .share
             .is_some_and(|share| schedule.after(share).is_none());
-        let mut live = live(&mut tx, &row, finishing).await?;
+        let mut live = live_now(&mut tx, &row, finishing).await?;
         if looked.place == AtPlace::Failed && live == Live::Yes {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
@@ -2384,7 +2457,7 @@ impl Store {
                 || number > 0
                     && !row.try_get::<bool, _>("is_off")?
                     && flag_ends::observation(&row)?==flag_ends::Observation::Present
-                    && matches!(live(tx,&row,false).await?,Live::Yes)
+                    && matches!(live_now(tx,&row,false).await?,Live::Yes)
                     && match held(tx, &row, &digest).await? {
                         None => true,
                         // The owner tapped for exactly this step.
