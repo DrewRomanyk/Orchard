@@ -693,6 +693,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("action_rules", "grants_rest", "INTEGER NOT NULL DEFAULT 0 CHECK (grants_rest IN (0, 1))"),
         ("artifacts", "review_entries", "TEXT CHECK (json_valid(review_entries))"),
         ("artifacts", "review_since", "INTEGER NOT NULL DEFAULT 0"),
+        ("artifacts", "review_account_since", "INTEGER NOT NULL DEFAULT 0"),
         ("artifacts", "access_denied", "INTEGER NOT NULL DEFAULT 0 CHECK (access_denied IN (0, 1))"),
         ("artifacts", "details", "TEXT CHECK (json_valid(details))"),
         ("artifact_entries", "recipient", "TEXT CHECK (json_valid(recipient))"),

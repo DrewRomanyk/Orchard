@@ -675,6 +675,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     data TEXT NOT NULL DEFAULT 'null',
     review_entries TEXT CHECK (json_valid(review_entries)),
     review_since INTEGER NOT NULL DEFAULT 0,
+    review_account_since INTEGER NOT NULL DEFAULT 0,
     access_denied INTEGER NOT NULL DEFAULT 0 CHECK (access_denied IN (0, 1)),
     details TEXT CHECK (json_valid(details)),
     digest TEXT NOT NULL DEFAULT '',
@@ -832,6 +833,21 @@ CREATE TABLE IF NOT EXISTS artifact_news (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS artifact_news_by_artifact ON artifact_news (space, artifact, seq);
+
+CREATE VIEW IF NOT EXISTS visible_artifact_entries AS
+SELECT e.* FROM artifact_entries e JOIN artifacts a ON a.space=e.space AND a.id=e.artifact
+WHERE NOT a.access_denied AND e.here=1;
+
+-- A decision about a comment belongs to its exact account and words. After a denial
+-- the same account must confirm the entire entry again before it can be delivered.
+CREATE VIEW IF NOT EXISTS visible_artifact_news AS
+SELECT n.* FROM artifact_news n JOIN artifacts a ON a.space=n.space AND a.id=n.artifact
+WHERE NOT a.access_denied AND (n.entry IS NULL OR n.reading>=a.review_since
+    OR (n.reading>=a.review_account_since AND EXISTS (
+        SELECT 1 FROM visible_artifact_entries e
+        WHERE e.space=n.space AND e.artifact=n.artifact AND e.id=n.entry
+        AND (e.sort,e.text,e.about,e.by_id,e.by_name,e.at,e.link,e.place,e.reply_to,e.recipient)
+            IS (n.sort,n.text,n.about,n.by_id,n.by_name,n.written_at,n.link,n.place,n.reply_to,n.recipient))));
 
 -- What an artifact is for a task. `wants` has the events that come otherwise than the kind suggests.
 -- `phase` is there if only that one gets its news. `confirmed` means that the owner linked it or saw

@@ -227,9 +227,9 @@ pub struct ToContinue {
 const OWNER_NEWS: &str =
     "SELECT p.link, p.task, p.artifact, s.seq, s.at, s.event IN (?2,?3) AS after_task
     FROM link_news n JOIN link_phases p USING(space,link)
-    JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
+    JOIN visible_artifact_news s ON s.space=n.space AND s.seq=n.seq
     JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
-    WHERE n.space=?1 AND s.action IS NULL AND (s.entry IS NULL OR s.reading>=a.review_since)
+    WHERE n.space=?1 AND s.action IS NULL
     AND (p.phase IS NOT NULL AND n.state='held' OR NOT EXISTS (
         SELECT 1 FROM json_each(?4) q
         WHERE json_extract(q.value,'$[0]')=a.kind AND json_extract(q.value,'$[1]')=s.event))
@@ -430,7 +430,8 @@ impl Store {
         };
         let done = sqlx::query(
             "UPDATE link_news SET state=? WHERE space=? AND link=?
-            AND state IN ('held','waiting') AND seq IN (SELECT value FROM json_each(?))",
+            AND state IN ('held','waiting') AND seq IN (SELECT value FROM json_each(?))
+            AND EXISTS (SELECT 1 FROM visible_artifact_news s WHERE s.space=link_news.space AND s.seq=link_news.seq)",
         )
         .bind(if send { "waiting" } else { "dismissed" })
         .bind(tap.space)
@@ -658,7 +659,7 @@ impl Store {
             "SELECT e.task, e.artifact, a.title, count(*) AS many, min(e.at) AS since,
                 count(*) FILTER (WHERE e.after_task) AS remaining,
                 min(e.at) FILTER (WHERE e.after_task) AS remaining_since
-            FROM ({OWNER_NEWS}) e JOIN artifacts a ON a.space=?1 AND a.id=e.artifact WHERE NOT a.access_denied
+            FROM ({OWNER_NEWS}) e JOIN artifacts a ON a.space=?1 AND a.id=e.artifact
             GROUP BY e.link ORDER BY since DESC"
         ))
         .bind(space)
@@ -1052,6 +1053,7 @@ async fn holds_back(
 async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: bool) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
+            JOIN visible_artifact_news s ON s.space=n.space AND s.seq=n.seq
             WHERE n.space=?1 AND (l.phase=?2
                 OR ?3 AND EXISTS (SELECT 1 FROM artifact_links k
                     JOIN phases a ON a.space=k.space AND a.task=k.task AND a.id=?2
@@ -1174,6 +1176,7 @@ pub(crate) async fn take_news(
     let ready: Vec<(String, i64, bool, bool)> = sqlx::query_as(
         "SELECT n.link, n.seq, n.state='held', n.times=0 FROM link_news n
         JOIN link_phases p USING(space,link)
+        JOIN visible_artifact_news s ON s.space=n.space AND s.seq=n.seq
         JOIN artifact_links l ON l.space=n.space AND l.id=n.link
         WHERE n.space=?1 AND p.phase=?2 AND (n.state='waiting' OR ?3 AND n.state='held'
             AND (n.times>0 OR l.batches<?4)
@@ -1648,7 +1651,7 @@ async fn waits(
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         LEFT JOIN link_phases l ON l.space=w.space AND l.phase=w.phase AND w.ended IS NULL
         LEFT JOIN link_news n ON n.space=l.space AND n.link=l.link AND n.state IN ('held','waiting')
-        LEFT JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq AND (n.wakes=1 OR
+        LEFT JOIN visible_artifact_news s ON s.space=n.space AND s.seq=n.seq AND (n.wakes=1 OR
             (s.older=0 AND EXISTS (SELECT 1 FROM json_each(w.for_events) wanted
                 WHERE json_extract(wanted.value,'$.artifact')=s.artifact
                 AND (s.seq>w.through OR s.reading>json_extract(wanted.value,'$.reading'))
