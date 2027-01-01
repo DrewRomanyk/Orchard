@@ -4326,3 +4326,77 @@ SELECT t.space, t.id, CASE
             AND r.decision = 'accepted' AND r.superseded = 0)) THEN 'design_approved'
     ELSE 'accepted' END
 FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM plans p WHERE p.space = t.space AND p.task = t.id);
+
+-- A preview has no polling right. The approval number changes even if the same files are allowed again.
+CREATE TABLE IF NOT EXISTS project_watches (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    approval INTEGER NOT NULL REFERENCES kind_yes(number),
+    settings TEXT NOT NULL CHECK (json_valid(settings)),
+    revision INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL CHECK (state IN ('preview','watching','off','expired')),
+    preview TEXT CHECK (json_valid(preview)),
+    selection TEXT NOT NULL,
+    through TEXT,
+    success INTEGER NOT NULL,
+    due INTEGER NOT NULL,
+    pages INTEGER NOT NULL,
+    checks INTEGER NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    problem TEXT,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS watch_history (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    source TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    round INTEGER NOT NULL DEFAULT 0,
+    opening INTEGER NOT NULL DEFAULT 0,
+    pending INTEGER NOT NULL DEFAULT 0,
+    has_event INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (space, project, source, artifact, subject),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS watch_events (
+    history INTEGER NOT NULL REFERENCES watch_history(number) ON DELETE CASCADE,
+    event TEXT NOT NULL,
+    PRIMARY KEY (history, event)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS suggestions (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    history INTEGER NOT NULL REFERENCES watch_history(number) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    first_seen INTEGER NOT NULL,
+    disposition TEXT NOT NULL DEFAULT 'open' CHECK (disposition IN ('open','dismissed','used')),
+    UNIQUE (history, round)
+) STRICT;
+
+-- A skipped row belongs only to this watch. It cannot suppress another watch's first sight.
+CREATE TABLE IF NOT EXISTS watch_reasons (
+    watch INTEGER NOT NULL REFERENCES project_watches(number) ON DELETE CASCADE,
+    history INTEGER NOT NULL REFERENCES watch_history(number) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    evidence TEXT CHECK (json_valid(evidence)),
+    PRIMARY KEY (watch, history, round)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS by_suggestion ON watch_reasons(history, round);
+
+CREATE TABLE IF NOT EXISTS suggestion_tasks (
+    suggestion INTEGER NOT NULL REFERENCES suggestions(number) ON DELETE CASCADE,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    started INTEGER NOT NULL,
+    ended INTEGER,
+    PRIMARY KEY (suggestion, space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id) ON DELETE CASCADE
+) STRICT;

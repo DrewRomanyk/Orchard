@@ -16,6 +16,7 @@ use crate::{
 /// What was read of the pull request, as it was on screen at the tap.
 #[derive(Clone, Copy, Debug)]
 pub struct NewReview<'a> {
+    pub suggestion: Option<crate::watches::Choice>,
     pub host: &'a str,
     /// Such as `tide/timer`.
     pub scope: &'a str,
@@ -143,6 +144,12 @@ impl Store {
         );
         let follows = earlier.await?.map(|one| one.task);
         let (id, phases) = insert(&mut tx, space, tap.owner, task).await?;
+        if let Some(choice) = review.suggestion {
+            let now = crate::board::tick(&mut tx).await?;
+            if !crate::watches::consume(&mut tx, tap, project, choice, &id, now).await? {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
         let (whose, copy) = match review.whose {
             Whose::Place => (PLACE, None),
             Whose::OwnCopy(name) => (OWN_COPY, Some(name)),

@@ -232,6 +232,7 @@ impl Offered {
         let shown = &self.shown;
         let copy = shown.copy.as_deref();
         NewReview {
+            suggestion: None,
             host: &shown.host,
             scope: &shown.id.scope,
             name: &shown.id.name,

@@ -6,6 +6,7 @@ mod block;
 mod cases;
 pub mod comment;
 pub mod delivery;
+pub mod discovery;
 pub mod document;
 pub mod effective;
 pub mod flag_end;

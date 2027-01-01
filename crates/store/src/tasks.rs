@@ -64,6 +64,7 @@ pub struct NewPhase<'a> {
 /// What the owner had beside them when they wrote a task.
 #[derive(Clone, Copy, Debug)]
 pub enum Began<'a> {
+    Suggestion(crate::watches::Choice),
     /// The draft of a connected tool. It ends with the task, whatever the owner changed.
     Draft(i64),
     /// A thread, which stays as it is and can go on.
@@ -199,6 +200,12 @@ impl Store {
         }
         let (id, _) = insert(&mut tx, space, tap.owner, new).await?;
         match began {
+            Some(Began::Suggestion(choice)) => {
+                let now = crate::board::tick(&mut tx).await?;
+                if !crate::watches::consume(&mut tx, tap, new.project, choice, &id, now).await? {
+                    return Ok(Refusal::Outdated.into());
+                }
+            }
             Some(Began::Draft(draft)) if !end(&mut tx, space, draft, End::Used(&id)).await? => {
                 return Ok(Refusal::Outdated.into());
             }
@@ -593,6 +600,7 @@ fn what(new: &NewTask<'_>, began: Option<Began<'_>>) -> String {
     );
     let what = match began {
         None => json(&sent),
+        Some(Began::Suggestion(choice)) => json(&(sent, "suggestion", choice)),
         Some(Began::Draft(draft)) => json(&(sent, draft)),
         Some(Began::Thread(thread)) => json(&(sent, thread)),
     };
