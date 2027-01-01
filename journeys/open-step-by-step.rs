@@ -4634,3 +4634,72 @@ async fn a_named_flag_stops_if_a_dependency_changes_before_launch() -> Result<()
     );
     Ok(())
 }
+
+/// A tap opened the pull request. The last review was reopened and then accepted on
+/// the very same head. Only the repository's answer about that result can free the flag.
+#[tokio::test]
+async fn a_named_flag_waits_for_the_squash_of_the_repeated_review_to_run() -> Result<()> {
+    let mut menu = named_menu("data", "production", &block(STEPS)).await?;
+    let desk = &menu.desk;
+    desk.accept(&menu.task, 0).await?;
+    desk.accept(&menu.task, 1).await?;
+    let first = desk.accept(&menu.task, 2).await?;
+    let undo = orchard_store::Undoes {
+        publication: 1,
+        ..Default::default()
+    };
+    done(
+        desk.store
+            .reopen(tap(), &first, undo, "Check again")
+            .await?,
+    );
+    let current = desk.accept(&menu.task, 2).await?;
+    assert_ne!(first, current);
+
+    // What GitHub and the link to the pull request recorded, as played in draft-from-a-design.
+    menu.merge_of_change(1, &first, "c1").await?;
+    sqlx::query("UPDATE sendings SET files='base' WHERE id='c1'")
+        .execute(&desk.raw)
+        .await?;
+    sqlx::query(
+        "INSERT INTO sending_results(space,sending,commit_id,result,first)
+        SELECT space,id,commit_id,?,0 FROM sendings WHERE id='c1'",
+    )
+    .bind(&current)
+    .execute(&desk.raw)
+    .await?;
+    let accepted = desk.store.accepted_commits("home", &desk.project).await?;
+    let waited = desk.store.waited_commits("home", &desk.project).await?;
+    for commits in [accepted, waited] {
+        assert!(
+            commits.iter().all(|one| one.result == current),
+            "{commits:?}"
+        );
+        assert!(
+            commits
+                .iter()
+                .any(|one| one.commit == "w" && one.merged_by.is_none()),
+            "{commits:?}"
+        );
+        assert!(
+            commits
+                .iter()
+                .any(|one| one.commit == "c1" && one.merged_by == Some(1)),
+            "{commits:?}"
+        );
+    }
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    starts_as_shown(&mut menu, Contains::CannotTell).await?;
+    menu.desk
+        .store
+        .report(repository(&menu.task, &current, true))
+        .await?;
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    assert!(matches!(menu.tick().await?, Next::Stands(Why::NotLive(_))));
+    assert!(menu.wrote.is_empty());
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    starts_as_shown(&mut menu, Contains::Yes).await
+}
