@@ -244,10 +244,18 @@ What happens at the pull request afterwards, such as checks, comments and the me
 
 ## Answering a review of an accepted change
 
-An owner can let the builder read line comments on the draft Orchard opens for one task. The owner chooses the people and how many starts to allow when approving the design. Earlier approvals give no such right. Posting answers takes a separate choice. The owner can stop both and still let Orchard update the draft.
+An owner can let the builder read line comments on the draft Orchard opens for one task. The owner chooses the people and how many starts to allow when approving the design. Earlier approvals give no such right. Posting answers takes a separate choice. The owner can stop reads, repairs and replies together and still let Orchard update the draft.
 
 The reason for a separate run is that a reviewer can put anything in a comment. The builder gets an empty folder, the approved design, the accepted edits and numbered conversations. It can read the brief and give an assessment. Only the Host knows which comment a number can answer. The [rules for starts](003-dispatch.md#who-can-start-work-automatically) and [settings that require a person](021-needs-a-person.md) still apply. Lifting a restriction cannot release a waiting start or answer.
 
-Orchard waits for a quiet period, reads the draft again and groups up to ten requests in one start. It counts even an interrupted start. A question or a first disagreement can get an answer with reasons. A repair, an uncertain assessment or a repeated disagreement needs the owner. At most three answers can go to one conversation. An answer leaves it open.
+Orchard waits for a quiet period, reads the draft again and groups up to ten requests in one start. It counts even an interrupted start. A question or a first disagreement can get an answer with reasons. A larger request, an uncertain assessment or a repeated disagreement needs the owner. At most three rounds can go to one conversation. A repair and its reply count once. An answer leaves it open.
 
 Before a reply, the GitHub reader checks the signed-in account, the writer's access, the draft, commit and conversation again. GitHub cannot compare them atomically with posting a comment. If the receipt is lost, Orchard looks for the exact marked reply by that account in that thread. It never posts a second answer on a guess.
+
+### Taking up accepted work again
+
+At design approval the owner can separately allow small repairs inside that design. Reading or answering alone never allows one. A repair spends a try of the same builder on the same open draft. The assessment names a request. Only the Host can match it to the writer, the accepted work and the remaining permission.
+
+Reserving the try and retiring acceptance happen together. A merge already reserved or of unknown outcome wins. If the repair wins, neither an owner tap nor a rule can merge on the earlier acceptance. Its decision stays in the history beside the request. A failed, stopped or unchanged attempt leaves the choice with the owner. A reply about a repair waits for new work on the draft, checks, any later reviews and a fresh acceptance.
+
+Waiting tasks see the same change as when work goes back to the builder. The board recalculates what can start in that transaction. Flag steps still need a merge of accepted work, so the earlier decision cannot release them either. Work already started continues.

@@ -853,6 +853,7 @@
         "accountId": "a",
         "answer": true,
         "phaseId": "p1",
+        "repair": true,
         "reviewers": [
           "github.com/102"
         ],
@@ -1691,6 +1692,18 @@
       "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "whose": "others_copy"
     },
+    "reviewRepairs": [
+      {
+        "acceptedAt": "2026-12-21T22:20:00Z",
+        "attempt": 1,
+        "draft": "71cc3117",
+        "head": "71cc3117",
+        "owner": true,
+        "request": "Keep the alarm on.",
+        "state": "Changing the work",
+        "writer": "Aster"
+      }
+    ],
     "rolloutPlans": {
       "plans": [
         {

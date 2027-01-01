@@ -1043,6 +1043,7 @@ pub(crate) async fn merge_gate(
 
 /// What the page says about a hold and anything already on the way, from one read.
 pub struct MergeView {
+    pub repair: bool,
     pub place: orchard_core::merging::Place,
     pub below: String,
     pub own: Option<HoldView>,
@@ -1208,6 +1209,7 @@ impl Store {
         let (taken_back, sending) = sending_state(&mut tx, space, artifact, &version, None).await?;
         let (place, below) = place(&mut tx, (space, artifact), &version).await?;
         Ok(MergeView {
+            repair: crate::review_requests::changing(&mut tx, space, artifact).await?,
             place,
             below,
             taken_back,

@@ -585,6 +585,23 @@ impl Store {
         let Some((one, follows)) = found.filter(|(one, _)| same(one)) else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         };
+        if let Some((artifact, open)) =
+            crate::review_requests::recheck(&mut tx, space, one.number, phase, follows).await?
+            && (!open
+                || crate::review_requests::merging(&mut tx, space, &artifact).await?
+                || crate::projects::dispatch(
+                    &mut tx,
+                    space,
+                    order.account,
+                    order.policy,
+                    Trigger::ReviewRequest,
+                    For::Phase(phase),
+                )
+                .await?
+                    != Some(orchard_core::Disposition::EligibleForDispatch))
+        {
+            return Ok(Err(Refusal::Handoff(Blocked::Denied)));
+        }
         // Where the way names somebody now, a yes that names nobody can have been for another payer.
         let agent = one.on(phase);
         let at = if one.answers {

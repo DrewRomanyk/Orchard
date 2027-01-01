@@ -1,10 +1,11 @@
 //! The read-only part of a return to an accepted draft. A worker can name only the numbers
 //! in its own brief. Its assessment has no destination, no authority and no operation ID.
 
+#[path = "review_repairs.rs"]
 mod repair;
 use orchard_core::review_requests::Opinion;
 pub use repair::RepairHistory;
-pub(crate) use repair::{changing, needs_acceptance};
+pub(crate) use repair::{changing, merging, needs_acceptance, recheck};
 use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
@@ -391,7 +392,7 @@ async fn current(
         let thread: String = row.try_get("thread")?;
         let permission: i64 = row.try_get("permission")?;
         let (answered, disagreed):(i64,bool)=sqlx::query_as(
-            "SELECT count(*) FILTER(WHERE (x.state='did' OR f.seq IS NOT NULL) AND q.seq<>?4),coalesce(max(x.state='did' AND q.opinion='disagree'),0) FROM review_questions q
+            "SELECT count(*) FILTER(WHERE x.state='did' OR (f.seq IS NOT NULL AND q.seq<>?4)),coalesce(max(x.state='did' AND q.opinion='disagree'),0) FROM review_questions q
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch
             LEFT JOIN artifact_actions x ON x.space=q.space AND x.id=q.action
             LEFT JOIN review_repairs f ON f.space=q.space AND f.seq=q.seq
@@ -546,6 +547,9 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let mut found = pending(&mut tx, space, task, now).await?;
         found.retain(|item| !matches!(item.next, Next::Wait | Next::Quiet));
+        // Reopening retires the accepted commit. First give the owner every wider
+        // request in the same batch and send any answers that belong to that commit.
+        found.sort_by_key(|item| item.next == Next::Repair);
         Ok(found)
     }
 

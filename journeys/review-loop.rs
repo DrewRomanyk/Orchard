@@ -669,6 +669,13 @@ fn a_stopped_repair_loses_the_old_acceptance_and_cannot_be_merged() {
     review_permissions(Some(true), Some("stopped"));
 }
 
+#[test]
+fn the_repaired_commit_needs_its_own_review_and_stopping_cancels_the_repeat() {
+    for mode in ["again", "end"] {
+        review_permissions(Some(true), Some(mode));
+    }
+}
+
 fn merge_tap(place: &Place, artifact: &str, version: &str, allowed: bool) {
     use orchard_store::{ActionWords, NewAction, OfKind, Refusal, Store, Tap, Tapped};
     let database = place.data().join("private/orchard.db");
@@ -729,11 +736,33 @@ fn review_permissions(answer: Option<bool>, stop: Option<&str>) {
     let service = Service::new(&place);
     let program = review_build(&place);
     let workflow = one_step(&place);
+    let repeat = matches!(stop, Some("again" | "end"));
+    if repeat {
+        let file = place.path("packs/loop/workflows/build/workflow.json");
+        let mut flow: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        flow["phases"].as_array_mut().unwrap().push(json!({"name":"Read","steps":[{
+            "name":"Review","purpose":"Check it.","proof":"A word.","readOnly":true,"review":true,"skills":[]
+        }]}));
+        fs::write(file, flow.to_string()).unwrap();
+        place.script(
+            "review",
+            r#"
+call get_brief {}
+call finish_phase {"summary":"Read the work.","review":"clear","scope":"inside","gaps":[]}
+finish
+== run 2
+call get_brief {}
+call finish_phase {"summary":"Read the repaired work.","review":"clear","scope":"inside","gaps":[]}
+finish
+"#,
+        );
+    }
     place.script("implement", WORKER);
-    let repair = matches!(
-        stop,
-        Some("repair" | "read_only" | "merge" | "unchanged" | "stopped")
-    );
+    let repair = repeat
+        || matches!(
+            stop,
+            Some("repair" | "read_only" | "merge" | "unchanged" | "stopped")
+        );
     if repair {
         // $ids would also pick up the external comment IDs within the two messages.
         place.script(
@@ -787,6 +816,9 @@ finish
     let mut yes = approval(&view);
     yes["startsItself"] = starts_itself(&orchard, &view, STEP);
     yes["drafts"] = json!({"says":may["says"],"shown":may["shown"]});
+    if repeat {
+        yes["startsItself"]["phases"] = json!(seen_phases(&view, &[STEP, "Review"]));
+    }
     yes["reviews"] = json!({"phaseId":phase(&view,STEP)["id"],"accountId":STAND_IN,"reviewers":["github.com/102"],"starts":2,"rounds":3,"answer":true});
     let approve = format!("/api/tasks/{task}/approve");
     orchard.refused(&approve, &yes);
@@ -814,6 +846,10 @@ finish
     orchard.until_status(&task, STEP, "result");
     let first = sent(&orchard, &service, &task);
     orchard.accept(&task, STEP, true);
+    if repeat {
+        orchard.until_status(&task, "Review", "result");
+        orchard.accept(&task, "Review", true);
+    }
     let change = format!("/api/artifacts/{}", text(&first["artifactId"]));
     service.change(|now|{
         now["comments"]=json!([]);
@@ -937,6 +973,10 @@ finish
         });
         let now = orchard.task(&task);
         assert_eq!(*generation(&now), 2);
+        assert_eq!(
+            place.number("SELECT count(*) FROM review_referrals WHERE thread='thread-1'"),
+            Some(1)
+        );
         let past = &now["reviewRepairs"][0];
         assert_eq!(past["head"], first["commit"]);
         assert_eq!(past["attempt"], 1);
@@ -987,8 +1027,32 @@ finish
         assert_eq!(second["artifactId"], first["artifactId"]);
         look(&orchard, &change);
         assert!(service.questions("act").is_empty());
+        if stop == Some("end") {
+            let now = orchard.task(&task);
+            orchard.tap(
+                &format!("/api/tasks/{task}/end-drafts"),
+                &json!({"number":now["drafts"]["number"],"reviewsOnly":true}),
+            );
+        }
         orchard.accept(&task, STEP, true);
         look(&orchard, &change);
+        if stop == Some("end") {
+            assert_eq!(place.number("SELECT count(*) FROM beforehand_phases p JOIN repair_rechecks r ON r.space=p.space AND r.phase=p.phase WHERE NOT p.retired"),Some(0));
+            assert!(service.questions("act").is_empty());
+            return;
+        }
+        if repeat {
+            let read = orchard.until_status(&task, "Review", "result");
+            let review = phase(&read, "Review");
+            assert_eq!(review["run"]["generation"], 2);
+            assert_eq!(
+                review["result"]["commit"],
+                phase(&read, STEP)["result"]["commit"]
+            );
+            assert!(service.questions("act").is_empty());
+            orchard.accept(&task, "Review", true);
+            look(&orchard, &change);
+        }
         until("an answer about the new work", || {
             !service.questions("act").is_empty()
         });

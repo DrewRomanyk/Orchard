@@ -2432,6 +2432,8 @@ export type HandleReviews = {
   starts: number,
   /** Answered rounds per conversation, from 1 to 3. */
   rounds: number,
+  /** May reopen accepted work for small requests inside the approved design, using the task’s tries. */
+  repair?: boolean,
   /** May post the builder’s answers to this draft. */
   answer: boolean,
 };
@@ -5088,6 +5090,17 @@ export type ReviewPart = {
   text: string,
 };
 
+export type ReviewRepair = {
+  acceptedAt: string,
+  owner: boolean,
+  head: string,
+  attempt: number,
+  writer: string,
+  request: string,
+  state: string,
+  draft?: string,
+};
+
 /**
  * Whether a change stayed inside the design that the owner approved.
  * - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
@@ -6481,6 +6494,8 @@ export type Task = {
   changeReviews?: Array<ChangeReview>,
   /** The owner allowed it with the design, and it counts now. */
   drafts?: AllowsDrafts,
+  /** Accepted work taken up again for a review. Newest first. */
+  reviewRepairs?: Array<ReviewRepair>,
   id: string,
   /**
    * The key of its project and its number there, such as `RGW-14`. The number never changes. An
@@ -7704,7 +7719,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", kept: "KeptForPerson", startsItself: "StartsItself", startsBefore: "StartsShown", changes: "TaskChange", namesChanges: "NamedChanges", cameFrom: "CameFrom", review: "Review", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", suggestedModels: "SuggestedModel", rolloutPlans: "RolloutPlans", changeReviews: "ChangeReview", drafts: "AllowsDrafts", reviewRepairs: "ReviewRepair", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked", changesMerged: "ChangesMerged", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews", proposal: "TaskAccess", conversations: "ReviewConversation" },
   TaskChange: { state: "ChangeState", stage: "TaskStage", pullRequest: "SentPullRequest", afterAcceptance: "AfterAcceptance", afterEnding: "AfterAcceptance", leftOut: "LeftOut", rest: "Rest", wish: "Wish", saidNo: "SaidNo" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },

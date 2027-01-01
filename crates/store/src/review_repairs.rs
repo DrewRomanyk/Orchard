@@ -44,13 +44,22 @@ pub(super) async fn allowance(
     Ok(Some((yes, left)))
 }
 
-pub(super) async fn merging(
+pub(crate) async fn merging(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
 ) -> Result<bool> {
-    let waiting:bool=sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM artifact_actions WHERE space=?1 AND artifact IN {} AND state='running' AND merge_send='waiting')", holds::SAME))
-        .bind(space).bind(artifact).fetch_one(&mut *tx).await?;
+    let waiting: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM artifact_actions WHERE space=?1 AND artifact IN {same}
+            AND state='running' AND merge_send='waiting') OR EXISTS(
+            SELECT 1 FROM artifacts WHERE space=?1 AND id IN {same} AND (queue_seen IS NOT NULL
+              OR fields->>'in_queue'=1 OR fields->>'auto_merge'=1))",
+        same = holds::SAME
+    ))
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(&mut *tx)
+    .await?;
     Ok(waiting
         || holds::waiting(tx, space, artifact).await?
         || holds::under_way(
@@ -100,6 +109,33 @@ pub(crate) async fn needs_acceptance(
     .bind(generation)
     .fetch_one(tx)
     .await
+}
+
+/// A repeat review must not inherit permission from a different draft or an owner tap.
+/// No row means that this start has nothing to do with a repair.
+pub(crate) async fn recheck(
+    tx: &mut SqliteConnection,
+    space: &str,
+    number: i64,
+    phase: &str,
+    follows: i64,
+) -> Result<Option<(String, bool)>> {
+    sqlx::query_as("SELECT old.artifact, a.ended IS NULL AND EXISTS(
+        SELECT 1 FROM sendings s JOIN artifacts d ON d.space=s.space AND d.id=s.artifact
+          AND d.version=s.commit_id AND d.fields->>'draft'=1 AND d.fields->>'state'='open'
+          AND NOT d.gone AND d.why IS NULL AND d.kept=d.looks AND d.hold IN ('none','no')
+        JOIN artifact_links l ON l.space=s.space AND l.id=b.link AND l.task=a.task AND l.artifact=d.id AND l.ended IS NULL AND l.confirmed
+        JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
+          AND r.decision='accepted' AND NOT r.superseded AND r.publication=a.publication
+        WHERE s.space=a.space AND s.task=a.task AND s.by_design=a.draft AND s.artifact=old.artifact
+          AND s.state='opened' AND s.stood='open' AND s.later IS NULL AND s.as_sent AND s.is_draft
+          AND s.verified AND s.by_us AND NOT s.let_be AND s.unsure_since IS NULL)
+        FROM repair_rechecks c JOIN review_repairs f ON f.space=c.space AND f.seq=c.seq
+        JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
+        JOIN review_batches b ON b.space=q.space AND b.id=q.batch
+        JOIN review_rights a ON a.number=b.allowed_by JOIN sendings old ON old.space=b.space AND old.id=b.sending
+        WHERE c.space=? AND a.starts_with=? AND c.phase=? AND c.follows=? ORDER BY f.generation DESC LIMIT 1")
+        .bind(space).bind(number).bind(phase).bind(follows).fetch_optional(tx).await
 }
 
 pub struct RepairHistory {
@@ -243,6 +279,17 @@ impl Store {
         .await?;
         sqlx::query("INSERT INTO review_repairs(space,seq,phase,generation,attempt,at) VALUES (?,?,?,?,?,?)")
             .bind(space).bind(one.seq).bind(phase).bind(worker.generation).bind(yes.tries-left+1).bind(now).execute(&mut *tx).await?;
+        for (id, ..) in &later {
+            sqlx::query(
+                "INSERT INTO repair_rechecks(space,seq,phase,follows)
+                SELECT space,?,phase,follows FROM beforehand_phases WHERE number=? AND phase=?",
+            )
+            .bind(one.seq)
+            .bind(yes.number)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(Some(worker))
     }
@@ -266,7 +313,12 @@ impl Store {
     pub async fn repair_artifact(&self, worker: &Worker) -> Result<Option<String>> {
         sqlx::query_scalar("SELECT s.artifact FROM review_repairs f JOIN review_questions q ON q.space=f.space AND q.seq=f.seq
             JOIN review_batches b ON b.space=q.space AND b.id=q.batch JOIN sendings s ON s.space=b.space AND s.id=b.sending
-            WHERE f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await
+            WHERE f.space=?1 AND f.phase=?2 AND f.generation=?3
+            UNION ALL SELECT s.artifact FROM repair_rechecks c JOIN review_questions q ON q.space=c.space AND q.seq=c.seq
+            JOIN review_batches b ON b.space=q.space AND b.id=q.batch JOIN sendings s ON s.space=b.space AND s.id=b.sending
+            JOIN review_rights a ON a.number=b.allowed_by
+            JOIN runs r ON r.space=c.space AND r.phase=c.phase AND r.generation=c.follows+1 AND r.approved_by=a.starts_with
+            WHERE c.space=?1 AND c.phase=?2 AND r.generation=?3").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&self.0).await
     }
 
     /// A worker may have waited for disk space after taking back the result.
@@ -279,7 +331,24 @@ impl Store {
         let found:Option<(i64,String)>=sqlx::query_as("SELECT f.seq,p.task FROM review_repairs f JOIN phases p ON p.space=f.space AND p.id=f.phase
             WHERE f.space=? AND f.phase=? AND f.generation=?").bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_optional(&mut *tx).await?;
         let Some((seq, task)) = found else {
-            return Ok(false);
+            let number:i64=sqlx::query_scalar("SELECT coalesce(approved_by,0) FROM runs WHERE space=? AND phase=? AND generation=?")
+                .bind(&worker.space).bind(&worker.phase).bind(worker.generation).fetch_one(&mut *tx).await?;
+            let Some((artifact, true)) = recheck(
+                &mut tx,
+                &worker.space,
+                number,
+                &worker.phase,
+                worker.generation - 1,
+            )
+            .await?
+            else {
+                return Ok(false);
+            };
+            return Ok(!merging(&mut tx, &worker.space, &artifact).await?
+                && policy.evaluate(
+                    orchard_core::Trigger::ReviewRequest,
+                    orchard_core::Pace::Runs,
+                ) == orchard_core::Disposition::EligibleForDispatch);
         };
         let Some(one) = current(&mut tx, &worker.space, Some(&task), 0, Some(seq))
             .await?

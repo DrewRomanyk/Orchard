@@ -357,12 +357,17 @@ test("reading a chosen review and posting an answer need separate choices on tha
   await expect(post).toHaveCount(0);
   await writer.check();
   await expect(post).not.toBeChecked();
+  const repair = page.getByRole("checkbox", { name: /Fix small requests/ });
+  await expect(repair).not.toBeChecked();
+  await repair.check();
+  await expect(post).not.toBeChecked();
   await post.check();
   await tick(page).uncheck();
   await expect(writer).toHaveCount(0);
   await tick(page).check();
   await expect(writer).not.toBeChecked();
   await writer.check();
+  await expect(repair).not.toBeChecked();
   await expect(post).not.toBeChecked();
   await post.check();
   const limit = async (name: RegExp, value: string) => {
@@ -378,6 +383,7 @@ test("reading a chosen review and posting an answer need separate choices on tha
   await expect.poll(() => body(orchard)).toMatchObject({
     reviews: { accountId: "acc-codex", reviewers: ["github.com/102"], starts: 2, rounds: 1, answer: true },
   });
+  expect(body(orchard)).not.toHaveProperty("reviews.repair");
   const panel = await about(page);
   await panel.getByText("Opens a draft by itself").click();
   await expect(panel).toContainText("Reviews from github.com/102");
@@ -388,4 +394,38 @@ test("reading a chosen review and posting an answer need separate choices on tha
   expect(mock.task("t-guide").drafts?.says).toContain(said);
   expect(mock.task("t-guide").drafts?.reviews).toBeUndefined();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/end-drafts", body: { number: 1, reviewsOnly: true } });
+});
+
+test("a small repair has its own choice and keeps the earlier acceptance visible", async ({ page, orchard }) => {
+  places(orchard);
+  const { mock } = orchard;
+  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
+  mock.artifacts.kind(PULL).people = [{ name: "Aster", id: "github.com/102" }];
+  await orchard.open("tasks/t-guide?show=design");
+  await page.getByRole("checkbox", { name: "From Aster" }).check();
+  await page.getByRole("checkbox", { name: /Fix small requests/ }).check();
+  await expect(page.getByRole("checkbox", { name: /Post the builder/ })).not.toBeChecked();
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  await expect.poll(() => body(orchard)).toMatchObject({
+    reviews: { reviewers: ["github.com/102"], repair: true, rounds: 3, answer: false },
+  });
+  mock.task("t-guide").reviewRepairs = [{
+    acceptedAt: "2026-02-01T12:00:00Z", head: "d550f842a53bf58f", draft: "d550f842a53bf58f",
+    writer: "Aster", request: "Keep the alarm on.", attempt: 2, owner: true, state: "Changing the work",
+  }];
+  await page.reload();
+  const repair = page.getByRole("region", { name: "Review repair" });
+  await expect(repair).toContainText("Changing the work · Try 2");
+  await expect(repair).toContainText("Aster asked for “Keep the alarm on.”");
+  await expect(repair).toContainText("You accepted d550f842a53b");
+  await expect(repair).toContainText("Draft at d550f842a53b");
+  await audit(page);
+  const panel = await about(page);
+  await panel.getByText("Opens a draft by itself").click();
+  await expect(panel).toContainText("Fixes within this design");
+  await expect(panel).toContainText("No replies");
+  await panel.getByRole("button", { name: "Stop review runs, fixes and replies" }).click();
+  await expect(page.getByText("Review runs, fixes and replies stopped")).toBeVisible();
+  expect(mock.task("t-guide").drafts?.reviews).toBeUndefined();
+  await expect(repair).toContainText("You accepted");
 });

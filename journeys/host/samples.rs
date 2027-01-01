@@ -2370,7 +2370,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
         (
             "HandleReviews",
-            json!({"phaseId":"p1","accountId":"codex","reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false}),
+            json!({"phaseId":"p1","accountId":"codex","repair":true,"reviewers":["github.com/102"],"starts":2,"rounds":1,"answer":false}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
