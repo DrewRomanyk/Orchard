@@ -229,6 +229,10 @@ const OUTSIDE: &str = "again atLeast atMost is step value was";
 /// with a larger `most` is refused.
 const SMALL: &str = "code even left minutes most percent";
 
+/// The Host counts up to 12 changes with 12 steps each, even if every step reviews
+/// and all three retries run (line::MOST, pack::MOST_STEPS and tries::MOST).
+const APPROVAL: &str = "changes reviewers reviewRuns runs";
+
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";
 
@@ -272,6 +276,7 @@ fn no_number_loses_digits_in_the_page() {
     let outside = OUTSIDE.split_whitespace();
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
+        .chain(APPROVAL.split_whitespace())
         .chain(SHOWN.split_whitespace())
         .chain(BYTES.split_whitespace())
         .chain([WRITTEN, MOMENT, CLOCK, BEGAN])

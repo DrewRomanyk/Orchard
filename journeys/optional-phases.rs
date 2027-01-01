@@ -2202,17 +2202,18 @@ async fn switching_off_the_last_steps_compares_effects_before_saving_the_choice(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Report {
+    None,
+    Accepted,
+    Off,
+    SwitchedOff,
+    Skipped,
+}
+
 #[tokio::test]
 async fn the_review_that_finishes_the_group_survives_leaving_out_a_later_step() -> Result<()> {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Report {
-        None,
-        Accepted,
-        Off,
-        SwitchedOff,
-        Skipped,
-    }
-    for [first, last] in [[2, 1], [1, 2]] {
+    for order in [[2, 1], [1, 2]] {
         for report in [
             Report::Skipped,
             Report::None,
@@ -2220,79 +2221,207 @@ async fn the_review_that_finishes_the_group_survives_leaving_out_a_later_step() 
             Report::Off,
             Report::SwitchedOff,
         ] {
-            let desk = Desk::open().await?;
-            let store = &desk.store;
-            let (task, ids) =
-                review_with_report(&desk, "", (report != Report::None).then_some(true)).await?;
-            let mut choices = selected(true).to_vec();
-            choices[2].on = false;
-            if report != Report::None {
-                choices.push(Chosen {
-                    part: Part::Step,
-                    name: "Report".into(),
-                    on: report != Report::Off,
-                });
+            for step in [2, 1, 0] {
+                review_reopened(order, report, Some(step)).await?;
             }
-            done(approves(&desk, &task, &choices, None).await?);
-            let run = |i| desk.start_from(&task, i, "built");
-            let build = done(desk.start_from(&task, 0, "main").await?);
-            store.lease(&build.worker, order_policy()).await?;
-            ends(&desk, &build, "built", true).await?;
-            let mut final_id = String::new();
-            for i in [first, last] {
-                let review = done(run(i).await?);
-                store.lease(&review.worker, order_policy()).await?;
-                final_id = accept_review(&desk, &review, false).await?;
-            }
-            let line = || async {
-                store
-                    .task("home", &task)
-                    .await
-                    .map(|view| view.unwrap().lines.remove(0))
-            };
             match report {
-                Report::Accepted => {
-                    let later = done(run(3).await?);
-                    store.lease(&later.worker, order_policy()).await?;
-                    final_id = ends(&desk, &later, "built", true).await?;
-                }
-                Report::SwitchedOff => {
-                    choices.last_mut().unwrap().on = false;
-                    done(approves(&desk, &task, &choices, None).await?);
-                }
-                Report::Skipped => {
-                    let rest = line().await?.rest.unwrap();
-                    assert_eq!(rest.result, final_id);
-                    assert_eq!(rest.phases, [ids[4].clone()]);
-                    done(store.leave_out(tap(), &task, &rest).await?);
-                }
-                Report::Off | Report::None => {}
+                Report::Skipped => review_reopened(order, report, None).await?,
+                Report::Accepted => review_reopened(order, report, Some(3)).await?,
+                _ => {}
             }
-            let now = line().await?;
-            assert_eq!(now.result.as_ref(), Some(&final_id), "{last} {report:?}");
-            if let Some(left) = now.left_out {
-                assert_eq!(left.rest.phases, [ids[4].clone()]);
-                done(store.bring_back(tap(), &task, &left.id).await?);
-                assert_eq!(line().await?.rest.unwrap().result, final_id);
-            } else {
-                let phases = desk.phases(&task).await?;
-                let at = phases
-                    .iter()
-                    .position(|p| p.3.as_ref() == Some(&final_id))
-                    .unwrap();
-                let later = &phases[at + 1..];
-                let results: Vec<_> = later.iter().filter_map(|p| p.3.clone()).collect();
-                let saves: Vec<_> = later.iter().map(|p| (p.0.clone(), p.2)).collect();
-                let undo = Undoes {
-                    publication: if report == Report::SwitchedOff { 2 } else { 1 },
-                    results: &results,
-                    saves: &saves,
-                    ..Undoes::default()
-                };
-                done(store.reopen(tap(), &final_id, undo, "Again").await?);
-            }
-            assert!(line().await?.result.is_none(), "{last} {report:?}");
         }
+    }
+    Ok(())
+}
+
+async fn review_reopened(
+    [first, last]: [usize; 2],
+    report: Report,
+    reopen: Option<usize>,
+) -> Result<()> {
+    use orchard_core::{artifact::Who, may_create::Right};
+
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let upstream = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "main".into(),
+        opens: None,
+    };
+    done(
+        store
+            .set_upstream(tap(), &desk.project, Some(&upstream), None)
+            .await?,
+    );
+    let right = Right {
+        who: Who::ByItself,
+        draft: false,
+        words: false,
+        bound: Default::default(),
+    };
+    let rule = (&right, "Open it.", "letter", "digest");
+    done(
+        store
+            .set_create_rule(tap(), &desk.project, Some(rule), 0, 0)
+            .await?,
+    );
+    let (task, ids) =
+        review_with_report(&desk, "", (report != Report::None).then_some(true)).await?;
+    let mut choices = selected(true).to_vec();
+    choices[2].on = false;
+    if report != Report::None {
+        choices.push(Chosen {
+            part: Part::Step,
+            name: "Report".into(),
+            on: report != Report::Off,
+        });
+    }
+    done(approves(&desk, &task, &choices, None).await?);
+    let run = |i| desk.start_from(&task, i, "built");
+    let build = done(desk.start_from(&task, 0, "main").await?);
+    store.lease(&build.worker, order_policy()).await?;
+    ends(&desk, &build, "built", true).await?;
+    let mut final_id = String::new();
+    for i in [first, last] {
+        let review = done(run(i).await?);
+        store.lease(&review.worker, order_policy()).await?;
+        final_id = accept_review(&desk, &review, false).await?;
+    }
+    let line = || async {
+        store
+            .task("home", &task)
+            .await
+            .map(|view| view.unwrap().lines.remove(0))
+    };
+    let before = line().await?.rest;
+    match report {
+        Report::Accepted => {
+            let later = done(run(3).await?);
+            store.lease(&later.worker, order_policy()).await?;
+            final_id = ends(&desk, &later, "built", true).await?;
+        }
+        Report::SwitchedOff => {
+            choices.last_mut().unwrap().on = false;
+            done(approves(&desk, &task, &choices, None).await?);
+        }
+        Report::Skipped => {
+            let rest = before.as_ref().unwrap();
+            assert_eq!(rest.result, final_id);
+            assert_eq!(rest.phases, [ids[4].clone()]);
+            done(store.leave_out(tap(), &task, rest).await?);
+        }
+        Report::Off | Report::None => {}
+    }
+    let now = line().await?;
+    assert_eq!(now.result.as_ref(), Some(&final_id), "{last} {report:?}");
+    let case = format!("accepted last {last}, {report:?}, reopen {reopen:?}");
+    let left = now.left_out.as_ref();
+    if let Some(left) = left {
+        assert_eq!(left.rest.phases, [ids[4].clone()]);
+    }
+    let publication = if report == Report::SwitchedOff { 2 } else { 1 };
+    if let Some(at) = reopen {
+        let phases = desk.phases(&task).await?;
+        let result = phases[at].3.as_ref().unwrap();
+        let later = &phases[at + 1..];
+        let results: Vec<_> = later.iter().filter_map(|p| p.3.clone()).collect();
+        let saves: Vec<_> = later
+            .iter()
+            .filter(|p| p.2 > 0)
+            .map(|p| (p.0.clone(), p.2))
+            .collect();
+        let undo = Undoes {
+            publication,
+            results: &results,
+            saves: &saves,
+            left_out: left.map(|left| left.id.as_str()),
+            ..Undoes::default()
+        };
+        done(store.reopen(tap(), result, undo, "Again").await?);
+    } else {
+        done(store.bring_back(tap(), &task, &left.unwrap().id).await?);
+        assert_eq!(line().await?.rest.unwrap().result, final_id);
+    }
+    let reopened = line().await?;
+    assert!(reopened.left_out.is_none(), "{case}");
+    assert!(reopened.result.is_none(), "{case}");
+    assert!(store.to_create("home").await?.is_empty(), "{case}");
+    if left.is_some() {
+        let old = store.leave_out(tap(), &task, &before.unwrap()).await?;
+        assert!(
+            matches!(old, Tapped::Refused(Refusal::Outdated)),
+            "{case}: {old:?}"
+        );
+    }
+    let end = if matches!(report, Report::Skipped | Report::Accepted) {
+        3
+    } else {
+        2
+    };
+    for step in reopen.unwrap_or(3)..=end {
+        let base = if step == 0 { "main" } else { "built" };
+        let worker = done(desk.start_from(&task, step, base).await?);
+        let handled = store
+            .lease(&worker.worker, order_policy())
+            .await?
+            .unwrap()
+            .ids;
+        let saving = Saving {
+            after: worker.after,
+            files: "built",
+            note: "",
+            handled: &handled,
+        };
+        let review = matches!(step, 1 | 2).then_some(orchard_core::review::Word::Clear);
+        let Finished::Proposed(result) = store
+            .finish(&worker.worker, saving, "Done", &[], review)
+            .await?
+        else {
+            panic!("{case}: no result for step {step}")
+        };
+        store.confirm_stopped(&worker.worker).await?;
+        let phases = desk.phases(&task).await?;
+        let announced = orchard_core::accept::finishes(
+            &worker.worker.phase,
+            phases
+                .iter()
+                .map(|p| (p.0.as_str(), matches!(p.1, Status::Done | Status::LeftOut))),
+        );
+        assert_eq!(announced, step == end, "{case}: {step}");
+        let preview = if announced {
+            store.on_acceptance("home", &task, &result).await?
+        } else {
+            None
+        };
+        assert_eq!(
+            preview.as_ref().map(|one| &one.result),
+            announced.then_some(&result),
+            "{case}: {step}"
+        );
+        let decide = Decide {
+            result: &result,
+            commit: "built",
+            publication,
+            checks: &[],
+            touched: None,
+            verdict: Verdict::Accept {
+                despite_checks: false,
+            },
+            note: "",
+        };
+        let agrees = |due| std::future::ready(!announced || due == preview);
+        done(
+            store
+                .decide_after(tap(), decide, None, "[]", agrees)
+                .await?,
+        );
+        let accepted = line().await?;
+        let expected = announced.then_some(&result);
+        assert_eq!(accepted.result.as_ref(), expected, "{case}: {step}");
+        assert!(accepted.left_out.is_none(), "{case}: {step}");
+        let due = store.to_create("home").await?;
+        assert_eq!(due, preview.as_slice(), "{case}: {step}");
     }
     Ok(())
 }
