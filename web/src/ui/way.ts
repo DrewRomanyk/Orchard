@@ -21,11 +21,12 @@ export const isText = (at: At): at is TextAt => at === "brief" || at === "design
 
 /** The phases that somebody still has to do, or that nobody did. */
 const open = (task: Task) => task.phaseDetails.filter((phase) => !isFinished(phase));
-function lastOf(task: Task): Phase | undefined {
+export function lastOf(task: Task): Phase | undefined {
   const result = task.afterAcceptance?.endsWith ?? task.acceptedResult;
   if (result) return task.phaseDetails.find((phase) => phase.result?.id === result);
   const last = task.phaseDetails.findLast((phase) => phase.status !== "left_out") ?? task.phaseDetails.at(-1);
-  if (last?.status === "result" && task.optional?.some((step) => step.reviewGroup && step.name === last.name)) return undefined;
+  // Older sequential tasks have no explicit final result. In a group only the Host knows it.
+  if (last?.result && task.optional?.some((step) => step.reviewGroup && step.name === last.name)) return undefined;
   return last;
 }
 

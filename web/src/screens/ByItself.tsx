@@ -57,12 +57,14 @@ export function unstarted(task: WithSteps) {
   return task.phaseDetails.filter((p) => !merged.has(p.id) && !p.run && !isFinished(p)).map(named(task));
 }
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
-export function unfinished(task: Task, templates: Id[] = []) {
+export function unfinished(task: Task) {
   const merged = mergedSteps(task);
-  return everyStep(task).flatMap((p) => {
-    if (!templates.includes(p.id) && (merged.has(p.id) || (!("after" in p) && p.status === "done"))) return [];
-    return ["after" in p ? { id: p.id, name: stepIn(task, p), generation: p.generation } : named(task)(p)];
-  });
+  return phasesFor(task, everyStep(task).filter((p) => !merged.has(p.id) && ("after" in p || p.status !== "done")).map(({ id }) => id));
+}
+
+export function phasesFor(task: Task, ids: Id[]) {
+  return everyStep(task).filter(({ id }) => ids.includes(id)).map((p) =>
+    "after" in p ? { id: p.id, name: stepIn(task, p), generation: p.generation } : named(task)(p));
 }
 
 /** What each of these phases would start without, in the Host's words. */
@@ -208,10 +210,10 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   const steps = task.phaseDetails.filter(inherits);
   const first = steps[0];
   // Each change has as many tries as the owner says.
-  const selected = all.filter(({ id }) => chosen.phaseIds.includes(id) && (!approval || approval.open.includes(id)));
-  const byChange = Map.groupBy(selected, ({ id }) => ofStep(task, id).change?.id);
-  const groups = [...byChange.values(), ...(approval?.copies.map((copy) => copy.steps) ?? [])];
-  const reviews = groups.map((group) => reviewRuns(task.optional, group.map((step) => step.name), chosen.tries));
+  const plan = approval?.plan;
+  const groups = Map.groupBy(all.filter(({ id }) => chosen.phaseIds.includes(id)), ({ id }) => ofStep(task, id).change?.id);
+  const reviews = plan ? [{ reviewers: plan.reviewers, runs: plan.reviewRuns[chosen.tries]!, total: plan.runs[chosen.tries]! }]
+    : [...groups.values()].map((group) => reviewRuns(task.optional, group.map((step) => step.name), chosen.tries));
   const runs = reviews.reduce((sum, group) => sum + group.total, 0);
   const asks = agent.takes?.asks;
   const account = accounts?.find(({ id }) => id === agent.accountId);
@@ -233,7 +235,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
           </Fragment>
         );
       })}
-      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} reviews={reviews} runs={runs} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} each={groups.length > 1 ? "change" : undefined} />}
+      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} reviews={reviews} runs={runs} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} each={(plan?.changes ?? groups.size) > 1 ? "change" : undefined} />}
       <ChecksAccept {...accepts} />
       <HeldBack {...{ task, held, chosen }} />
       {chosen.requestChecks && <RequestChecks />}

@@ -830,7 +830,6 @@ impl Store {
                     rule.choice
                         .allows(Asker::Orchard, &Values::new(), fields, at, part)
                 };
-                let may = answer(standing);
                 let merges = crate::holds::merges((&there.kind, kind), action, &says);
                 let needs_answer = !asked.is_empty()
                     || merges && took_it_back(&mut tx, here, &there.reading.version).await?;
@@ -843,6 +842,7 @@ impl Store {
                     access.as_ref(),
                     None,
                 );
+                let may = answer(for_question(standing, access));
                 let after_hold = if merges
                     && access == RuleAccess::Allowed
                     && standing.interrupted != Some(true)
@@ -1788,6 +1788,23 @@ struct Place<'a> {
     action: &'a str,
 }
 
+// Proof for an automatic merge is not needed to ask the owner about a
+// possible bot command. Holds, other blockers and the send itself still count.
+fn for_question(mut standing: Standing, access: RuleAccess) -> Standing {
+    if matches!(
+        access,
+        RuleAccess::PossibleMerge {
+            before_approval: false
+        }
+    ) && matches!(
+        standing.merging,
+        Merging::Unchecked | Merging::Unreviewed | Merging::Opposed
+    ) {
+        standing.merging = Merging::Free;
+    }
+    standing
+}
+
 async fn allowed(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1910,7 +1927,18 @@ async fn allowed(
     let outcome = wanted.kind.later(place.action);
     let part = outcome.and_then(|one| one.later.part.as_deref());
     let fields = &there.reading.fields;
-    let input = match rule.choice.allows(asker, &wants, fields, standing, part) {
+    let of_kind = (&*there.kind, wanted.kind);
+    let access =
+        crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?;
+    let check = if wanted.what.draft.is_none() && standing.merging != Merging::Free {
+        for_question(
+            standing,
+            decide(of_kind, place.action, &rule.choice, access.as_ref(), None),
+        )
+    } else {
+        standing
+    };
+    let input = match rule.choice.allows(asker, &wants, fields, check, part) {
         Ok(input) => input,
         Err(no) => return Ok(Err(NotNow::Rule(no).into())),
     };
@@ -1940,7 +1968,6 @@ async fn allowed(
     }
     // A task that came back can be the first to ask about an action shared with other
     // tasks. Keep both reasons so that a task that never went away cannot send it either.
-    let of_kind = (&*there.kind, wanted.kind);
     let needs = needs(tx, here, (place.task, &input), of_kind).await?;
     let kept = asked.iter().any(|one| one.kept)
         || (wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await?);
@@ -1999,8 +2026,6 @@ async fn allowed(
             why: NotNow::AskedOwner,
         }));
     }
-    let access =
-        crate::artifact_access::read(tx, space, place.artifact, place.task, wanted.kind).await?;
     let decision = decide(
         of_kind,
         place.action,
@@ -2033,6 +2058,9 @@ async fn allowed(
     }
     if decision != RuleAccess::Allowed {
         return Ok(Err(NotNow::NeedsAccess.into()));
+    }
+    if standing.merging != Merging::Free {
+        return Ok(Err(NotNow::Rule(No::Merging(standing.merging)).into()));
     }
     Ok(Ok((rule, there, input)))
 }

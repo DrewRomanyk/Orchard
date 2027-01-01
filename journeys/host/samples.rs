@@ -1721,6 +1721,21 @@ pub fn left_run() -> LeftRun {
     }
 }
 
+pub fn approval_plan() -> ApprovalPlan {
+    ApprovalPlan {
+        available: vec!["p".into()],
+        open: vec!["p".into()],
+        copies: vec![ApprovalCopy {
+            title: "Page".into(),
+            steps: vec!["p".into()],
+        }],
+        runs: vec![2, 4, 6, 8],
+        reviewers: 0,
+        review_runs: vec![0; 4],
+        changes: 2,
+    }
+}
+
 pub fn step_plan() -> StepPlan {
     StepPlan {
         phase_id: s("p"),

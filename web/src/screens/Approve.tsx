@@ -13,13 +13,13 @@ import { brings } from "../ui/moved.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { canChooseAgain, chosenOf, everyStep, isLapsed, isOn, missingReviewer, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
-import { useChange, useDraft } from "../ui/use.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
 import { Effects, endingFacts } from "./Wish.tsx";
 import { Plan } from "./Begin.tsx";
 import { NamedInDesign } from "./ChangeLines.tsx";
-import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
+import { Starting, starting, startingFacts, startingNames, phasesFor, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { ChecksReminder, RequestChecks } from "./ChecksAccept.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, DESIGNS, isHeld, LEFT_OUT, leftOut, olderOf, undecided, yesFor } from "./facts.ts";
@@ -134,27 +134,24 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
   const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
   const lines = task.changes?.map(({ id }) => ofChange(task, id)) ?? [ofChange(task, undefined)];
+  const preview = useRead(paths.read.approvalPlan(task.id, ...steps.filter((step) => !isOn(optional, step)).map(({ id }) => id)));
+  const plan = preview.value;
+  const open = plan?.open ?? [];
   const endings = lines.flatMap((one) => {
-    const last = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id)).at(-1);
-    return last && "result" in last && last.result && last.result.id === one.afterEnding?.endsWith && one.afterEnding ? [{ after: one.afterEnding, change: one.change }] : [];
+    const after = one.afterEnding;
+    if (!plan || !after) return [];
+    const here = on.filter(({ id }) => one.phaseDetails.some((p) => p.id === id) || task.offSteps?.some((p) => p.id === id && p.changeId === one.change?.id));
+    if (here.some(({ id }) => open.includes(id))) return [];
+    return here.some((p) => "result" in p && p.result?.id === after.endsWith) ? [{ after, change: one.change }] : [];
   });
-  const open = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id)).map(({ id }) => id);
-  // A new change also needs choices for steps that every earlier change finished.
-  // Reuse one visible step per workflow name, preferring one that will itself start.
-  const workflow = new Map<string, typeof steps[number]>();
-  for (const step of steps) {
-    if (!workflow.has(step.name) || open.includes(step.id)) workflow.set(step.name, step);
-  }
-  const added = names?.changes.filter((change) => change.anew) ?? [];
-  const copies = added.map(({ title, acceptedSteps }) => ({
-    title, steps: [...workflow.values()].filter((step) => !acceptedSteps?.includes(step.name) && isOn(optional, step)),
-  })).filter((copy) => copy.steps.length);
-  const templates = added.length ? [...workflow.values()].map(({ id }) => id) : [];
-  const phases = unfinished(task, templates).filter(({ id }) => open.includes(id) || templates.includes(id));
-  const selectedIds = new Set([...on.filter(({ id }) => open.includes(id)).map(({ id }) => id), ...copies.flatMap((copy) => copy.steps.map(({ id }) => id))]);
+  const copies = (plan?.copies ?? []).map(({ title, steps: ids }) => ({
+    title, steps: ids.flatMap((id) => steps.find((step) => step.id === id) ?? []),
+  }));
+  const phases = phasesFor(task, plan?.available ?? []);
+  const selectedIds = new Set([...open, ...copies.flatMap((copy) => copy.steps.map(({ id }) => id))]);
   const selected = steps.filter(({ id }) => selectedIds.has(id));
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
-  const itself = useStarting(view, phases.filter(({ id }) => selectedIds.has(id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, open, copies });
+  const itself = useStarting(view, phases.filter(({ id }) => selectedIds.has(id)), undefined, !!(drafts.on && drafts.can && !drafts.kept), { design: names, open, copies, plan });
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest } = task.design;
   // The Host says it of the newest text, which can be a brief.
@@ -182,13 +179,13 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   const [refused, setRefused] = useState(false);
   const { closes, running, results } = now;
   // One that this approval switches off does not come back, nor one of a change on which nothing more is built.
-  const back = [...new Set([names && named.size === 0 && names.changes.length > 0 ? undefined : now.leftOut, ...now.skipped].flatMap((one) => one?.phases ?? []))].filter((name) => on.some((step) => step.name === name));
+  const back = [...new Set([names && named.size === 0 && names.changes.length > 0 ? undefined : now.leftOut, ...now.skipped].flatMap((one) => one?.phases ?? []))].filter((name) => on.some((step) => step.name === name && open.includes(step.id)));
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
   // What they switched rests on the brief of that moment. If that is another one now, they read this first, also after they were on another page.
   const before = kept && (lapsed || kept.revision !== newestOf(task)) ? { ...now, revision: kept.revision, publication: kept.approval } : undefined;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
-  const shown = useShown(known && !drafts.loads && (itself.sure || !begins) ? now : undefined, {
+  const shown = useShown(plan && known && !drafts.loads && (itself.sure || !begins) ? now : undefined, {
     revision: (was) => `the ${designing ? "design" : "revision"}, which was ${nameOf(task, was)} when you switched something here`, newest: (_, now) => (now === designing?.brief.number ? "the brief, which has a newer revision" : "the newest revision"), text: "the text",
     publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, accepted: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
@@ -212,7 +209,7 @@ function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Ap
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
   const missing = missingReviewer(task.optional, optional);
-  const notYet = missing || (behind && !behind.shown ? "Check the flag and where it runs." : closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : names?.wrong !== undefined ? "Off until the list of its changes can be read." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.");
+  const notYet = (!plan && (preview.refusal ? "Reload to see which steps can start." : "Reading which steps can start.")) || missing || (behind && !behind.shown ? "Check the flag and where it runs." : closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : names?.wrong !== undefined ? "Off until the list of its changes can be read." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.");
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {

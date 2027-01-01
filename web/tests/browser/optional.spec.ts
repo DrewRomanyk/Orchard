@@ -697,3 +697,25 @@ for (const elsewhere of [false, true]) test(elsewhere ? "a new effect after swit
   await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
   await expect.poll(() => taps(orchard)).toMatchObject([{ effects: [elsewhere ? changed.fact : effect.fact], optional: [{ on: true }, { on: false }] }]);
 });
+
+test("switching off the report uses the review accepted last even if listed first", async ({ page, orchard }) => {
+  const names = ["Code", "Tests"];
+  const reviewers = names.map((name) => step(name, "Review", true, { optional: true, parallel: true, review: true }));
+  const task = optional(orchard.mock, [step("Build", "Build", false), ...reviewers, step("Report", "Later", true, { optional: true })],
+    [...names.map((name) => ({ part: "step" as const, name, on: true, reviewGroup: "Review", worth: "Check " + name, may: "Read only." })),
+      { part: "step", name: "Report", on: true, worth: "Sum up.", may: "Read only." }]);
+  task.design.publication = { number: 1, revision: 1, by: "Sam", at: new Date().toISOString() };
+  for (const phase of task.phaseDetails) {
+    phase.status = phase.name === "Report" ? "ready" : "done";
+    if (phase.status === "done") phase.result = { ...structuredClone(orchard.mock.task("t-index").phaseDetails[0]!.result!), id: phase.id + "-result" };
+  }
+  const effect = { fact: { kind: "open" as const, target: "tide/timer", later: false, then: [] }, says: "Can open a pull request in tide/timer." };
+  task.afterEnding = { endsWith: task.phaseDetails[1]!.result!.id, accept: [effect], onlyAccept: [], send: [], sendDraft: [], hasWork: false, nothing: "" };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(dock(page)).not.toContainText(effect.says);
+  await box(approve(page), "Report").click();
+  await expect(dock(page).getByRole("list", { name: "After you approve" })).toContainText(effect.says);
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => taps(orchard)).toMatchObject([{ effects: [effect.fact] }]);
+});

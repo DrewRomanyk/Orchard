@@ -71,6 +71,12 @@ struct Text {
 }
 
 #[derive(Deserialize)]
+struct Switches {
+    #[serde(default)]
+    off: String,
+}
+
+#[derive(Deserialize)]
 struct Accepting {
     result: Option<String>,
     change: Option<String>,
@@ -250,6 +256,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        read(
+            "/api/tasks/{id}/approval-plan",
+            async |State(app): Host<D>, Path(id): Given, Query(switches): Query<Switches>| {
+                app.desk.approval_plan(&id, &switches.off).await.map(Json)
+            },
+        ),
         show!("/api/tasks/{id}/waits", could_wait, id),
         show!("/api/task-names/{id}", task_named, id),
         show!("/api/tasks/{id}/review-text", review_text, id),

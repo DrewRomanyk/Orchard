@@ -810,8 +810,19 @@ impl Orchard {
                     store::RuleAccess::EndsDraft => Some(ONLY_YOU.to_owned()),
                     store::RuleAccess::PossibleMerge {
                         before_approval: false,
-                    }
-                    | store::RuleAccess::Ended(_) => access.asks_once().map(str::to_owned),
+                    } => match standing.merging {
+                        Merging::Unchecked => Some(
+                            "Orchard cannot confirm that the checks passed. Only you can do it."
+                                .into(),
+                        ),
+                        Merging::Unreviewed => {
+                            Some("Orchard cannot confirm a review. Only you can do it.".into())
+                        }
+                        other => of_merge(other)
+                            .or_else(|| access.asks_once())
+                            .map(str::to_owned),
+                    },
+                    store::RuleAccess::Ended(_) => access.asks_once().map(str::to_owned),
                     store::RuleAccess::ApproveFirst(_)
                     | store::RuleAccess::PossibleMerge {
                         before_approval: true,

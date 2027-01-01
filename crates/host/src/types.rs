@@ -1495,6 +1495,23 @@ sent! {
         account_id: Id,
     }
 
+    /// What a design approval can start with these switches. Each count is indexed
+    /// by the number of retries. A new change borrows the IDs of its templates.
+    struct ApprovalPlan {
+        available: Vec<Id>,
+        open: Vec<Id>,
+        copies: Vec<ApprovalCopy>,
+        runs: Vec<i64>,
+        reviewers: i64,
+        review_runs: Vec<i64>,
+        changes: usize,
+    }
+
+    struct ApprovalCopy {
+        title: String,
+        steps: Vec<Id>,
+    }
+
     /// The Host resolves a proposed step before showing it and again at approval.
     struct StepPlan {
         phase_id: Id,

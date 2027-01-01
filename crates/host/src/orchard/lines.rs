@@ -175,3 +175,125 @@ impl Orchard {
         Ok(task)
     }
 }
+
+/// A single change is flattened on the page. Its merge still counts, even if
+/// the design does not name it, or names only a replacement.
+pub(super) fn approval_plan(
+    view: &TaskView,
+    named: Option<ChangesNamed>,
+    off: &str,
+) -> crate::types::ApprovalPlan {
+    use crate::types::{ApprovalCopy, ApprovalPlan};
+    use orchard_core::{phase::Status, tries::MOST};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let disabled: BTreeSet<_> = off.split(',').collect();
+    let mut available = Vec::new();
+    let mut open = Vec::new();
+    let mut workflow = BTreeMap::new();
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    let active = view
+        .summary
+        .phases
+        .iter()
+        .filter(|step| !step.designs)
+        .map(|step| {
+            (
+                step.number,
+                &step.id,
+                &step.name,
+                step.line.as_ref(),
+                step.status == Status::Done,
+            )
+        });
+    let inactive = view
+        .summary
+        .off
+        .iter()
+        .filter(|step| step.line.is_some())
+        .map(|step| (step.number, &step.id, &step.name, step.line.as_ref(), false));
+    for (number, id, name, line, done) in active.chain(inactive) {
+        let Some(line) = line
+            .and_then(|id| view.line(id))
+            .filter(|line| !line.is_out)
+        else {
+            continue;
+        };
+        let excluded = named
+            .as_ref()
+            .is_some_and(|n| n.out.contains(&line.id) || n.merged.contains(&line.id));
+        let starts = !done && !line.is_merged && !excluded;
+        if starts || !workflow.contains_key(&number) {
+            workflow.insert(number, (id, name));
+        }
+        if starts {
+            available.push(id.clone());
+            if !disabled.contains(id.as_str()) {
+                open.push(id.clone());
+                groups.entry(&line.id).or_default().push(name);
+            }
+        }
+    }
+    let mut copies = Vec::new();
+    let mut all: Vec<_> = groups.into_values().collect();
+    if let Some(named) = named {
+        for (change, line) in named.changes.iter().zip(&named.lines) {
+            if !named.starts_anew(line.as_ref()) {
+                continue;
+            }
+            let accepted = line.as_ref().and_then(|id| named.accepted.get(id));
+            let mut steps = Vec::new();
+            let mut names = Vec::new();
+            for &(id, name) in workflow.values() {
+                if accepted.is_some_and(|done| done.contains(name)) {
+                    continue;
+                }
+                if !available.contains(id) {
+                    available.push(id.clone());
+                }
+                if !disabled.contains(id.as_str()) {
+                    steps.push(id.clone());
+                    names.push(name);
+                }
+            }
+            if !steps.is_empty() {
+                copies.push(ApprovalCopy {
+                    title: change.title.clone(),
+                    steps,
+                });
+                all.push(names);
+            }
+        }
+    }
+    let snapshot = super::brief::snapshot(view);
+    let parts = super::optional::of_task(view, snapshot.as_ref().ok()).unwrap_or_default();
+    let mut reviewers = 0;
+    let mut runs = vec![0; MOST as usize + 1];
+    let mut review_runs = runs.clone();
+    for steps in &all {
+        let mut sizes = BTreeMap::new();
+        for group in parts
+            .iter()
+            .filter(|p| steps.contains(&&p.name))
+            .filter_map(|p| p.review_group.as_ref())
+        {
+            *sizes.entry(group).or_insert(0_i64) += 1;
+        }
+        let size = sizes.values().copied().max().unwrap_or(0);
+        let members = sizes.values().sum::<i64>();
+        reviewers += members;
+        for tries in 0..=MOST {
+            runs[tries as usize] += steps.len() as i64 + size.max(1) * tries;
+            review_runs[tries as usize] += members + size * tries;
+        }
+    }
+    ApprovalPlan {
+        available,
+        open,
+        copies,
+        runs,
+        reviewers,
+        review_runs,
+        changes: all.len(),
+    }
+}

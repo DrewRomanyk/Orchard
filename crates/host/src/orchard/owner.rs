@@ -70,19 +70,16 @@ fn earlier_result(view: &store::OneChange) -> Option<&store::ResultView> {
     if view.summary.line().only_reads {
         return None;
     }
-    let last = view
-        .summary
+    let id = view
+        .line
+        .ending
+        .as_ref()
+        .filter(|id| Some(*id) != view.line.result.as_ref())?;
+    view.summary
         .phases
         .iter()
-        .rev()
-        .filter(|phase| !phase.designs)
-        .find_map(|phase| {
-            phase
-                .result
-                .as_ref()
-                .filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted))
-        })?;
-    (view.line.result.as_ref() != Some(&last.id)).then_some(last)
+        .filter_map(|p| p.result.as_ref())
+        .find(|r| r.id == *id)
 }
 
 fn final_result(view: &store::OneChange) -> Option<&store::ResultView> {
@@ -677,8 +674,13 @@ impl Orchard {
             None => None,
         };
         let waits = self.store.news_waits(SPACE, None).await?;
-        let stuck = lock(&self.stuck).clone();
+        let mut stuck = lock(&self.stuck).clone();
         let (accounts, limits) = self.accounts_with_waits().await?;
+        for (phase, (task, account)) in &limits.sign_ins {
+            if let Some(why) = self.tools.why_not(account) {
+                stuck.insert(phase.clone(), (task.clone(), why));
+            }
+        }
         Ok(Around {
             limits,
             accounts: accounts.into_iter().map(|one| (one.id, one.name)).collect(),
@@ -1755,6 +1757,15 @@ impl OwnerDesk for Orchard {
         let mut tasks = self.store.task_lines(SPACE, None).await?;
         tasks.retain(|task| !task.archived);
         Ok(self.summaries(&tasks))
+    }
+
+    async fn approval_plan(&self, task: &str, off: &str) -> Reply<ApprovalPlan> {
+        let view = self.task_view(task).await?;
+        let named = self
+            .store
+            .changes_named(SPACE, task, view.summary.revision)
+            .await?;
+        Ok(super::lines::approval_plan(&view, named.ok(), off))
     }
 
     async fn task(&self, task: &str) -> Reply<Task> {
